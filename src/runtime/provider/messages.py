@@ -95,6 +95,54 @@ def _refusal(message: anthropic.types.Message) -> Refusal | None:
     )
 
 
+# A stop reason is a short word: `end_turn`, `tool_use`, `refusal`. One the
+# SDK does not list yet is kept.
+_STOP_REASON = re.compile(r"[a-z0-9_]{1,64}")
+# The longest message id or model name that is kept.
+NAME_LENGTH = 256
+# The most tokens one response can report. Far above any real response, and
+# low enough that a job's count stays inside the database's integer.
+MAX_TOKEN_COUNT = 1_000_000_000
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TOKEN_COUNT
+
+
+def _is_name(value: Any) -> bool:
+    # Printable: a NUL or a lone surrogate would pass here and fail in the store.
+    return isinstance(value, str) and 0 < len(value) <= NAME_LENGTH and value.isprintable()
+
+
+def _wrong_fields(message: Any) -> list[str]:
+    """The provider-written fields of the message that are not what the runtime stores.
+
+    The SDK does not check these on a stream: each arrives as whatever JSON
+    the provider sent. The token counts are charged to the job and compared
+    with the summary trigger, and the stop reason is stored in steps.
+    Each is named with the type that arrived, never with its value. Cache
+    counts are not read: no request of the runtime asks for a cache.
+    """
+    usage = getattr(message, "usage", None)
+    stop_reason = getattr(message, "stop_reason", None)
+    checks = [
+        ("id", _is_name(getattr(message, "id", None))),
+        ("model", _is_name(getattr(message, "model", None))),
+        ("stop_reason", isinstance(stop_reason, str) and bool(_STOP_REASON.fullmatch(stop_reason))),
+        ("usage.input_tokens", _is_count(getattr(usage, "input_tokens", None))),
+        ("usage.output_tokens", _is_count(getattr(usage, "output_tokens", None))),
+    ]
+    return [f"{name} ({type(_at(message, name)).__name__})" for name, right in checks if not right]
+
+
+def _at(message: Any, path: str) -> Any:
+    """The value at a dotted path of the message, None where it ends early."""
+    value = message
+    for key in path.split("."):
+        value = getattr(value, key, None)
+    return value
+
+
 def _thinking_tokens(usage: Any) -> int | None:
     """The output tokens spent on thinking, or None unless that is a plain count.
 
@@ -103,9 +151,13 @@ def _thinking_tokens(usage: Any) -> int | None:
     """
     details = getattr(usage, "output_tokens_details", None)
     count = getattr(details, "thinking_tokens", None)
-    if isinstance(count, int) and not isinstance(count, bool) and count >= 0:
-        return count
-    return None
+    if not isinstance(count, int) or isinstance(count, bool) or count < 0:
+        return None
+    # Thinking is part of the output: a count above it is not a count of it.
+    output = getattr(usage, "output_tokens", None)
+    if isinstance(output, int) and count > output:
+        return None
+    return count
 
 
 class AnthropicProvider:
@@ -204,6 +256,14 @@ class AnthropicProvider:
                 "the response stream ended before the message was complete",
                 status=None,
                 retryable=True,
+            )
+        wrong = _wrong_fields(message)
+        if wrong:
+            # Named, never quoted: the value is the provider's and of any size.
+            raise ProviderError(
+                f"not what a message holds: the response's {', '.join(wrong)}",
+                status=None,
+                retryable=False,
             )
         # Only the content. Dumping the rest would warn about a provider-written
         # field of the wrong type, and the warning quotes the value.
