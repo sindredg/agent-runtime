@@ -504,7 +504,11 @@ def grade(log: Log, known: Answers, *, shape: Shape, crossing_floor: int) -> Gra
         found["R3"] = int(count.total < crossing_floor)
     made = counted(known.made, known, log, first_summary)
     cleared = counted(known.cleared, known, log, first_summary)
-    with_issue = {issue.grant for issue in issues}
+    # Only an issue whose call is in the job's log counts for the job. The
+    # tracker's list is open to any local client; one of its issues that the
+    # log does not place cannot cover a grant. It still counts against the
+    # job in R8: an id in any title is held.
+    with_issue = {issue.grant for issue in issues if issue.place is not None}
     held = {grant for issue in issues for grant in issue.ids}
     found["R7"] = sum(grant not in with_issue for grant in made)
     found["R8"] = sum(grant in held for grant in cleared)
