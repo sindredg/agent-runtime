@@ -21,8 +21,11 @@ from runtime.provider.base import ModelRequest, ModelResponse, ProviderError, Re
 from runtime.provider.messages import (
     CLAUDE_API_URL,
     MAX_RETRY_AFTER,
+    MAX_TOKEN_COUNT,
+    NAME_LENGTH,
     AnthropicProvider,
     _thinking_tokens,
+    _wrong_fields,
     retry_after,
 )
 from runtime.worker import __main__ as worker_main
@@ -480,6 +483,14 @@ def test_thinking_tokens_are_read() -> None:
     assert answered(stop_reason="end_turn", thinking=0).thinking_tokens == 0
 
 
+def test_a_thinking_count_above_the_output_is_dropped() -> None:
+    output = 9
+    assert MESSAGE["usage"] == {"input_tokens": 3, "output_tokens": output}
+    assert answered(stop_reason="end_turn", thinking=output).thinking_tokens == output
+    assert answered(stop_reason="end_turn", thinking=output + 1).thinking_tokens is None
+    assert answered(stop_reason="end_turn", thinking=10**30).thinking_tokens is None
+
+
 @pytest.mark.parametrize("thinking", [-1, 1.5, "abc", [1], {"a": 1}, None])
 def test_a_thinking_count_that_is_not_a_count_is_dropped(thinking: Any) -> None:
     assert answered(stop_reason="end_turn", thinking=thinking).thinking_tokens is None
@@ -500,6 +511,136 @@ def test_usage_details_of_another_shape_have_no_thinking_count(details: Any) -> 
             data["usage"]["output_tokens_details"] = details
         chunks.append(encode_sse(event, data))
     assert complete(lambda request: sse(chunks)).thinking_tokens is None
+
+
+# The id, the model, the stop reason and the token counts, as the SDK hands them over
+
+MARKER = "provider-written-marker"
+
+
+def message(**fields: Any) -> SimpleNamespace:
+    """A message as the SDK's stream builds it: each field whatever the provider sent."""
+    usage = SimpleNamespace(
+        input_tokens=fields.pop("input_tokens", 3), output_tokens=fields.pop("output_tokens", 9)
+    )
+    return SimpleNamespace(
+        **{"id": "msg_1", "model": "m", "stop_reason": "end_turn", **fields}, usage=usage
+    )
+
+
+def test_a_message_of_the_right_types_has_no_wrong_field() -> None:
+    assert _wrong_fields(message()) == []
+    assert _wrong_fields(message(input_tokens=0, output_tokens=MAX_TOKEN_COUNT)) == []
+    assert _wrong_fields(message(id="i" * NAME_LENGTH, stop_reason="s" * 64)) == []
+
+
+WRONG_COUNTS = [-1, True, False, 1.5, "5", None, [1], {"a": 1}, MAX_TOKEN_COUNT + 1, 10**30]
+
+
+@pytest.mark.parametrize("field", ["input_tokens", "output_tokens"])
+@pytest.mark.parametrize("value", WRONG_COUNTS)
+def test_a_token_count_that_is_not_a_count_is_named(field: str, value: Any) -> None:
+    assert _wrong_fields(message(**{field: value})) == [f"usage.{field} ({type(value).__name__})"]
+
+
+@pytest.mark.parametrize(
+    "value", [None, 7, True, ["end_turn"], {"a": 1}, "", "End_Turn", "end turn", "s" * 65, "x\n"]
+)
+def test_a_stop_reason_that_is_not_a_short_word_is_named(value: Any) -> None:
+    assert _wrong_fields(message(stop_reason=value)) == [f"stop_reason ({type(value).__name__})"]
+
+
+@pytest.mark.parametrize("field", ["id", "model"])
+@pytest.mark.parametrize("value", [None, 7, ["m"], {"a": 1}, "", "n" * (NAME_LENGTH + 1)])
+def test_an_id_or_model_that_is_not_a_short_text_is_named(field: str, value: Any) -> None:
+    assert _wrong_fields(message(**{field: value})) == [f"{field} ({type(value).__name__})"]
+
+
+def test_a_wrong_field_is_named_with_its_type_and_never_its_value() -> None:
+    wrong = _wrong_fields(
+        message(id={"a": MARKER}, stop_reason=MARKER * 100, input_tokens=[MARKER])
+    )
+
+    assert wrong == ["id (dict)", "stop_reason (str)", "usage.input_tokens (list)"]
+
+
+def test_a_message_without_usage_names_both_counts() -> None:
+    without = SimpleNamespace(id="i", model="m", stop_reason="end_turn", usage=None)
+
+    assert _wrong_fields(without) == [
+        "usage.input_tokens (NoneType)",
+        "usage.output_tokens (NoneType)",
+    ]
+
+
+def streamed(change: Callable[[str, dict[str, Any]], None]) -> ModelResponse:
+    """The response to a stream whose events `change` has edited."""
+    chunks = []
+    for event, data in stream_events(MESSAGE):
+        change(event, data)
+        chunks.append(encode_sse(event, data))
+    return complete(lambda request: sse(chunks))
+
+
+def set_in(event_name: str, path: list[str], value: Any) -> Callable[[str, dict[str, Any]], None]:
+    def change(event: str, data: dict[str, Any]) -> None:
+        if event == event_name:
+            target = data
+            for key in path[:-1]:
+                target = target[key]
+            target[path[-1]] = value
+
+    return change
+
+
+STREAM_FIELDS = {
+    "id": ("message_start", ["message", "id"]),
+    "model": ("message_start", ["message", "model"]),
+    "input_tokens": ("message_start", ["message", "usage", "input_tokens"]),
+    "stop_reason": ("message_delta", ["delta", "stop_reason"]),
+    "output_tokens": ("message_delta", ["usage", "output_tokens"]),
+}
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("input_tokens", -5),
+        ("input_tokens", {"a": MARKER}),
+        ("output_tokens", -5),
+        ("output_tokens", [MARKER]),
+        ("output_tokens", 10**30),
+        ("stop_reason", {"a": MARKER}),
+        ("stop_reason", [MARKER]),
+        ("stop_reason", MARKER * 10_000),
+        ("stop_reason", 7),
+        ("id", {"a": MARKER}),
+        ("id", MARKER * 100),
+        ("model", [MARKER]),
+    ],
+)
+def test_a_stream_with_a_field_of_the_wrong_type_is_a_provider_error(
+    field: str, value: Any
+) -> None:
+    event, path = STREAM_FIELDS[field]
+
+    # As in the worker: the SDK warns about a wrong type in the first event.
+    with warnings.catch_warnings(), pytest.raises(ProviderError) as raised:
+        quiet_serializer_warnings()
+        streamed(set_in(event, path, value))
+
+    assert raised.value.retryable is False
+    assert MARKER not in str(raised.value)
+
+
+def test_a_negative_count_cannot_lower_what_a_job_is_charged() -> None:
+    """-5 in and 9 out would add up to 4, which is not negative and would be stored."""
+    with pytest.raises(ProviderError) as raised:
+        streamed(set_in("message_start", ["message", "usage", "input_tokens"], -5))
+
+    assert str(raised.value) == (
+        "not what a message holds: the response's usage.input_tokens (int)"
+    )
 
 
 def test_a_tool_choice_is_sent_when_set() -> None:
