@@ -55,5 +55,14 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 
 There is no record 0024: it was withdrawn before anything was built.
 
+An accepted record keeps its text. Three sentences in them are corrected here:
+
+- [0032](0032-seed-files-up-to-8-mib.md): a seed takes "at most a tenth" of the walk's limits in
+  bytes and entries. In depth it takes an eighth: 32 of 256 levels.
+- [0033](0033-summarise-a-long-conversation-as-a-step.md): that the API accepts the summary request
+  no longer rests on its documentation alone. [One job on a real model](../results/long-job-real-model.md) made 20 summaries.
+- [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md): of the 10 short jobs
+  it cites, 8 stopped at the budget and 2 ended on `max_tokens`, not each at the budget.
+
 Each record states what was built at the time it was written. What is built
 now is described in [Architecture](../architecture.md).
