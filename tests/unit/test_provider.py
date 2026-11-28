@@ -551,7 +551,9 @@ def test_a_stop_reason_that_is_not_a_short_word_is_named(value: Any) -> None:
 
 
 @pytest.mark.parametrize("field", ["id", "model"])
-@pytest.mark.parametrize("value", [None, 7, ["m"], {"a": 1}, "", "n" * (NAME_LENGTH + 1)])
+@pytest.mark.parametrize(
+    "value", [None, 7, ["m"], {"a": 1}, "", "n" * (NAME_LENGTH + 1), "m\x00", "m\ud800", "m\n"]
+)
 def test_an_id_or_model_that_is_not_a_short_text_is_named(field: str, value: Any) -> None:
     assert _wrong_fields(message(**{field: value})) == [f"{field} ({type(value).__name__})"]
 

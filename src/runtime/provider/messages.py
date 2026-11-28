@@ -110,7 +110,8 @@ def _is_count(value: Any) -> bool:
 
 
 def _is_name(value: Any) -> bool:
-    return isinstance(value, str) and 0 < len(value) <= NAME_LENGTH
+    # Printable: a NUL or a lone surrogate would pass here and fail in the store.
+    return isinstance(value, str) and 0 < len(value) <= NAME_LENGTH and value.isprintable()
 
 
 def _wrong_fields(message: Any) -> list[str]:
