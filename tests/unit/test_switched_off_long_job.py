@@ -661,7 +661,7 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     assert "LONG_JOB_SEED" not in stack_env
     assert stack_env["CLAUDE_API_KEY"] == NOT_A_KEY
     assert "docker-compose.claude.yml" in stack
-    assert tests[:6] == ["uv", "run", "--frozen", "pytest", "-v", "--tb=short"]
+    assert tests[:7] == ["uv", "run", "--frozen", "pytest", "-v", "--tb=short", "--show-capture=no"]
     assert "-s" not in tests
     assert "--junitxml=.switched-off/junit-edited.xml" in tests
     assert tests[-6:] == [*(e.node for e in LONG.expect), switched_off.LONG_JOB_ANSWERS]
@@ -943,6 +943,7 @@ def test_the_fake_job_runs_the_harness_on_the_fake_provider_and_shows_its_files(
 def test_a_process_that_needs_neither_gets_no_key_and_no_seed() -> None:
     env = {"CLAUDE_API_KEY": NOT_A_KEY, "ANTHROPIC_API_KEY": NOT_A_KEY, "LONG_JOB_SEED": OTHER_SEED}
 
+    env["MAKEFLAGS"] = f"LONG_JOB_SEED={OTHER_SEED}"
     assert switched_off.without_keys({**env, "PATH": "/bin"}) == {"PATH": "/bin"}
     assert switched_off.without_seed({**env, "PATH": "/bin"}) == {
         "CLAUDE_API_KEY": NOT_A_KEY,

@@ -204,7 +204,11 @@ def compose_env(
     the fake provider's packaged scenarios, for a run that writes none.
     """
     return {
-        **{name: value for name, value in environ.items() if not name.startswith("LONG_JOB_")},
+        **{
+            name: value
+            for name, value in environ.items()
+            if not name.startswith("LONG_JOB_") and name not in MAKE_VARIABLES
+        },
         "LONG_SCENARIO_DIR": scenario_dir,
         "SUMMARY_TRIGGER": str(trigger),
         "FAILPOINT": failpoint,
@@ -360,6 +364,8 @@ class Command(Protocol):
 # and the run's seed. A compose call that needs the key is given its own
 # environment.
 PRIVATE_VARIABLES = ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED")
+# make's own record of its command line, which holds a variable given there.
+MAKE_VARIABLES = ("MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES")
 # Where a run on the Claude API finds the runtime and the tracker: the
 # stack's own ports on this host, whatever the environment names.
 LOCAL_API = "http://127.0.0.1:8000"
@@ -371,7 +377,18 @@ CHECKED = "answers-checked"
 def plain_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     """The environment of a process that gets neither a key nor the seed."""
     environ = os.environ if environ is None else environ
-    return {name: value for name, value in environ.items() if name not in PRIVATE_VARIABLES}
+    dropped = (*PRIVATE_VARIABLES, *MAKE_VARIABLES)
+    return {name: value for name, value in environ.items() if name not in dropped}
+
+
+def local_client(provider: str, variable: str, default: str) -> httpx2.Client:
+    """A client of a local service. On the Claude API it uses no proxy of the environment,
+    as it takes no address from it."""
+    return httpx2.Client(
+        base_url=local_address(provider, variable, default, os.environ),
+        timeout=10,
+        trust_env=provider != "claude",
+    )
 
 
 def local_address(provider: str, variable: str, default: str, environ: Mapping[str, str]) -> str:
@@ -487,13 +504,8 @@ class Stack:
         # The tokens each job is given, once the session has read them.
         self.budget: int | None = None
         self.command = command or docker
-        self.api = api or httpx2.Client(
-            base_url=local_address(provider, "RUNTIME_API_URL", LOCAL_API, os.environ), timeout=10
-        )
-        self.tracker = tracker or httpx2.Client(
-            base_url=local_address(provider, "FAKE_TRACKER_URL", LOCAL_TRACKER, os.environ),
-            timeout=10,
-        )
+        self.api = api or local_client(provider, "RUNTIME_API_URL", LOCAL_API)
+        self.tracker = tracker or local_client(provider, "FAKE_TRACKER_URL", LOCAL_TRACKER)
         # The worker containers, read after the `up`. A container that is
         # killed and started again keeps its id.
         self.containers: list[str] = []
@@ -753,7 +765,7 @@ class Stack:
         seen.issues = [
             issue for issue in listed if str(issue["operation_id"]).startswith(f"{job_id}:")
         ]
-        seen.verify = verify(job_id)
+        seen.verify = verify(job_id, self.provider)
 
     def save_logs(self, started: datetime) -> str:
         """Keep every worker's log, with the time of each line. Returns the lines of the run."""
@@ -943,14 +955,18 @@ class Stack:
         return written
 
 
-def verify(job_id: str) -> int | None:
+def verify(job_id: str, provider: str = "fake") -> int | None:
     """The exit status of `runtime verify` for the job, or None when it did not run. Its output
-    is not kept."""
+    is not kept. On the Claude API it reads the stack's own database, whatever the
+    environment names."""
+    env = plain_env()
+    if provider == "claude":
+        env.pop("DATABASE_URL", None)
     try:
         done = subprocess.run(  # noqa: S603 - a fixed command and the job's id
             ["uv", "run", "--frozen", "runtime", "verify", job_id],  # noqa: S607
             cwd=REPO_ROOT,
-            env=plain_env(),
+            env=env,
             capture_output=True,
             check=False,
             timeout=120,

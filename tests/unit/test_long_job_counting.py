@@ -372,10 +372,27 @@ def test_the_keyed_client_is_built_once_with_the_key_and_the_runtimes_address(
     assert (built["api_key"], built["base_url"]) == (NOT_A_KEY, CLAUDE_API_URL)
     # No proxy, certificate file or netrc of the environment is used.
     assert built["http_client"].trust_env is False
+    assert built["http_client"]._mounts == {}
     assert CLAUDE_API_URL == "https://api.anthropic.com"
     # The SDK would log every request, or send it elsewhere, with these.
     assert not {"ANTHROPIC_LOG", "ANTHROPIC_BASE_URL"} & set(__import__("os").environ)
     assert NOT_A_KEY not in printed.out + printed.err
+
+
+@pytest.mark.parametrize("variable", ["HTTPS_PROXY", "ALL_PROXY", "https_proxy"])
+def test_the_keyed_client_uses_no_proxy_of_the_environment(
+    counting: ModuleType,
+    recorder: type[Recorder],
+    monkeypatch: pytest.MonkeyPatch,
+    variable: str,
+) -> None:
+    """The SDK's own client mounts a proxy from these even with `trust_env` off."""
+    monkeypatch.setenv(variable, "http://127.0.0.1:9")
+    counting.keyed_client({"LONG_JOB_PROVIDER": "claude", "CLAUDE_API_KEY": NOT_A_KEY})
+
+    (built,) = recorder.built
+    assert built["http_client"]._mounts == {}
+    assert built["http_client"].follow_redirects is True
 
 
 @pytest.mark.parametrize("provider", [None, "", "fake", "Claude", "claude "])

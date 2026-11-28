@@ -77,11 +77,11 @@ long-job: long-up
 # the pass line is proposed. Recorded runs start from the Manual runs
 # workflow. `make up` afterwards brings the normal stack back.
 long-job-claude:
-	LONG_JOB_PROVIDER=claude uv run --frozen python scripts/long_job_keyed.py check
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY LONG_JOB_PROVIDER=claude uv run --frozen python scripts/long_job_keyed.py check
 	@case "$$LONG_JOB_MODEL" in claude-haiku-5-5) ;; *) echo "Name the model: make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
 	@case "$$LONG_JOB_MODE" in must-fail) echo "Mode must-fail runs as the list's entry: make switched-off SWITCHED_OFF=long-notices-dropped" >&2; exit 1;; esac
 	env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait
-	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short tests/long_job
+	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short --show-capture=no tests/long_job
 
 # Stop the services and keep the database volume.
 down:
