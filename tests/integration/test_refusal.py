@@ -205,7 +205,10 @@ def test_a_failed_write_of_the_step_does_not_log_the_explanation(stack: Stack) -
     assert job.status is JobStatus.RUNNING
     text = logged(records)
     assert "the database could not be reached" in text
-    assert "refused in this test" in text
+    # The error's type and SQLSTATE, and none of the server's text.
+    dropped = [record.error for record in records if record.msg.startswith("job dropped")]  # type: ignore[attr-defined]
+    assert dropped == ["DBAPIError (Error), SQLSTATE P0001"]
+    assert "refused in this test" not in text
     assert MARKER not in text
 
 

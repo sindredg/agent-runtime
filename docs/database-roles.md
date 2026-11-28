@@ -60,6 +60,9 @@ the role:
 - may run the chain's trigger function `steps_chain`,
 - may create objects in the schema `public`.
 
+A worker with `SUMMARY_TRIGGER` set also stops, with `SchemaError`, when the
+check on a step's kind does not allow `summary` (a database below migration 0012).
+
 Connected as the owner, both would run, and nothing on the step log would
 hold them back. A database that cannot be reached yet is tried again every
 2 seconds until the service is stopped.

@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.failpoints import Failpoints
@@ -104,6 +104,10 @@ class _StoreUnreachable(Exception):
     """A read or write of the job could not be sent to the database."""
 
 
+class _FailureRefused(_StoreUnreachable):
+    """The database refused the write that fails the job. The job is dropped."""
+
+
 class _ProviderWait(Exception):
     """The job waits for the provider, then sends its request again."""
 
@@ -157,16 +161,49 @@ def _wait(waiting: _ProviderWait, rng: random.Random) -> Wait:
     )
 
 
-async def _stored[T](call: Awaitable[T]) -> T:
+def _named(error: BaseException) -> str:
+    """The error's type, its driver error's type and the SQLSTATE. Never its text.
+
+    The server's text for a refused row holds the start of each of its
+    values, a step's payload among them, and `hide_parameters` covers only
+    what the client bound.
+    """
+    name = type(error).__name__
+    orig = getattr(error, "orig", None)
+    if orig is None:
+        # Told apart here: the pool's TimeoutError from the built-in one,
+        # and one OSError from another.
+        if type(error).__module__ != "builtins":
+            name = f"{type(error).__module__}.{name}"
+        if isinstance(error, OSError) and isinstance(error.errno, int):
+            name = f"{name}, errno {error.errno}"
+        return name
+    name = f"{name} ({type(orig).__name__})"
+    state = getattr(orig, "sqlstate", None)
+    if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
+        name = f"{name}, SQLSTATE {state}"
+    return name
+
+
+async def _stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
     """Await a call to the store. A database or network error becomes _StoreUnreachable.
+
+    A write the database refuses for what it holds (a check or a foreign
+    key) fails the job: another worker would be refused the same row, after
+    paying for the same model call. `failing` marks the write that fails
+    the job, which has nothing left to fail into and drops it.
 
     LeaseLost, StepConflict and errors raised before anything is sent pass
     through unchanged: they are answers, not a failure to ask.
     """
     try:
         return await call
+    except IntegrityError as error:
+        if failing:
+            raise _FailureRefused(_named(error)) from error
+        raise _JobFailed(f"the database refused a write: {_named(error)}") from error
     except (SQLAlchemyError, OSError, TimeoutError) as error:
-        raise _StoreUnreachable(f"{type(error).__name__}: {error}") from error
+        raise _StoreUnreachable(_named(error)) from error
 
 
 class _StepWriter:
@@ -998,6 +1035,36 @@ async def _run(
     finally:
         deadline.cancel()
 
+    if failure is None:
+        try:
+            left_as = await _stored(
+                held.leave_running(
+                    engine,
+                    job_id=job.id,
+                    lease_epoch=lease.epoch,
+                    new_status=status,
+                    wait=wait,
+                    question=question,
+                )
+            )
+        except _JobFailed as error:
+            # The database refused the park, the wait or the finish.
+            status = JobStatus.FAILED
+            failure = str(error)
+        else:
+            # A job that would wait for a person or the provider is
+            # cancelled instead if its cancel was requested meanwhile.
+            status = left_as.status
+            if status is JobStatus.WAITING:
+                log.info(
+                    "job waits for the provider",
+                    extra={
+                        "job_id": job.id,
+                        "not_before": left_as.not_before,
+                        "attempt": wait.attempt if wait else None,
+                        "cause": wait.cause.value if wait else None,
+                    },
+                )
     if failure is not None:
         failure = _storable(
             _cut(failure), "the job failed with an error that cannot be stored as text"
@@ -1007,33 +1074,10 @@ async def _run(
         # takes the next free seq by itself, also when the failure was a
         # step that did not go in at the seq the writer expected.
         step = await _stored(
-            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure)
+            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure),
+            failing=True,
         )
         log.info("step", extra={"job_id": job.id, "seq": step.seq, "kind": step.kind.value})
-    else:
-        left_as = await _stored(
-            held.leave_running(
-                engine,
-                job_id=job.id,
-                lease_epoch=lease.epoch,
-                new_status=status,
-                wait=wait,
-                question=question,
-            )
-        )
-        # A job that would wait for a person or the provider is
-        # cancelled instead if its cancel was requested meanwhile.
-        status = left_as.status
-        if status is JobStatus.WAITING:
-            log.info(
-                "job waits for the provider",
-                extra={
-                    "job_id": job.id,
-                    "not_before": left_as.not_before,
-                    "attempt": wait.attempt if wait else None,
-                    "cause": wait.cause.value if wait else None,
-                },
-            )
     log.info(
         "job finished" if status in FINAL_STATUSES else "job handed back",
         extra={"job_id": job.id, "status": status.value, "error": failure},
@@ -1096,7 +1140,9 @@ async def run_job(
         return None
     except _StoreUnreachable as error:
         log.warning(
-            "job dropped: the database could not be reached",
+            "job dropped: the database refused its failure"
+            if isinstance(error, _FailureRefused)
+            else "job dropped: the database could not be reached",
             extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "error": str(error)},
         )
         return None
