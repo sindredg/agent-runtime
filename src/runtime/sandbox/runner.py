@@ -17,9 +17,8 @@ import contextlib
 import ipaddress
 import logging
 import math
-import os
 import re
-import stat
+import socket
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -382,26 +381,23 @@ def check_host(ptrace_scope: Path = PTRACE_SCOPE) -> None:
 
 
 def check_socket(path: str) -> None:
-    """Refuse to start a sandbox worker that cannot use the Docker socket.
+    """Refuse to start a sandbox worker that cannot connect to the Docker socket.
 
     Without this a missing socket shows at the first sandboxed tool call of
-    a job, not at the start of the worker. Raises SandboxError.
+    a job, not at the start of the worker. One connection is opened and
+    closed; nothing is sent. Raises SandboxError.
     """
-    problem = None
     try:
-        mode = os.stat(path).st_mode
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(REQUEST_TIMEOUT)
+            connection.connect(path)
     except OSError as error:
-        problem = f"cannot be read ({error.strerror})"
-    else:
-        if not stat.S_ISSOCK(mode):
-            problem = "is not a socket"
-        elif not os.access(path, os.R_OK | os.W_OK):
-            problem = "is not open to this process: it needs the socket's group"
-    if problem is not None:
         raise SandboxError(
-            f"SANDBOX_IMAGE is set and the Docker socket {path} {problem}."
-            " Mount the socket, or set SANDBOX_IMAGE to empty to run without sandboxed tools."
-        )
+            f"SANDBOX_IMAGE is set and the Docker socket {path} cannot be connected to"
+            f" ({error.strerror or type(error).__name__})."
+            " Mount the socket and add its group, or set SANDBOX_IMAGE to empty to run"
+            " without sandboxed tools."
+        ) from error
 
 
 class NotStarted(SandboxError):

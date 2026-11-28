@@ -46,3 +46,26 @@ def test_a_worker_without_a_sandbox_needs_no_docker_socket(
 ) -> None:
     with pytest.raises(Reached):
         start(monkeypatch, {"SANDBOX_IMAGE": "", "DOCKER_SOCKET": str(tmp_path / "docker.sock")})
+
+
+class Engine:
+    async def dispose(self) -> None:
+        return None
+
+
+@pytest.mark.parametrize(("trigger", "asked"), [("3000", True), ("", False)])
+def test_a_worker_asks_for_the_summary_schema_only_with_a_trigger(
+    monkeypatch: pytest.MonkeyPatch, trigger: str, asked: bool
+) -> None:
+    seen: list[bool] = []
+
+    async def start_check(engine: Any, stop: Any, *, summaries: bool = False) -> bool:
+        seen.append(summaries)
+        # As when the worker is stopped before the database answers.
+        return False
+
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", start_check)
+    asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, "SUMMARY_TRIGGER": trigger})))
+
+    assert seen == [asked]

@@ -3,7 +3,6 @@
 import asyncio
 import dataclasses
 import ipaddress
-import os
 import socket
 import threading
 import time
@@ -392,19 +391,29 @@ def test_a_host_without_yama_is_refused(tmp_path: Path) -> None:
 
 
 @pytest.fixture
-def listening(tmp_path: Path) -> Iterator[str]:
-    """The path of a unix socket that something listens on."""
+def bound(tmp_path: Path) -> Iterator[tuple[str, socket.socket]]:
+    """A unix socket at a path, and its server end, which does not listen yet."""
     path = str(tmp_path / "docker.sock")
     server = socket.socket(socket.AF_UNIX)
     server.bind(path)
     try:
-        yield path
+        yield path, server
     finally:
         server.close()
 
 
-def test_a_socket_the_worker_can_use_is_accepted(listening: str) -> None:
-    check_socket(listening)
+def test_a_socket_that_takes_a_connection_is_accepted(bound: tuple[str, socket.socket]) -> None:
+    path, server = bound
+    server.listen()
+
+    check_socket(path)
+
+
+def test_a_socket_nothing_listens_on_is_refused(bound: tuple[str, socket.socket]) -> None:
+    path, _ = bound
+
+    with pytest.raises(SandboxError, match="Connection refused"):
+        check_socket(path)
 
 
 def test_a_missing_socket_is_refused_by_name(tmp_path: Path) -> None:
@@ -413,7 +422,8 @@ def test_a_missing_socket_is_refused_by_name(tmp_path: Path) -> None:
     with pytest.raises(SandboxError) as refused:
         check_socket(missing)
 
-    assert f"the Docker socket {missing} cannot be read" in str(refused.value)
+    assert f"the Docker socket {missing} cannot be connected to" in str(refused.value)
+    assert "No such file or directory" in str(refused.value)
     assert "SANDBOX_IMAGE" in str(refused.value)
 
 
@@ -421,26 +431,25 @@ def test_a_file_that_is_no_socket_is_refused(tmp_path: Path) -> None:
     plain = tmp_path / "docker.sock"
     plain.write_text("")
 
-    with pytest.raises(SandboxError, match="is not a socket"):
+    with pytest.raises(SandboxError, match="cannot be connected to"):
         check_socket(str(plain))
 
 
 def test_a_socket_of_another_group_is_refused(
-    listening: str, monkeypatch: pytest.MonkeyPatch
+    bound: tuple[str, socket.socket], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    asked: list[tuple[str, int]] = []
+    path, server = bound
+    server.listen()
 
-    def no_access(path: str, mode: int) -> bool:
-        asked.append((path, mode))
-        return False
+    def refuse(self: socket.socket, address: str) -> None:
+        raise PermissionError(13, "Permission denied")
 
     # As for a worker outside the socket's group. A test run as root would
-    # pass any file mode, so the answer is given here.
-    monkeypatch.setattr(os, "access", no_access)
+    # pass any file mode, so the kernel's answer is given here.
+    monkeypatch.setattr(socket.socket, "connect", refuse)
 
-    with pytest.raises(SandboxError, match="needs the socket's group"):
-        check_socket(listening)
-    assert asked == [(listening, os.R_OK | os.W_OK)]
+    with pytest.raises(SandboxError, match="Permission denied"):
+        check_socket(path)
 
 
 class Networks:
