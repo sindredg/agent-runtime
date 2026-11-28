@@ -7,6 +7,7 @@ unless the exit is 0.
 """
 
 import argparse
+import os
 import sys
 from pathlib import Path
 from typing import NoReturn
@@ -53,10 +54,12 @@ def _write_new(path: Path, data: bytes) -> None:
 
     The preimage holds the seed and the answer key.
     """
-    # Created exclusively, so a link at the path is not followed, and with
-    # its mode from the start, so the bytes are never readable by others.
-    path.touch(mode=0o600, exist_ok=False)
-    path.write_bytes(data)
+    # Created exclusively, so a file or a link at the path is refused, with
+    # its mode from the start, and written through the same descriptor: the
+    # bytes go to the file that was created and are never readable by others.
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(descriptor, "wb") as file:
+        file.write(data)
 
 
 def main(argv: list[str] | None = None) -> int:

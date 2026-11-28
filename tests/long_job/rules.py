@@ -200,6 +200,7 @@ NO_COMMITMENT = "The commitment cannot be read, so the seed cannot be told from 
 CHECKS = "The seed's job fails its checks."
 
 _DIGITS = re.compile(r"[0-9]{1,18}")
+_COMMITMENT = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _budget(env: Mapping[str, str], mode: str) -> tuple[int | None, str | None]:
@@ -238,7 +239,9 @@ def _committed(root: Path) -> str | None:
     except OSError, ValueError:
         return None
     value = data.get(FULL.name) if isinstance(data, dict) else None
-    return value if isinstance(value, str) else None
+    # Only a whole hash is a commitment: an empty or cut-off one fits no seed,
+    # and would pass as read.
+    return value if isinstance(value, str) and _COMMITMENT.fullmatch(value) else None
 
 
 def _commitment(seed: bytes) -> str | None:

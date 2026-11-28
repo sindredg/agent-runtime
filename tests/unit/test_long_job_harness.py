@@ -489,8 +489,12 @@ def test_a_short_run_needs_a_commitment_it_can_read(
     (missing / "tests" / "long_job" / "commitment.json").unlink()
     no_full = checkout(tmp_path / "no-full")
     (no_full / "tests" / "long_job" / "commitment.json").write_text('{"short": "sha256:00"}')
+    no_hash = [
+        checkout(tmp_path / f"no-hash-{n}", value)
+        for n, value in enumerate(["", "sha256:00", "sha256:" + "A" * 64, "0" * 64, NO_SEEDS + "0"])
+    ]
 
-    for root in (unset, broken, missing, no_full):
+    for root in (unset, broken, missing, no_full, *no_hash):
         assert rules.refusals(run_env(mode), root) == [rules.NO_COMMITMENT]
 
 
