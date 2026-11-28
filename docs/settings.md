@@ -73,6 +73,7 @@ flowchart LR
   so instructions a job must keep belong in `system` ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)).
 - Once a job holds a `summary` step, no worker or API older than that step can read it.
   A worker burns a takeover on each claim; an API fails to read the job's steps.
+  A worker with the trigger set does not start on a database below migration 0012.
 
 ## Worker: the issue tracker and notifications
 
@@ -107,8 +108,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 
 - A workspace root belongs to one database: a worker removes the workspaces
   of jobs its database does not know.
-- Without `GUARD_IMAGE`, a job with a scope gets an error result for each
-  `run_shell` call.
+- Without `GUARD_IMAGE`, a job with a scope gets an error result for each `run_shell` call.
 - The stack builds `agent-runtime-sandbox:dev` and `agent-runtime-guard:dev`
   and sets both images.
 - `DOCKER_GID` is the group of the host's Docker socket, added to the worker.

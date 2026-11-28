@@ -65,9 +65,10 @@ async def run(config: WorkerConfig) -> None:
         check_host()
     engine = worker_engine(config.database_url)
     # Before the first claim: a worker connected as the owner could change
-    # or delete steps (ADR 0013).
+    # or delete steps (ADR 0013), and one that summarises needs a schema
+    # that holds a summary step.
     try:
-        ready = await wait_for_app_role(engine, stop)
+        ready = await wait_for_app_role(engine, stop, summaries=config.summary_trigger is not None)
     except BaseException:
         await engine.dispose()
         raise
