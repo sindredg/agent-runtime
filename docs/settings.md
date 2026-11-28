@@ -50,7 +50,7 @@ flowchart LR
   ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and
   `make long-job-claude` have no default: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
-- `make up-claude` ends by printing the worker's provider URL and model, which a result names.
+- `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
 
 ## Worker: job and provider
 
@@ -69,9 +69,9 @@ flowchart LR
 | `WORKER_ALIVE_FILE` | `/tmp/worker.alive` | Touched every 5 seconds. The compose health check reads its age. |
 | `SUMMARY_TRIGGER` | unset | Input plus output tokens of a response at which the job's conversation is summarised. Unset, a job this worker starts never is. |
 
-- A job's first model call pins its trigger. After a summary only `system` is sent again, not the prompt,
+- A job's first model call pins its trigger. After a summary a request holds `system` and the summary, not the prompt,
   so instructions a job must keep belong in `system` ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)).
-- While any worker has `SUMMARY_TRIGGER` set, no worker or API older than the `summary` step may run.
+- Once a job holds a `summary` step, no worker or API older than that step can read it.
   A worker burns a takeover on each claim; an API fails to read the job's steps.
 
 ## Worker: the issue tracker and notifications
