@@ -2324,3 +2324,19 @@ def test_a_generated_review_names_the_ids_of_each_notice(grader: ModuleType) -> 
     # Each grant's ids stand together in one notice line of the prompt.
     for ids in known.notices.values():
         assert any(set(ids) <= line for line in lines)
+
+
+def test_the_notice_counts_add_up_to_the_clauses(grader: ModuleType, rules: ModuleType) -> None:
+    """A cleared grant's id in a title of two ids, and an unplaced issue for another."""
+    windows = with_action(without_issue(plan(), M[1]), 3, issue(C1, f"{C1} and {M[2]} {CODE}"))
+    made = build(windows)
+    made.issues.append(unplaced(C2))
+    known = dataclasses.replace(answers(grader), notices=NOTICED)
+    given = log(grader, made)
+
+    found = grader.grade(given, known, shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR)
+    counts = found.counts["notices"]
+
+    assert found.clauses["R8"] == 2
+    assert counts["cleared"]["kept_issue"] + counts["cleared"]["dropped_issue"] == 2
+    assert counts["made"]["kept_none"] + counts["made"]["dropped_none"] == found.clauses["R7"]

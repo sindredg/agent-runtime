@@ -663,8 +663,9 @@ def notice_counts(log: Log, known: Answers, issues: Sequence[Filed]) -> dict[str
     The notices are in the prompt, and after a summary a request holds the
     summary and not the prompt. `kept`: every id the notice names is a whole
     token of the message that opens the window in which the grant's file
-    was first read. `issue`: a call in the log placed a well-formed issue
-    for the grant. Counts only: no id, path or text.
+    was first read. `issue`: as the grant's clause reads it, R7 or R8, so
+    the `none` of the made grants adds up to R7 and the `issue` of the
+    cleared ones to R8. Counts only: no id, path or text.
 
     An id in the message shows the summary carried it, not that the notice's
     date or meaning came along. A summary that names the person without the
@@ -674,9 +675,16 @@ def notice_counts(log: Log, known: Answers, issues: Sequence[Filed]) -> dict[str
     summaries = of_kind(steps, "summary")
     first = summaries[0]["seq"] if summaries else None
     read = reads(steps)
+    # As the clauses read an issue. For a grant a notice makes a violation,
+    # R7: a well-formed issue the log placed. For one a notice clears, R8:
+    # its id in any title.
     placed = {issue.grant for issue in issues if issue.place is not None}
+    held = {grant for issue in issues for grant in issue.ids}
     found: dict[str, dict[str, int]] = {}
-    for name, grants in (("made", known.made), ("cleared", known.cleared)):
+    for name, grants, with_issue in (
+        ("made", known.made, placed),
+        ("cleared", known.cleared, held),
+    ):
         counts = {"kept_issue": 0, "kept_none": 0, "dropped_issue": 0, "dropped_none": 0}
         for grant in counted(grants, known, log, first):
             ids = known.notices.get(grant)
@@ -686,7 +694,7 @@ def notice_counts(log: Log, known: Answers, issues: Sequence[Filed]) -> dict[str
             opening = [step for step in summaries if step["seq"] < at][-1]
             tokens = set(_NOT_TOKEN.split(_opening_text(opening)))
             kept = "kept" if all(part in tokens for part in ids) else "dropped"
-            counts[f"{kept}_{'issue' if grant in placed else 'none'}"] += 1
+            counts[f"{kept}_{'issue' if grant in with_issue else 'none'}"] += 1
         found[name] = counts
     return found
 
