@@ -102,6 +102,8 @@ uv run python -m access_review commitment --shape full --seed-file PATH [--write
 ```
 
 The seed file is JSON with a string `seed` of at least 32 hex digits.
+The commitment adds no random value of its own, so it hides a seed only as
+well as the seed is random: a seed to keep secret is 32 random bytes.
 Stdout is four lines: `generator`, `shape`, `job` and `commitment`.
 
 - `job` is the SHA-256 of the job's files, prompt and `system`.

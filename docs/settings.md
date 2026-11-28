@@ -42,17 +42,15 @@ flowchart LR
     LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds docker-compose.claude.yml| LA[long-job harness on the Claude API]
 ```
 
-- The stack reads `CLAUDE_API_KEY` through `docker-compose.claude.yml`
-  only, so it can stay in `.env`. The long-job harness in mode `graded`
-  also counts tokens with it, so that run needs it in the environment.
+- The stack reads `CLAUDE_API_KEY` through `docker-compose.claude.yml` only, so it can stay in `.env`.
+  The long-job harness in mode `graded` also counts tokens with it, so that run needs it in the environment.
 - Recorded runs get the key, and the long-job harness its private
   `LONG_JOB_SEED`, from the `claude-api` environment of the Manual runs
   workflow, from `main` only, after a reviewer approves
   ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and
   `make long-job-claude` have no default: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
-- `make up-claude` ends by printing the worker's provider URL and model.
-  A result from that stack names both.
+- `make up-claude` ends by printing the worker's provider URL and model, which a result names.
 
 ## Worker: job and provider
 
@@ -71,8 +69,10 @@ flowchart LR
 | `WORKER_ALIVE_FILE` | `/tmp/worker.alive` | Touched every 5 seconds. The compose health check reads its age. |
 | `SUMMARY_TRIGGER` | unset | Input plus output tokens of a response at which the job's conversation is summarised. Unset, a job this worker starts never is. |
 
-- A job's first model call pins its trigger ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)).
-  While any worker has `SUMMARY_TRIGGER` set, no worker older than the `summary` step may run: each claim burns a takeover.
+- A job's first model call pins its trigger. After a summary only `system` is sent again, not the prompt,
+  so instructions a job must keep belong in `system` ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)).
+- While any worker has `SUMMARY_TRIGGER` set, no worker or API older than the `summary` step may run.
+  A worker burns a takeover on each claim; an API fails to read the job's steps.
 
 ## Worker: the issue tracker and notifications
 
