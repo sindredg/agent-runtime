@@ -959,7 +959,11 @@ def test_a_keyed_graded_session_counts_the_job_once_with_the_key_on_the_full_sha
     assert (compose["SUMMARY_TRIGGER"], compose["FAILPOINT"]) == ("32000", "after_summary")
     assert api.posted()[0]["token_budget"] == 2_000_000
     assert (record["shape"], record["token_budget"]) == ("full", 2_000_000)
-    assert Counted.built == [{"api_key": NOT_A_KEY, "base_url": CLAUDE_API_URL}]
+    (built,) = Counted.built
+    assert built.keys() == {"api_key", "base_url", "http_client"}
+    assert (built["api_key"], built["base_url"]) == (NOT_A_KEY, CLAUDE_API_URL)
+    # No proxy, certificate file or netrc of the environment is used.
+    assert built["http_client"].trust_env is False
     crossing = record["counts"]["crossing"]
     assert crossing is not None and crossing["total"] > 0 and not crossing["partial"]
     assert (record["count_error"], record["clauses"].get("count_failed", 0)) == (None, 0)
@@ -1139,6 +1143,8 @@ def test_each_mode_runs_tests_of_its_own_and_the_answers_test_on_every_provider(
 
     assert f" {summary} " in output, output[-3000:]
     assert "test_no_answer_is_in_the_record_the_output_or_the_saved_logs PASSED" in output
+    # Written by that test beside the records: what lets the workflow print them.
+    assert [found.name for found in tmp_path.rglob("answers-checked")] == ["answers-checked"]
 
 
 @pytest.mark.parametrize("verdict", ["VOID", "FAIL_RUNTIME", "NO_CLASS", "FAIL", "INCONCLUSIVE"])
@@ -1207,3 +1213,68 @@ def test_an_error_inside_grading_beside_a_void_of_the_run_is_void_with_both_list
     assert record["verdict"] == "VOID"
     assert record["clauses"] == {"void_harness_error": 1, "grading_error": 1}
     assert (record["grading_error"], record["harness_error"]) == ("KeyError", "TimeoutError")
+
+
+# What the harness's own processes and clients are given
+
+PRIVATE = {"CLAUDE_API_KEY": NOT_A_KEY, "ANTHROPIC_API_KEY": NOT_A_KEY, "LONG_JOB_SEED": OTHER_SEED}
+
+
+def test_a_plain_environment_holds_no_key_and_no_seed(harness: ModuleType) -> None:
+    assert harness.plain_env({**PRIVATE, "PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+@pytest.mark.parametrize("command", ["docker", "verify"])
+def test_a_command_of_the_harness_gets_no_key_and_no_seed(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: Any, **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    for name, value in PRIVATE.items():
+        monkeypatch.setenv(name, value)
+    if command == "docker":
+        harness.docker("docker", "ps")
+    else:
+        harness.verify("01a1d655-88bd-7468-afc4-5ca3a194790b")
+
+    (env,) = seen
+    assert not set(PRIVATE) & set(env)
+    assert "PATH" in env
+
+
+def test_a_compose_call_keeps_the_environment_it_is_given(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: Any, **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    harness.docker("docker", "compose", "up", env={"CLAUDE_API_KEY": NOT_A_KEY})
+
+    assert seen == [{"CLAUDE_API_KEY": NOT_A_KEY}]
+
+
+@pytest.mark.parametrize(
+    ("variable", "default"),
+    [("RUNTIME_API_URL", "http://127.0.0.1:8000"), ("FAKE_TRACKER_URL", "http://127.0.0.1:8002")],
+)
+def test_a_run_on_the_claude_api_takes_no_address_from_the_environment(
+    harness: ModuleType, variable: str, default: str
+) -> None:
+    elsewhere = {variable: "http://elsewhere.example:9"}
+
+    assert harness.local_address("claude", variable, default, elsewhere) == default
+    assert harness.local_address("fake", variable, default, elsewhere) == elsewhere[variable]
+    assert harness.local_address("fake", variable, default, {}) == default
+    assert (harness.LOCAL_API, harness.LOCAL_TRACKER) == (
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:8002",
+    )

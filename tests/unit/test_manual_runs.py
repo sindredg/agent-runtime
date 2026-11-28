@@ -336,4 +336,20 @@ def test_make_long_job_claude_starts_the_long_and_claude_stack_then_the_harness(
     assert recipe.split("\n", 1)[0].strip() == ""
     assert "-f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait" in recipe
     assert "pytest -v --tb=short tests/long_job" in recipe
-    assert "LONG_JOB_SEED" not in recipe and "LONG_JOB_TOKEN_BUDGET" not in recipe
+    # The recipe sets neither, and the stack starts without the seed.
+    assert "LONG_JOB_SEED=" not in recipe and "LONG_JOB_TOKEN_BUDGET" not in recipe
+    assert "env -u LONG_JOB_SEED docker compose" in recipe
+    assert recipe.count("LONG_JOB_SEED") == 1
+
+
+def test_the_keyed_job_prints_only_records_that_were_checked_for_answers() -> None:
+    workflow = (ROOT / ".github" / "workflows" / "manual-runs.yml").read_text()
+    keyed = workflow.split("\n  long-job:\n", 1)[1]
+    results = keyed.split("- name: Results", 1)[1].split("- name: Stop the stack", 1)[0]
+
+    assert 'if [ -f "$(dirname "$file")/answers-checked" ]; then' in results
+    assert results.count('cat "$file"') == 1
+    # The one `cat` stands inside that test, before its `else`.
+    checked, _, rest = results.partition("answers-checked")
+    assert 'cat "$file"' not in checked
+    assert 'cat "$file"' in rest.split("else", 1)[0]

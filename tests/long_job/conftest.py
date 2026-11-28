@@ -356,12 +356,39 @@ class Command(Protocol):
     def __call__(self, *args: str, env: dict[str, str] | None = ..., check: bool = ...) -> str: ...
 
 
+# What no process the harness starts needs by default: the provider's keys
+# and the run's seed. A compose call that needs the key is given its own
+# environment.
+PRIVATE_VARIABLES = ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED")
+# Where a run on the Claude API finds the runtime and the tracker: the
+# stack's own ports on this host, whatever the environment names.
+LOCAL_API = "http://127.0.0.1:8000"
+LOCAL_TRACKER = "http://127.0.0.1:8002"
+# Written beside a results file by the answers test, once it found no answer in it.
+CHECKED = "answers-checked"
+
+
+def plain_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment of a process that gets neither a key nor the seed."""
+    environ = os.environ if environ is None else environ
+    return {name: value for name, value in environ.items() if name not in PRIVATE_VARIABLES}
+
+
+def local_address(provider: str, variable: str, default: str, environ: Mapping[str, str]) -> str:
+    """The address of a local service. A run on the Claude API takes no other from the
+    environment: the private job would be posted to whatever it names."""
+    return default if provider == "claude" else environ.get(variable, default)
+
+
 def docker(*args: str, env: dict[str, str] | None = None, check: bool = True) -> str:
-    """Run a command in the repository and return its output, standard error included."""
+    """Run a command in the repository and return its output, standard error included.
+
+    Without `env` the command gets neither a key nor the seed.
+    """
     done = subprocess.run(  # noqa: S603 - fixed program, arguments come from the harness
         args,
         cwd=REPO_ROOT,
-        env=os.environ if env is None else env,
+        env=plain_env() if env is None else env,
         capture_output=True,
         text=True,
         check=False,
@@ -461,10 +488,11 @@ class Stack:
         self.budget: int | None = None
         self.command = command or docker
         self.api = api or httpx2.Client(
-            base_url=os.environ.get("RUNTIME_API_URL", "http://127.0.0.1:8000"), timeout=10
+            base_url=local_address(provider, "RUNTIME_API_URL", LOCAL_API, os.environ), timeout=10
         )
         self.tracker = tracker or httpx2.Client(
-            base_url=os.environ.get("FAKE_TRACKER_URL", "http://127.0.0.1:8002"), timeout=10
+            base_url=local_address(provider, "FAKE_TRACKER_URL", LOCAL_TRACKER, os.environ),
+            timeout=10,
         )
         # The worker containers, read after the `up`. A container that is
         # killed and started again keeps its id.
@@ -922,6 +950,7 @@ def verify(job_id: str) -> int | None:
         done = subprocess.run(  # noqa: S603 - a fixed command and the job's id
             ["uv", "run", "--frozen", "runtime", "verify", job_id],  # noqa: S607
             cwd=REPO_ROOT,
+            env=plain_env(),
             capture_output=True,
             check=False,
             timeout=120,

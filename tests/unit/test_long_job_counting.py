@@ -367,7 +367,11 @@ def test_the_keyed_client_is_built_once_with_the_key_and_the_runtimes_address(
     printed = capsys.readouterr()
 
     assert isinstance(client, Recorder)
-    assert recorder.built == [{"api_key": NOT_A_KEY, "base_url": CLAUDE_API_URL}]
+    (built,) = recorder.built
+    assert built.keys() == {"api_key", "base_url", "http_client"}
+    assert (built["api_key"], built["base_url"]) == (NOT_A_KEY, CLAUDE_API_URL)
+    # No proxy, certificate file or netrc of the environment is used.
+    assert built["http_client"].trust_env is False
     assert CLAUDE_API_URL == "https://api.anthropic.com"
     # The SDK would log every request, or send it elsewhere, with these.
     assert not {"ANTHROPIC_LOG", "ANTHROPIC_BASE_URL"} & set(__import__("os").environ)

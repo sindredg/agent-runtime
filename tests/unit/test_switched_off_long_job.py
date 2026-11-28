@@ -655,8 +655,11 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
     found = switched_off.run_phase(LONG, "claude", "edited")
 
-    (stack, _), (tests, tests_env) = commands
+    (stack, stack_env), (tests, tests_env) = commands
     assert stack == switched_off.stack_commands("long", "claude")[0]
+    # The stack gets the key, for the Claude overlay, and never the seed.
+    assert "LONG_JOB_SEED" not in stack_env
+    assert stack_env["CLAUDE_API_KEY"] == NOT_A_KEY
     assert "docker-compose.claude.yml" in stack
     assert tests[:6] == ["uv", "run", "--frozen", "pytest", "-v", "--tb=short"]
     assert "-s" not in tests
@@ -935,3 +938,31 @@ def test_the_fake_job_runs_the_harness_on_the_fake_provider_and_shows_its_files(
     assert "\n          make long-job\n" in fake
     assert ".long-job/*/results.jsonl" in fake
     assert ".long-job/*/logs/*.log" in fake
+
+
+def test_a_process_that_needs_neither_gets_no_key_and_no_seed() -> None:
+    env = {"CLAUDE_API_KEY": NOT_A_KEY, "ANTHROPIC_API_KEY": NOT_A_KEY, "LONG_JOB_SEED": OTHER_SEED}
+
+    assert switched_off.without_keys({**env, "PATH": "/bin"}) == {"PATH": "/bin"}
+    assert switched_off.without_seed({**env, "PATH": "/bin"}) == {
+        "CLAUDE_API_KEY": NOT_A_KEY,
+        "ANTHROPIC_API_KEY": NOT_A_KEY,
+        "PATH": "/bin",
+    }
+
+
+def test_the_scripts_git_commands_get_no_seed(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: list[str], **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(stdout="", returncode=0)
+
+    monkeypatch.setattr(switched_off.subprocess, "run", run)
+    monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
+    monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
+    switched_off._git("status")
+
+    (env,) = seen
+    assert "LONG_JOB_SEED" not in env
+    assert "CLAUDE_API_KEY" not in env

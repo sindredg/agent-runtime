@@ -590,7 +590,13 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           for file in .long-job/*/results.jsonl; do
-            if [ -f "$file" ]; then echo "== $file"; cat "$file"; fi
+            if [ ! -f "$file" ]; then continue; fi
+            # The answers test writes this file once it found no answer in the records.
+            if [ -f "$(dirname "$file")/answers-checked" ]; then
+              echo "== $file"; cat "$file"
+            else
+              echo "== $file: not printed, its records were not checked for answers"
+            fi
           done
           echo "::$token::"
       - name: Stop the stack

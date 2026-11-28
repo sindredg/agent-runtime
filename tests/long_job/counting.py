@@ -163,7 +163,13 @@ def keyed_client(env: Mapping[str, str]) -> Any:
 
     from runtime.provider.messages import CLAUDE_API_URL
 
-    return anthropic.Anthropic(api_key=key, base_url=CLAUDE_API_URL)
+    # `trust_env` off: no proxy, certificate file or netrc of the environment
+    # is used, so the key and the corpus go to the address above only.
+    return anthropic.Anthropic(
+        api_key=key,
+        base_url=CLAUDE_API_URL,
+        http_client=anthropic.DefaultHttpxClient(trust_env=False),
+    )
 
 
 def failure(error: BaseException) -> dict[str, Any]:

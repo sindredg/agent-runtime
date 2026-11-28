@@ -2395,8 +2395,23 @@ def start_problem(name: str, asked: str, *, rehearsal: bool) -> str | None:
     return None
 
 
+# The long-job harness's private seed: it makes the job and its answer key.
+SEED_VARIABLE = "LONG_JOB_SEED"
+
+
 def without_keys(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: value for name, value in env.items() if name not in KEY_VARIABLES}
+    """`env` without the provider keys and the long-job seed: for a process that needs neither."""
+    return {
+        name: value
+        for name, value in env.items()
+        if name not in KEY_VARIABLES and name != SEED_VARIABLE
+    }
+
+
+def without_seed(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` for a stack start. The key stays, for the Claude overlay; no container reads
+    the seed."""
+    return {name: value for name, value in env.items() if name != SEED_VARIABLE}
 
 
 def child_environment(
@@ -2511,7 +2526,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         # The chaos workers write their records here, as with `make chaos`.
         (ROOT / ".chaos").chmod(0o777)
     for command in starts:
-        _sh(*command, env=env)
+        _sh(*command, env=without_seed(env))
     (ROOT / JUNIT).parent.mkdir(exist_ok=True)
     (ROOT / JUNIT).unlink(missing_ok=True)
     kept = ROOT / KILL_RECORDS
@@ -2594,7 +2609,7 @@ def run_phase(entry: SwitchedOff, provider: str, phase: str) -> Phase:
     """One phase: start the stack, run the entry's tests and the answers test, read the record."""
     env = child_environment(entry, provider, os.environ, phase)
     for command in stack_commands(entry.stack, provider):
-        _sh(*command, env=env)
+        _sh(*command, env=without_seed(env))
     junit = JUNIT.with_name(f"junit-{phase}.xml")
     (ROOT / junit).parent.mkdir(exist_ok=True)
     (ROOT / junit).unlink(missing_ok=True)
