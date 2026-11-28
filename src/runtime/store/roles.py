@@ -3,6 +3,9 @@
 The owner runs the migrations and owns the tables. The app role, used by the
 API and the worker, may read and add steps but not change them, and cannot
 switch a trigger off (ADR 0013). Migrations 0006 and 0007 grant its rights.
+
+The same start check refuses a worker that would write summaries to a
+schema that cannot hold them (ADR 0033).
 """
 
 import asyncio
@@ -54,6 +57,38 @@ _RIGHTS = text(
 )
 
 
+class SchemaError(Exception):
+    """The database's schema is older than a setting of the service needs."""
+
+
+# The check on a step's kind, as the database holds it. The app role cannot
+# read the migration's revision, and the question is what a step may be.
+_STEP_KINDS = text(
+    """
+    SELECT pg_get_constraintdef(c.oid)
+      FROM pg_constraint c
+     WHERE c.conrelid = 'public.steps'::regclass
+       AND c.conname = 'steps_kind_valid'
+    """
+)
+
+
+async def check_holds_summaries(conn: AsyncConnection) -> None:
+    """Raise SchemaError unless the step log takes a `summary` step (migration 0012).
+
+    A worker that summarises on an older schema pays for each summary and
+    cannot store it. Asked only of a worker with a trigger of its own: one
+    that takes over a job with a logged trigger is not asked, and is refused
+    the step instead, which fails the job.
+    """
+    definition = (await conn.execute(_STEP_KINDS)).scalar_one_or_none()
+    if not isinstance(definition, str) or "'summary'" not in definition:
+        raise SchemaError(
+            "SUMMARY_TRIGGER is set and the database cannot hold a summary step."
+            " Run the migrations to 0012 or later, or unset SUMMARY_TRIGGER (ADR 0033)."
+        )
+
+
 async def check_app_role(conn: AsyncConnection) -> None:
     """Raise RoleError unless the connection's role is limited like the app role.
 
@@ -81,19 +116,27 @@ async def check_app_role(conn: AsyncConnection) -> None:
 
 
 async def wait_for_app_role(
-    engine: AsyncEngine, stop: asyncio.Event, retry_seconds: float = RETRY_SECONDS
+    engine: AsyncEngine,
+    stop: asyncio.Event,
+    retry_seconds: float = RETRY_SECONDS,
+    *,
+    summaries: bool = False,
 ) -> bool:
     """Run the start check once the database answers. False if `stop` was set first.
 
     The API and the worker call this before they start. A database that
     cannot be reached yet is tried again, as the worker's loop does. A role
     with too many rights raises RoleError at once: waiting does not fix it.
+    With `summaries`, a schema that cannot hold a summary step raises
+    SchemaError the same way.
     """
     while not stop.is_set():
         try:
             async with engine.connect() as conn:
                 await check_app_role(conn)
-        except RoleError:
+                if summaries:
+                    await check_holds_summaries(conn)
+        except RoleError, SchemaError:
             raise
         except Exception as error:
             if isinstance(error, TypeError) and "unexpected keyword argument" in str(error):
