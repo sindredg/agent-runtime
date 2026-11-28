@@ -102,7 +102,7 @@ flowchart LR
 - The command also runs under `timeout` inside the container, at the timeout
   plus 2 s. A container whose worker is gone ends by itself.
 - The worker refuses to start unless `call_within` plus the stop margin fits
-  in `STOP_GRACE_SECONDS`.
+  in `STOP_GRACE_SECONDS`, and unless it can open the Docker socket.
 - A call that Docker holds up past its bound fails: as a command that did not
   run if the start was never asked for, otherwise as one that may have run.
 - If only what follows the command was held up, the command's result is kept.

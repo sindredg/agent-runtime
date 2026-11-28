@@ -3,10 +3,12 @@
 import asyncio
 import dataclasses
 import ipaddress
+import os
+import socket
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -27,6 +29,7 @@ from runtime.sandbox.runner import (
     SandboxSettings,
     call_within,
     check_host,
+    check_socket,
     deny_list,
     ends_within,
     measure_within,
@@ -386,6 +389,58 @@ def test_a_host_where_a_command_could_trace_its_timeout_is_refused(
 def test_a_host_without_yama_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SandboxError, match="Yama"):
         check_host(tmp_path / "missing")
+
+
+@pytest.fixture
+def listening(tmp_path: Path) -> Iterator[str]:
+    """The path of a unix socket that something listens on."""
+    path = str(tmp_path / "docker.sock")
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    try:
+        yield path
+    finally:
+        server.close()
+
+
+def test_a_socket_the_worker_can_use_is_accepted(listening: str) -> None:
+    check_socket(listening)
+
+
+def test_a_missing_socket_is_refused_by_name(tmp_path: Path) -> None:
+    missing = str(tmp_path / "docker.sock")
+
+    with pytest.raises(SandboxError) as refused:
+        check_socket(missing)
+
+    assert f"the Docker socket {missing} cannot be read" in str(refused.value)
+    assert "SANDBOX_IMAGE" in str(refused.value)
+
+
+def test_a_file_that_is_no_socket_is_refused(tmp_path: Path) -> None:
+    plain = tmp_path / "docker.sock"
+    plain.write_text("")
+
+    with pytest.raises(SandboxError, match="is not a socket"):
+        check_socket(str(plain))
+
+
+def test_a_socket_of_another_group_is_refused(
+    listening: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[tuple[str, int]] = []
+
+    def no_access(path: str, mode: int) -> bool:
+        asked.append((path, mode))
+        return False
+
+    # As for a worker outside the socket's group. A test run as root would
+    # pass any file mode, so the answer is given here.
+    monkeypatch.setattr(os, "access", no_access)
+
+    with pytest.raises(SandboxError, match="needs the socket's group"):
+        check_socket(listening)
+    assert asked == [(listening, os.R_OK | os.W_OK)]
 
 
 class Networks:

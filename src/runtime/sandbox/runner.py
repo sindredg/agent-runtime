@@ -17,7 +17,9 @@ import contextlib
 import ipaddress
 import logging
 import math
+import os
 import re
+import stat
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -376,6 +378,29 @@ def check_host(ptrace_scope: Path = PTRACE_SCOPE) -> None:
         raise SandboxError(
             f"kernel.yama.ptrace_scope is {value!r}: the sandbox needs 1 or above, or a"
             " command could stop its own timeout with ptrace"
+        )
+
+
+def check_socket(path: str) -> None:
+    """Refuse to start a sandbox worker that cannot use the Docker socket.
+
+    Without this a missing socket shows at the first sandboxed tool call of
+    a job, not at the start of the worker. Raises SandboxError.
+    """
+    problem = None
+    try:
+        mode = os.stat(path).st_mode
+    except OSError as error:
+        problem = f"cannot be read ({error.strerror})"
+    else:
+        if not stat.S_ISSOCK(mode):
+            problem = "is not a socket"
+        elif not os.access(path, os.R_OK | os.W_OK):
+            problem = "is not open to this process: it needs the socket's group"
+    if problem is not None:
+        raise SandboxError(
+            f"SANDBOX_IMAGE is set and the Docker socket {path} {problem}."
+            " Mount the socket, or set SANDBOX_IMAGE to empty to run without sandboxed tools."
         )
 
 
