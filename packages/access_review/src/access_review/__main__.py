@@ -48,6 +48,17 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _write_new(path: Path, data: bytes) -> None:
+    """Create `path` for its owner alone and write `data`. A file that exists is refused.
+
+    The preimage holds the seed and the answer key.
+    """
+    # Created exclusively, so a link at the path is not followed, and with
+    # its mode from the start, so the bytes are never readable by others.
+    path.touch(mode=0o600, exist_ok=False)
+    path.write_bytes(data)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.write_preimage is not None and inside_checkout(args.write_preimage):
@@ -68,7 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         job = job_digest(review)
         key = answer_key(review)
         if args.write_preimage is not None:
-            args.write_preimage.write_bytes(preimage(seed, shape, key, job))
+            _write_new(args.write_preimage, preimage(seed, shape, key, job))
         lines = (
             f"generator {VERSION}",
             f"shape {shape.name}",
