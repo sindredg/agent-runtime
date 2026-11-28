@@ -108,7 +108,7 @@ call ([Halt](halt.md)). The gap for a lost lease or database is in
 
 ## Runs that have to fail
 
-Five entries of `scripts/switched_off.py` each switch one mechanism off on
+Five entries of `scripts/switched_off.py` each switch one mechanism of this suite off on
 the long stack ([Testing](testing.md#must-fail-runs)). Each has a recorded
 run from `main` ([switched-off runs](results/switched-off.md#the-entries)).
 

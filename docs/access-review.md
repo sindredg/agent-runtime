@@ -123,8 +123,8 @@ everything generated from it is known, the answer key included.
 ## Limits
 
 - The size is set in bytes, not tokens.
-- No model has run on it.
+- One job of it ran on a real model, and did not pass ([result](results/long-job-real-model.md)).
 - The organisation is generated, and its closeness to a real one is not
   shown.
 - A seed can fail a check. The command then prints no hash; the tests run
-  the checks on 22 other seeds.
+  the checks on 20 other seeds, two of them in both shapes.

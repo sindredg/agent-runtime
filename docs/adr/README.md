@@ -32,10 +32,10 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0015](0015-keep-the-chains-trigger-to-the-owner-and-the-steps-table.md) | Keep the chain's trigger to the owner and the steps table | Yes |
 | [0016](0016-verify-reads-the-database-not-the-api.md) | `runtime verify` reads the database, not the API | Yes |
 | [0017](0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md) | Bound the workspace walk, and state what it cannot see | Yes |
-| [0018](0018-wait-out-a-busy-provider-in-the-waiting-status.md) | Wait out a busy provider in the `waiting` status | [Yes](../backoff.md), for one worker. No shared limiter |
+| [0018](0018-wait-out-a-busy-provider-in-the-waiting-status.md) | Wait out a busy provider in the `waiting` status | [Yes](../backoff.md), for one worker and with no shared limiter. One point changed by [0030](0030-wait-out-a-provider-error-up-to-a-cap.md). |
 | [0019](0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md) | Find a Gitea issue by a marker line, not by search | [Yes](../lab-demo.md), in the lab demo |
 | [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md) | Run recorded kill runs and API runs in a manual workflow | [Yes](../results/kill-runs.md#runs), run on the fake provider and three models |
-| [0021](0021-run-switched-off-runs-from-a-reviewed-list.md) | Run switched-off runs from a reviewed list in the Manual runs workflow | Yes, [34 entries run](../results/switched-off.md) at `e1656b5` |
+| [0021](0021-run-switched-off-runs-from-a-reviewed-list.md) | Run switched-off runs from a reviewed list in the Manual runs workflow | Yes, [the entries and their runs](../results/switched-off.md) |
 | [0022](0022-run-switched-off-entries-on-the-claude-api-from-the-list.md) | Run switched-off entries on the Claude API from the reviewed list | Yes, [run once](../results/kill-runs.md#with-the-stored-signature-changed) on `claude-fable-5-2` |
 | [0023](0023-a-running-job-has-a-lease.md) | A `running` job has a lease, and the database refuses one without | Yes, migration 0009 |
 | [0025](0025-a-tool-in-the-worker-names-how-long-its-request-can-arrive.md) | A tool in the worker names how long its request can still arrive, and a takeover waits that long | [Yes](../interrupted-calls.md#before-the-decision-a-tool-in-the-worker), for `create_issue` |
@@ -43,11 +43,11 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0027](0027-an-api-without-authentication-on-localhost.md) | The API has no authentication and answers on localhost only | Yes |
 | [0028](0028-send-the-whole-conversation-and-fail-past-the-context-window.md) | Send the whole conversation every time, and fail a job that outgrows the context window | Yes. Amended by [0033](0033-summarise-a-long-conversation-as-a-step.md). |
 | [0029](0029-notify-from-a-row-the-park-writes.md) | A parked job notifies from a row its park writes, at least once | Yes |
-| [0030](0030-wait-out-a-provider-error-up-to-a-cap.md) | Wait out a provider error that may pass, up to a cap | [Yes](../backoff.md#the-caps) |
+| [0030](0030-wait-out-a-provider-error-up-to-a-cap.md) | Wait out a provider error that may pass, up to a cap. Extends 0018. | [Yes](../backoff.md#the-caps) |
 | [0031](0031-stop-a-job-that-repeats-one-call-with-the-same-result.md) | Stop a job that repeats one call with the same result five times in a row | [Yes](../halt.md#a-job-that-repeats-itself) |
 | [0032](0032-seed-files-up-to-8-mib.md) | Seed a job's workspace with up to 8 MiB of files, the same limit for every job | Yes |
 | [0033](0033-summarise-a-long-conversation-as-a-step.md) | Summarise a long conversation as a step and start the next context window from it. Amends 0028. | Yes, migration 0012, off unless `SUMMARY_TRIGGER` is set. Extended by [0037](0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md). |
-| [0034](0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md) | Judge a keyed long-job entry by a control job and an edited job. Extends 0022. | Yes. Amended by [0036](0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md). |
+| [0034](0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md) | Judge a keyed long-job entry by a control job and an edited job. Extends 0022. | Yes, amended by [0036](0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md). The token bound is set since, and [the entry ran](../results/long-job-real-model.md). |
 | [0035](0035-prove-the-runtime-on-defensive-jobs-over-synthetic-data-first.md) | Prove the runtime on defensive jobs over synthetic data first. Narrows 0007. | The access review: [generator](../access-review.md) and [grader](../long-job-grader.md). The log investigation is planned. |
 | [0036](0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md) | Judge a leak of the job's answers first, and require the edited job to run to its end. Amends 0034. | Yes. |
 | [0037](0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md) | Ask for one tool call per response in a job with a summary trigger, and fail a response with more. Extends 0033. | Yes. Its bound for the summary request is corrected by [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md). |

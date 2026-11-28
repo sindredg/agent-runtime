@@ -71,8 +71,8 @@ sequenceDiagram
   replaced during the walk is skipped.
 - The limit is soft. A command writes on for up to one interval, plus the
   time a measurement and the kill take.
-- The walk does not see a file deleted while a process holds it open, space
-  reserved with `fallocate` in one burst, or a file moved behind the walk.
+- The walk does not see a file deleted while a process holds it open, or a file moved
+  behind the walk. Space reserved with `fallocate` in one burst is seen once it is taken.
   None of these is bounded per call. The hard limit is
   [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 - A job over its limit cannot shrink: `run_shell` does not start. It goes on
