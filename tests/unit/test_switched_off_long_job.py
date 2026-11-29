@@ -873,7 +873,8 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     assert "LONG_JOB_SEED" not in stack_env
     assert stack_env["CLAUDE_API_KEY"] == NOT_A_KEY
     assert "docker-compose.claude.yml" in stack
-    assert tests[:7] == ["uv", "run", "--frozen", "pytest", "-v", "--tb=short", "--show-capture=no"]
+    assert tests[:5] == ["uv", "run", "--frozen", "--no-env-file", "pytest"]
+    assert tests[5:8] == ["-v", "--tb=short", "--show-capture=no"]
     assert "-s" not in tests
     assert "--junitxml=.switched-off/junit-edited.xml" in tests
     assert tests[-6:] == [*(e.node for e in LONG.expect), switched_off.LONG_JOB_ANSWERS]

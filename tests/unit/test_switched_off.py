@@ -701,8 +701,33 @@ def test_a_run_passes_no_compose_file_to_its_stack_or_its_tests(
     assert switched_off.run("tool-timeout-off") == 1
     commands = [args for args, _ in envs]
     assert ["make", "up"] in commands
-    assert ["uv", "run", "--frozen", "pytest"] in [args[:4] for args in commands]
+    assert PYTEST in [args[:5] for args in commands]
     assert [args for args, env in envs if "COMPOSE_FILE" in env] == []
+
+
+# How a run starts its tests. `--no-env-file`: a UV_ENV_FILE passed on with the other
+# `UV_*` names would load a file's names, PYTEST_ADDOPTS or COMPOSE_FILE too, into them.
+PYTEST = ["uv", "run", "--frozen", "--no-env-file", "pytest"]
+
+
+def test_neither_a_run_nor_a_phase_of_the_long_job_entry_loads_an_env_file_into_its_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    started: list[list[str]] = []
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        started.append(list(args))
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: None)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    switched_off.run("tool-timeout-off")
+    switched_off.run_phase(switched_off.ENTRIES["long-notices-dropped"], "fake", "control")
+    assert [args[:5] for args in started] == [PYTEST, PYTEST]
 
 
 # The record of a run
@@ -1430,7 +1455,7 @@ def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_rem
             raise subprocess.CalledProcessError(2, list(args))
 
     def pytest_run(args: list[str], **more: Any) -> int:
-        happened.append((list(args[:4]), back()))
+        happened.append((list(args[:5]), back()))
         raise KeyboardInterrupt
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
@@ -1443,7 +1468,7 @@ def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_rem
     with pytest.raises(raised):
         switched_off.run("refusal-triggers-off")
     assert {path: (tmp_path / path).read_text() for path in originals} == originals
-    failed = ["make", "up"] if fails == "stack" else ["uv", "run", "--frozen", "pytest"]
+    failed = ["make", "up"] if fails == "stack" else PYTEST
     at = [command for command, _ in happened].index(failed)
     # The edits were in place when it failed, and back before the stack was stopped.
     assert happened[at] == (failed, False)
@@ -1563,7 +1588,7 @@ def test_a_second_ctrl_c_kills_the_tests_and_still_waits_for_them(
     events: list[tuple[Any, ...]] = []
     interrupted_tests(monkeypatch, events, cuts=2)
     with pytest.raises(KeyboardInterrupt):
-        switched_off.run_tests(["uv", "run", "--frozen", "pytest"], env={})
+        switched_off.run_tests(PYTEST, env={})
     assert [event[0] for event in events] == [
         "tests started",
         "Ctrl-C",
@@ -1776,7 +1801,7 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     assert switched_off.run(NAME, rehearsal=True) == 1
     commands = [args for args, _ in calls]
     assert commands[1][:3] == ["docker", "compose", "-f"]
-    assert commands[2][:4] == ["uv", "run", "--frozen", "pytest"]
+    assert commands[2][:5] == PYTEST
     # It ends as a run does: the stack down and the image removed.
     assert commands[3:] == ENDED
     assert not [args for args in commands if "docker-compose.claude.yml" in args]

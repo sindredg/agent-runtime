@@ -2689,6 +2689,9 @@ def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str])
                 )
 
 
+# pytest as a run starts it. `.env` is the stack's: through a UV_ENV_FILE that the
+# shell passes on, `uv run` would load its names into the tests.
+UV_PYTEST = ("uv", "run", "--frozen", "--no-env-file", "pytest")
 STOP_WAIT = 60.0  # seconds the tests get to end after SIGINT
 KILL_WAIT = 10.0  # seconds their processes get to go after SIGKILL
 
@@ -2801,7 +2804,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         kept = ROOT / KILL_RECORDS
         before = {found.name for found in kept.glob("*")}
         nodes = [expect.node for expect in entry.expect]
-        pytest = ["uv", "run", "--frozen", "pytest", "-v", "-s", "-p", "no:cacheprovider"]
+        pytest = [*UV_PYTEST, "-v", "-s", "-p", "no:cacheprovider"]
         exit_status = run_tests([*pytest, f"--junitxml={JUNIT}", *nodes], env=env)
         _say(f"pytest exit {exit_status}")
         found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
@@ -2914,7 +2917,7 @@ def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None =
     before = {found.name for found in kept.glob("*")}
     checked = phase_entry(entry, phase)
     nodes = [expect.node for expect in checked.expect]
-    pytest = ["uv", "run", "--frozen", "pytest", *LONG_JOB_PYTEST, "-p", "no:cacheprovider"]
+    pytest = [*UV_PYTEST, *LONG_JOB_PYTEST, "-p", "no:cacheprovider"]
     exit_status = run_tests([*pytest, f"--junitxml={junit}", *nodes], env=env)
     _say(f"{phase}: pytest exit {exit_status}")
     found = outcomes(ROOT / junit) if (ROOT / junit).is_file() else {}
