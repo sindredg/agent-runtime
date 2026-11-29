@@ -728,8 +728,20 @@ def stub_run(
     monkeypatch.setattr(switched_off, "run_phase", run_phase)
     monkeypatch.setattr(switched_off, "_sh", sh)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
     monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
     return happened
+
+
+def test_the_long_job_entry_is_refused_on_unfinished_jobs_before_the_control(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 1)
+
+    assert switched_off.run(NAME) == 2
+    assert happened == []
+    assert "not started: 1 jobs of an earlier run are not final" in capsys.readouterr().err
 
 
 def test_a_failed_control_writes_no_edit_and_is_a_finding(

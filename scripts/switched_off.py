@@ -35,6 +35,8 @@ checkout and restore it with `git checkout -- .` afterwards.
 `run` starts an entry of the Claude API only with SWITCHED_OFF_PROVIDER=claude.
 Every job then costs money. SWITCHED_OFF_MODEL names the model of that run:
 the entry's own, or one the entry also runs on. Unset, it is the entry's own.
+Such a run is refused while the kept database holds a job that is not final:
+its workers would take it. `make clean` deletes it with the database.
 """
 
 import importlib.util
@@ -2577,6 +2579,69 @@ def _git(*args: str) -> str:
     return done.stdout
 
 
+# The base compose file alone. Every file of the stack names the same project.
+BASE_FILE = ("docker", "compose", "-f", "docker-compose.yml")
+# Postgres of the stack alone: no worker runs to claim a job while the jobs are
+# counted, and the container holds no key.
+START_POSTGRES = (*BASE_FILE, "up", "--wait", "postgres")
+# psql in that container as the owner: no psqlrc, one bare value per line, stop on an error.
+PSQL = (
+    *BASE_FILE,
+    *("exec", "-T", "postgres", "psql", "--no-psqlrc", "--username", "runtime"),
+    *("--dbname", "runtime", "--tuples-only", "--no-align", "--set", "ON_ERROR_STOP=1"),
+    "--command",
+)
+HAS_JOBS = "SELECT to_regclass('jobs') IS NOT NULL"
+# The jobs that are not in a final status. A unit test keeps the three equal to the store's.
+UNFINISHED = "SELECT count(*) FROM jobs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')"
+
+
+def _output(args: tuple[str, ...], env: Mapping[str, str]) -> str | None:
+    """A command's standard output, stripped, or None when it failed. Its errors are shown."""
+    print("+", " ".join(args), flush=True)
+    done = subprocess.run(  # noqa: S603 - fixed commands
+        args, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=False, env=dict(env)
+    )
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def unfinished_jobs(env: Mapping[str, str]) -> int | None:
+    """How many jobs of the kept database are not final. None when they cannot be counted.
+
+    Postgres is started alone for it, and left running. A database with no
+    `jobs` table, as on a new volume, holds none.
+    """
+    if _output(START_POSTGRES, env) is None:
+        return None
+    table = _output((*PSQL, HAS_JOBS), env)
+    if table == "f":
+        return 0
+    if table != "t":
+        return None
+    count = _output((*PSQL, UNFINISHED), env)
+    return int(count) if count is not None and count.isdigit() else None
+
+
+def unfinished_problem(provider: str, env: Mapping[str, str]) -> str | None:
+    """Why a run on the Claude API may not start its stack on the kept database. Else None.
+
+    The stack's workers would hold the key and claim a job an earlier run
+    left unfinished before any test looks. On the fake provider no job is
+    counted and nothing is started for it.
+    """
+    if provider != "claude":
+        return None
+    left = unfinished_jobs(env)
+    if left is None:
+        return "the jobs of the kept database could not be counted"
+    if left > 0:
+        return (
+            f"{left} jobs of an earlier run are not final, and a worker with the key would"
+            " take them. `make clean` deletes them with the database"
+        )
+    return None
+
+
 def run(name: str, *, rehearsal: bool = False) -> int:
     entry = ENTRIES[name]
     # A rehearsal runs on the fake provider, which has a model of its own.
@@ -2612,6 +2677,11 @@ def run(name: str, *, rehearsal: bool = False) -> int:
     _say(f"commit {head}")
     env = child_environment(entry, provider, os.environ, model=model)
     quiet = without_keys(env)
+    # Before any edit and any stack with the key.
+    problem = unfinished_problem(provider, quiet)
+    if problem is not None:
+        print(f"not started: {problem}", file=sys.stderr)
+        return 2
     starts = stack_commands(entry.stack, provider)
     texts = edited_files(entry.edits)
     for path, text in texts.items():
@@ -2659,8 +2729,9 @@ def run_verdicts(
     the Claude API: the entry's own when none is given.
 
     On the Claude API the harness's own refusals of the run are asked
-    first, and the edit is matched, before any stack starts. A rehearsal runs the control on the
-    fake provider with no edit, no key and no seed, and stops there.
+    first, the edit is matched and the unfinished jobs are counted, before
+    any stack starts. A rehearsal runs the control on the fake provider with
+    no edit, no key and no seed, and stops there.
     """
     provider = "fake" if rehearsal else entry.provider
     model = model or entry.model
@@ -2689,6 +2760,14 @@ def run_verdicts(
         except ValueError as error:
             print(f"not started: {error}", file=sys.stderr)
             return 2
+    # Before the control's stack. The edited job follows a control that passed, whose
+    # job is final, and the harness counts the jobs again once its stack is up.
+    problem = unfinished_problem(
+        provider, without_keys(child_environment(entry, provider, os.environ, model=model))
+    )
+    if problem is not None:
+        print(f"not started: {problem}", file=sys.stderr)
+        return 2
     phases = {"control": run_phase(entry, provider, "control", model)}
     verdict, reasons = judge_verdicts(
         entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model

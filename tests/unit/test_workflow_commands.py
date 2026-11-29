@@ -176,6 +176,7 @@ def test_a_switched_off_run_prints_no_marker_of_its_record(
         monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     else:
         monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+        monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
 
     assert switched_off.run(KEYED, rehearsal=rehearsal) == 1
     out = capsys.readouterr().out

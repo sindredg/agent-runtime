@@ -12,6 +12,7 @@ all checked here, on made-up records, before any such run.
 import copy
 import importlib.util
 import json
+import re
 import subprocess
 import sys
 import textwrap
@@ -24,6 +25,7 @@ from uuid import UUID
 
 import pytest
 
+from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind
 from runtime.worker.replay import replay
 
@@ -379,6 +381,129 @@ def test_an_entry_over_its_bound_is_refused_at_the_start_too(
     assert switched_off.main(["dispatch", NAME, "claude", "claude-fable-5-2"]) == 1
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER")
     assert switched_off.run(NAME, rehearsal=True) == 2
+
+
+# Jobs an earlier run left unfinished, before a start with the key
+
+
+def keyed_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: int | None
+) -> tuple[list[list[str]], list[dict[str, str]]]:
+    """`run(NAME)` on the Claude API with the count stubbed; anything past the count fails."""
+    commands: list[list[str]] = []
+    counted: list[dict[str, str]] = []
+
+    def reached(*args: Any, **more: Any) -> Any:
+        raise AssertionError(f"the run went on: {args}")
+
+    def unfinished_jobs(env: Any) -> int | None:
+        counted.append(dict(env))
+        return left
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    monkeypatch.setattr(switched_off.subprocess, "run", reached)
+    monkeypatch.setattr(switched_off, "edited_files", reached)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    assert switched_off.run(NAME) == 2
+    return commands, counted
+
+
+def test_a_keyed_start_on_a_database_with_unfinished_jobs_is_refused_before_any_edit_or_stack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands, counted = keyed_start(tmp_path, monkeypatch, 2)
+    assert commands == []
+    assert list(tmp_path.iterdir()) == []
+    assert "not started: 2 jobs of an earlier run are not final" in capsys.readouterr().err
+    # The count runs with no key.
+    assert len(counted) == 1
+    assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & counted[0].keys()
+
+
+def test_a_keyed_start_whose_jobs_cannot_be_counted_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands, _ = keyed_start(tmp_path, monkeypatch, None)
+    assert commands == []
+    assert list(tmp_path.iterdir()) == []
+    assert "not started: the jobs of the kept database could not be counted" in (
+        capsys.readouterr().err
+    )
+
+
+def counting(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[int, str]]
+) -> list[list[str]]:
+    """`subprocess.run` answering the count's commands by a word each holds; records them."""
+    calls: list[list[str]] = []
+
+    def answer(args: Any, **more: Any) -> Any:
+        calls.append(list(args))
+        word = next(word for word in answers if word in " ".join(args))
+        returncode, stdout = answers[word]
+        return SimpleNamespace(returncode=returncode, stdout=stdout)
+
+    monkeypatch.setattr(switched_off.subprocess, "run", answer)
+    return calls
+
+
+def test_the_jobs_that_are_not_final_are_counted_with_postgres_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = counting(
+        monkeypatch, {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (0, "3\n")}
+    )
+    assert switched_off.unfinished_jobs({"PATH": "/usr/bin"}) == 3
+    start, table, count = calls
+    assert start == ["docker", "compose", "-f", "docker-compose.yml", "up", "--wait", "postgres"]
+    for psql in (table, count):
+        assert psql[:8] == [*start[:4], "exec", "-T", "postgres", "psql"]
+        assert psql[psql.index("--username") + 1] == "runtime"
+    assert count[-1] == switched_off.UNFINISHED
+    # The statuses the count leaves out are the store's final ones.
+    assert set(re.findall(r"'(\w+)'", switched_off.UNFINISHED)) == {
+        status.value for status in FINAL_STATUSES
+    }
+
+
+def test_a_database_without_a_jobs_table_holds_no_unfinished_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = counting(monkeypatch, {"--wait": (0, ""), "to_regclass": (0, "f\n")})
+    assert switched_off.unfinished_jobs({}) == 0
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"--wait": (1, "")},
+        {"--wait": (0, ""), "to_regclass": (2, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (1, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (0, "count\n")},
+    ],
+    ids=["no-postgres", "no-psql", "no-answer", "count-failed", "not-a-number"],
+)
+def test_a_count_whose_command_failed_is_none(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[int, str]]
+) -> None:
+    counting(monkeypatch, answers)
+    assert switched_off.unfinished_jobs({}) is None
+
+
+def test_no_job_is_counted_on_the_fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    def counted(env: Any) -> int:
+        raise AssertionError("counted")
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", counted)
+    assert switched_off.unfinished_problem("fake", {}) is None
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
+    assert switched_off.unfinished_problem("claude", {}) is None
 
 
 # The environment of a run
@@ -1348,3 +1473,15 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     for _, env in calls:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
     assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake", "fake"]
+
+
+def test_a_rehearsal_counts_no_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It runs on the fake provider: no worker holds a key, and no docker call counts."""
+
+    def counted(env: Any) -> int:
+        raise AssertionError("a rehearsal counted the jobs")
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", counted)
+    test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_key(
+        tmp_path, monkeypatch
+    )
