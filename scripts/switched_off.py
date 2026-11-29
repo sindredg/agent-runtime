@@ -34,9 +34,13 @@ checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
 from the edited code; a rehearsal ends the same way, and a run with no stack
 only puts the files back. After Ctrl-C the tests end first: their process
-group gets SIGINT, and SIGKILL after a minute. A killed run does none of it: then
-`git checkout -- .`, `docker image rm agent-runtime:dev`, and `make clean`
-after an entry that edits a migration.
+group gets SIGINT, and SIGKILL after a minute.
+
+A killed run does none of it: then `git checkout -- .`,
+`docker compose -f docker-compose.yml down --remove-orphans`,
+`docker image rm agent-runtime:dev`, and `make clean` after an entry that
+edits a migration. Started without make, a run and that `down` need
+DOCKER_GID, set as the Makefile sets it: the compose file reads it.
 
 `run` starts an entry of the Claude API only with SWITCHED_OFF_PROVIDER=claude.
 Every job then costs money. SWITCHED_OFF_MODEL names the model of that run:
@@ -2523,7 +2527,9 @@ def child_environment(
     reach them. The entry alone names the provider, the model and the
     number of jobs. The key is passed on only to a run on the Claude API.
     `model` is the model the run was started with, one of the entry's: the
-    entry's own when none is given.
+    entry's own when none is given. The script's own git commands, and the
+    long-job entry's diff, get the inherited environment without the keys
+    and the seed instead.
 
     A run on the long stack gets each of its settings as the empty string,
     and the failpoint too. A value in `.env` cannot replace a variable that
