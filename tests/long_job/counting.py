@@ -160,10 +160,21 @@ def keyed_client(env: Mapping[str, str]) -> Any:
         os.environ.pop(name, None)
     # Imported here, so loading this module imports neither.
     import anthropic
+    import httpx2
 
     from runtime.provider.messages import CLAUDE_API_URL
 
-    return anthropic.Anthropic(api_key=key, base_url=CLAUDE_API_URL)
+    # A client of its own with `trust_env` off: no proxy, certificate file or
+    # netrc of the environment is used, so the key and the corpus go to the
+    # address above only. The SDK's own client would still mount the
+    # environment's proxies. The timeout and limits are the SDK's defaults.
+    direct = httpx2.Client(
+        trust_env=False,
+        timeout=anthropic.DEFAULT_TIMEOUT,
+        limits=anthropic.DEFAULT_CONNECTION_LIMITS,
+        follow_redirects=True,
+    )
+    return anthropic.Anthropic(api_key=key, base_url=CLAUDE_API_URL, http_client=direct)
 
 
 def failure(error: BaseException) -> dict[str, Any]:

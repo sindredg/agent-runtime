@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import time
@@ -965,6 +966,9 @@ def test_the_package_uses_only_the_listed_imports_and_no_clock() -> None:
             else:
                 modules = []
             for module in modules:
+                if module == "os" and path.name == "__main__.py":
+                    # The command creates one file with a mode. The generator imports no `os`.
+                    continue
                 assert module in ALLOWED_IMPORTS or module.split(".")[0] == "access_review", (
                     path.name,
                     module,
@@ -1109,6 +1113,49 @@ def test_the_preimage_hashes_to_the_commitment(
     assert command.main([*arguments, "--write-preimage", str(path)]) == 0
     commitment = capsys.readouterr().out.splitlines()[3].split()[1]
     assert commitment == "sha256:" + hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_the_preimage_is_a_new_file_only_its_owner_can_read(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "preimage.json"
+    arguments = ["commitment", "--shape", "short", "--seed-file", str(SEED_FILE)]
+    before = os.umask(0)
+    try:
+        # With no umask at all: the mode is the command's own.
+        assert command.main([*arguments, "--write-preimage", str(path)]) == 0
+    finally:
+        os.umask(before)
+
+    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_a_preimage_file_that_exists_is_not_written_over(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "preimage.json"
+    path.write_text("kept")
+    arguments = ["commitment", "--shape", "short", "--seed-file", str(SEED_FILE)]
+
+    assert command.main([*arguments, "--write-preimage", str(path)]) == 1
+
+    out = capsys.readouterr()
+    assert out.out == ""
+    assert out.err == "FileExistsError\n"
+    assert path.read_text() == "kept"
+
+
+def test_a_preimage_path_that_is_a_link_is_not_followed(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    target = tmp_path / "elsewhere.json"
+    link = tmp_path / "preimage.json"
+    link.symlink_to(target)
+    arguments = ["commitment", "--shape", "short", "--seed-file", str(SEED_FILE)]
+
+    assert command.main([*arguments, "--write-preimage", str(link)]) == 1
+
+    assert not target.exists()
 
 
 @pytest.mark.parametrize("where", ["this-checkout", "git-file", "git-directory"])

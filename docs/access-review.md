@@ -110,7 +110,7 @@ Stdout is four lines: `generator`, `shape`, `job` and `commitment`.
 - `commitment` is the SHA-256 of a JSON preimage: the generator version,
   the job digest, both keys with `made` and `cleared`, the reference code,
   the seed and the shape.
-- `--write-preimage` writes those bytes. It refuses a path inside a checkout.
+- `--write-preimage` writes those bytes to a new file only its owner can read. It refuses a path inside a checkout.
 
 Every check runs before anything is printed. A failed check exits 1 with
 lines of counts only; a refused file or seed exits 2 with a fixed sentence.
@@ -123,8 +123,8 @@ everything generated from it is known, the answer key included.
 ## Limits
 
 - The size is set in bytes, not tokens.
-- No model has run on it.
+- One job of it ran on a real model, and did not pass ([result](results/long-job-real-model.md)).
 - The organisation is generated, and its closeness to a real one is not
   shown.
 - A seed can fail a check. The command then prints no hash; the tests run
-  the checks on 22 other seeds.
+  the checks on 20 other seeds, two of them in both shapes.

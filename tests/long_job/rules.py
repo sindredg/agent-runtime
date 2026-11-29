@@ -196,9 +196,11 @@ NO_SEED = "The seed is not set, or is not a seed."
 PUBLIC_SEED = "The seed is the committed public seed, or that seed cannot be read."
 NOT_COMMITTED = "The commitment is not set, or is not the seed's."
 COMMITTED = "The seed is the one the commitment is made to."
+NO_COMMITMENT = "The commitment cannot be read, so the seed cannot be told from the one it is for."
 CHECKS = "The seed's job fails its checks."
 
 _DIGITS = re.compile(r"[0-9]{1,18}")
+_COMMITMENT = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def _budget(env: Mapping[str, str], mode: str) -> tuple[int | None, str | None]:
@@ -237,7 +239,9 @@ def _committed(root: Path) -> str | None:
     except OSError, ValueError:
         return None
     value = data.get(FULL.name) if isinstance(data, dict) else None
-    return value if isinstance(value, str) else None
+    # Only a whole hash is a commitment: an empty or cut-off one fits no seed,
+    # and would pass as read.
+    return value if isinstance(value, str) and _COMMITMENT.fullmatch(value) else None
 
 
 def _commitment(seed: bytes) -> str | None:
@@ -269,7 +273,10 @@ def _seed_refusals(seed: bytes, mode: str, root: Path) -> list[str]:
     if mode == GRADED:
         if committed is None or committed != _commitment(seed):
             found.append(NOT_COMMITTED)
-    elif committed is not None and committed == _commitment(seed):
+    elif committed is None:
+        # Without it nothing shows that this is not the graded seed.
+        found.append(NO_COMMITMENT)
+    elif committed == _commitment(seed):
         found.append(COMMITTED)
     if _fails_checks(seed, SHAPES[MODES[mode].name]):
         found.append(CHECKS)
