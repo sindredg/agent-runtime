@@ -227,8 +227,23 @@ def test_the_pin_check_runs_every_week_and_by_hand_never_on_a_change() -> None:
         '    - cron: "17 6 * * 1"',
         "  workflow_dispatch:",
     ]
-    assert "permissions:\n  contents: read\n" in PINS.read_text()
     assert "          python3 -I scripts/image_pins.py" in lines
+
+
+def test_the_pin_check_reads_the_repository_only_and_cannot_pass_a_failure() -> None:
+    """One read-only `permissions` block, no stored token, a pinned action, no failure let by."""
+    text = PINS.read_text()
+    assert "\npermissions:\n  contents: read\n\njobs:\n" in text
+    assert text.count("permissions:") == 1
+    lines = text.splitlines()
+    # The one action, the checkout, at a full commit, and its token not stored.
+    [at] = [i for i, line in enumerate(lines) if re.match(r"\s*(- )?uses:", line)]
+    assert re.fullmatch(r"      - uses: actions/checkout@[0-9a-f]{40}  # v[\d.]+", lines[at])
+    assert [line.strip() for line in lines[at + 1 : at + 3]] == [
+        "with:",
+        "persist-credentials: false",
+    ]
+    assert "continue-on-error" not in text
 
 
 def long_split() -> list[list[str]]:
