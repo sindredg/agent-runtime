@@ -645,6 +645,64 @@ def test_a_negative_count_cannot_lower_what_a_job_is_charged() -> None:
     )
 
 
+INPUT_AT_START = ("message_start", ["message", "usage", "input_tokens"])
+OUTPUT_AT_DELTA = ("message_delta", ["usage", "output_tokens"])
+
+
+@pytest.mark.parametrize(
+    ("where", "sent", "counted"),
+    [
+        (INPUT_AT_START, True, 1),
+        (INPUT_AT_START, False, 0),
+        (INPUT_AT_START, "5", 5),
+        (INPUT_AT_START, 5.0, 5),
+        (OUTPUT_AT_DELTA, True, 1),
+        (OUTPUT_AT_DELTA, "5", 5),
+        (OUTPUT_AT_DELTA, 5.0, 5),
+    ],
+)
+def test_the_sdk_turns_a_streamed_boolean_or_whole_number_into_a_count(
+    where: tuple[str, list[str]], sent: Any, counted: int
+) -> None:
+    """Converted before the check, so the check sees a valid count and it is charged."""
+    event, path = where
+
+    response = streamed(set_in(event, path, sent))
+
+    field = "input_tokens" if "input_tokens" in path else "output_tokens"
+    assert getattr(response, field) == counted
+    assert type(getattr(response, field)) is int
+
+
+@pytest.mark.parametrize("where", [INPUT_AT_START, OUTPUT_AT_DELTA])
+@pytest.mark.parametrize("sent", [1.5, "1.5"])
+def test_a_streamed_count_with_a_fraction_reaches_the_check_and_is_refused(
+    where: tuple[str, list[str]], sent: Any
+) -> None:
+    event, path = where
+
+    # As in the worker: the SDK warns about a wrong type in the first event.
+    with warnings.catch_warnings(), pytest.raises(ProviderError) as raised:
+        quiet_serializer_warnings()
+        streamed(set_in(event, path, sent))
+
+    field = "input_tokens" if "input_tokens" in path else "output_tokens"
+    assert str(raised.value) == (
+        f"not what a message holds: the response's usage.{field} ({type(sent).__name__})"
+    )
+
+
+@pytest.mark.parametrize(("sent", "counted"), [(42, 42), (None, 3)])
+def test_an_input_count_on_message_delta_replaces_the_one_from_message_start(
+    sent: Any, counted: int
+) -> None:
+    """The stream starts with 3. A null on message_delta keeps it."""
+    response = streamed(set_in("message_delta", ["usage", "input_tokens"], sent))
+
+    assert response.input_tokens == counted
+    assert response.output_tokens == 9
+
+
 def test_a_tool_choice_is_sent_when_set() -> None:
     seen: list[httpx2.Request] = []
 
