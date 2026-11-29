@@ -20,7 +20,7 @@ from typing import Any
 import pytest
 
 from . import grader, rules
-from .conftest import OUTPUT, Stack, counts_jobs, markers_in, pass_line_misses
+from .conftest import CHECKED, OUTPUT, Stack, counts_jobs, markers_in, pass_line_misses
 
 # The clauses of the runtime's own failures in the job's log, and the floors.
 LOG_CLAUSES = ("R2", "R5", "R6", "crash", "runtime")
@@ -112,3 +112,6 @@ def test_no_answer_is_in_the_record_the_output_or_the_saved_logs(
     assert empty == [], "nothing to look for, or nothing to look in"
     found = markers_in([written, output, *logs], stack.markers)
     assert found == 0, "the record, the output or a saved worker log holds an answer of the job"
+    # Only now may the records be printed where others read them: the
+    # workflow prints a results file that has this file beside it.
+    (stack.directory / CHECKED).write_text("", encoding="utf-8")

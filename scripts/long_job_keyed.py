@@ -62,7 +62,8 @@ def corpus_refusals(env: Mapping[str, str], root: Path, rules: ModuleType) -> li
     public seed.
 
     The mode, the budget and the commitment are not asked: the count comes
-    before any of them is set.
+    before any of them is set. The committed seed is not refused: the graded
+    job is sized from this count, and only a count is printed.
     """
     if env.get(rules.PROVIDER, "") != rules.CLAUDE:
         return [NOT_CLAUDE]

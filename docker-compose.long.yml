@@ -24,6 +24,12 @@ services:
     # killed is started by them. A failpoint that fired on every claim would
     # end on the limit of takeovers: the job fails, it does not hang.
     restart: on-failure
+    # No sandbox, so no Docker: the socket and its group are taken out of
+    # what docker-compose.yml gives a worker. Whoever controls a worker with
+    # the socket controls the host (ADR 0008).
+    group_add: !reset []
+    volumes: !override
+      - workspaces:/workspaces
     environment:
       # No sandbox: run_shell and list_dir are not offered.
       SANDBOX_IMAGE: ""

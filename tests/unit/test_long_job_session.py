@@ -869,7 +869,7 @@ def keyed_session(
 
     Counted.built = []
     monkeypatch.setattr(anthropic, "Anthropic", Counted)
-    monkeypatch.setattr(harness, "verify", lambda job_id: 0)
+    monkeypatch.setattr(harness, "verify", lambda job_id, provider="fake": 0)
     review = generate(bytes.fromhex(OTHER_SEED), shape)
     docker, api = Docker(url=CLAUDE_URL), Finished(review)
     client = httpx2.Client(transport=httpx2.MockTransport(api), base_url="http://api")
@@ -959,7 +959,12 @@ def test_a_keyed_graded_session_counts_the_job_once_with_the_key_on_the_full_sha
     assert (compose["SUMMARY_TRIGGER"], compose["FAILPOINT"]) == ("32000", "after_summary")
     assert api.posted()[0]["token_budget"] == 2_000_000
     assert (record["shape"], record["token_budget"]) == ("full", 2_000_000)
-    assert Counted.built == [{"api_key": NOT_A_KEY, "base_url": CLAUDE_API_URL}]
+    (built,) = Counted.built
+    assert built.keys() == {"api_key", "base_url", "http_client"}
+    assert (built["api_key"], built["base_url"]) == (NOT_A_KEY, CLAUDE_API_URL)
+    # No proxy, certificate file or netrc of the environment is used.
+    assert built["http_client"].trust_env is False
+    assert built["http_client"]._mounts == {}
     crossing = record["counts"]["crossing"]
     assert crossing is not None and crossing["total"] > 0 and not crossing["partial"]
     assert (record["count_error"], record["clauses"].get("count_failed", 0)) == (None, 0)
@@ -1058,15 +1063,23 @@ PROVIDERS = {"fake provider": "fake", "Claude API": "claude"}
 
 
 def run_file_in_mode(
-    directory: Path, mode: str, provider: str, verdict: str = "PASS", jobs: int = 1
+    directory: Path,
+    mode: str,
+    provider: str,
+    verdict: str = "PASS",
+    jobs: int = 1,
+    *,
+    target: str = "long-job",
+    log: str = "nothing of the job\n",
 ) -> str:
     """Run the whole run file on a made-up session of `mode`, with the harness's own fixtures.
 
-    A `counts` session has `jobs` jobs, each with its line.
+    A `counts` session has `jobs` jobs, each with its line. `target`: the
+    make target whose pytest options are used. `log`: the saved worker log.
     """
     directory.mkdir()
     (directory / "logs").mkdir()
-    (directory / "logs" / "worker.log").write_text("nothing of the job\n")
+    (directory / "logs" / "worker.log").write_text(log)
     graded = {
         "verdict": verdict,
         "clauses": {},
@@ -1104,7 +1117,7 @@ def run_file_in_mode(
             sys.executable,
             "-m",
             "pytest",
-            *makefile_flags("long-job"),
+            *makefile_flags(target),
             "--noconftest",
             "-p",
             "sample_stack",
@@ -1139,6 +1152,8 @@ def test_each_mode_runs_tests_of_its_own_and_the_answers_test_on_every_provider(
 
     assert f" {summary} " in output, output[-3000:]
     assert "test_no_answer_is_in_the_record_the_output_or_the_saved_logs PASSED" in output
+    # Written by that test beside the records: what lets the workflow print them.
+    assert [found.name for found in tmp_path.rglob("answers-checked")] == ["answers-checked"]
 
 
 @pytest.mark.parametrize("verdict", ["VOID", "FAIL_RUNTIME", "NO_CLASS", "FAIL", "INCONCLUSIVE"])
@@ -1207,3 +1222,134 @@ def test_an_error_inside_grading_beside_a_void_of_the_run_is_void_with_both_list
     assert record["verdict"] == "VOID"
     assert record["clauses"] == {"void_harness_error": 1, "grading_error": 1}
     assert (record["grading_error"], record["harness_error"]) == ("KeyError", "TimeoutError")
+
+
+# What the harness's own processes and clients are given
+
+PRIVATE = {"CLAUDE_API_KEY": NOT_A_KEY, "ANTHROPIC_API_KEY": NOT_A_KEY, "LONG_JOB_SEED": OTHER_SEED}
+
+
+def test_a_plain_environment_holds_no_key_and_no_seed(harness: ModuleType) -> None:
+    assert harness.plain_env({**PRIVATE, "PATH": "/bin"}) == {"PATH": "/bin"}
+
+
+@pytest.mark.parametrize("command", ["docker", "verify"])
+def test_a_command_of_the_harness_gets_no_key_and_no_seed(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: Any, **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    for name, value in PRIVATE.items():
+        monkeypatch.setenv(name, value)
+    if command == "docker":
+        harness.docker("docker", "ps")
+    else:
+        harness.verify("01a1d655-88bd-7468-afc4-5ca3a194790b")
+
+    (env,) = seen
+    assert not set(PRIVATE) & set(env)
+    assert "PATH" in env
+
+
+def test_a_compose_call_keeps_the_environment_it_is_given(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: Any, **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    harness.docker("docker", "compose", "up", env={"CLAUDE_API_KEY": NOT_A_KEY})
+
+    assert seen == [{"CLAUDE_API_KEY": NOT_A_KEY}]
+
+
+@pytest.mark.parametrize(
+    ("variable", "default"),
+    [("RUNTIME_API_URL", "http://127.0.0.1:8000"), ("FAKE_TRACKER_URL", "http://127.0.0.1:8002")],
+)
+def test_a_run_on_the_claude_api_takes_no_address_from_the_environment(
+    harness: ModuleType, variable: str, default: str
+) -> None:
+    elsewhere = {variable: "http://elsewhere.example:9"}
+
+    assert harness.local_address("claude", variable, default, elsewhere) == default
+    assert harness.local_address("fake", variable, default, elsewhere) == elsewhere[variable]
+    assert harness.local_address("fake", variable, default, {}) == default
+    assert (harness.LOCAL_API, harness.LOCAL_TRACKER) == (
+        "http://127.0.0.1:8000",
+        "http://127.0.0.1:8002",
+    )
+
+
+def test_a_failed_test_of_a_keyed_run_prints_no_record(tmp_path: Path) -> None:
+    """pytest would show a failed test's captured output, and the record is in it."""
+    keyed = run_file_in_mode(
+        tmp_path / "keyed", "graded", "Claude API", "FAIL", target="long-job-claude"
+    )
+
+    assert "::test_a_graded_run_is_green_only_on_pass FAILED" in keyed
+    assert "RESULT {" not in keyed
+    assert "Captured stdout" not in keyed
+    # The answers test still read that output: it passed, and found a record's line in it.
+    assert "test_no_answer_is_in_the_record_the_output_or_the_saved_logs PASSED" in keyed
+    assert makefile_flags("long-job-claude") == ["-v", "--tb=short", "--show-capture=no"]
+
+
+def test_no_marker_file_is_written_when_an_answer_is_found(tmp_path: Path) -> None:
+    output = run_file_in_mode(
+        tmp_path / "session",
+        "graded",
+        "Claude API",
+        target="long-job-claude",
+        log="a worker log with MARKER-OF-THE-TEST in it\n",
+    )
+
+    assert "test_no_answer_is_in_the_record_the_output_or_the_saved_logs FAILED" in output
+    assert list(tmp_path.rglob("answers-checked")) == []
+
+
+def test_the_clients_of_a_run_on_the_claude_api_take_nothing_from_the_environment(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("RUNTIME_API_URL", "http://elsewhere.example:9")
+    monkeypatch.setenv("FAKE_TRACKER_URL", "http://elsewhere.example:9")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    monkeypatch.setenv("ALL_PROXY", "http://127.0.0.1:9")
+
+    keyed = harness.Stack(tmp_path / "keyed", provider="claude")
+    fake = harness.Stack(tmp_path / "fake", provider="fake")
+
+    assert str(keyed.api.base_url) == "http://127.0.0.1:8000"
+    assert str(keyed.tracker.base_url) == "http://127.0.0.1:8002"
+    assert keyed.api._mounts == {} and keyed.tracker._mounts == {}
+    # On the fake provider the environment still names both, as CI does.
+    assert str(fake.api.base_url) == "http://elsewhere.example:9"
+
+
+def test_verify_on_the_claude_api_takes_no_database_from_the_environment(
+    harness: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[dict[str, str]] = []
+
+    def run(args: Any, **more: Any) -> Any:
+        seen.append(dict(more["env"]))
+        return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+    monkeypatch.setattr(harness.subprocess, "run", run)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://elsewhere/none")
+    monkeypatch.setenv("MAKEFLAGS", f"LONG_JOB_SEED={OTHER_SEED}")
+    harness.verify("01a1d655-88bd-7468-afc4-5ca3a194790b", "claude")
+    harness.verify("01a1d655-88bd-7468-afc4-5ca3a194790b", "fake")
+
+    keyed, fake = seen
+    assert "DATABASE_URL" not in keyed
+    assert fake["DATABASE_URL"] == "postgresql://elsewhere/none"
+    assert "MAKEFLAGS" not in keyed and "MAKEFLAGS" not in fake

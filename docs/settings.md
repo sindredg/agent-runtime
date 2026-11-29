@@ -104,14 +104,14 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `GUARD_IMAGE` | unset | The image of a scoped call's guard, with nftables. Read only with `SANDBOX_IMAGE`. |
 | `SANDBOX_NETWORK` | set with `GUARD_IMAGE` | The Docker network the guards join. Its subnet is in the deny list. |
 | `SANDBOX_DENY_NETWORKS` | required with `GUARD_IMAGE` | Comma-separated Docker network names whose subnets no scope can reach |
-| `DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker Engine API socket. The stack mounts the host's socket there. |
+| `DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker Engine API socket. The stack mounts the host's socket there; the long stack does not. |
 
 - A workspace root belongs to one database: a worker removes the workspaces
   of jobs its database does not know.
 - Without `GUARD_IMAGE`, a job with a scope gets an error result for each `run_shell` call.
 - The stack builds `agent-runtime-sandbox:dev` and `agent-runtime-guard:dev`
   and sets both images.
-- `DOCKER_GID` is the group of the host's Docker socket, added to the worker.
+- `DOCKER_GID` is the group of the host's Docker socket, added to the worker (not in the long stack).
   `make` sets it. Every compose command needs it.
 
 ## API, CLI and the fakes

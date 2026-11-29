@@ -15,7 +15,7 @@ A long job judged by its outcome instead of a reference run is on the
 ## The stack
 
 `docker-compose.long.yml` (`make long-up`) sets up the long stack: two
-workers, no sandbox, `MAX_TOKENS` 32000, the default 30 s lease and
+workers, no sandbox and no Docker socket, `MAX_TOKENS` 32000, the default 30 s lease and
 six-digit issue numbers. A worker that stops at a failpoint comes back.
 
 - The job's scenario, `long-window`, has a context window of 3,400 of the

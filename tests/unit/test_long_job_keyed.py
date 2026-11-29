@@ -191,7 +191,12 @@ def test_an_open_corpus_count_builds_the_client_once_and_prints_the_count_only(
     corpus = list(review.files.values())[1:]
 
     assert code == 0
-    assert recorder.built == [{"api_key": NOT_A_KEY, "base_url": CLAUDE_API_URL}]
+    (built,) = recorder.built
+    assert built.keys() == {"api_key", "base_url", "http_client"}
+    assert (built["api_key"], built["base_url"]) == (NOT_A_KEY, CLAUDE_API_URL)
+    # No proxy, certificate file or netrc of the environment is used.
+    assert built["http_client"].trust_env is False
+    assert built["http_client"]._mounts == {}
     (line,) = printed.out.splitlines()
     assert line.startswith("corpus count: ") and line.endswith(" requests")
     # The stub's count: each request's bytes plus 7, less the one-character baseline.
