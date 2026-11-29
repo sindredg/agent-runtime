@@ -2046,18 +2046,30 @@ def _count(record: Mapping[str, Any], key: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+# The kill, chaos, long and long-job harnesses add this to the short id of the
+# commit in a record when `git status --porcelain` shows a change, an untracked
+# file too. It shows that the checkout changed, not that the edit reached a worker.
+EDITED_MARK = " (uncommitted changes)"
+
+
 def not_this_run(
-    record: Mapping[str, Any], *, runs: int, provider: str, model: str, head: str
+    record: Mapping[str, Any], *, runs: int, provider: str, model: str, head: str, edited: bool
 ) -> list[str]:
-    """Why a record is not the record of this run of the entry. Empty when it is."""
+    """Why a record is not the record of this run of the entry. Empty when it is.
+
+    With `edited` the run wrote its edits before the stack started, so the
+    record's commit is the short id with EDITED_MARK.
+    """
     wrong = []
     for key, wanted in (("runs", runs), ("provider", provider), ("model", model)):
         if record.get(key) != wanted or isinstance(record.get(key), bool):
             wrong.append(f"the record's {key} is {record.get(key)!r}, not {wanted!r}")
-    # The runner records the short id, and that the checkout is edited.
-    short = str(record.get("commit", "")).split(" ")[0]
+    commit = str(record.get("commit", ""))
+    short = commit.split(" ")[0]
     if len(short) < 7 or not head.startswith(short):
         wrong.append(f"the record's commit is {record.get('commit')!r}, not {head[:12]}")
+    elif edited and commit != short + EDITED_MARK:
+        wrong.append(f"the record's commit is {commit!r}: no mark of the edited checkout")
     return wrong
 
 
@@ -2083,7 +2095,7 @@ def judge_record(
         return "INCONCLUSIVE", [f"no record to judge: {problem}" for problem in trouble]
     record = records[0]
     wrong = not_this_run(
-        record, runs=entry.runs, provider="Claude API", model=entry.model, head=head
+        record, runs=entry.runs, provider="Claude API", model=entry.model, head=head, edited=True
     )
     counts = {key: _count(record, key) for key in JUDGED}
     wrong += [f"the record has no count {key}" for key, count in counts.items() if count is None]
@@ -2147,8 +2159,14 @@ def judge_rehearsal(
             wrong.append(f"{expect.node}: {result}, expected passed")
     if not trouble:
         record = records[0]
+        # A rehearsal writes the edits too.
         wrong += not_this_run(
-            record, runs=entry.runs, provider="fake provider", model=rules.FAKE_MODEL, head=head
+            record,
+            runs=entry.runs,
+            provider="fake provider",
+            model=rules.FAKE_MODEL,
+            head=head,
+            edited=True,
         )
         if record.get("verdict") != "passed":
             void = f" ({record['void']})" if "void" in record else ""
@@ -2303,7 +2321,10 @@ def judge_verdicts(
             missing += [f"{name}: no record to judge: {problem}" for problem in phase.trouble]
             continue
         record = phase.records[0]
-        wrong = not_this_run(record, runs=1, provider=label, model=model, head=head)
+        # The control runs before the edit is written.
+        wrong = not_this_run(
+            record, runs=1, provider=label, model=model, head=head, edited=name == "edited"
+        )
         for key, wanted in (("mode", "must-fail"), ("phase", name)):
             if record.get(key) != wanted:
                 wrong.append(f"the record's {key} is {record.get(key)!r}, not {wanted!r}")

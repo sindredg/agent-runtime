@@ -151,7 +151,7 @@ def test_a_switched_off_run_prints_no_marker_of_its_record(
         (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
     record = {
         "test": entry.record.test,
-        "commit": HEAD[:7],
+        "commit": HEAD[:7] + " (uncommitted changes)",
         "provider": "fake provider" if rehearsal else "Claude API",
         "model": "ci-triage-slow" if rehearsal else entry.model,
         "runs": entry.runs,

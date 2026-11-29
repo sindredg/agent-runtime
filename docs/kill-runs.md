@@ -117,8 +117,8 @@ flowchart LR
 - INCONCLUSIVE: fewer than 3 jobs sent a changed block, the run is void, or
   it left no one record that is its own.
 
-Refused means: failed on the 400 that names the `signature` of a `thinking`
-block, with no model response after that claim. `make switched-off-rehearsal`
+Refused means: failed on a 400 with the API's "Invalid `signature` in `thinking`
+block", with no model response after that claim. `make switched-off-rehearsal`
 runs the same steps on the fake provider first, and is not a result.
 
 ## The stack

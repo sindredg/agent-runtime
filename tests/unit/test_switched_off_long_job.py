@@ -514,6 +514,9 @@ GRADING_ERROR: dict[str, Any] = {
          "edited: no record to judge"),
         (phase("control", record(commit="fedcba9")), None, "INCONCLUSIVE",
          "the record's commit is 'fedcba9'"),
+        # The edited job ran on the edited checkout: its record says so.
+        (phase("control", record()), phase("edited", edited() | {"commit": HEAD[:7]}),
+         "INCONCLUSIVE", "edited: the record's commit"),
         (phase("control", record(model="claude-fable-5-2")), None, "INCONCLUSIVE",
          "the record's model"),
         (phase("control", record(phase="edited")), None, "INCONCLUSIVE", "the record's phase"),
@@ -549,9 +552,9 @@ GRADING_ERROR: dict[str, Any] = {
     ids=[
         "pass", "control-failed", "control-test-wrong", "r8-quiet", "floor-missed", "r5-fired",
         "void-control", "void-edited", "no-record", "no-edited-record", "other-commit",
-        "other-model", "other-phase", "other-runs", "edited-missing", "no-class-budget",
-        "r1-edited", "kill-missed-reported", "takeovers-reported", "edited-test-wrong",
-        "grading-error-control", "grading-error-edited", "leak-beside-void",
+        "edited-without-the-mark", "other-model", "other-phase", "other-runs", "edited-missing",
+        "no-class-budget", "r1-edited", "kill-missed-reported", "takeovers-reported",
+        "edited-test-wrong", "grading-error-control", "grading-error-edited", "leak-beside-void",
         "leak-beside-no-edited-record", "leak-beside-runtime",
     ],
 )  # fmt: skip

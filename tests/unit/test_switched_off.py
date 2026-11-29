@@ -569,9 +569,11 @@ def test_a_run_passes_no_compose_file_to_its_stack_or_its_tests(
 # The record of a run
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
+# As run 44901355863 recorded it, with another request id.
 REFUSAL = (
-    "model call failed: provider answered 400: messages.3.content.0:"
-    " Invalid `signature` in `thinking` block."
+    "model call failed: provider answered 400: Error code: 400 - {'type': 'error', 'error':"
+    " {'type': 'invalid_request_error', 'message': 'messages.3.content.0: Invalid `signature`"
+    " in `thinking` block'}, 'request_id': 'req_test'}"
 )
 AS_LISTED = [f"ok: {IN_THE_CALL.node}: failed, expected failed on 'assert not failures'"]
 
@@ -654,6 +656,7 @@ def few(refused: int) -> dict[str, Any]:
         (record(runs=20), "INCONCLUSIVE", "the record's runs is 20, not 5"),
         (record(commit="fedcba9 (uncommitted changes)"), "INCONCLUSIVE", "the record's commit"),
         (record(commit=""), "INCONCLUSIVE", "the record's commit"),
+        (record(commit="0123456"), "INCONCLUSIVE", "no mark of the edited checkout"),
         (record(**{REFUSED: None}), "INCONCLUSIVE", f"no count {REFUSED}"),
         (record(**{ANSWERED: False}), "INCONCLUSIVE", f"no count {ANSWERED}"),
         (record(**{SENT: "4"}), "INCONCLUSIVE", f"no count {SENT}"),
@@ -820,6 +823,7 @@ def test_a_rehearsal_is_right_only_when_nothing_was_sent_and_nothing_failed() ->
         (rehearsed_record(model="claude-fable-5-2"), "passed", "the record's model"),
         (rehearsed_record(runs=4), "passed", "the record's runs is 4, not 5"),
         (rehearsed_record(commit="fedcba9"), "passed", "the record's commit"),
+        (rehearsed_record(commit="0123456"), "passed", "no mark of the edited checkout"),
     ],
 )
 def test_a_rehearsal_that_went_any_other_way_is_wrong(
