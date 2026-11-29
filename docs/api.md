@@ -23,6 +23,12 @@ flowchart LR
 - A form sent from another site's page, also one on another port of
   localhost, carries that site in `Origin`. Reads are left to the browser:
   the API sends no CORS header.
+- The API's own origin is the scheme the request came in on and its `Host`.
+  An `Origin` is compared whole: another scheme, a path, or a value that is
+  not an origin is refused.
+- Behind a proxy at another address that ends TLS, the request comes in as
+  http. Set `FORWARDED_ALLOW_IPS` (uvicorn) to the proxy's address so its
+  `X-Forwarded-Proto` counts. Otherwise every change a browser sends gets 403.
 - IPv6 addresses are not accepted as names, so `[::1]` is refused.
 
 The check is the package `packages/allowed_hosts/`. The fake provider, the
@@ -78,7 +84,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | Status | When |
 |---|---|
 | 400 | A `Host` that is not one of the allowed names |
-| 403 | A change sent with an `Origin` that is not the API's own address |
+| 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 422 | A job id that is not a UUID, a parameter out of range, an unknown status, an unknown field, a missing question number |

@@ -11,6 +11,11 @@ localhost. A browser still reaches localhost for any page it shows:
   which is not the service's own, and is refused with 403. A read is left to
   the browser, which keeps the answer from the page: no CORS header is sent.
 
+The service's own origin is the scheme the request came in on and its
+`Host`, as `scheme://host[:port]`. Behind a proxy that ends TLS, the scheme
+is the proxy's `X-Forwarded-Proto` only if the server trusts the proxy's
+address (uvicorn: `FORWARDED_ALLOW_IPS`).
+
 A program on the host is not stopped: it can send any header.
 """
 
@@ -18,7 +23,6 @@ import json
 import re
 from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 from typing import Any
-from urllib.parse import urlsplit
 
 # The ASGI types, written out so the package needs nothing but the standard
 # library. They match Starlette's.
@@ -61,11 +65,12 @@ class AllowedHosts:
             await _refuse(send, 400, WRONG_HOST)
             return
         origins = _values(scope, b"origin")
-        # The service's own origin is the address the request was sent to.
-        # "null", another port and anything that is not a URL are another site.
-        if scope["method"] not in _READS and any(
-            urlsplit(origin).netloc.lower() != hosts[0].lower() for origin in origins
-        ):
+        # A browser sends an origin as exactly `scheme://host[:port]`, so it is
+        # compared whole. "null", another scheme, another port, a path and
+        # anything that is not an origin are another site.
+        # ASGI leaves `scheme` out for plain http.
+        own = f"{scope.get('scheme', 'http')}://{hosts[0]}".lower()
+        if scope["method"] not in _READS and any(origin.lower() != own for origin in origins):
             await _refuse(send, 403, FOREIGN_ORIGIN)
             return
         await self.app(scope, receive, send)
