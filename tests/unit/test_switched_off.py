@@ -1518,6 +1518,63 @@ def test_a_stop_that_fails_still_removes_the_image(
     assert (tmp_path / "src/x.py").read_text() == "original\n"
 
 
+def test_a_file_that_cannot_be_put_back_still_takes_the_stack_down_and_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    # Its folder is missing: the write raises.
+    with pytest.raises(FileNotFoundError):
+        switched_off.end_run({"src/x.py": "original\n"}, True, {})
+    assert commands == ENDED
+
+
+def test_a_stop_that_fails_after_an_edited_migration_still_says_make_clean_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    (tmp_path / "migrations").mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.end_run({"migrations/x.py": "original\n"}, True, {})
+    assert "`make clean` deletes it with every job" in capsys.readouterr().out
+
+
+def test_a_keyed_run_counts_and_ends_without_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stack's start gets the key, for the Claude overlay. The count and the end do not."""
+    seeded(tmp_path, KEYED)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def unfinished_jobs(env: Any) -> int:
+        calls.append((["count"], dict(env)))
+        return 0
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: calls.append((list(args), env)))
+    monkeypatch.setattr(switched_off, "run_tests", lambda *args, **more: 1)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-key-either")
+    monkeypatch.setenv("LONG_JOB_SEED", "00112233")
+
+    assert switched_off.run(NAME) == 1
+    commands = [args for args, _ in calls]
+    assert commands[0] == ["count"]
+    assert commands[-2:] == ENDED
+    assert "CLAUDE_API_KEY" in calls[2][1]  # the stack's start
+    for _, env in [calls[0], *calls[-2:]]:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & env.keys()
+
+
 # Ctrl-C during the tests: they end before the run does
 
 

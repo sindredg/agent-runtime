@@ -792,6 +792,34 @@ def test_a_passed_control_is_followed_by_the_edit_and_the_edited_job(
     assert capsys.readouterr().out.splitlines()[-1] == f"PASS: {NAME}"
 
 
+def test_the_count_and_the_end_of_the_long_job_entry_get_neither_the_key_nor_the_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    given: list[tuple[str, list[str], dict[str, str]]] = []
+
+    def unfinished_jobs(env: Any) -> int:
+        given.append(("count", [], dict(env)))
+        return 0
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setattr(
+        switched_off, "_sh", lambda *args, env: given.append(("sh", list(args), env))
+    )
+    monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", NOT_A_KEY)
+    monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
+    # The phases' own environment holds both.
+    phases = switched_off.child_environment(LONG, "claude", os.environ)
+    assert {"CLAUDE_API_KEY", "LONG_JOB_SEED"} <= phases.keys()
+
+    assert switched_off.run(NAME) == 0
+    assert [(kind, args) for kind, args, _ in given[-2:]] == ENDED
+    assert given[0][0] == "count"
+    for _, _, env in [given[0], *given[-2:]]:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & env.keys()
+
+
 def test_an_edited_job_that_raises_leaves_the_checkout_as_it_was_and_the_stack_stopped(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -992,6 +1020,8 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
     printed = capsys.readouterr().out
     assert printed.splitlines()[-2:] == ["control: PASS", f"REHEARSAL OK: {NAME}"]
     assert calls[0][0] == ["make", "long-up"]
+    # It ends as a run does: the stack down and the image removed.
+    assert [("sh", args) for args, _ in calls[2:]] == ENDED
     for _, env in calls:
         assert not [k for k in env if k in ("LONG_JOB_SEED", "CLAUDE_API_KEY")]
         assert not [k for k in env if k.startswith("ANTHROPIC_")]
