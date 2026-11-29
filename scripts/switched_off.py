@@ -1106,8 +1106,8 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 RUNNER,
-                "within = call_within(settings) - measure_within(settings)",
-                "within = call_within(settings)  # switched off",
+                "origin = now - measure_within(settings)",
+                "origin = now  # switched off",
             ),
         ),
         stack="none",
