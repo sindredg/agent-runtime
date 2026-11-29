@@ -19,6 +19,7 @@ import logging
 import math
 import re
 import socket
+import time
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,8 +71,9 @@ class SandboxSettings:
     user: str = "10001:10001"
     # Seconds the command may run. Then the container is killed.
     timeout: float = 30.0
-    # Seconds from the start of a call after which Docker is no longer asked
-    # to start the command. Bounds when a container of a stopped worker can
+    # Seconds after which Docker is no longer asked to start the command,
+    # after the measurement's part. Counted from the start of the call, before
+    # its intent was written. Bounds when a container of a stopped worker can
     # still begin to run (see `ends_within`).
     start_within: float = 15.0
     # Bytes of output the result keeps. The rest is counted and dropped.
@@ -142,7 +144,9 @@ class SandboxSettings:
 def ends_within(settings: SandboxSettings) -> float:
     """Seconds after a call began by which its container has ended, whatever the worker did.
 
-    With a workspace limit, the workspace is measured first, within
+    A call begins just before its intent is written (`ToolCall.started`),
+    where the wait of a worker that takes the job over counts from. With a
+    workspace limit, the workspace is measured first, within
     MEASURE_WITHIN. The worker does not ask Docker to start the command
     after `start_within`, and that request ends within its own timeout. From
     the start the command has the timeout inside the container. Not covered:
@@ -508,6 +512,8 @@ class Sandbox:
         lease_epoch: int,
         argv: Sequence[str],
         scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         """Run `argv` in a new container with the job's workspace. Raises SandboxError.
 
@@ -515,9 +521,16 @@ class Sandbox:
         container holds the rules for the scope, and the command joins its
         network namespace (ADR 0009).
 
+        `began` is the worker's `time.monotonic()` at the start of the call:
+        before its intent was written and its workspace measured
+        (`ToolCall.started`). The start bound and the call's bound count
+        from it, as a takeover's wait counts from the intent. Without it
+        they count from now, less the measurement's part.
+
         The containers are removed afterwards, also when the call fails or
         is cancelled. A command still running at the timeout is killed.
-        Docker is not asked to start it once `start_within` has passed.
+        Docker is not asked to start it once the start bound has passed. A
+        call that gets here after that asks Docker for nothing.
 
         The whole call, removal included, returns within `call_within`. A
         call that Docker holds up past it fails, unless its command has
@@ -530,11 +543,19 @@ class Sandbox:
         if scope is not None and settings.guard_image is None:
             raise NotStarted("this sandbox has no guard image, so it cannot enforce a scope")
         now = asyncio.get_running_loop().time()
-        start_by = now + settings.start_within
-        # The measurement of the workspace before this call had its own part
-        # of `call_within`, counted from the start of the tool call.
-        within = call_within(settings) - measure_within(settings)
-        end = now + within
+        # The start of the call, on the event loop's clock. The measurement
+        # of the workspace before this call had its own part of the bounds.
+        if began is None:
+            origin = now - measure_within(settings)
+        else:
+            origin = now - max(time.monotonic() - began, 0.0)
+        set_up_within = measure_within(settings) + settings.start_within
+        start_by = origin + set_up_within
+        end = origin + call_within(settings)
+        within = end - now
+        if now > start_by:
+            # Behind a slow write of its intent, or a wait for its turn.
+            raise NotStarted(f"the call took more than {set_up_within:g} s to reach the sandbox")
         # Chosen here, not by Docker: a container whose create was cut off
         # before Docker's answer arrived can still be removed by its name.
         name = f"agent-runtime-sandbox-{uuid4().hex}"
@@ -559,8 +580,7 @@ class Sandbox:
                 async with self.docker.attach(name) as stream:
                     if asyncio.get_running_loop().time() > start_by:
                         raise SandboxError(
-                            f"Docker took more than {settings.start_within:g} s"
-                            " to set up the container"
+                            f"the call took more than {set_up_within:g} s to set up its container"
                         )
                     try:
                         # The timeout counts from the start request.

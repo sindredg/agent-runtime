@@ -190,6 +190,8 @@ class WritingSandbox:
         lease_epoch: int,
         argv: Sequence[str],
         scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         self.calls += 1
         try:
@@ -382,6 +384,8 @@ class SlowRemoval(WritingSandbox):
         lease_epoch: int,
         argv: Sequence[str],
         scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         (self.workspace / "big").write_bytes(b"w" * self.chunk)
         try:

@@ -181,7 +181,13 @@ class Sandbox:
         self.scopes: list[Resolved | None] = []
 
     async def run(
-        self, job_id: uuid.UUID, lease_epoch: int, argv: Sequence[str], scope: Any = None
+        self,
+        job_id: uuid.UUID,
+        lease_epoch: int,
+        argv: Sequence[str],
+        scope: Any = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         self.scopes.append(scope)
         return Run(b"", 0, 0)
