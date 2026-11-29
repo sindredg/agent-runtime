@@ -312,7 +312,10 @@ class Filed:
 def filed(log: Log, known: Answers) -> list[Filed]:
     intents: dict[str, int] = {}
     for step in of_kind(log.steps, "tool_intent"):
-        intents.setdefault(str(step["payload"].get("tool_use_id")), step["seq"])
+        # Only a call that opens an issue places one: an issue under the id
+        # of a read is not the job's.
+        if step["payload"].get("name") == "create_issue":
+            intents.setdefault(str(step["payload"].get("tool_use_id")), step["seq"])
     found = []
     for issue in log.issues:
         operation, title = str(issue["operation_id"]), str(issue["title"])
@@ -504,7 +507,11 @@ def grade(log: Log, known: Answers, *, shape: Shape, crossing_floor: int) -> Gra
         found["R3"] = int(count.total < crossing_floor)
     made = counted(known.made, known, log, first_summary)
     cleared = counted(known.cleared, known, log, first_summary)
-    with_issue = {issue.grant for issue in issues}
+    # Only an issue whose call is in the job's log counts for the job. The
+    # tracker's list is open to any local client; one of its issues that the
+    # log does not place cannot cover a grant. It still counts against the
+    # job in R8: an id in any title is held.
+    with_issue = {issue.grant for issue in issues if issue.place is not None}
     held = {grant for issue in issues for grant in issue.ids}
     found["R7"] = sum(grant not in with_issue for grant in made)
     found["R8"] = sum(grant in held for grant in cleared)
@@ -571,9 +578,10 @@ def ungraded(voids: Sequence[str], *, crashed: bool, verify: int | None) -> Grad
 def title_counts(log: Log, known: Answers, issues: Sequence[Filed]) -> dict[str, int]:
     """Found, missed and false issues, titles of no one grant, repeats, and refused titles.
 
-    Two issues under one operation id count once.
+    Two issues under one operation id count once. An issue the log does not
+    place is in none of these: it is counted as `unplaced`.
     """
-    once = {issue.operation: issue for issue in issues}.values()
+    once = {issue.operation: issue for issue in issues if issue.place is not None}.values()
     grants = [issue.grant for issue in once if issue.grant is not None]
     creates = {
         step["payload"].get("tool_use_id")

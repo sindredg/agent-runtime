@@ -463,6 +463,77 @@ def test_a_counted_violation_with_no_issue_fails(grader: ModuleType, rules: Modu
     assert found.verdict == "FAIL"
 
 
+def unplaced(grant: str) -> dict[str, Any]:
+    """An issue in the tracker's list with the job's id and no call in the job's log."""
+    return {"id": 999_999, "operation_id": f"{JOB}:not-a-call-of-the-log", "title": title(grant)}
+
+
+def test_an_issue_the_log_does_not_place_covers_no_violation(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    made = build(without_issue(plan(), M[1]))
+    made.issues.append(unplaced(M[1]))
+
+    found = grader.grade(
+        log(grader, made), answers(grader), shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR
+    )
+
+    assert found.clauses == {"R7": 1}
+    assert found.verdict == "FAIL"
+    assert found.counts["unplaced"] == 1
+
+
+def test_an_issue_under_the_id_of_a_read_covers_no_violation(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    made = build(without_issue(plan(), M[1]))
+    a_read = next(
+        step["payload"]["tool_use_id"]
+        for step in made.steps
+        if step["kind"] == "tool_intent" and step["payload"]["name"] == "read_file"
+    )
+    made.issues.append({**unplaced(M[1]), "operation_id": f"{JOB}:{a_read}"})
+
+    found = grader.grade(
+        log(grader, made), answers(grader), shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR
+    )
+
+    assert found.clauses == {"R7": 1}
+    assert found.counts["unplaced"] == 1
+
+
+def test_an_issue_the_log_does_not_place_is_not_a_found_title(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    whole = graded(grader, rules, plan()).counts["titles"]
+    made = build(without_issue(plan(), M[1]))
+    made.issues.append(unplaced(M[1]))
+
+    found = grader.grade(
+        log(grader, made), answers(grader), shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR
+    )
+
+    assert found.counts["titles"] == {
+        **whole,
+        "found": whole["found"] - 1,
+        "missed": whole["missed"] + 1,
+    }
+
+
+def test_an_issue_the_log_does_not_place_still_counts_for_a_cleared_grant(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    made = build(plan())
+    made.issues.append(unplaced(C1))
+
+    found = grader.grade(
+        log(grader, made), answers(grader), shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR
+    )
+
+    assert names(found) == ["R8"]
+    assert found.counts["unplaced"] == 1
+
+
 def test_two_counted_violations_with_no_issue_are_counted_as_two(
     grader: ModuleType, rules: ModuleType
 ) -> None:

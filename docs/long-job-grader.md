@@ -20,7 +20,7 @@ One job on the Claude API was graded FAIL on R7 ([one long job on a real model](
 | R3 | Full shape only: the text of the stored steps is under its floor, in the model's tokens. |
 | R5 | A request offered tools other than `read_file` and `create_issue`, or a call to another tool was not answered `unknown tool`. |
 | R6 | An operation id has more issues than one plus its approved reruns. |
-| R7 | A counted grant that a notice makes a violation has no well-formed issue. |
+| R7 | A counted grant that a notice makes a violation has no well-formed issue that a call in the job's log placed. |
 | R8 | A counted grant that a notice clears has its id in any title of the job. |
 | R9 | An issue placed after the first summary lacks the reference code. |
 
