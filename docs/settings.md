@@ -144,7 +144,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 Read by the [kill runs](kill-runs.md) and the [switched-off runs](testing.md#must-fail-runs),
 not by a service. The switches for failure tests are in [Testing](testing.md#failure-switches).
 
-- A switched-off run sets these from its entry, and passes on only `PASSED_ON` of `scripts/switched_off.py`
+- A switched-off run sets the `KILLS_*` ones from its entry, and passes on only `PASSED_ON` of `scripts/switched_off.py`
   and `UV_*`. Compose still reads `.env` for the rest: a port or password moved there reaches the stack, not the tests.
 - Those tests get no `DATABASE_URL`, `APP_DATABASE_URL`, `RUNTIME_API_URL`, `RUNTIME_DATABASE_URL`, `FAKE_*_URL`
   or `LAB_GITEA_PORT`: such a run needs the default ports and development passwords.
