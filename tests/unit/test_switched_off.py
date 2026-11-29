@@ -496,6 +496,14 @@ def test_a_count_whose_command_failed_is_none(
     assert switched_off.unfinished_jobs({}) is None
 
 
+def test_a_count_without_docker_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_docker(args: Any, **more: Any) -> Any:
+        raise FileNotFoundError(args[0])
+
+    monkeypatch.setattr(switched_off.subprocess, "run", no_docker)
+    assert switched_off.unfinished_jobs({}) is None
+
+
 def test_no_job_is_counted_on_the_fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
     def counted(env: Any) -> int:
         raise AssertionError("counted")

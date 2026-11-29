@@ -2602,11 +2602,17 @@ UNFINISHED = "SELECT count(*) FROM jobs WHERE status NOT IN ('succeeded', 'faile
 
 
 def _output(args: tuple[str, ...], env: Mapping[str, str]) -> str | None:
-    """A command's standard output, stripped, or None when it failed. Its errors are shown."""
+    """A command's standard output, stripped, or None when it failed or did not start.
+
+    Its errors are shown.
+    """
     print("+", " ".join(args), flush=True)
-    done = subprocess.run(  # noqa: S603 - fixed commands
-        args, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=False, env=dict(env)
-    )
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed commands
+            args, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=False, env=dict(env)
+        )
+    except OSError:
+        return None
     return done.stdout.strip() if done.returncode == 0 else None
 
 
