@@ -49,7 +49,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   a tool names for its request. After a takeover `create_issue` waits 12 s for
   its request. One the tracker stores later still makes two ([ADR 0025](adr/0025-a-tool-in-the-worker-names-how-long-its-request-can-arrive.md)).
 - On Gitea, the `create_issue` check misses an issue whose marker line a person
-  edited or wrote below, and can be fooled ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
+  edited or wrote below, and can be fooled. It trusts that the issue count Gitea
+  sends with each page counts the list that page came from ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
 - The operation id protects a call the runtime runs again. A model that is
   told a call failed and asks again makes a new call with a new id.
 - A tool in the worker process that is running when its worker loses the
@@ -117,8 +118,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
 - A job that names no tool is asked only about an interrupted call that
   nobody can vouch for, such as an interrupted `run_shell` call.
-- A waiting job waits until a person answers or cancels, or until its
-  deadline. Entering a call's result by hand is not built.
+- Entering a call's result by hand is not built ([how a wait ends](approval.md#ending-the-wait)).
 - The log records that a call was approved or denied, not by whom.
 - A question is posted at least once: a kill, a lost answer or a stall past
   the claim's 12 s repeats it. A worker posts one at a time, so a hanging
