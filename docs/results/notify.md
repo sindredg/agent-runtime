@@ -35,7 +35,7 @@ Each test's pass line, and its result at each commit:
 | Receiver down 30 s | No job ends; each arrives within 60 s of the return | 20 of 20, slowest 8.5 s | 20 of 20, slowest 8.0 s | 20 of 20, slowest 9.6 s |
 
 At `e2e5e97` the receiver-down test also had 10 takeovers, after lease renewals
-timed out in 11 s of the run. At the earlier commits it had none ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
+timed out in 11 s of the run. In the three full runs before it had none ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
 
 The no-kill test holds every job parked 16 s after the last first arrival,
 past the 12 s a claim pushes a row ahead. A second POST of any question in
