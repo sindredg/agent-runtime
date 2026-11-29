@@ -29,8 +29,13 @@ for the run's model and its jobs fit it.
                                                   result. On the long stack: the control
                                                   job only, with no edit
 
-`run` and `rehearse` change files in the checkout. Run them on a clean
-checkout and restore it with `git checkout -- .` afterwards.
+`run` and `rehearse` change files in the checkout: run them on a clean
+checkout. At its end, also after an error or Ctrl-C, a run puts the files
+back, takes the stack down and removes `agent-runtime:dev`, the image built
+from the edited code; a rehearsal ends the same way, and a run with no stack
+only puts the files back. A killed run does none of it: then
+`git checkout -- .`, `docker image rm agent-runtime:dev`, and `make clean`
+after an entry that edits a migration.
 
 `run` starts an entry of the Claude API only with SWITCHED_OFF_PROVIDER=claude.
 Every job then costs money. SWITCHED_OFF_MODEL names the model of that run:
@@ -2642,6 +2647,37 @@ def unfinished_problem(provider: str, env: Mapping[str, str]) -> str | None:
     return None
 
 
+IMAGE = "agent-runtime:dev"  # the image of every service built from the Dockerfile
+# Every container of the project, an overlay's services too, and never a volume.
+# The base file alone, which reads no key. Down, not stop: a stopped container
+# starts again from the removed image, and after a keyed run it holds the key.
+STOP_STACK = ("docker", "compose", "down", "--remove-orphans")
+
+
+def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str]) -> None:
+    """Put each edited file back, then take a started stack down and remove its image.
+
+    Each step runs even when one before it raised. After an edited migration
+    a line says that the database keeps its schema; no volume is deleted.
+    """
+    try:
+        for path, text in originals.items():
+            (ROOT / path).write_text(text)
+    finally:
+        try:
+            if started:
+                try:
+                    _sh(*STOP_STACK, env=env)
+                finally:
+                    _sh("docker", "image", "rm", "--force", IMAGE, env=env)
+        finally:
+            if any(_inside(path, ("migrations/",)) for path in originals):
+                _say(
+                    "The database keeps the schema of the edited migration. `make clean`"
+                    " deletes it with every job; this run deleted no volume."
+                )
+
+
 def run(name: str, *, rehearsal: bool = False) -> int:
     entry = ENTRIES[name]
     # A rehearsal runs on the fake provider, which has a model of its own.
@@ -2683,41 +2719,47 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         print(f"not started: {problem}", file=sys.stderr)
         return 2
     starts = stack_commands(entry.stack, provider)
-    texts = edited_files(entry.edits)
-    for path, text in texts.items():
-        (ROOT / path).write_text(text)
-    _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
-    if entry.stack == "chaos":
-        (ROOT / ".chaos").mkdir(exist_ok=True)
-        # The chaos workers write their records here, as with `make chaos`.
-        (ROOT / ".chaos").chmod(0o777)
-    for command in starts:
-        _sh(*command, env=without_seed(env))
-    (ROOT / JUNIT).parent.mkdir(exist_ok=True)
-    (ROOT / JUNIT).unlink(missing_ok=True)
-    kept = ROOT / KILL_RECORDS
-    before = {found.name for found in kept.glob("*")}
-    nodes = [expect.node for expect in entry.expect]
-    pytest = ["uv", "run", "--frozen", "pytest", "-v", "-s", "-p", "no:cacheprovider"]
-    command = [*pytest, f"--junitxml={JUNIT}", *nodes]
-    # A fixed command; the node ids come from the list above.
-    tests = subprocess.run(command, cwd=ROOT, check=False, env=env)  # noqa: S603
-    _say(f"pytest exit {tests.returncode}")
-    found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
-    lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
-    if entry.record is None:
-        _say("\n".join(lines))
-        return 1 if any(line.startswith("WRONG") for line in lines) else 0
-    records, trouble = new_records(kept, before, entry.record.test)
-    rules = kill_rules()
-    if rehearsal:
-        verdict, reasons = judge_rehearsal(entry, found, records, trouble, head=head, rules=rules)
-    else:
-        _say("\n".join(lines))
-        verdict, reasons = judge_record(entry, lines, records, trouble, head=head, rules=rules)
-    _say("\n".join(reasons))
-    _say(f"{verdict}: {name}")
-    return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
+    texts = edited_files(entry.edits, ROOT)
+    originals = {path: (ROOT / path).read_text() for path in texts}
+    try:
+        for path, text in texts.items():
+            (ROOT / path).write_text(text)
+        _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
+        if entry.stack == "chaos":
+            (ROOT / ".chaos").mkdir(exist_ok=True)
+            # The chaos workers write their records here, as with `make chaos`.
+            (ROOT / ".chaos").chmod(0o777)
+        for command in starts:
+            _sh(*command, env=without_seed(env))
+        (ROOT / JUNIT).parent.mkdir(exist_ok=True)
+        (ROOT / JUNIT).unlink(missing_ok=True)
+        kept = ROOT / KILL_RECORDS
+        before = {found.name for found in kept.glob("*")}
+        nodes = [expect.node for expect in entry.expect]
+        pytest = ["uv", "run", "--frozen", "pytest", "-v", "-s", "-p", "no:cacheprovider"]
+        command = [*pytest, f"--junitxml={JUNIT}", *nodes]
+        # A fixed command; the node ids come from the list above.
+        tests = subprocess.run(command, cwd=ROOT, check=False, env=env)  # noqa: S603
+        _say(f"pytest exit {tests.returncode}")
+        found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
+        lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
+        if entry.record is None:
+            _say("\n".join(lines))
+            return 1 if any(line.startswith("WRONG") for line in lines) else 0
+        records, trouble = new_records(kept, before, entry.record.test)
+        rules = kill_rules()
+        if rehearsal:
+            verdict, reasons = judge_rehearsal(
+                entry, found, records, trouble, head=head, rules=rules
+            )
+        else:
+            _say("\n".join(lines))
+            verdict, reasons = judge_record(entry, lines, records, trouble, head=head, rules=rules)
+        _say("\n".join(reasons))
+        _say(f"{verdict}: {name}")
+        return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
+    finally:
+        end_run(originals, bool(starts), quiet)
 
 
 def run_verdicts(
@@ -2760,34 +2802,38 @@ def run_verdicts(
         except ValueError as error:
             print(f"not started: {error}", file=sys.stderr)
             return 2
+    quiet = without_keys(child_environment(entry, provider, os.environ, model=model))
     # Before the control's stack. The edited job follows a control that passed, whose
     # job is final, and the harness counts the jobs again once its stack is up.
-    problem = unfinished_problem(
-        provider, without_keys(child_environment(entry, provider, os.environ, model=model))
-    )
+    problem = unfinished_problem(provider, quiet)
     if problem is not None:
         print(f"not started: {problem}", file=sys.stderr)
         return 2
-    phases = {"control": run_phase(entry, provider, "control", model)}
-    verdict, reasons = judge_verdicts(
-        entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
-    )
-    if rehearsal:
-        _say("\n".join([*reasons, f"control: {verdict}"]))
-        verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
-        _say(f"{verdict}: {name}")
-        return 0 if verdict == "REHEARSAL OK" else 1
-    if verdict == "PASS":
-        for path, text in texts.items():
-            (ROOT / path).write_text(text)
-        _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
-        phases["edited"] = run_phase(entry, provider, "edited", model)
+    originals = {path: (ROOT / path).read_text() for path in texts}
+    # A rehearsal ends the same way: its stack down and the image removed.
+    try:
+        phases = {"control": run_phase(entry, provider, "control", model)}
         verdict, reasons = judge_verdicts(
-            entry, phases, head=head, provider=provider, rules=rules, model=model
+            entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
         )
-    _say("\n".join(reasons))
-    _say(f"{verdict}: {name}")
-    return 0 if verdict == "PASS" else 1
+        if rehearsal:
+            _say("\n".join([*reasons, f"control: {verdict}"]))
+            verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
+            _say(f"{verdict}: {name}")
+            return 0 if verdict == "REHEARSAL OK" else 1
+        if verdict == "PASS":
+            for path, text in texts.items():
+                (ROOT / path).write_text(text)
+            _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
+            phases["edited"] = run_phase(entry, provider, "edited", model)
+            verdict, reasons = judge_verdicts(
+                entry, phases, head=head, provider=provider, rules=rules, model=model
+            )
+        _say("\n".join(reasons))
+        _say(f"{verdict}: {name}")
+        return 0 if verdict == "PASS" else 1
+    finally:
+        end_run(originals, True, quiet)
 
 
 def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None = None) -> Phase:

@@ -149,6 +149,7 @@ def test_a_switched_off_run_prints_no_marker_of_its_record(
     entry = switched_off.ENTRIES[KEYED]
     for edit in entry.edits:
         (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / edit.path).write_text((ROOT / edit.path).read_text())
     record = {
         "test": entry.record.test,
         "commit": HEAD[:7] + " (uncommitted changes)",

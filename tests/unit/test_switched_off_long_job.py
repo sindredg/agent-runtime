@@ -733,6 +733,13 @@ def stub_run(
     return happened
 
 
+# How a run ends: the stack down and the image removed, as `stub_run` records them.
+ENDED = [
+    ("sh", list(switched_off.STOP_STACK)),
+    ("sh", ["docker", "image", "rm", "--force", "agent-runtime:dev"]),
+]
+
+
 def test_the_long_job_entry_is_refused_on_unfinished_jobs_before_the_control(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -751,7 +758,7 @@ def test_a_failed_control_writes_no_edit_and_is_a_finding(
     before = (tmp_path / switched_off.AGENT).read_text()
 
     assert switched_off.run(NAME) == 1
-    assert happened == [("phase", ("control", False))]
+    assert happened == [("phase", ("control", False)), *ENDED]
     assert (tmp_path / switched_off.AGENT).read_text() == before
     assert capsys.readouterr().out.splitlines()[-1] == f"FINDING: {NAME}"
 
@@ -776,11 +783,33 @@ def test_a_passed_control_is_followed_by_the_edit_and_the_edited_job(
     happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
 
     assert switched_off.run(NAME) == 0
-    assert [kind for kind, _ in happened] == ["phase", "sh", "phase"]
+    assert [kind for kind, _ in happened] == ["phase", "sh", "phase", "sh", "sh"]
     assert happened[0] == ("phase", ("control", False))
     assert happened[1][1][:3] == ["git", "--no-pager", "diff"]
     assert happened[2] == ("phase", ("edited", True))
+    assert happened[3:] == ENDED
+    assert (tmp_path / switched_off.AGENT).read_text() == (ROOT / switched_off.AGENT).read_text()
     assert capsys.readouterr().out.splitlines()[-1] == f"PASS: {NAME}"
+
+
+def test_an_edited_job_that_raises_leaves_the_checkout_as_it_was_and_the_stack_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    stubbed = switched_off.run_phase
+
+    def run_phase(entry: Any, provider: str, name: str, model: str | None = None) -> Any:
+        found = stubbed(entry, provider, name, model)
+        if name == "edited":
+            raise subprocess.CalledProcessError(1, ["docker", "compose", "up"])
+        return found
+
+    monkeypatch.setattr(switched_off, "run_phase", run_phase)
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.run(NAME)
+    assert (tmp_path / switched_off.AGENT).read_text() == (ROOT / switched_off.AGENT).read_text()
+    assert happened[2] == ("phase", ("edited", True))
+    assert happened[3:] == ENDED
 
 
 def test_a_run_started_on_sonnet_runs_both_jobs_on_it_and_wants_it_in_both_records(

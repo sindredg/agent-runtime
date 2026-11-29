@@ -1343,6 +1343,19 @@ def test_each_entry_is_refused_off_main_and_checked_before_it_runs() -> None:
     assert entry < index(each, "\n          make switched-off\n")
 
 
+def seeded(tmp_path: Path, entry: Any) -> dict[str, str]:
+    """Each file the entry edits, copied from the checkout to `tmp_path`: the originals."""
+    originals = {edit.path: (ROOT / edit.path).read_text() for edit in entry.edits}
+    for path, text in originals.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    return originals
+
+
+# What a run that started a stack ends with.
+ENDED = [list(switched_off.STOP_STACK), ["docker", "image", "rm", "--force", "agent-runtime:dev"]]
+
+
 @pytest.mark.parametrize(
     ("name", "started"),
     [("tool-timeout-off", [["make", "up"]]), ("workspace-walk-stop-off", [])],
@@ -1350,30 +1363,119 @@ def test_each_entry_is_refused_off_main_and_checked_before_it_runs() -> None:
 def test_a_run_makes_every_edit_and_starts_only_its_stack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, started: list[list[str]]
 ) -> None:
-    """The edits are read from the checkout and written to `tmp_path`; nothing starts."""
+    """The edits are read from `tmp_path` and written there; nothing starts."""
     entry = switched_off.ENTRIES[name]
-    for edit in entry.edits:
-        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+    originals = seeded(tmp_path, entry)
     commands: list[list[str]] = []
+    while_tested: list[dict[str, str]] = []
 
     def sh(*args: str, env: Any) -> None:
         commands.append(list(args))
 
+    def pytest_run(*args: Any, **more: Any) -> Any:
+        while_tested.append({path: (tmp_path / path).read_text() for path in originals})
+        return SimpleNamespace(returncode=1)
+
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(
-        switched_off.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1)
-    )
+    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     # No junit file: the run is wrong, and has edited the files and started its stack.
     assert switched_off.run(name) == 1
     assert commands[0][:3] == ["git", "--no-pager", "diff"]
-    assert commands[1:] == started
+    # A run that started a stack takes it down and removes its image; one with none does not.
+    assert commands[1:] == started + (ENDED if started else [])
     expected = switched_off.edited_files(entry.edits, ROOT)
-    assert {path: (tmp_path / path).read_text() for path in expected} == expected
+    assert while_tested == [expected]
     for edit in entry.edits:
         assert edit.new in expected[edit.path]
+    # And the files are back.
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+
+
+@pytest.mark.parametrize("fails", ["stack", "pytest"])
+def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The start of the stack fails, or Ctrl-C stops pytest: the run raises, and still ends."""
+    entry = switched_off.ENTRIES["refusal-triggers-off"]
+    originals = seeded(tmp_path, entry)
+    # Each command, and whether every edited file was back to its original then.
+    happened: list[tuple[list[str], bool]] = []
+
+    def back() -> bool:
+        return all((tmp_path / path).read_text() == text for path, text in originals.items())
+
+    def sh(*args: str, env: Any) -> None:
+        happened.append((list(args), back()))
+        if fails == "stack" and list(args) == ["make", "up"]:
+            raise subprocess.CalledProcessError(2, list(args))
+
+    def pytest_run(args: list[str], **more: Any) -> Any:
+        happened.append((list(args[:4]), back()))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    raised = subprocess.CalledProcessError if fails == "stack" else KeyboardInterrupt
+    with pytest.raises(raised):
+        switched_off.run("refusal-triggers-off")
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+    failed = ["make", "up"] if fails == "stack" else ["uv", "run", "--frozen", "pytest"]
+    at = [command for command, _ in happened].index(failed)
+    # The edits were in place when it failed, and back before the stack was stopped.
+    assert happened[at] == (failed, False)
+    assert happened[at + 1 :] == [(ENDED[0], True), (ENDED[1], True)]
+
+
+@pytest.mark.parametrize(("name", "said"), [("refusal-triggers-off", True), ("budget-off", False)])
+def test_a_run_that_edited_a_migration_says_make_clean_is_needed_and_deletes_no_volume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    said: bool,
+) -> None:
+    """The database keeps the schema the edited migration made. Only `make clean` deletes it."""
+    seeded(tmp_path, switched_off.ENTRIES[name])
+    commands: list[list[str]] = []
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    monkeypatch.setattr(
+        switched_off.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1)
+    )
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    assert switched_off.run(name) == 1
+    out = capsys.readouterr().out
+    assert ("`make clean` deletes it with every job; this run deleted no volume." in out) is said
+    assert commands[-2:] == ENDED
+    assert [c for c in commands if {"--volumes", "-v"} & set(c) or "volume" in " ".join(c)] == []
+
+
+def test_a_stop_that_fails_still_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        if list(args) == ENDED[0]:
+            raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    (tmp_path / "src").mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.end_run({"src/x.py": "original\n"}, True, {})
+    assert commands == ENDED
+    assert (tmp_path / "src/x.py").read_text() == "original\n"
 
 
 def test_the_workflow_reads_the_repository_only_and_keeps_no_credentials() -> None:
@@ -1446,8 +1548,7 @@ def test_an_entry_name_outside_the_pattern_is_refused(
 def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for edit in KEYED.edits:
-        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+    seeded(tmp_path, KEYED)
     calls: list[tuple[list[str], dict[str, str]]] = []
 
     def sh(*args: str, env: Any) -> None:
@@ -1469,10 +1570,12 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     commands = [args for args, _ in calls]
     assert commands[1][:3] == ["docker", "compose", "-f"]
     assert commands[2][:4] == ["uv", "run", "--frozen", "pytest"]
+    # It ends as a run does: the stack down and the image removed.
+    assert commands[3:] == ENDED
     assert not [args for args in commands if "docker-compose.claude.yml" in args]
     for _, env in calls:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
-    assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake", "fake"]
+    assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake"] * 4
 
 
 def test_a_rehearsal_counts_no_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
