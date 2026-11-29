@@ -27,7 +27,6 @@ from runtime.store.jobs import claim_job, get_job
 from runtime.store.steps import StepKind, read_steps
 
 from .conftest import (
-    DEADLINE,
     Connection,
     add_step,
     alembic,
@@ -134,8 +133,8 @@ def test_the_first_step_chains_from_the_job_id(database_url: str) -> None:
 def test_a_hash_the_writer_sends_is_overwritten(database_url: str) -> None:
     async def body(conn: Connection) -> UUID:
         job_id: UUID = await conn.fetchval(
-            "INSERT INTO jobs (spec, token_budget, deadline) VALUES ('{}', 1000, $1) RETURNING id",
-            DEADLINE,
+            "INSERT INTO jobs (spec, token_budget, deadline)"
+            " VALUES ('{}', 1000, clock_timestamp() + interval '1 hour') RETURNING id"
         )
         await conn.execute(
             "INSERT INTO steps (job_id, seq, kind, payload, lease_epoch, hash)"
@@ -405,8 +404,7 @@ def test_the_migration_hashes_the_steps_that_exist(empty_database_url: str) -> N
         for _ in range(2):
             job_id = await conn.fetchval(
                 "INSERT INTO jobs (spec, token_budget, deadline)"
-                " VALUES ('{}', 1000, $1) RETURNING id",
-                DEADLINE,
+                " VALUES ('{}', 1000, clock_timestamp() + interval '1 hour') RETURNING id"
             )
             for seq in (1, 2, 3):
                 await conn.execute(
