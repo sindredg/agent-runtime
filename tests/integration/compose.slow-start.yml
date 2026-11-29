@@ -1,0 +1,20 @@
+# A worker that is slow to start, for tests/integration/test_worker_start.py:
+# the stack's worker service with its health check, and a command that
+# writes the first heartbeat only after SLOW_START_SECONDS, as a worker on a
+# loaded host does after its start-up checks. No database, Docker socket or
+# other service, and the test gives it a project name of its own, so it
+# never touches the stack.
+name: agent-runtime-slow-start
+
+services:
+  worker:
+    extends:
+      file: ../../docker-compose.yml
+      service: worker
+    command:
+      - /bin/sh
+      - -c
+      - sleep ${SLOW_START_SECONDS:?}; while :; do touch /tmp/worker.alive; sleep 5; done
+    depends_on: !reset {}
+    volumes: !reset []
+    group_add: !reset []
