@@ -13,11 +13,13 @@ from collections.abc import Sequence
 from typing import TextIO
 from uuid import UUID
 
+from asyncpg import PostgresError
 from sqlalchemy import text
 from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from runtime.store.chain import ChainCheck, UnknownJob, verify_job
-from runtime.store.engine import create_engine
+from runtime.store.engine import DatabaseUrlError, create_engine
 
 # The stack's development default for the app role, published on localhost.
 DEFAULT_DATABASE_URL = "postgresql://runtime_app:runtime-app-dev@127.0.0.1:5432/runtime"
@@ -40,17 +42,34 @@ def _report(job_id: UUID, check: ChainCheck, out: TextIO, *, quiet: bool) -> Non
 
 
 def _reason(error: BaseException) -> str:
-    """One line about a database error, without the URL or the statement."""
+    """One line about a database error, without the URL or the statement.
+
+    The text is shown only for a network error, an error the server sent,
+    and this module's own. The driver's other errors, such as a refused
+    `command_timeout` or `gsslib`, repeat the value of a query parameter,
+    which can be the tail of a password that was not URL-encoded.
+    """
     cause: BaseException = error
     if isinstance(error, DBAPIError) and error.orig is not None:
         # The driver's own error is behind SQLAlchemy's adapter.
         cause = error.orig.__cause__ or error.orig
+    name = type(cause).__name__
     if isinstance(cause, TypeError) and "unexpected keyword argument" in str(cause):
-        # asyncpg names the query key it refused, which can be the tail of a
-        # password that was not URL-encoded.
-        return "TypeError: the URL has a query parameter the driver does not take"
+        # asyncpg names the query key it refused.
+        return f"{name}: the URL has a query parameter the driver does not take"
+    if not isinstance(cause, (OSError, PostgresError, DatabaseUrlError)):
+        return f"{name}: its text is not shown, as it can repeat a part of the URL"
     lines = str(cause).splitlines()
-    return f"{type(cause).__name__}: {lines[0] if lines else ''}"
+    return f"{name}: {lines[0] if lines else ''}"
+
+
+async def _connect(engine: AsyncEngine) -> AsyncConnection:
+    try:
+        return await engine.connect()
+    except AttributeError:
+        # asyncpg takes a `loop=` query parameter as its event loop, and
+        # fails on the text. Caught here only: elsewhere it is a fault.
+        raise DatabaseUrlError("the URL has a query parameter the driver cannot use") from None
 
 
 async def verify(
@@ -68,7 +87,8 @@ async def verify(
         print("runtime: cannot check: the database URL cannot be read", file=err)
         return EXIT_CANNOT_CHECK
     try:
-        async with engine.connect() as conn:
+        conn = await _connect(engine)
+        try:
             await conn.execute(text("SET TRANSACTION READ ONLY"))
             # One statement per job: a by-hand check, not a hot path.
             if job_ids is None:
@@ -85,6 +105,8 @@ async def verify(
                 mismatched += bool(check.mismatches)
                 _report(job_id, check, out, quiet=quiet)
             await conn.rollback()
+        finally:
+            await conn.close()
     # TypeError: asyncpg refuses a URL parameter it does not know, such as
     # libpq's `sslmode`. ValueError: it refuses the value of one it knows.
     except (SQLAlchemyError, OSError, TypeError, ValueError) as error:

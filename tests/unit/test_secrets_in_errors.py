@@ -11,6 +11,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 import pytest
+from asyncpg import InvalidPasswordError
 
 from runtime.cli import build_parser, main
 from runtime.config import ApiConfig, ConfigError, ProviderConfig, WorkerConfig
@@ -18,6 +19,7 @@ from runtime.store import migrate, roles
 from runtime.store.engine import DatabaseUrlError, create_engine, sqlalchemy_url
 from runtime.store.roles import wait_for_app_role
 from runtime.tools.trackers import _issue
+from runtime.verify import _reason
 
 SECRET = "s3cret-marker"  # noqa: S105 - a marker, not a secret
 # What a worker needs to start, without a tracker.
@@ -192,3 +194,63 @@ def test_verify_does_not_name_a_query_key_the_driver_refuses() -> None:
     assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
     assert err.getvalue().startswith("runtime: cannot check the database: TypeError")
     assert SECRET not in out.getvalue() + err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "key", ["command_timeout", "target_session_attrs", "gsslib", "record_class"]
+)
+def test_verify_does_not_repeat_a_query_value_the_driver_refuses(key: str) -> None:
+    """The password `x@127.0.0.1:9?<key>=<marker>` was not URL-encoded: its tail is the value."""
+    out, err = io.StringIO(), io.StringIO()
+    url = f"postgresql://runtime:x@127.0.0.1:9?{key}={SECRET}@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    assert err.getvalue().startswith("runtime: cannot check the database: ")
+    assert err.getvalue().endswith(": its text is not shown, as it can repeat a part of the URL\n")
+    assert SECRET not in out.getvalue() + err.getvalue()
+
+
+def test_verify_reports_a_loop_parameter_as_cannot_check() -> None:
+    """asyncpg takes `loop=` as its event loop and fails with AttributeError."""
+    out, err = io.StringIO(), io.StringIO()
+    url = f"postgresql://runtime:x@127.0.0.1:9?loop={SECRET}@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    assert err.getvalue() == (
+        "runtime: cannot check the database:"
+        " DatabaseUrlError: the URL has a query parameter the driver cannot use\n"
+    )
+    assert SECRET not in out.getvalue()
+
+
+def test_verify_still_says_why_it_cannot_connect() -> None:
+    """A network error or the server's own refusal names no part of the URL's query."""
+    out, err = io.StringIO(), io.StringIO()
+    url = "postgresql://runtime:x@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    assert "ConnectionRefusedError: [Errno 111]" in err.getvalue()
+    refused = InvalidPasswordError('password authentication failed for user "runtime"')
+    assert _reason(refused) == (
+        'InvalidPasswordError: password authentication failed for user "runtime"'
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    # The fullwidth sign is a `#` after NFKC normalization, which urlsplit refuses.
+    [f"http://tracker\N{FULLWIDTH NUMBER SIGN}{SECRET}:8000", f"http://tracker:{SECRET}"],
+    ids=["not NFKC", "port not a number"],
+)
+def test_a_tracker_url_that_does_not_parse_is_not_repeated(url: str) -> None:
+    with pytest.raises(ConfigError) as refused:
+        WorkerConfig.from_env({**WORKER_ENV, "TRACKER_URL": url})
+    assert str(refused.value) == "TRACKER_URL is not a URL"
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__ is True
+
+
+def test_the_provider_config_leaves_the_base_url_out_of_its_repr() -> None:
+    """A login written into ANTHROPIC_BASE_URL would show if the object were logged."""
+    base_url = f"https://user:{SECRET}@provider.example"
+    provider = ProviderConfig(api_key="k", base_url=base_url, model="m", max_tokens=1)
+    assert SECRET not in repr(provider)
+    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": base_url})
+    assert SECRET not in repr(worker)
