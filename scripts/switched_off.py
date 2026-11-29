@@ -138,8 +138,10 @@ LONG_JOB_ANSWERS = f"{LONG_JOB}::test_no_answer_is_in_the_record_the_output_or_t
 # The message of that test's assert on what it found: its one failure that is a leak.
 ANSWER_FOUND = "the record, the output or a saved worker log holds an answer of the job"
 # How pytest runs a phase: short tracebacks, and output captured for the
-# answers test. A failure then prints its message and the count, no more.
-LONG_JOB_PYTEST = ("-v", "--tb=short")
+# answers test and shown for no test. A failure then prints its message and
+# the count, no more: a failed test's captured output would hold the record,
+# before the answers test has looked at it.
+LONG_JOB_PYTEST = ("-v", "--tb=short", "--show-capture=no")
 # The tests that a run with no stack, the lab's stack and the long stack may
 # name. On the Claude API the long stack runs the long-job harness instead.
 STACK_TESTS = {"none": "tests/unit/", "lab": "tests/lab/", "long": "tests/long/"}
@@ -2395,8 +2397,25 @@ def start_problem(name: str, asked: str, *, rehearsal: bool) -> str | None:
     return None
 
 
+# The long-job harness's private seed: it makes the job and its answer key.
+SEED_VARIABLE = "LONG_JOB_SEED"
+# With make's own record of its command line, which holds a seed given there.
+SEED_VARIABLES = (SEED_VARIABLE, "MAKEFLAGS", "MFLAGS", "MAKEOVERRIDES")
+
+
 def without_keys(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: value for name, value in env.items() if name not in KEY_VARIABLES}
+    """`env` without the provider keys and the long-job seed: for a process that needs neither."""
+    return {
+        name: value
+        for name, value in env.items()
+        if name not in KEY_VARIABLES and name not in SEED_VARIABLES
+    }
+
+
+def without_seed(env: Mapping[str, str]) -> dict[str, str]:
+    """`env` for a stack start. The key stays, for the Claude overlay; no container reads
+    the seed."""
+    return {name: value for name, value in env.items() if name not in SEED_VARIABLES}
 
 
 def child_environment(
@@ -2511,7 +2530,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         # The chaos workers write their records here, as with `make chaos`.
         (ROOT / ".chaos").chmod(0o777)
     for command in starts:
-        _sh(*command, env=env)
+        _sh(*command, env=without_seed(env))
     (ROOT / JUNIT).parent.mkdir(exist_ok=True)
     (ROOT / JUNIT).unlink(missing_ok=True)
     kept = ROOT / KILL_RECORDS
@@ -2594,7 +2613,7 @@ def run_phase(entry: SwitchedOff, provider: str, phase: str) -> Phase:
     """One phase: start the stack, run the entry's tests and the answers test, read the record."""
     env = child_environment(entry, provider, os.environ, phase)
     for command in stack_commands(entry.stack, provider):
-        _sh(*command, env=env)
+        _sh(*command, env=without_seed(env))
     junit = JUNIT.with_name(f"junit-{phase}.xml")
     (ROOT / junit).parent.mkdir(exist_ok=True)
     (ROOT / junit).unlink(missing_ok=True)
