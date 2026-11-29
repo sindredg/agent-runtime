@@ -78,8 +78,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   and a large `fallocate` only once the space is taken. One call can still
   fill the disk that holds the Docker volumes, Postgres among them. The hard
   limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
-- A command can also write to `/dev/shm` (counted against its memory) and
-  `/dev/mqueue`. Neither outlives the call.
+- A command can also write to `/dev/shm` (counted against its memory) and `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
   creates it after that, it stays `created`, without running. The sweep removes workspaces only.
@@ -101,23 +100,19 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - `token_budget` is not a hard bound. A model call that is cut off can be
   billed and is not counted. A job can be taken over 5 times, and can make
   up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
-- The bound counts tool results by their bytes, a token for each. A job with
-  large tool results stops well before its budget is spent.
+- The bound counts tool results by their bytes, a token for each. A job with large tool results stops well before its budget is spent.
 - The bound assumes a token is never shorter than one byte. The budget and the
   summary trigger count `input_tokens` and `output_tokens` only, not prompt
   cache reads or other names a provider reports. The runtime asks for no cache.
-- A worker with more tools than the one before it relies on the 1024
-  allowance to cover the difference in tool definitions.
+- A worker with more tools than the one before it relies on the 1024 allowance to cover the difference in tool definitions.
 - The [repeat stop](halt.md#a-job-that-repeats-itself) misses a loop over two or more calls, an input
   that changes a little each time, and a result that changes on its own, such
   as a time stamp. A poll that sees the same answer 5 times is stopped too.
 - A halt waits for container removals and the fenced write that ends the job.
   A slow Docker daemon can push a cancel or a deadline past 5 s.
 - A cancel answered 202 can still end `succeeded` or `failed` as the job ends.
-- The deadline timer reads the database clock once, then counts on the
-  monotonic clock. A wall clock step while it waits moves the stop by as much.
-- The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A
-  slow database can push a stop past `STOP_GRACE_SECONDS`.
+- The deadline timer reads the database clock once, then counts on the monotonic clock. A wall clock step while it waits moves the stop by as much.
+- The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A slow database can push a stop past `STOP_GRACE_SECONDS`.
 
 ## Approval
 
@@ -148,3 +143,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   with its error and open question's reason, both text a target can write. A listed id gives the
   job's spec and every step.
 - The size of a request body is not capped. Only the fields are limited.
+
+## Images
+
+- A Trivy scan on 2026-11-29 lists findings that wait for a rebuild: `libzstd1` in the Debian-based images, Go's standard library in Postgres's `gosu`, which links no TLS or network code, and `libxml2` in the [lab's](lab-demo.md) Gitea.
+- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves past its pin; the pin is moved by hand. A new version under a new tag is not reported.
