@@ -1,8 +1,8 @@
 # Testing
 
 Nine suites, each with its own needs. Nothing here calls a paid API except
-the contract test, `make kills-claude` and `make long-job-claude`, which are
-started by hand ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
+the contract test, `make kills-claude`, `make long-job-claude` and a
+switched-off entry of the Claude API, which are started by hand ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
 ```mermaid
 flowchart LR
