@@ -27,7 +27,7 @@ its control failed R7 ([results](results/long-job-real-model.md)). The full-shap
 A runtime failure is also a crash record for the job in a worker's log, or
 a job that failed on a runtime error. It wins over a void, which stays
 listed. VOID covers a clock step, a tracker restart, a harness error, a
-failed job with no request and a spend cap.
+failed job with no request, a spend cap, and a request step that does not name the record's model.
 
 - A spend cap's `counts.site` names its form: `spend_cap` for a 429 answer,
   `stream_spend_cap` for one inside a stream.
@@ -60,9 +60,8 @@ When no failure holds, the run must still show enough:
   over at least three times;
 - on the full shape, a count that is there and whole;
 - `runtime verify` exits 0 or 1;
-- grading did not raise. An error inside grading lists `grading_error` and
-  keeps its type name in the record's field of that name. A crash or
-  verify's exit 1 still makes it FAIL_RUNTIME, and a void of the run VOID.
+- grading did not raise; an error inside it lists `grading_error`. A crash
+  or verify's exit 1 still makes it FAIL_RUNTIME, and a void of the run VOID.
 
 ## The count
 
@@ -115,8 +114,7 @@ most 15,000,000 tokens on `claude-haiku-5-5` and 8,000,000 on `claude-sonnet-5-5
 | `scripts/long_job_keyed.py corpus-count` | The tokens of a seed's whole corpus. It takes the committed seed too: the graded job is sized from this count, and it prints a count only. |
 | Entry `long-notices-dropped` | Mode `must-fail`, on `claude-haiku-5-5` or `claude-sonnet-5-5`: a control job, then a job whose first summary drops the notices ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)). |
 
-- **`counts`** runs short jobs one after another, with no kill, and records
-  their counts with no verdict.
+- **`counts`** runs short jobs one after another, with no kill and no verdict.
 - **`graded`** runs one full-shape job with the three kills. After the job
   it counts the stored text with `CLAUDE_API_KEY` from the environment. The
   session is green only on PASS: any other verdict, VOID included, fails it.
@@ -137,6 +135,8 @@ most 15,000,000 tokens on `claude-haiku-5-5` and 8,000,000 on `claude-sonnet-5-5
 - A graded job's line has the verdict, every clause with its count, the
   floors, the kills, the reported counts and `grading_error`.
 - A `counts` session writes a line per job and a line of their sum.
+- `grading_error` holds only the type name of an error inside grading or the
+  counts. A `counts` session with one still writes every line, and is red.
 - Every line holds counts and fixed words only: no title, id, code or text
   of the job.
 
