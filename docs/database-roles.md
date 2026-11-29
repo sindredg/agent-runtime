@@ -61,7 +61,7 @@ the role:
 - may create objects in the schema `public`.
 
 A worker with `SUMMARY_TRIGGER` set also stops, with `SchemaError`, when the
-check on a step's kind does not allow `summary` (a database below migration 0012).
+check on a step's kind does not name `summary` (a database below migration 0012).
 
 Connected as the owner, both would run, and nothing on the step log would
 hold them back. A database that cannot be reached yet is tried again every
@@ -78,3 +78,21 @@ hold them back. A database that cannot be reached yet is tried again every
   `127.0.0.1`. See [Known limits](limits.md#api).
 - A change to a job's columns by `runtime_app` is not refused. The fence and
   the gate in the code are what limit it.
+
+The start check trusts the database's administrator. Each case below needs
+a grant or a change by the owner or a superuser first, and the stack makes none:
+
+- It counts the rights a role holds or inherits. Any right [the check lists](#the-start-check)
+  that the role reaches only through `SET ROLE` passes, superuser included.
+  Membership in the owner is refused either way.
+- `migrate` creates `runtime_app` only if it is missing, and then sets its login
+  and password. A role made beforehand with CREATEROLE, CREATEDB, REPLICATION or
+  BYPASSRLS keeps them, and the check reads only SUPERUSER.
+- It does not look at membership in `pg_execute_server_program` or
+  `pg_write_server_files`, or at `SET` on `session_replication_role`, which
+  switches the chain's trigger off for the role's own session.
+- `CREATE` on the database passes: a schema named after the role would shadow
+  the services' tables, which they name unqualified.
+- It reads `current_user`, not `session_user`.
+- The summary check reads the text of `steps_kind_valid`. A constraint rewritten
+  to name `summary` and refuse it passes. The worker then pays for summaries it cannot store.

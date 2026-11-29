@@ -30,18 +30,17 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - The worker's lease deadline is on its monotonic clock, the lease itself on
   the database clock. A suspended machine, or a database clock set forward,
   lets one check pass on a lease that is over. The write is still refused.
-- A job is failed at its sixth takeover, also when the workers were lost for
-  reasons that have nothing to do with the job. The limit is a constant.
+- A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant.
 - A 429 or 529 and, up to a cap, an error that may pass are waited out.
   Other failed calls fail the job. Workers share no limit ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
-  log stores Anthropic's message shapes, so a second provider needs a new
-  step format ([issue 265](https://github.com/sindredg/agent-runtime/issues/265)).
+  log stores Anthropic's message shapes, so a second provider needs a new step format.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
 - Without `SUMMARY_TRIGGER` a job that outgrows the model's context window
   fails. With it, a summary can drop what a later step needs, and no older
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
-- All workers have to see the same workspace directory. The stack uses one volume on one host.
+- The stack is one host with one Postgres and one workspace volume, which all workers
+  have to see. Losing the host or Postgres stops every job. No recovery objective is stated.
 - A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep.
   A workspace root that no running worker mounts is not swept.
 
@@ -82,9 +81,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - A command can also write to `/dev/shm` (counted against its memory) and
   `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
-  stays on the host stopped. The sweep removes workspaces only ([issue 45](https://github.com/sindredg/agent-runtime/issues/45)).
-- A container whose `create` was cut off is removed by name. If Docker had
-  not created it yet, it is left in the `created` state, without running.
+  stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
+  creates it after that, it stays `created`, without running. The sweep removes workspaces only.
 - What a scope does not cover is on [Scope](scope.md#limits).
 - `read_file` checks paths and symlinks, not hard links. Nothing built so far
   can create a hard link out of a workspace. It checks the file it opened,
@@ -105,8 +103,9 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
 - The bound counts tool results by their bytes, a token for each. A job with
   large tool results stops well before its budget is spent.
-- The bound assumes a token is never shorter than one byte. Tokens a provider
-  reports under other names, such as prompt cache reads, are not counted.
+- The bound assumes a token is never shorter than one byte. The budget and the
+  summary trigger count `input_tokens` and `output_tokens` only, not prompt
+  cache reads or other names a provider reports. The runtime asks for no cache.
 - A worker with more tools than the one before it relies on the 1024
   allowance to cover the difference in tool definitions.
 - The [repeat stop](halt.md#a-job-that-repeats-itself) misses a loop over two or more calls, an input
@@ -144,6 +143,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   [roles](database-roles.md). A local process can write jobs and steps
   directly, past the fence and the gate. As the owner it can switch the
   [chain's](step-log-chain.md) triggers off and rewrite the log.
+- The services' start check trusts the database's administrator ([what passes it](database-roles.md#what-this-does-not-protect)).
 - Anyone who reaches the API can list every job, also on the status page,
   with its error and open question's reason, both text a target can write. A listed id gives the
   job's spec and every step.
