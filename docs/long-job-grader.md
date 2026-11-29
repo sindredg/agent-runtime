@@ -31,8 +31,7 @@ failed job with no request and a spend cap.
 
 - A spend cap's `counts.site` names its form: `spend_cap` for a 429 answer,
   `stream_spend_cap` for one inside a stream.
-- On a job that did not succeed, R7, R8 and R9 are still listed. They are
-  no evidence about the model.
+- On a job that did not succeed, R7, R8 and R9 are listed but are no evidence about the model.
 
 ## Counted grants and titles
 
@@ -74,8 +73,7 @@ When no failure holds, the run must still show enough:
 - A chunk's value is its count less the count of a one-character message,
   so the total is never over the text's own.
 
-The grader takes the count as an input and calls no model. The short shape
-has no count clause.
+The grader takes the count as an input and calls no model.
 
 ## The run on the fake provider
 
@@ -148,3 +146,5 @@ most 15,000,000 tokens on `claude-haiku-5-5` and 8,000,000 on `claude-sonnet-5-5
   the kills and the grader end to end, not how a model reviews.
 - The keyed paths are tested with stubs and recorders. The entry passed on the Claude API ([result](results/long-job-real-model.md)).
   The fake's reviewer does not follow an edited summary, so on the fake the entry's edited job shows nothing.
+- The grade assumes nobody else writes to the tracker, and takes titles from it, not from the log.
+  Any local client can add issues to the fake tracker, or clear it and post others under any operation id.
