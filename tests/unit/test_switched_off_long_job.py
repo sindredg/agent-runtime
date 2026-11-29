@@ -735,7 +735,7 @@ def stub_run(
 
 # How a run ends: the stack down and the image removed, as `stub_run` records them.
 ENDED = [
-    ("sh", list(switched_off.STOP_STACK)),
+    ("sh", ["docker", "compose", "-f", "docker-compose.yml", "down", "--remove-orphans"]),
     ("sh", ["docker", "image", "rm", "--force", "agent-runtime:dev"]),
 ]
 

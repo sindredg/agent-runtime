@@ -1367,7 +1367,10 @@ def seeded(tmp_path: Path, entry: Any) -> dict[str, str]:
 
 
 # What a run that started a stack ends with.
-ENDED = [list(switched_off.STOP_STACK), ["docker", "image", "rm", "--force", "agent-runtime:dev"]]
+ENDED = [
+    ["docker", "compose", "-f", "docker-compose.yml", "down", "--remove-orphans"],
+    ["docker", "image", "rm", "--force", "agent-runtime:dev"],
+]
 
 
 @pytest.mark.parametrize(

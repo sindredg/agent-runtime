@@ -2658,10 +2658,11 @@ def unfinished_problem(provider: str, env: Mapping[str, str]) -> str | None:
 
 
 IMAGE = "agent-runtime:dev"  # the image of every service built from the Dockerfile
-# Every container of the project, an overlay's services too, and never a volume.
-# The base file alone, which reads no key. Down, not stop: a stopped container
-# starts again from the removed image, and after a keyed run it holds the key.
-STOP_STACK = ("docker", "compose", "down", "--remove-orphans")
+# Every container of the project, and never a volume: the orphans are the services
+# only an overlay names, the lab's Gitea. The base file alone, which reads no key.
+# Down, not stop: a stopped container starts again from the removed image, and
+# after a keyed run it holds the key.
+STOP_STACK = (*BASE_FILE, "down", "--remove-orphans")
 
 
 def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str]) -> None:
