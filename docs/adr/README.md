@@ -57,8 +57,9 @@ There is no record 0024: it was withdrawn before anything was built.
 
 An accepted record keeps its text. Four sentences in them are corrected here:
 
-- [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md): the run log no longer shows
-  "raw contract responses". It shows the contract test's [API-only list](../contract-test.md#both-directions). The raw responses are not kept.
+- [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md): the Results step no longer
+  prints the "raw contract responses". It prints the [API-only list](../contract-test.md#both-directions).
+  A failed assert in the contract test can still print part of an answer ([issue 308](https://github.com/sindredg/agent-runtime/issues/308)).
 - [0032](0032-seed-files-up-to-8-mib.md): a seed takes "at most a tenth" of the walk's limits in
   bytes and entries. In depth it takes an eighth: 32 of 256 levels.
 - [0033](0033-summarise-a-long-conversation-as-a-step.md): that the API accepts the summary request

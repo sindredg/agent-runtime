@@ -721,6 +721,19 @@ def test_a_quiet_step_whose_script_changed_by_one_character_is_no_longer_quiet()
     assert unwrapped([("manual-runs.yml", changed)]) == [("manual-runs.yml", "claude", "Commit")]
 
 
+@pytest.mark.parametrize("line", ["uv run --frozen pytest -v tests/x", "make chaos"])
+def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """A reviewed script still may not run pytest or a listed target."""
+    step = one_step("manual-runs.yml", "claude", "Commit")
+    assert step.run is not None
+    tests = Step(step.job, step.name, run=[*step.run, line])
+    assert tests.run is not None
+    monkeypatch.setitem(QUIET, step.name, (*QUIET[step.name], tuple(tests.run)))
+    assert unwrapped([("manual-runs.yml", tests)]) == [("manual-runs.yml", "claude", "Commit")]
+
+
 def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
     """The raw exchanges hold the API's whole answers. A step prints the API-only list only."""
     paths = [
