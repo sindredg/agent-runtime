@@ -107,15 +107,15 @@ worker calls the run's provider.
 ## On the Claude API
 
 A run starts only when `scripts/long_job_keyed.py check` finds nothing to
-refuse. A `counts` run has 10 jobs, and a short-shape run's jobs together
-get at most 15,000,000 tokens.
+refuse. A `counts` run has 10 jobs. A short-shape run's jobs together get at
+most 15,000,000 tokens on `claude-haiku-5-5` and 8,000,000 on `claude-sonnet-5-5`.
 
 | Path | What it runs |
 |---|---|
-| `make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5` | Mode `counts` or `graded` on the long stack with the Claude overlay. |
+| `make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5` | Mode `counts` or `graded` on the long stack with the Claude overlay. Both run this model only. |
 | `scripts/long_job_keyed.py check` | The run's refusals, before the key or any stack. |
 | `scripts/long_job_keyed.py corpus-count` | The tokens of a seed's whole corpus. It takes the committed seed too: the graded job is sized from this count, and it prints a count only. |
-| Entry `long-notices-dropped` | Mode `must-fail`: a control job, then a job whose first summary drops the notices ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)). |
+| Entry `long-notices-dropped` | Mode `must-fail`, on `claude-haiku-5-5` or `claude-sonnet-5-5`: a control job, then a job whose first summary drops the notices ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)). |
 
 - **`counts`** runs short jobs one after another, with no kill, and records
   their counts with no verdict.
@@ -124,9 +124,9 @@ get at most 15,000,000 tokens.
   session is green only on PASS: any other verdict, VOID included, fails it.
 - A `graded` run takes only the seed whose [commitment](access-review.md#the-command)
   is in `tests/long_job/commitment.json`. `counts` and `must-fail` refuse that seed.
-- A keyed run reads its seed from `LONG_JOB_SEED`, writes no scenario and
-  records `seed: private`. Its own answers are looked for in every record,
-  output and saved log.
+- A keyed run reads its model from `LONG_JOB_MODEL` and its seed from
+  `LONG_JOB_SEED`, writes no scenario and records the model and `seed: private`.
+  Its own answers are looked for in every record, output and saved log.
 - The workflow job `long-job` prints the records only: no service log, no
   saved worker log, no artifact. A failure is read from its record.
 - On the fake provider `counts` runs one job. `graded` has no count, so it

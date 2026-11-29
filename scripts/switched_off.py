@@ -13,7 +13,7 @@ as well. On the kills stack that is the kill runner's record (ADR 0022). On
 the long stack it is the long-job harness's: two graded jobs, a control on
 the checkout as it is and, only after it passed, one with the edit made.
 Such an entry starts only while the token bound of keyed long jobs is set
-and its jobs fit it.
+for the run's model and its jobs fit it.
 
     python scripts/switched_off.py names          the entries, one per line
     python scripts/switched_off.py names fake     the entries of the fake provider, as a
@@ -33,7 +33,8 @@ and its jobs fit it.
 checkout and restore it with `git checkout -- .` afterwards.
 
 `run` starts an entry of the Claude API only with SWITCHED_OFF_PROVIDER=claude.
-Every job then costs money.
+Every job then costs money. SWITCHED_OFF_MODEL names the model of that run:
+the entry's own, or one the entry also runs on. Unset, it is the entry's own.
 """
 
 import importlib.util
@@ -159,6 +160,8 @@ KILL_RECORDS = ".kills"
 KEYED_TOKEN_BOUND = 250_000
 # `run` starts an entry of the Claude API only when this says `claude`.
 PROVIDER_VARIABLE = "SWITCHED_OFF_PROVIDER"
+# The model of a run on the Claude API, when it is not the entry's own.
+MODEL_VARIABLE = "SWITCHED_OFF_MODEL"
 # Never passed on to a run on the fake provider, nor to this script's own git commands.
 KEY_VARIABLES = ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY")
 # What the long stack reads from the shell: the workers' trigger and summary
@@ -237,6 +240,9 @@ class SwitchedOff:
     provider: Literal["fake", "claude"] = "fake"
     # The model of a run on the Claude API.
     model: str | None = None
+    # Further models the run may be started on, for an entry of the long-job
+    # harness only: each is one the harness runs a `must-fail` job on.
+    also_models: tuple[str, ...] = ()
     # On the Claude API: the jobs of the run. On the kills stack the most the
     # test may submit; on the long stack the control and the edited job.
     runs: int = 0
@@ -1418,6 +1424,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         ),
         provider="claude",
         model="claude-haiku-5-5",
+        also_models=("claude-sonnet-5-5",),
         runs=2,
         record=Verdicts(),
     ),
@@ -1837,21 +1844,23 @@ def stack_tests(entry: SwitchedOff) -> str | None:
 def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
     """What is wrong with an entry's provider, stack, jobs and record. Empty when nothing is.
 
-    An entry on the Claude API gets the key. So its model is one the
-    workflow offers and it is judged by its record. On the kills stack the
-    record is `Refusals`, and its jobs times the budget of each stay inside
-    the bound. On the long stack it is `Verdicts`: the model is the
-    harness's, the jobs are its two, and the grader has each clause that
-    must fire. Nothing else gets the key. The long bound is not asked here:
-    `bound_problem` asks it when a run starts.
+    An entry on the Claude API gets the key. So each of its models is one
+    the workflow offers and it is judged by its record. On the kills stack
+    the record is `Refusals`, and its jobs times the budget of each stay
+    inside the bound. On the long stack it is `Verdicts`: the model is the
+    harness's, each further model is one it runs, the jobs are its two, and
+    the grader has each clause that must fire. Only such an entry names a
+    further model. Nothing else gets the key. The long bound is not asked
+    here: `bound_problem` asks it when a run starts.
     """
     problems = edit_path_problems(entry)
     kills = entry.stack == "kills"
     long = keyed_long(entry)
     if entry.provider == "claude":
         offered = options((root / WORKFLOW).read_text(), "model")
-        if entry.model not in offered:
-            problems.append(f"the workflow offers no model {entry.model!r}")
+        for model in (entry.model, *entry.also_models):
+            if model not in offered:
+                problems.append(f"the workflow offers no model {model!r}")
         if not kills and not long:
             problems.append(
                 f"a run on the Claude API uses the kills or the long stack, not {entry.stack!r}"
@@ -1864,6 +1873,8 @@ def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
             problems.append("a run on the Claude API and the long stack is judged by `Verdicts`")
     elif entry.model is not None:
         problems.append(f"the fake provider takes no model, and the entry names {entry.model!r}")
+    if entry.also_models and not (long and isinstance(entry.record, Verdicts)):
+        problems.append("`also_models` is for an entry of the long-job harness")
     tests = stack_tests(entry)
     if tests is not None:
         outside = [
@@ -1913,6 +1924,9 @@ def verdicts_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
     problems = []
     if entry.model != rules.MODEL:
         problems.append(f"the long-job harness runs model {rules.MODEL}, not {entry.model!r}")
+    for model in entry.also_models:
+        if model not in rules.CONTROL_MODELS:
+            problems.append(f"the long-job harness runs no must-fail job on model {model!r}")
     if entry.runs != rules.MUST_FAIL_JOBS:
         problems.append(
             f"`runs` is {entry.runs}, not {rules.MUST_FAIL_JOBS}: the control and the edited job"
@@ -1927,18 +1941,19 @@ def verdicts_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
     return problems
 
 
-def bound_problem(entry: SwitchedOff, root: Path = ROOT) -> str | None:
+def bound_problem(entry: SwitchedOff, model: str | None, root: Path = ROOT) -> str | None:
     """Why an entry of the long-job harness may not start a run: the long bound. Else None.
 
-    The bound lives in `tests/long_job/rules.py`. While it is not set, or
-    the entry's jobs times the short cap exceed it, no such run starts.
-    `run` and `_dispatch` ask it; `check`, `run_problems` and a rehearsal
-    do not, so the list's check stays green while it is not set.
+    The bound lives in `tests/long_job/rules.py`, one for each model, and
+    `model` is the run's. While it is not set, or the entry's jobs times the
+    short cap exceed it, no such run starts. `run` and `_dispatch` ask it;
+    `check`, `run_problems` and a rehearsal do not, so the list's check
+    stays green while it is not set.
     """
     if not isinstance(entry.record, Verdicts):
         return None
     rules = long_job_rules(root)
-    bound = rules.LONG_KEYED_TOKEN_BOUND
+    bound = rules.token_bound(model or "")
     if bound is None or entry.runs * rules.SHORT.budget_cap > bound:
         sentence: str = rules.NO_BOUND
         return sentence
@@ -2244,8 +2259,12 @@ def judge_verdicts(
     provider: str,
     rules: ModuleType,
     control_only: bool = False,
+    model: str | None = None,
 ) -> tuple[str, list[str]]:
     """PASS, FINDING or INCONCLUSIVE for a run of the long-job harness, and the reasons.
+
+    `model` is the model the run was started with on the Claude API: the
+    entry's own when none is given.
 
     The first of these that holds gives the verdict:
 
@@ -2272,7 +2291,7 @@ def judge_verdicts(
     if not isinstance(entry.record, Verdicts) or entry.model is None:
         raise ValueError("only an entry with `Verdicts` and a model is judged by two jobs")
     label = "Claude API" if provider == "claude" else "fake provider"
-    model = entry.model if provider == "claude" else rules.FAKE_MODEL
+    model = (model or entry.model) if provider == "claude" else rules.FAKE_MODEL
     asked = ("control",) if control_only else ("control", "edited")
     records: dict[str, Mapping[str, Any]] = {}
     missing: list[str] = []
@@ -2361,21 +2380,44 @@ def dispatch_problem(
 ) -> str | None:
     """Why the workflow's inputs do not start this entry, or None.
 
-    The entry names its provider and model. The inputs have to say the
-    same, so the job that runs and its name are the entry's. An entry of the
-    long-job harness runs only in the job `long-job`, which says so with
-    `job`, and that job runs no other entry.
+    The entry names its provider and its models. The inputs have to name
+    that provider and one of those models, so the job that runs and its name
+    are the entry's. An entry of the long-job harness runs only in the job
+    `long-job`, which says so with `job`, and that job runs no other entry.
     """
     entry = ENTRIES[name]
     if provider != entry.provider:
         return f"{name} runs on provider {entry.provider}, not {provider}"
-    if entry.provider == "claude" and model != entry.model:
-        return f"{name} runs on model {entry.model}, not {model}"
+    if entry.provider == "claude" and model not in models(entry):
+        return f"{name} runs on model {' or '.join(models(entry))}, not {model}"
     if keyed_long(entry) and job != LONG_JOB_JOB:
         return f"{name} runs in the workflow's {LONG_JOB_JOB} job only"
     if not keyed_long(entry) and job is not None:
         return f"{name} does not run in the workflow's {job} job"
     return None
+
+
+def models(entry: SwitchedOff) -> tuple[str, ...]:
+    """The models a run of the entry on the Claude API may be started on, its own first."""
+    return (*(() if entry.model is None else (entry.model,)), *entry.also_models)
+
+
+def run_model(entry: SwitchedOff, env: Mapping[str, str]) -> tuple[str | None, str | None]:
+    """The model of a run of the entry on the Claude API, or why the run does not start.
+
+    It is SWITCHED_OFF_MODEL when that is set, and has to be one of the
+    entry's models. Unset or empty, it is the entry's own. An entry of the
+    fake provider has no model, and the variable is not read.
+    """
+    if entry.provider != "claude":
+        return None, None
+    given = env.get(MODEL_VARIABLE, "")
+    if not given:
+        return entry.model, None
+    if given not in models(entry):
+        # The entry's models, never the value given: it is not printed.
+        return None, f"the entry runs on model {' or '.join(models(entry))}, not the one named"
+    return given, None
 
 
 def start_problem(name: str, asked: str, *, rehearsal: bool) -> str | None:
@@ -2419,13 +2461,20 @@ def without_seed(env: Mapping[str, str]) -> dict[str, str]:
 
 
 def child_environment(
-    entry: SwitchedOff, provider: str, env: Mapping[str, str], phase: str = "control"
+    entry: SwitchedOff,
+    provider: str,
+    env: Mapping[str, str],
+    phase: str = "control",
+    *,
+    model: str | None = None,
 ) -> dict[str, str]:
     """The environment of the stack and the tests of a run, made from the entry.
 
     No inherited `KILLS_*` or `LONG_JOB_*` variable and no failpoint reaches
     them: the entry alone names the provider, the model and the number of
-    jobs. The key is passed on only to a run on the Claude API.
+    jobs. The key is passed on only to a run on the Claude API. `model` is
+    the model the run was started with, one of the entry's: the entry's own
+    when none is given.
 
     No inherited setting of the long stack reaches them either. A run on the
     long stack gets each as the empty string, and the failpoint too. A value
@@ -2434,10 +2483,12 @@ def child_environment(
 
     An entry of the long-job harness gets the harness's provider, mode
     `must-fail` and `phase`, and no budget: the harness takes the short cap.
-    On the Claude API it also gets the seed, LONG_JOB_SEED, and nothing on
-    the fake provider. No `ANTHROPIC_*` variable reaches it.
+    On the Claude API it also gets the run's model as LONG_JOB_MODEL and
+    the seed, LONG_JOB_SEED, and neither on the fake provider. No
+    `ANTHROPIC_*` variable reaches it.
     """
-    dropped = ("FAILPOINT", PROVIDER_VARIABLE, *LONG_VARIABLES)
+    model = model or entry.model
+    dropped = ("FAILPOINT", PROVIDER_VARIABLE, MODEL_VARIABLE, *LONG_VARIABLES)
     kept = {
         name: value
         for name, value in without_keys(env).items()
@@ -2447,8 +2498,8 @@ def child_environment(
         kept["CLAUDE_API_KEY"] = env["CLAUDE_API_KEY"]
     if entry.stack == "kills":
         kept["KILLS_PROVIDER"] = provider
-        if provider == "claude" and entry.model is not None:
-            kept["KILLS_MODEL"] = entry.model
+        if provider == "claude" and model is not None:
+            kept["KILLS_MODEL"] = model
         # Whichever test of the kill runs the entry names runs this many
         # jobs, and the runner refuses one more.
         for name in ("KILLS_RUNS", "KILLS_FAILPOINT_RUNS", "KILLS_JOB_LIMIT"):
@@ -2463,6 +2514,8 @@ def child_environment(
         kept["LONG_JOB_PROVIDER"] = provider
         kept["LONG_JOB_MODE"] = "must-fail"
         kept["LONG_JOB_PHASE"] = phase
+        if provider == "claude" and model is not None:
+            kept["LONG_JOB_MODEL"] = model
         if provider == "claude" and "LONG_JOB_SEED" in env:
             kept["LONG_JOB_SEED"] = env["LONG_JOB_SEED"]
     return kept
@@ -2492,8 +2545,13 @@ def _git(*args: str) -> str:
 
 def run(name: str, *, rehearsal: bool = False) -> int:
     entry = ENTRIES[name]
-    # The long bound first: while it is not set, nothing else is asked.
-    bound = None if rehearsal else bound_problem(entry)
+    # A rehearsal runs on the fake provider, which has a model of its own.
+    model, unknown = (entry.model, None) if rehearsal else run_model(entry, os.environ)
+    if unknown is not None:
+        print(f"not started: {unknown}", file=sys.stderr)
+        return 2
+    # The long bound of that model next: while it is not set, nothing else is asked.
+    bound = None if rehearsal else bound_problem(entry, model)
     if bound is not None:
         print(f"not started: {bound}", file=sys.stderr)
         return 2
@@ -2507,7 +2565,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         print(f"not started: {'; '.join(wrong)}", file=sys.stderr)
         return 2
     if isinstance(entry.record, Verdicts):
-        return run_verdicts(name, entry, rehearsal=rehearsal)
+        return run_verdicts(name, entry, rehearsal=rehearsal, model=model)
     provider = "fake" if rehearsal else entry.provider
     if rehearsal:
         _say(f"rehearsal of {name} on the fake provider: not a result")
@@ -2518,7 +2576,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         return 1
     head = _git("rev-parse", "HEAD").strip()
     _say(f"commit {head}")
-    env = child_environment(entry, provider, os.environ)
+    env = child_environment(entry, provider, os.environ, model=model)
     quiet = without_keys(env)
     starts = stack_commands(entry.stack, provider)
     texts = edited_files(entry.edits)
@@ -2558,21 +2616,29 @@ def run(name: str, *, rehearsal: bool = False) -> int:
     return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
 
 
-def run_verdicts(name: str, entry: SwitchedOff, *, rehearsal: bool) -> int:
+def run_verdicts(
+    name: str, entry: SwitchedOff, *, rehearsal: bool, model: str | None = None
+) -> int:
     """Run an entry of the long-job harness: the control, and only after it passed, the edit.
+
+    `model` is the model both jobs run on and both records must name, on
+    the Claude API: the entry's own when none is given.
 
     On the Claude API the harness's own refusals of the run are asked
     first, and the edit is matched, before any stack starts. A rehearsal runs the control on the
     fake provider with no edit, no key and no seed, and stops there.
     """
     provider = "fake" if rehearsal else entry.provider
+    model = model or entry.model
     rules = long_job_rules()
     if not rehearsal:
-        refused = rules.refusals(child_environment(entry, provider, os.environ), ROOT)
+        asked = child_environment(entry, provider, os.environ, model=model)
+        refused = rules.refusals(asked, ROOT)
         if refused:
             print(f"not started: {' '.join(refused)}", file=sys.stderr)
             return 2
         _say(f"switched off: {name} (issue {entry.issue}): {entry.what}")
+        _say(f"model {model}")
     else:
         _say(f"rehearsal of {name} on the fake provider, the control job only: not a result")
     changed = _git("status", "--porcelain", "--untracked-files=no")
@@ -2589,9 +2655,9 @@ def run_verdicts(name: str, entry: SwitchedOff, *, rehearsal: bool) -> int:
         except ValueError as error:
             print(f"not started: {error}", file=sys.stderr)
             return 2
-    phases = {"control": run_phase(entry, provider, "control")}
+    phases = {"control": run_phase(entry, provider, "control", model)}
     verdict, reasons = judge_verdicts(
-        entry, phases, head=head, provider=provider, rules=rules, control_only=True
+        entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
     )
     if rehearsal:
         _say("\n".join([*reasons, f"control: {verdict}"]))
@@ -2602,16 +2668,21 @@ def run_verdicts(name: str, entry: SwitchedOff, *, rehearsal: bool) -> int:
         for path, text in texts.items():
             (ROOT / path).write_text(text)
         _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
-        phases["edited"] = run_phase(entry, provider, "edited")
-        verdict, reasons = judge_verdicts(entry, phases, head=head, provider=provider, rules=rules)
+        phases["edited"] = run_phase(entry, provider, "edited", model)
+        verdict, reasons = judge_verdicts(
+            entry, phases, head=head, provider=provider, rules=rules, model=model
+        )
     _say("\n".join(reasons))
     _say(f"{verdict}: {name}")
     return 0 if verdict == "PASS" else 1
 
 
-def run_phase(entry: SwitchedOff, provider: str, phase: str) -> Phase:
-    """One phase: start the stack, run the entry's tests and the answers test, read the record."""
-    env = child_environment(entry, provider, os.environ, phase)
+def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None = None) -> Phase:
+    """One phase: start the stack, run the entry's tests and the answers test, read the record.
+
+    `model` is the run's model on the Claude API: the entry's own when none is given.
+    """
+    env = child_environment(entry, provider, os.environ, phase, model=model)
     for command in stack_commands(entry.stack, provider):
         _sh(*command, env=without_seed(env))
     junit = JUNIT.with_name(f"junit-{phase}.xml")
@@ -2672,7 +2743,7 @@ def _dispatch(name: str, provider: str, model: str | None, job: str | None = Non
     if problem is None and (wrong := run_problems(ENTRIES[name])):
         problem = "; ".join(wrong)
     if problem is None:
-        problem = bound_problem(ENTRIES[name])
+        problem = bound_problem(ENTRIES[name], model)
     if problem is not None:
         print(f"not started: {problem}", file=sys.stderr)
         return 1

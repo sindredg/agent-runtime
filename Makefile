@@ -15,6 +15,10 @@ endif
 ifdef LONG_JOB_MODEL
 override export LONG_JOB_MODEL := $(value LONG_JOB_MODEL)
 endif
+# And for the model of `make switched-off`.
+ifdef SWITCHED_OFF_MODEL
+override export SWITCHED_OFF_MODEL := $(value SWITCHED_OFF_MODEL)
+endif
 
 # The default target runs the unit tests.
 all: test
@@ -69,13 +73,15 @@ long-job: long-up
 # The harness on the Claude API: the long stack with docker-compose.claude.yml
 # on top, the model named here, the seed of LONG_JOB_SEED and the mode of
 # LONG_JOB_MODE, counts or graded: `make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5`.
-# Mode must-fail runs only as the list's entry, through `make switched-off`.
+# Both modes run that model only. Mode must-fail runs only as the list's
+# entry, through `make switched-off`, and also on claude-sonnet-5-5.
 # Every job costs money. Needs CLAUDE_API_KEY in the environment: the workers
 # get it through the overlay, and mode graded counts the job's text with it.
-# The first line asks scripts/long_job_keyed.py for the run's refusals,
-# before the model is read or any stack starts. Today it refuses every run:
-# the pass line is proposed. Recorded runs start from the Manual runs
-# workflow. `make up` afterwards brings the normal stack back.
+# The first line asks scripts/long_job_keyed.py for the run's refusals, the
+# model's among them, before any stack starts. LONG_JOB_MODEL reaches it and
+# the harness through the environment, never pasted into a shell line.
+# Recorded runs start from the Manual runs workflow. `make up` afterwards
+# brings the normal stack back.
 long-job-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY LONG_JOB_PROVIDER=claude uv run --frozen python scripts/long_job_keyed.py check
 	@case "$$LONG_JOB_MODEL" in claude-haiku-5-5) ;; *) echo "Name the model: make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
@@ -131,7 +137,9 @@ notify-timing: up
 # Changes the checkout: `git checkout -- .` afterwards. The entry names its
 # provider. One on the Claude API costs money, and starts only with
 # SWITCHED_OFF_PROVIDER=claude and CLAUDE_API_KEY in .env or the environment
-# (ADR 0022). Recorded runs start from the Manual runs workflow.
+# (ADR 0022). SWITCHED_OFF_MODEL names its model when the entry runs on more
+# than one; unset, it is the entry's own. Recorded runs start from the Manual
+# runs workflow.
 switched-off:
 	uv run --frozen python scripts/switched_off.py run "$$SWITCHED_OFF"
 

@@ -510,10 +510,15 @@ jobs:
         run: |
           echo "A long-job run on the Claude API starts from main only." >&2
           exit 1
-      # The harness runs one model. `case` tests the whole string.
+      # The harness runs two models, the second in mode must-fail only: the
+      # run's own check refuses it in the other modes. `case` tests the whole
+      # string.
       - name: Check the model name
         run: |
-          case "$MODEL" in claude-haiku-5-5) ;; *) echo "Not its model." >&2; exit 1;; esac
+          case "$MODEL" in
+            claude-haiku-5-5|claude-sonnet-5-5) ;;
+            *) echo "Not a model of the harness." >&2; exit 1;;
+          esac
       # The token budget and the number of jobs: digits, or nothing.
       - name: Check the numbers
         run: |
@@ -531,17 +536,18 @@ jobs:
           enable-cache: false
       - name: Sync the environment
         run: uv sync --locked
-      # The entry runs in this job only, and only with the harness's model.
+      # The entry runs in this job only, and only on a model the entry names.
       - name: Check the entry against the provider and the model
         if: inputs.long_job == 'must-fail'
         run: |
           uv run --frozen python scripts/switched_off.py dispatch long-notices-dropped claude \
             "$MODEL" long-job
       # The run's refusals, with the seed and without the key: the pass line,
-      # the budget, the jobs, the bound, the seed and its job's checks.
+      # the model, the budget, the jobs, the bound, the seed and its job's checks.
       - name: Check the run
         env:
           LONG_JOB_PROVIDER: claude
+          LONG_JOB_MODEL: ${{ env.MODEL }}
           LONG_JOB_SEED: ${{ secrets.LONG_JOB_SEED }}
         run: |
           exec 2>&1
@@ -568,7 +574,8 @@ jobs:
           make long-job-claude LONG_JOB_MODEL="$MODEL"
           echo "::$token::"
       # The key and the seed are given to this step only. The script runs the
-      # control job, and the edited one only after the control passed.
+      # control job, and the edited one only after the control passed, both on
+      # the model checked above.
       - name: Switched-off run on the Claude API
         if: inputs.long_job == 'must-fail'
         env:
@@ -576,6 +583,7 @@ jobs:
           LONG_JOB_SEED: ${{ secrets.LONG_JOB_SEED }}
           SWITCHED_OFF: long-notices-dropped
           SWITCHED_OFF_PROVIDER: claude
+          SWITCHED_OFF_MODEL: ${{ env.MODEL }}
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)

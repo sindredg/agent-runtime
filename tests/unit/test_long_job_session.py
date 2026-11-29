@@ -149,6 +149,7 @@ def test_every_keyed_session_is_refused_while_the_line_is_proposed(
     for mode, budget in budgets.items():
         env = {
             "LONG_JOB_PROVIDER": "claude",
+            "LONG_JOB_MODEL": "claude-haiku-5-5",
             "LONG_JOB_MODE": mode,
             "LONG_JOB_PHASE": "control",
             "LONG_JOB_SEED": OTHER_SEED,
@@ -156,6 +157,7 @@ def test_every_keyed_session_is_refused_while_the_line_is_proposed(
         }
         found = harness.session_problems(env, ROOT)
         assert "The pass line is proposed." in found, mode
+        assert harness.rules.BAD_MODEL not in found
         assert OTHER_SEED not in " ".join(found)
 
 
@@ -302,7 +304,7 @@ def test_a_stack_on_another_provider_is_sent_no_job(
     harness: ModuleType, clean_env: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     for provider, wrong in (("fake", CLAUDE_URL), ("claude", FAKE_URL)):
-        env = {"LONG_JOB_SEED": OTHER_SEED}
+        env = {"LONG_JOB_SEED": OTHER_SEED, "LONG_JOB_MODEL": "claude-haiku-5-5"}
         found = stack(
             harness,
             tmp_path / provider,
@@ -416,13 +418,21 @@ def test_the_record_names_its_run(
         "shape": "short",
     }
     assert (record["provider"], record["model"]) == ("fake provider", "fake-long-job")
-    keyed = harness.record_line(
-        stack(harness, tmp_path / "keyed", Docker(), Api(), provider="claude"),
-        harness.rules.SHORT,
-        harness.Seen(),
-        None,
-    )
-    assert (keyed["provider"], keyed["model"]) == ("Claude API", "claude-haiku-5-5")
+    for model in harness.rules.CONTROL_MODELS:
+        keyed = harness.record_line(
+            stack(
+                harness,
+                tmp_path / model,
+                Docker(),
+                Api(),
+                provider="claude",
+                env={"LONG_JOB_MODEL": model},
+            ),
+            harness.rules.SHORT,
+            harness.Seen(),
+            None,
+        )
+        assert (keyed["provider"], keyed["model"]) == ("Claude API", model)
     assert (record["workers"], record["lease_seconds"], record["token_budget"]) == (
         2,
         30.0,
@@ -757,6 +767,7 @@ def keyed_env(mode: str, **more: str) -> dict[str, str]:
     return {
         "PATH": os.environ["PATH"],
         "LONG_JOB_PROVIDER": "claude",
+        "LONG_JOB_MODEL": "claude-haiku-5-5",
         "LONG_JOB_MODE": mode,
         "LONG_JOB_PHASE": "control",
         "LONG_JOB_SEED": OTHER_SEED,
@@ -940,6 +951,43 @@ def test_a_keyed_session_runs_its_own_seed_writes_no_scenario_and_keeps_no_answe
     assert [OTHER_SEED in text for text in texts] == [False] * 3
     # A must-fail job is not counted: no client is built.
     assert Counted.built == []
+
+
+def test_a_keyed_must_fail_session_runs_and_records_the_model_of_its_environment(
+    harness: ModuleType, clean_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    env = keyed_env("must-fail", LONG_JOB_MODEL="claude-sonnet-5-5")
+    assert harness.session_problems(env, ROOT) == []
+    (record,), _, api, _ = keyed_session(harness, clean_env, tmp_path, env)
+    (body,) = api.posted()
+
+    assert (body["model"], record["model"]) == ("claude-sonnet-5-5", "claude-sonnet-5-5")
+    assert (record["provider"], record["harness_error"]) == ("Claude API", None)
+
+
+@pytest.mark.parametrize("model", ["", "claude-opus-5-5", "claude-sonnet-5-5-x"])
+def test_a_keyed_session_stops_on_a_model_the_harness_does_not_run(
+    harness: ModuleType, model: str
+) -> None:
+    found = harness.session_problems(keyed_env("must-fail", LONG_JOB_MODEL=model), ROOT)
+    assert found == [harness.rules.BAD_MODEL]
+    for mode, budget in (("counts", "1500000"), ("graded", "20000000")):
+        env = keyed_env(mode, LONG_JOB_MODEL="claude-sonnet-5-5", LONG_JOB_TOKEN_BUDGET=budget)
+        assert harness.rules.LINE_MODEL_ONLY in harness.session_problems(env, ROOT)
+
+
+def test_no_other_model_stands_in_for_one_the_environment_does_not_name(
+    harness: ModuleType,
+) -> None:
+    """The session's refusals stop such a run first. Past them, the read still fails."""
+    assert harness.run_model({"LONG_JOB_MODEL": "claude-sonnet-5-5"}, "claude") == (
+        "claude-sonnet-5-5"
+    )
+    with pytest.raises(KeyError):
+        harness.run_model({}, "claude")
+    # On the fake provider the variable is never read.
+    for env in ({}, {"LONG_JOB_MODEL": "claude-sonnet-5-5"}):
+        assert harness.run_model(env, "fake") == "fake-long-job"
 
 
 def test_a_keyed_graded_session_counts_the_job_once_with_the_key_on_the_full_shape(

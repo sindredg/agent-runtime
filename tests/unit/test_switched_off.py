@@ -152,13 +152,19 @@ def test_each_entry_on_the_claude_api_is_bounded() -> None:
     assert (KEYED.model, KEYED.stack, KEYED.runs) == ("claude-fable-5-2", "kills", 5)
     assert KEYED.runs * switched_off.kill_rules().TOKEN_BUDGET == switched_off.KEYED_TOKEN_BOUND
     assert KEYED.record == switched_off.Refusals(test="failpoint after_tool_ran", at_least=3)
-    assert switched_off.bound_problem(KEYED) is None
+    assert switched_off.bound_problem(KEYED, KEYED.model) is None
     long = keyed["long-notices-dropped"]
     rules = switched_off.long_job_rules()
     assert (long.model, long.stack, long.runs) == ("claude-haiku-5-5", "long", 2)
     assert long.record == switched_off.Verdicts(control="PASS", fires=("R7", "R8", "R9"))
     assert rules.LONG_KEYED_TOKEN_BOUND == 15_000_000
-    assert switched_off.bound_problem(long) is None
+    # Each model the entry runs on has a bound, and the entry's two jobs fit it.
+    assert switched_off.models(long) == ("claude-haiku-5-5", "claude-sonnet-5-5")
+    for model in switched_off.models(long):
+        assert switched_off.bound_problem(long, model) is None
+        assert long.runs * rules.SHORT.budget_cap <= rules.token_bound(model)
+    for other in ("claude-opus-5-5", "", None):
+        assert switched_off.bound_problem(long, other) == rules.NO_BOUND
 
 
 IN_THE_CALL = KEYED.expect[0]

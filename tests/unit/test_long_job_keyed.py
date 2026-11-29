@@ -80,7 +80,12 @@ def modules(monkeypatch: pytest.MonkeyPatch) -> Modules:
 
 
 def env(**more: str) -> dict[str, str]:
-    return {"LONG_JOB_PROVIDER": "claude", "CLAUDE_API_KEY": NOT_A_KEY, **more}
+    return {
+        "LONG_JOB_PROVIDER": "claude",
+        "LONG_JOB_MODEL": "claude-haiku-5-5",
+        "CLAUDE_API_KEY": NOT_A_KEY,
+        **more,
+    }
 
 
 # check
@@ -108,6 +113,37 @@ def test_check_refuses_a_counts_run_without_its_numbers_and_quotes_nothing(
     ]
     assert OTHER_SEED not in printed.out + printed.err
     assert NOT_A_KEY not in printed.out + printed.err
+
+
+@pytest.mark.parametrize(
+    ("model", "sentence"),
+    [
+        ("", "Not run: The model is not set, or is not one the harness runs."),
+        ("claude-opus-5-5", "Not run: The model is not set, or is not one the harness runs."),
+        (
+            "claude-sonnet-5-5",
+            "Not run: Modes counts and graded run the model of the pass line only.",
+        ),
+    ],
+)
+def test_check_refuses_a_counts_run_on_another_model_and_does_not_quote_it(
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, model: str, sentence: str
+) -> None:
+    given = env(
+        LONG_JOB_MODE="counts",
+        LONG_JOB_SEED=OTHER_SEED,
+        LONG_JOB_MODEL=model,
+        LONG_JOB_TOKEN_BUDGET="1500000",  # noqa: S106 - a count of tokens
+        LONG_JOB_JOBS="10",
+    )
+    for name, value in given.items():
+        monkeypatch.setenv(name, value)
+    code = keyed.main(["check"])
+    printed = capsys.readouterr()
+
+    assert code == 1
+    assert printed.err.splitlines() == [sentence]
+    assert not model or model not in printed.out + printed.err
 
 
 def test_check_refuses_a_seed_whose_job_fails_its_checks(modules: Modules) -> None:

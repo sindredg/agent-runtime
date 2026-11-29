@@ -2,8 +2,8 @@
 
 The model name reaches `make kills-claude` only after a check, and through
 the environment, so a value can never become shell code. The `long-job` job
-takes one model only, and its numbers only as digits. Neither job restores
-or saves the uv cache.
+takes the two models of its harness only, and its numbers only as digits.
+Neither job restores or saves the uv cache.
 """
 
 import os
@@ -179,15 +179,25 @@ def test_the_long_job_job_checks_the_model_and_the_numbers_before_anything_else(
     ("model", "passes"),
     [
         ("claude-haiku-5-5", True),
+        ("claude-sonnet-5-5", True),
         ("claude-fable-5-2", False),
         ("claude-haiku-5-5-x", False),
+        ("claude-sonnet-5-5-x", False),
         ("claude-opus-5-5", False),
+        ("claude-sonnet", False),
+        ("claude-haiku-5-5|claude-sonnet-5-5", False),
         ("", False),
         ("claude-haiku-5-5\nclaude-x$(curl evil)", False),
+        ("claude-sonnet-5-5; touch {tmp}/x", False),
+        ("claude-sonnet-5-5\n$(touch {tmp}/x)", False),
     ],
 )
-def test_the_long_job_job_takes_only_the_harnesss_model(model: str, passes: bool) -> None:
-    assert run_check(check_step(long_job_job()), {"MODEL": model}) is passes
+def test_the_long_job_job_takes_only_the_models_of_the_harness(
+    model: str, passes: bool, tmp_path: Path
+) -> None:
+    given = model.format(tmp=tmp_path)
+    assert run_check(check_step(long_job_job()), {"MODEL": given}) is passes
+    assert not (tmp_path / "x").exists()
 
 
 @pytest.mark.parametrize(
@@ -238,7 +248,7 @@ def test_the_job_with_the_key_uses_no_uv_cache(job: Any) -> None:
     assert "enable-cache: false" in setup
 
 
-# `make long-job-claude`: the run's refusals first, then the harness's one model
+# `make long-job-claude`: the run's refusals first, then the line's one model
 
 
 def long_job_claude(
@@ -257,6 +267,8 @@ def long_job_claude(
     (stub / "uv").write_text(
         "#!/bin/sh\n"
         f'echo "uv $3 $4 $5 provider=$LONG_JOB_PROVIDER phase=$LONG_JOB_PHASE" >> {called}\n'
+        # The model each call of uv was given, in a file of its own.
+        f"printf '%s\\n' \"$LONG_JOB_MODEL\" >> {tmp_path / 'models'}\n"
         f'case "$4 $5" in "scripts/long_job_keyed.py check") exit {check_exit};; esac\n'
         "exit 0\n"
     )
@@ -293,7 +305,15 @@ def test_make_long_job_claude_runs_the_check_first_and_stops_on_a_refusal(tmp_pa
 
 @pytest.mark.parametrize(
     "model",
-    [None, "", "claude-fable-5-2", "claude-haiku-5-5-x", "claude-haiku-5-5; touch {tmp}/injected"],
+    [
+        None,
+        "",
+        "claude-fable-5-2",
+        "claude-haiku-5-5-x",
+        "claude-haiku-5-5; touch {tmp}/injected",
+        # A model of mode must-fail only: these modes run the line's.
+        "claude-sonnet-5-5",
+    ],
 )
 def test_make_long_job_claude_refuses_another_model_before_docker(
     tmp_path: Path, model: str | None
@@ -342,6 +362,80 @@ def test_make_long_job_claude_starts_the_long_and_claude_stack_then_the_harness(
     assert recipe.count("LONG_JOB_SEED") == 1
     # The check reads no key, and gets none.
     assert "env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY LONG_JOB_PROVIDER=claude uv run" in recipe
+
+
+def test_the_model_reaches_the_check_and_the_harness_through_the_environment(
+    tmp_path: Path,
+) -> None:
+    """Both read LONG_JOB_MODEL: the check to refuse a model, the harness to run it."""
+    code, called, _ = long_job_claude(tmp_path, "claude-haiku-5-5")
+
+    assert code == 0
+    assert [line.split()[0] for line in called] == ["uv", "docker", "uv"]
+    assert (tmp_path / "models").read_text().splitlines() == ["claude-haiku-5-5"] * 2
+    # A refused model reaches the check as it was given, and nothing after it.
+    other = tmp_path / "other"
+    other.mkdir()
+    long_job_claude(other, "claude-sonnet-5-5")
+    assert (other / "models").read_text().splitlines() == ["claude-sonnet-5-5"]
+
+
+def switched_off_model(
+    tmp_path: Path, model: str, *, from_environment: bool
+) -> tuple[int, list[str], bool]:
+    """Run `make switched-off` with a stub uv. The exit code, what uv saw, whether code ran."""
+    stub = tmp_path / "bin"
+    stub.mkdir(exist_ok=True)
+    seen = tmp_path / "seen"
+    # Only the two variables: the environment can hold a key.
+    (stub / "uv").write_text(
+        f'#!/bin/sh\nprintf \'%s\\n\' "$SWITCHED_OFF_MODEL" "$SWITCHED_OFF" > {seen}\n'
+    )
+    (stub / "uv").chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - fixed program, the model is the input under test
+        [  # noqa: S607
+            "make",
+            "--no-print-directory",
+            "switched-off",
+            *([] if from_environment else [f"SWITCHED_OFF_MODEL={model}"]),
+        ],
+        cwd=ROOT,
+        env={
+            **{k: v for k, v in os.environ.items() if not k.startswith("SWITCHED_OFF")},
+            "PATH": f"{stub}:{os.environ['PATH']}",
+            "DOCKER_GID": "0",
+            "SWITCHED_OFF": "long-notices-dropped",
+            **({"SWITCHED_OFF_MODEL": model} if from_environment else {}),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    lines = seen.read_text().splitlines() if seen.exists() else []
+    return done.returncode, lines, (tmp_path / "injected").exists()
+
+
+@pytest.mark.parametrize("from_environment", [False, True], ids=["command-line", "environment"])
+def test_the_model_of_a_switched_off_run_reaches_the_script_through_the_environment(
+    from_environment: bool, tmp_path: Path
+) -> None:
+    code, seen, _ = switched_off_model(
+        tmp_path, "claude-sonnet-5-5", from_environment=from_environment
+    )
+    assert (code, seen) == (0, ["claude-sonnet-5-5", "long-notices-dropped"])
+
+
+@pytest.mark.parametrize("from_environment", [False, True], ids=["command-line", "environment"])
+def test_make_code_in_a_switched_off_runs_model_runs_nothing(
+    from_environment: bool, tmp_path: Path
+) -> None:
+    """make takes the value as raw text: the script gets it whole, and refuses it."""
+    model = f"claude-x$(shell touch {tmp_path}/injected)"
+    code, seen, injected = switched_off_model(tmp_path, model, from_environment=from_environment)
+
+    assert not injected
+    assert (code, seen) == (0, [model, "long-notices-dropped"])
 
 
 def test_the_keyed_job_prints_only_records_that_were_checked_for_answers() -> None:

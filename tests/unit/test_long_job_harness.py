@@ -55,6 +55,8 @@ PUBLIC_SEED = json.loads(PUBLIC_SEED_FILE.read_text())["seed"]
 # A seed of the tests' own, and one more. Neither is the committed one.
 OTHER_SEED = "00112233445566778899aabbccddeeff"
 THIRD_SEED = "ffeeddccbbaa99887766554433221100"
+# The model a must-fail run may name beside the line's.
+SONNET = "claude-sonnet-5-5"
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947909")
 OTHER_JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a194790a")
 NOW = datetime.now(UTC)
@@ -154,6 +156,20 @@ def test_the_line_ships_fixed_with_its_bound_and_number_of_jobs(rules: ModuleTyp
     assert rules.LONG_KEYED_TOKEN_BOUND == 15_000_000
     assert rules.COUNTS_JOBS * 1_500_000 == rules.LONG_KEYED_TOKEN_BOUND
     assert rules.MUST_FAIL_JOBS * rules.SHORT.budget_cap <= rules.LONG_KEYED_TOKEN_BOUND
+
+
+def test_each_model_of_a_must_fail_run_has_a_bound_of_its_own(rules: ModuleType) -> None:
+    """The line's model keeps its bound. The other gets one must-fail run at the short cap."""
+    assert rules.CONTROL_MODELS == ("claude-haiku-5-5", SONNET)
+    assert rules.CONTROL_MODELS[0] == rules.MODEL
+    assert rules.token_bound(rules.MODEL) == rules.LONG_KEYED_TOKEN_BOUND == 15_000_000
+    assert rules.token_bound(SONNET) == 8_000_000
+    assert rules.token_bound(SONNET) == rules.MUST_FAIL_JOBS * rules.SHORT.budget_cap
+    # Every model of the harness has a bound, and no other model has one.
+    assert all(rules.token_bound(model) is not None for model in rules.CONTROL_MODELS)
+    assert set(rules.OTHER_TOKEN_BOUNDS) == set(rules.CONTROL_MODELS) - {rules.MODEL}
+    for other in ("claude-opus-5-5", "claude-sonnet-5-5-x", "", "fake-long-job"):
+        assert rules.token_bound(other) is None
 
 
 def test_the_commitment_ships_set_to_a_private_seed() -> None:
@@ -291,7 +307,12 @@ def other_commitment() -> str:
 
 def run_env(mode: str, **changes: str | None) -> dict[str, str]:
     """A keyed run nothing refuses once the line is open. None takes a variable out."""
-    env = {"LONG_JOB_PROVIDER": "claude", "LONG_JOB_MODE": mode, "LONG_JOB_SEED": OTHER_SEED}
+    env = {
+        "LONG_JOB_PROVIDER": "claude",
+        "LONG_JOB_MODEL": "claude-haiku-5-5",
+        "LONG_JOB_MODE": mode,
+        "LONG_JOB_SEED": OTHER_SEED,
+    }
     if mode == "counts":
         env |= {BUDGET: "4000000", "LONG_JOB_JOBS": "2"}
     if mode == "graded":
@@ -376,6 +397,92 @@ def test_an_unknown_mode_is_refused(rules: ModuleType, tmp_path: Path, mode: str
     env = run_env("counts", LONG_JOB_MODE=mode)
 
     assert rules.refusals(env, checkout(tmp_path)) == [rules.BAD_MODE]
+
+
+# The model of a keyed run
+
+
+@pytest.mark.usefixtures("open_line")
+def test_a_must_fail_run_may_name_either_model_of_the_harness(
+    rules: ModuleType, tmp_path: Path
+) -> None:
+    root = checkout(tmp_path)
+    for model in rules.CONTROL_MODELS:
+        assert rules.refusals(run_env("must-fail", LONG_JOB_MODEL=model), root) == []
+
+
+@pytest.mark.usefixtures("open_line")
+@pytest.mark.parametrize(
+    "model",
+    [None, "", "claude-opus-5-5", "claude-sonnet-5-5-x", "Claude-Sonnet-5-5", " claude-haiku-5-5",
+     "claude-haiku-5-5\nclaude-sonnet-5-5", "fake-long-job"],
+)  # fmt: skip
+@pytest.mark.parametrize("mode", ["counts", "must-fail", "graded"])
+def test_a_model_the_harness_does_not_run_is_refused_in_every_mode(
+    rules: ModuleType, tmp_path: Path, other_commitment: str, mode: str, model: str | None
+) -> None:
+    """The model's sentence alone: no bound is asked of a model that has none."""
+    root = checkout(tmp_path, other_commitment if mode == "graded" else NO_SEEDS)
+
+    assert rules.refusals(run_env(mode, LONG_JOB_MODEL=model), root) == [rules.BAD_MODEL]
+    # Beside an unknown mode it is still said.
+    unknown = run_env("no-such-mode", LONG_JOB_MODEL=model)
+    assert rules.refusals(unknown, root) == [rules.BAD_MODEL, rules.BAD_MODE]
+
+
+@pytest.mark.usefixtures("open_line")
+def test_counts_and_graded_run_the_lines_model_only(
+    rules: ModuleType, tmp_path: Path, other_commitment: str
+) -> None:
+    short = checkout(tmp_path / "short")
+    full = checkout(tmp_path / "full", other_commitment)
+
+    assert rules.refusals(run_env("counts", LONG_JOB_MODEL=SONNET), short) == [
+        rules.LINE_MODEL_ONLY
+    ]
+    assert rules.refusals(run_env("graded", LONG_JOB_MODEL=SONNET), full) == [rules.LINE_MODEL_ONLY]
+    # The number of jobs is still asked of a counts run on it.
+    wrong_jobs = run_env("counts", LONG_JOB_MODEL=SONNET, LONG_JOB_JOBS="3")
+    assert rules.refusals(wrong_jobs, short) == [rules.LINE_MODEL_ONLY, rules.JOBS_NOT_FIXED]
+    # The line's model, as before.
+    assert rules.refusals(run_env("counts"), short) == []
+    assert rules.refusals(run_env("graded"), full) == []
+
+
+def test_a_must_fail_run_on_sonnet_fits_its_bound_to_the_token(
+    rules: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The line as it ships: two jobs at the short cap are the bound of that model, exactly."""
+    root = checkout(tmp_path)
+    sonnet = run_env("must-fail", LONG_JOB_MODEL=SONNET)
+
+    assert rules.refusals(sonnet, root) == []
+    monkeypatch.setitem(rules.OTHER_TOKEN_BOUNDS, SONNET, 7_999_999)
+    assert rules.refusals(sonnet, root) == [rules.NO_BOUND]
+    # The line's model is not held by that bound.
+    assert rules.refusals(run_env("must-fail"), root) == []
+
+
+def test_each_model_is_held_by_its_own_bound(
+    rules: ModuleType, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Three jobs at the short cap, 12,000,000 tokens: under the line's bound, over the other."""
+    root = checkout(tmp_path)
+    monkeypatch.setattr(rules, "MUST_FAIL_JOBS", 3)
+
+    assert rules.refusals(run_env("must-fail"), root) == []
+    assert rules.refusals(run_env("must-fail", LONG_JOB_MODEL=SONNET), root) == [rules.NO_BOUND]
+    # And the other way: the line's bound unset stops its own model only.
+    monkeypatch.setattr(rules, "MUST_FAIL_JOBS", 2)
+    monkeypatch.setattr(rules, "LONG_KEYED_TOKEN_BOUND", None)
+    assert rules.refusals(run_env("must-fail"), root) == [rules.NO_BOUND]
+    assert rules.refusals(run_env("must-fail", LONG_JOB_MODEL=SONNET), root) == []
+
+
+def test_on_the_fake_provider_the_model_is_not_read(rules: ModuleType, tmp_path: Path) -> None:
+    for model in (None, "", "claude-opus-5-5", SONNET):
+        env = run_env("graded", LONG_JOB_PROVIDER="fake", LONG_JOB_MODEL=model)
+        assert rules.refusals(env, tmp_path) == []
 
 
 @pytest.mark.usefixtures("open_line")
@@ -587,7 +694,9 @@ def test_no_refusal_quotes_a_value(
         for name in (
             "BAD_PROVIDER",
             "PROPOSED",
+            "BAD_MODEL",
             "BAD_MODE",
+            "LINE_MODEL_ONLY",
             "NO_BUDGET",
             "BAD_BUDGET",
             "BUDGET_GIVEN",
@@ -601,8 +710,11 @@ def test_no_refusal_quotes_a_value(
             "CHECKS",
         )
     }
-    values = ("987654321", "77", "zz-mode", "0123456789abcdef0123456789abcdeX", PUBLIC_SEED)
-    budget, jobs, mode, bad_seed, seed = values
+    values = (
+        "987654321", "77", "zz-mode", "0123456789abcdef0123456789abcdeX", PUBLIC_SEED,
+        "claude-zz-9-9", SONNET,
+    )  # fmt: skip
+    budget, jobs, mode, bad_seed, seed, model, other_model = values
     runs = [
         run_env("counts", **{BUDGET: budget}, LONG_JOB_JOBS=jobs, LONG_JOB_SEED=seed),
         run_env("counts", LONG_JOB_SEED=bad_seed),
@@ -610,15 +722,18 @@ def test_no_refusal_quotes_a_value(
         run_env("graded", LONG_JOB_SEED=seed),
         run_env(mode),
         run_env("counts", LONG_JOB_PROVIDER=mode),
+        run_env("must-fail", LONG_JOB_MODEL=model),
+        run_env("counts", LONG_JOB_MODEL=other_model),
     ]
     root = checkout(tmp_path)
     found = [sentence for env in runs for sentence in rules.refusals(env, root)]
 
     found += rules.refusals(run_env("counts"), checkout(tmp_path / "unset", None))
-    assert len(sentences) == 14
+    assert len(sentences) == 16
     assert rules.NO_COMMITMENT in found
+    assert {rules.BAD_MODEL, rules.LINE_MODEL_ONLY} <= set(found)
     assert set(found) <= sentences
-    assert len(set(found)) >= 10
+    assert len(set(found)) >= 12
     for sentence in sentences:
         assert not [value for value in values if value.lower() in sentence.lower()]
         assert OTHER_SEED not in sentence

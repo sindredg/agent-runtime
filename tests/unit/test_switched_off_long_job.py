@@ -48,6 +48,9 @@ LONG = switched_off.ENTRIES[NAME]
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SEED = "00112233445566778899aabbccddeeff"
 NOT_A_KEY = "sk-ant-not-a-key-of-the-tests"
+HAIKU = "claude-haiku-5-5"
+# The model the entry also runs on.
+SONNET = "claude-sonnet-5-5"
 MESSAGES = {
     "R7": "a counted notice-violating grant has no issue",
     "R8": "a counted notice-cleared grant has an issue",
@@ -133,6 +136,15 @@ def test_the_edit_holds_the_text_of_the_harness_as_a_literal() -> None:
             "stack 'long' runs tests/long_job/ only",
         ),
         (replace(LONG, model="claude-fable-5-2"), "runs model claude-haiku-5-5"),
+        # A further model the harness runs no must-fail job on, and one the workflow lacks.
+        (
+            replace(LONG, also_models=("claude-opus-5-5",)),
+            "runs no must-fail job on model 'claude-opus-5-5'",
+        ),
+        (
+            replace(LONG, also_models=(SONNET, "claude-sonnet-5-5-x")),
+            "the workflow offers no model 'claude-sonnet-5-5-x'",
+        ),
         (replace(LONG, runs=3), "`runs` is 3, not 2"),
         (replace(LONG, runs=1), "`runs` is 1, not 2"),
         (
@@ -147,6 +159,23 @@ def test_an_entry_of_the_harness_that_may_not_get_the_key_is_refused(
 ) -> None:
     assert switched_off.run_problems(LONG) == []
     assert any(problem in found for found in switched_off.run_problems(changed))
+
+
+def test_the_entry_also_runs_on_sonnet_and_only_an_entry_of_the_harness_names_such_a_model() -> (
+    None
+):
+    rules = switched_off.long_job_rules()
+    assert (LONG.model, LONG.also_models) == (HAIKU, (SONNET,))
+    assert switched_off.models(LONG) == rules.CONTROL_MODELS
+    assert [name for name, entry in switched_off.ENTRIES.items() if entry.also_models] == [NAME]
+    wanted = "`also_models` is for an entry of the long-job harness"
+    for name in ("thinking-signature-changed", "budget-off", "long-trigger-off"):
+        entry = switched_off.ENTRIES[name]
+        assert wanted not in switched_off.run_problems(entry), name
+        assert wanted in switched_off.run_problems(replace(entry, also_models=(SONNET,))), name
+    # On the long stack and the Claude API, but judged by another record.
+    other = replace(LONG, record=switched_off.Refusals("x", 1))
+    assert wanted in switched_off.run_problems(other)
 
 
 def test_a_fake_entry_on_the_long_stack_names_no_test_of_the_harness() -> None:
@@ -198,6 +227,77 @@ def test_a_set_bound_lets_a_start_past_it_only_when_both_jobs_fit(
     assert ("The pass line is proposed." in said) is not refused
 
 
+@pytest.mark.parametrize(
+    ("line_bound", "sonnet_bound", "haiku_refused", "sonnet_refused"),
+    [(None, 8_000_000, True, False), (15_000_000, 7_999_999, False, True)],
+    ids=["the-lines-unset", "sonnets-one-token-short"],
+)
+def test_a_start_is_held_by_the_bound_of_its_own_model(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    line_bound: int | None,
+    sonnet_bound: int,
+    haiku_refused: bool,
+    sonnet_refused: bool,
+) -> None:
+    rules = long_rules(LONG_KEYED_TOKEN_BOUND=line_bound, LINE_FIXED=None)
+    rules.OTHER_TOKEN_BOUNDS[SONNET] = sonnet_bound
+    monkeypatch.setattr(switched_off, "long_job_rules", lambda root=ROOT: rules)
+    nothing_runs(monkeypatch)
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+
+    for model, refused in ((HAIKU, haiku_refused), (SONNET, sonnet_refused)):
+        assert (switched_off.bound_problem(LONG, model) == rules.NO_BOUND) is refused
+        dispatched = switched_off.main(["dispatch", NAME, "claude", model, "long-job"])
+        assert (dispatched == 1) is refused, model
+        assert (rules.NO_BOUND in capsys.readouterr().err) is refused
+        monkeypatch.setenv("SWITCHED_OFF_MODEL", model)
+        assert switched_off.run(NAME) == 2
+        said = capsys.readouterr().err
+        assert (said == f"not started: {rules.NO_BOUND}\n") is refused, model
+        # Past the bound the harness's own refusals stop the run: the line has no date.
+        assert ("The pass line is proposed." in said) is not refused
+
+
+@pytest.mark.parametrize("model", ["claude-opus-5-5", "claude-sonnet-5-5-x", "claude-fable-5-2"])
+def test_a_run_named_a_model_that_is_not_the_entrys_does_not_start_and_does_not_quote_it(
+    bound: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    model: str,
+) -> None:
+    nothing_runs(monkeypatch)
+    monkeypatch.setattr(bound, "refusals", lambda env, root: pytest.fail("the harness was asked"))
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+    monkeypatch.setenv("SWITCHED_OFF_MODEL", model)
+
+    assert switched_off.run(NAME) == 2
+    said = capsys.readouterr()
+    assert said.err == (
+        "not started: the entry runs on model claude-haiku-5-5 or claude-sonnet-5-5,"
+        " not the one named\n"
+    )
+    assert model not in said.out + said.err
+
+
+def test_the_model_of_a_run_is_the_entrys_own_unless_one_of_its_models_is_named() -> None:
+    chosen = switched_off.run_model
+    assert chosen(LONG, {}) == (HAIKU, None)
+    assert chosen(LONG, {"SWITCHED_OFF_MODEL": ""}) == (HAIKU, None)
+    assert chosen(LONG, {"SWITCHED_OFF_MODEL": HAIKU}) == (HAIKU, None)
+    assert chosen(LONG, {"SWITCHED_OFF_MODEL": SONNET}) == (SONNET, None)
+    model, problem = chosen(LONG, {"SWITCHED_OFF_MODEL": "claude-opus-5-5"})
+    assert model is None and problem is not None
+    # An entry with one model takes no other, and one of the fake provider reads none.
+    kills = switched_off.ENTRIES["thinking-signature-changed"]
+    assert chosen(kills, {}) == ("claude-fable-5-2", None)
+    assert chosen(kills, {"SWITCHED_OFF_MODEL": SONNET})[0] is None
+    assert chosen(switched_off.ENTRIES["budget-off"], {"SWITCHED_OFF_MODEL": SONNET}) == (
+        None,
+        None,
+    )
+
+
 def test_the_harness_refuses_a_run_with_every_gate_of_the_list_open_before_any_stack(
     bound: ModuleType, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -224,9 +324,17 @@ def test_the_entry_starts_only_from_the_long_job_job() -> None:
     assert dispatch(NAME, "claude", "claude-haiku-5-5") == (
         f"{NAME} runs in the workflow's long-job job only"
     )
-    assert dispatch(NAME, "claude", "claude-fable-5-2", "long-job") == (
-        f"{NAME} runs on model claude-haiku-5-5, not claude-fable-5-2"
-    )
+    assert dispatch(NAME, "claude", SONNET, "long-job") is None
+    assert dispatch(NAME, "claude", SONNET) == f"{NAME} runs in the workflow's long-job job only"
+    for other in ("claude-fable-5-2", "claude-opus-5-5", "claude-sonnet-5-5-x", "", None):
+        assert dispatch(NAME, "claude", other, "long-job") == (
+            f"{NAME} runs on model claude-haiku-5-5 or claude-sonnet-5-5, not {other}"
+        )
+    # No other entry of the Claude API takes the entry's further model.
+    others = [n for n, e in switched_off.ENTRIES.items() if e.provider == "claude" and n != NAME]
+    assert others
+    for name in others:
+        assert f"{name} runs on model" in (dispatch(name, "claude", SONNET) or ""), name
     assert dispatch(NAME, "fake", None) == f"{NAME} runs on provider claude, not fake"
     # The job with the key for the kill runs does not start it, and the long-job job
     # starts no other entry.
@@ -247,6 +355,8 @@ INHERITED = {
     "ANTHROPIC_LOG": "debug",
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
     "SWITCHED_OFF_PROVIDER": "claude",
+    "SWITCHED_OFF_MODEL": "claude-opus-5-5",
+    "LONG_JOB_MODEL": "claude-opus-5-5",
     "LONG_JOB_SEED": OTHER_SEED,
     "LONG_JOB_TOKEN_BUDGET": "1500000",
     "LONG_JOB_MODE": "graded",
@@ -281,8 +391,24 @@ def test_a_run_on_the_claude_api_gets_the_seed_and_the_key_and_no_budget() -> No
         "LONG_JOB_PROVIDER": "claude",
         "LONG_JOB_MODE": "must-fail",
         "LONG_JOB_PHASE": "edited",
+        "LONG_JOB_MODEL": HAIKU,
         "LONG_JOB_SEED": OTHER_SEED,
     }
+
+
+def test_the_harness_gets_the_model_the_run_was_started_with_and_no_inherited_one() -> None:
+    """INHERITED names another model twice: neither reaches the harness."""
+    env = switched_off.child_environment(LONG, "claude", INHERITED, "control", model=SONNET)
+    assert env["LONG_JOB_MODEL"] == SONNET
+    assert "SWITCHED_OFF_MODEL" not in env
+    assert switched_off.child_environment(LONG, "claude", INHERITED)["LONG_JOB_MODEL"] == HAIKU
+    # The harness's own refusals read it there.
+    rules = switched_off.long_job_rules()
+    assert rules.BAD_MODEL not in rules.refusals(env, ROOT)
+    assert rules.BAD_MODEL in rules.refusals(env | {"LONG_JOB_MODEL": "claude-opus-5-5"}, ROOT)
+    # A rehearsal runs the fake's model: the harness is given none.
+    fake = switched_off.child_environment(LONG, "fake", INHERITED, model=SONNET)
+    assert "LONG_JOB_MODEL" not in fake
 
 
 def test_no_other_entry_gets_a_variable_of_the_harness() -> None:
@@ -567,6 +693,10 @@ def test_a_short_traceback_of_the_failing_tests_reads_ok_to_the_judge(tmp_path: 
 # The run: the control first, the edit only after it passed
 
 
+# The model each phase of the last `stub_run` was started with.
+PHASE_MODELS: list[str | None] = []
+
+
 def stub_run(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -580,11 +710,13 @@ def stub_run(
     agent.parent.mkdir(parents=True)
     agent.write_text((ROOT / switched_off.AGENT).read_text())
     happened: list[tuple[str, Any]] = []
+    PHASE_MODELS.clear()
 
-    def run_phase(entry: Any, provider: str, name: str) -> Any:
+    def run_phase(entry: Any, provider: str, name: str, model: str | None = None) -> Any:
         happened.append(
             ("phase", (name, agent.read_text() != (ROOT / switched_off.AGENT).read_text()))
         )
+        PHASE_MODELS.append(model)
         return phase(name, outcomes.get(name))
 
     def sh(*args: str, env: Any) -> None:
@@ -636,6 +768,40 @@ def test_a_passed_control_is_followed_by_the_edit_and_the_edited_job(
     assert capsys.readouterr().out.splitlines()[-1] == f"PASS: {NAME}"
 
 
+def test_a_run_started_on_sonnet_runs_both_jobs_on_it_and_wants_it_in_both_records(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    outcomes = {"control": record(model=SONNET), "edited": edited() | {"model": SONNET}}
+    stub_run(monkeypatch, tmp_path, outcomes)
+    monkeypatch.setenv("SWITCHED_OFF_MODEL", SONNET)
+
+    assert switched_off.run(NAME) == 0
+    assert PHASE_MODELS == [SONNET, SONNET]
+    printed = capsys.readouterr().out.splitlines()
+    assert f"model {SONNET}" in printed
+    assert printed[-1] == f"PASS: {NAME}"
+
+
+def test_a_record_of_the_entrys_other_model_is_not_this_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Started on Sonnet, the control's record names Haiku: no record of this run."""
+    stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    monkeypatch.setenv("SWITCHED_OFF_MODEL", SONNET)
+
+    assert switched_off.run(NAME) == 1
+    assert PHASE_MODELS == [SONNET]
+    printed = capsys.readouterr().out
+    assert f"control: the record's model is '{HAIKU}', not '{SONNET}'" in printed
+    assert printed.splitlines()[-1] == f"INCONCLUSIVE: {NAME}"
+    # And the other way: with no model named, the run is the entry's own.
+    monkeypatch.delenv("SWITCHED_OFF_MODEL")
+    assert judged(phase("control", record(model=SONNET)), control_only=True)[0] == "INCONCLUSIVE"
+    assert judged(phase("control", record(model=SONNET)), control_only=True, model=SONNET)[0] == (
+        "PASS"
+    )
+
+
 def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -653,7 +819,9 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
     monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
     monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
-    found = switched_off.run_phase(LONG, "claude", "edited")
+    monkeypatch.setenv("SWITCHED_OFF_MODEL", "claude-opus-5-5")
+    monkeypatch.setenv("LONG_JOB_MODEL", "claude-opus-5-5")
+    found = switched_off.run_phase(LONG, "claude", "edited", SONNET)
 
     (stack, stack_env), (tests, tests_env) = commands
     assert stack == switched_off.stack_commands("long", "claude")[0]
@@ -666,6 +834,9 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     assert "--junitxml=.switched-off/junit-edited.xml" in tests
     assert tests[-6:] == [*(e.node for e in LONG.expect), switched_off.LONG_JOB_ANSWERS]
     assert tests_env["LONG_JOB_PHASE"] == "edited"
+    # The model the run was started with, in the stack's environment too, and no inherited one.
+    assert (tests_env["LONG_JOB_MODEL"], stack_env["LONG_JOB_MODEL"]) == (SONNET, SONNET)
+    assert "SWITCHED_OFF_MODEL" not in tests_env | stack_env
     assert (tests_env["LONG_JOB_SEED"], tests_env["CLAUDE_API_KEY"]) == (OTHER_SEED, NOT_A_KEY)
     assert "LONG_JOB_TOKEN_BUDGET" not in tests_env
     assert found.lines == ("WRONG: pytest wrote no results",)
@@ -909,6 +1080,12 @@ def test_the_key_reaches_the_long_job_job_only_after_its_refusals() -> None:
     assert "if: inputs.long_job != 'must-fail'" in found[run]
     assert "if: inputs.long_job == 'must-fail'" in found[must_fail]
     assert "SWITCHED_OFF_PROVIDER: claude" in found[must_fail]
+    # The model checked first reaches the run's check and the entry, each as a variable:
+    # without the second the entry would run its own model whatever was picked.
+    assert "          LONG_JOB_MODEL: ${{ env.MODEL }}\n" in found[check]
+    assert "          SWITCHED_OFF_MODEL: ${{ env.MODEL }}\n" in found[must_fail]
+    assert '\n          make long-job-claude LONG_JOB_MODEL="$MODEL"\n' in found[run]
+    assert 'dispatch long-notices-dropped claude \\\n            "$MODEL" long-job' in found[entry]
     assert "\n          make switched-off\n" in found[must_fail]
     # No comment of the job names a secret: the count of the text is exact.
     comments = [line for line in job("long-job").splitlines() if line.strip().startswith("#")]
