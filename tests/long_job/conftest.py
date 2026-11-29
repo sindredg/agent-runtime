@@ -936,18 +936,30 @@ class Stack:
         ids: Sequence[str | None],
         known: grader.Answers | None,
     ) -> list[dict[str, Any]]:
-        """One line per job that was sent or failed to be, then the sum of their counts."""
+        """One line per job that was sent or failed to be, then the sum of their counts.
+
+        An error inside the counts is kept as its type's name in every line,
+        and leaves their counts empty: the lines are still written.
+        """
         model = run_model(self.env, self.provider)
         logs = [log_of(seen, model) for seen in seens]
-        report = grader.counts(logs, known) if known is not None else None
+        report: dict[str, Any] | None = None
+        grading_error: str | None = None
+        if known is not None:
+            try:
+                report = grader.counts(logs, known)
+            except Exception as error:
+                # The type only: the text could quote a record of the job.
+                grading_error = type(error).__name__
         written = []
         for at, (job_id, seen) in enumerate(zip(ids, seens, strict=True)):
             if job_id is None and seen.harness_error is None:
                 continue
             counted = None if report is None else report["jobs"][at]
-            written.append(self.write(counts_line(self, line, seen, at + 1, counted)))
+            job_line = counts_line(self, line, seen, at + 1, counted, grading_error)
+            written.append(self.write(job_line))
         total = None if report is None else report["total"]
-        written.append(self.write(total_line(self, line, seens, total)))
+        written.append(self.write(total_line(self, line, seens, total, grading_error)))
         return written
 
     def write(self, record: dict[str, Any]) -> dict[str, Any]:
@@ -1084,9 +1096,17 @@ def record_line(
 
 
 def counts_line(
-    stack: Stack, line: rules.Line, seen: Seen, number: int, counted: dict[str, Any] | None
+    stack: Stack,
+    line: rules.Line,
+    seen: Seen,
+    number: int,
+    counted: dict[str, Any] | None,
+    grading_error: str | None,
 ) -> dict[str, Any]:
-    """A line of a `counts` session for its job `number`: no verdict, the job's counts."""
+    """A line of a `counts` session for its job `number`: no verdict, the job's counts.
+
+    `grading_error`: the type's name of an error inside the session's counts.
+    """
     return {
         **run_fields(stack, line),
         "runs": counts_jobs(stack.provider),
@@ -1096,12 +1116,17 @@ def counts_line(
         "voids": list(dict.fromkeys(seen.voids)),
         **job_fields(seen),
         "counts": counted,
+        "grading_error": grading_error,
         "worker_logs": stack.logs,
     }
 
 
 def total_line(
-    stack: Stack, line: rules.Line, seens: Sequence[Seen], total: dict[str, Any] | None
+    stack: Stack,
+    line: rules.Line,
+    seens: Sequence[Seen],
+    total: dict[str, Any] | None,
+    grading_error: str | None,
 ) -> dict[str, Any]:
     """The last line of a `counts` session: the sum of its jobs' counts, and the jobs not run."""
     return {
@@ -1111,6 +1136,7 @@ def total_line(
         "not_started": sum(seen.not_started for seen in seens),
         "harness_error": seens[0].harness_error if seens else None,
         "counts": total,
+        "grading_error": grading_error,
     }
 
 

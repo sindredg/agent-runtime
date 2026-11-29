@@ -1089,12 +1089,34 @@ def test_a_counts_session_runs_its_jobs_in_turn_with_no_kill_and_sums_them(
     assert [line["job"] for line in lines] == [1, 2, "total"]
     assert [line["status"] for line in lines[:2]] == ["succeeded", "succeeded"]
     assert [line.get("verdict") for line in lines] == [None, None, None]
+    assert [line["grading_error"] for line in lines] == [None, None, None]
     assert lines[2]["counts"]["jobs"] == 2
     assert lines[2]["counts"]["final"] == 2
     assert docker.envs[0]["FAILPOINT"] == ""
     assert not [call for call in docker.calls if call[1:2] in (("kill",), ("start",))]
     on_disk = (tmp_path / "results.jsonl").read_text().splitlines()
     assert [json.loads(line) for line in on_disk] == lines
+
+
+def test_an_error_inside_the_counts_keeps_its_type_in_every_line_and_writes_them_all(
+    harness: ModuleType, clean_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def counts_fail(*args: Any) -> Any:
+        raise KeyError("MARKER-OF-THE-TEST")
+
+    clean_env.setattr(harness.rules, "COUNTS_JOBS", 2)
+    clean_env.setattr(harness.grader, "counts", counts_fail)
+    env = keyed_env("counts", LONG_JOB_TOKEN_BUDGET="1000000", LONG_JOB_JOBS="2")  # noqa: S106
+    lines, _, api, _ = keyed_session(harness, clean_env, tmp_path, env)
+    on_disk = (tmp_path / "results.jsonl").read_text()
+
+    assert len(api.posted()) == 2
+    assert [line["job"] for line in lines] == [1, 2, "total"]
+    assert [line["status"] for line in lines[:2]] == ["succeeded", "succeeded"]
+    assert [line["grading_error"] for line in lines] == ["KeyError"] * 3
+    assert [line["counts"] for line in lines] == [None] * 3
+    assert [json.loads(line) for line in on_disk.splitlines()] == lines
+    assert "MARKER-OF-THE-TEST" not in on_disk
 
 
 def test_a_counts_session_runs_the_line_s_jobs_on_the_claude_api_and_one_on_the_fake(
@@ -1152,11 +1174,13 @@ def run_file_in_mode(
     *,
     target: str = "long-job",
     log: str = "nothing of the job\n",
+    more: Mapping[str, Any] | None = None,
 ) -> str:
     """Run the whole run file on a made-up session of `mode`, with the harness's own fixtures.
 
     A `counts` session has `jobs` jobs, each with its line. `target`: the
     make target whose pytest options are used. `log`: the saved worker log.
+    `more`: fields every line has besides.
     """
     directory.mkdir()
     (directory / "logs").mkdir()
@@ -1172,7 +1196,8 @@ def run_file_in_mode(
         "counts": {"kills": [{"landed": True, "window": 2}, {"landed": True, "window": 4}]},
     }
     each = [{"job": job, "status": "succeeded"} for job in range(1, jobs + 1)]
-    lines = [*each, {"job": "total"}] if mode == "counts" else [graded]
+    made: list[dict[str, Any]] = [*each, {"job": "total"}] if mode == "counts" else [graded]
+    lines = [{**line, **(more or {})} for line in made]
     (directory / "results.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
     (directory / "sample_stack.py").write_text(
         "import json\nfrom types import SimpleNamespace\n\nimport pytest\n\n"
@@ -1244,6 +1269,17 @@ def test_a_graded_session_is_red_on_every_verdict_but_pass(tmp_path: Path, verdi
     assert " 1 failed, 6 passed, 2 skipped " in output, output[-3000:]
     assert "::test_a_graded_run_is_green_only_on_pass FAILED" in output
     assert "AssertionError: the graded job's verdict is not PASS" in output
+
+
+def test_a_counts_session_whose_counts_raised_is_red(harness: ModuleType, tmp_path: Path) -> None:
+    """Every job ended and every line is there; the counts are not."""
+    jobs = harness.counts_jobs("claude")
+    raised = {"grading_error": "KeyError"}
+    output = run_file_in_mode(tmp_path / "session", "counts", "Claude API", jobs=jobs, more=raised)
+
+    assert " 1 failed, 1 passed, 7 skipped " in output, output[-3000:]
+    assert "::test_every_job_of_a_counts_run_ends_and_is_recorded FAILED" in output
+    assert "a job of the counts run did not end, or its line or counts are missing" in output
 
 
 # An error inside grading
