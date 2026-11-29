@@ -31,8 +31,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   the database clock. A suspended machine, or a database clock set forward,
   lets one check pass on a lease that is over. The write is still refused.
 - A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant.
-- A 429 or 529 and, up to a cap, an error that may pass are waited out.
-  Other failed calls fail the job. Workers share no limit ([Backoff](backoff.md#limits)).
+- Workers share no limit on provider calls ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
   log stores Anthropic's message shapes, so a second provider needs a new step format.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
@@ -49,11 +48,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - "Not done" from a tool's check is the tool author's claim, and so is the bound
   a tool names for its request. After a takeover `create_issue` waits 12 s for
   its request. One the tracker stores later still makes two ([ADR 0025](adr/0025-a-tool-in-the-worker-names-how-long-its-request-can-arrive.md)).
-- On Gitea, the `create_issue` check misses an issue whose marker line a
-  person edited or wrote below, and is fooled by a bot issue edited to end
-  with another call's marker. It trusts that each page's `X-Total-Count`
-  counts the list that page came from, and answers unknown past 1,000 issues
-  by its user ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
+- On Gitea, the `create_issue` check misses an issue whose marker line a person
+  edited or wrote below, and can be fooled ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
 - The operation id protects a call the runtime runs again. A model that is
   told a call failed and asks again makes a new call with a new id.
 - A tool in the worker process that is running when its worker loses the
@@ -74,11 +70,10 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 - A worker with the sandbox holds the Docker socket. Whoever controls it controls
   the host. Tool containers share the host's kernel.
-- The workspace limit is soft. A file deleted while it is held open is not seen at all,
-  and a large `fallocate` only once the space is taken. One call can still
-  fill the disk that holds the Docker volumes, Postgres among them. The hard
-  limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
-- A command can also write to `/dev/shm` (counted against its memory) and `/dev/mqueue`. Neither outlives the call.
+- The [workspace limit](sandbox.md#workspace-size) is soft and misses some
+  writes: one call can still fill the disk of the Docker volumes and Postgres.
+- A command can also write to `/dev/shm` (counted against its memory) and
+  `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
   creates it after that, it stays `created`, without running. The sweep removes workspaces only.
@@ -100,24 +95,26 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - `token_budget` is not a hard bound. A model call that is cut off can be
   billed and is not counted. A job can be taken over 5 times, and can make
   up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
-- The bound counts tool results by their bytes, a token for each. A job with large tool results stops well before its budget is spent.
+- The bound counts tool results by their bytes, a token for each. A job with
+  large tool results stops well before its budget is spent.
 - The bound assumes a token is never shorter than one byte. The budget and the
   summary trigger count `input_tokens` and `output_tokens` only, not prompt
   cache reads or other names a provider reports. The runtime asks for no cache.
-- A worker with more tools than the one before it relies on the 1024 allowance to cover the difference in tool definitions.
-- The [repeat stop](halt.md#a-job-that-repeats-itself) misses a loop over two or more calls, an input
-  that changes a little each time, and a result that changes on its own, such
-  as a time stamp. A poll that sees the same answer 5 times is stopped too.
+- A worker with more tools than the one before it relies on the 1024
+  allowance to cover the difference in tool definitions.
+- The [repeat stop](halt.md#a-job-that-repeats-itself) misses some loops, and
+  stops a poll that sees the same answer 5 times ([ADR 0031](adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md#consequences)).
 - A halt waits for container removals and the fenced write that ends the job.
   A slow Docker daemon can push a cancel or a deadline past 5 s.
 - A cancel answered 202 can still end `succeeded` or `failed` as the job ends.
-- The deadline timer reads the database clock once, then counts on the monotonic clock. A wall clock step while it waits moves the stop by as much.
-- The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A slow database can push a stop past `STOP_GRACE_SECONDS`.
+- The deadline timer reads the database clock once, then counts on the
+  monotonic clock. A wall clock step while it waits moves the stop by as much.
+- The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A
+  slow database can push a stop past `STOP_GRACE_SECONDS`.
 
 ## Approval
 
-- The gate is per tool, not per call. With `run_shell` named, a command that
-  lists a directory asks as loudly as one that deletes it.
+- The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
 - A job that names no tool is asked only about an interrupted call that
   nobody can vouch for, such as an interrupted `run_shell` call.
 - A waiting job waits until a person answers or cancels, or until its
@@ -134,11 +131,10 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   deny and cancel. That includes every local user and process of the host.
 - The API and the fakes refuse a foreign `Host` and a change from another
   site's page. A local program sends any header and can use every fake.
-- Postgres is published on `127.0.0.1` with default passwords for both
-  [roles](database-roles.md). A local process can write jobs and steps
-  directly, past the fence and the gate. As the owner it can switch the
-  [chain's](step-log-chain.md) triggers off and rewrite the log.
-- The services' start check trusts the database's administrator ([what passes it](database-roles.md#what-this-does-not-protect)).
+- Postgres is published on `127.0.0.1` with default passwords for both roles. A
+  local process can write jobs and steps directly, past the fence and the gate.
+  The owner can rewrite the log, and the start check trusts the database's
+  administrator ([what the roles do not protect](database-roles.md#what-this-does-not-protect)).
 - Anyone who reaches the API can list every job, also on the status page,
   with its error and open question's reason, both text a target can write. A listed id gives the
   job's spec and every step.
@@ -146,5 +142,9 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 ## Images
 
-- A Trivy scan on 2026-11-29 lists findings that wait for a rebuild: `libzstd1` in the Debian-based images, Go's standard library in Postgres's `gosu`, which links no TLS or network code, and `libxml2` in the [lab's](lab-demo.md) Gitea.
-- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves past its pin; the pin is moved by hand. A new version under a new tag is not reported.
+- A Trivy scan on 2026-11-29 lists findings that wait for a rebuild: `libzstd1`
+  in the Debian-based images, Go's standard library in Postgres's `gosu`, which
+  links no TLS or network code, and `libxml2` in the [lab's](lab-demo.md) Gitea.
+- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails
+  when a tag moves past its pin; the pin is moved by hand. A new version under
+  a new tag is not reported.
