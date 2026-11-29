@@ -26,9 +26,10 @@ flowchart LR
 - The API's own origin is the scheme the request came in on and its `Host`.
   An `Origin` is compared whole: another scheme, a path, or a value that is
   not an origin is refused.
-- Behind a proxy at another address that ends TLS, the request comes in as
-  http. Set `FORWARDED_ALLOW_IPS` (uvicorn) to the proxy's address so its
-  `X-Forwarded-Proto` counts. Otherwise every change a browser sends gets 403.
+- Behind a proxy that ends TLS, the request comes in as http. Add
+  `FORWARDED_ALLOW_IPS` (uvicorn) to the `api` service's environment, set to
+  the address the API sees the proxy at: in the stack not 127.0.0.1, also for
+  a proxy on the same host. Otherwise every change a browser sends gets 403.
 - IPv6 addresses are not accepted as names, so `[::1]` is refused.
 
 The check is the package `packages/allowed_hosts/`. The fake provider, the
