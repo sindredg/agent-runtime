@@ -4,8 +4,8 @@ The stack is the compose stack with docker-compose.long.yml on top. `make
 long-job` starts it and runs these tests on the fake provider, which plays
 the scripted reviewer of `rules.scripted_reviewer` over the job of the
 committed public seed. `make long-job-claude` adds docker-compose.claude.yml
-and runs them on the Claude API, with `rules.MODEL` and the seed of
-LONG_JOB_SEED. Only that run reads LONG_JOB_SEED, and it writes no scenario.
+and runs them on the Claude API, with the model of LONG_JOB_MODEL and the
+seed of LONG_JOB_SEED. Only that run reads either, and it writes no scenario.
 
 The harness starts the workers with the shape's trigger (the fake's own on
 the fake provider) and the `after_summary` failpoint, submits the job, kills
@@ -148,9 +148,14 @@ def run_seed(env: Mapping[str, str], provider: str, root: Path) -> bytes:
     return read_seed(root / rules.PUBLIC_SEED_FILE)
 
 
-def run_model(provider: str) -> str:
-    """The model of the session's jobs: the line's on the Claude API, the fake's on the fake."""
-    return rules.MODEL if provider == rules.CLAUDE else rules.FAKE_MODEL
+def run_model(env: Mapping[str, str], provider: str) -> str:
+    """The model of the session's jobs.
+
+    On the Claude API it is LONG_JOB_MODEL, which `rules.refusals` has
+    checked, and nothing else: no other model stands in for one not given.
+    On the fake provider it is the fake's, and LONG_JOB_MODEL is never read.
+    """
+    return env[rules.MODEL_VARIABLE] if provider == rules.CLAUDE else rules.FAKE_MODEL
 
 
 def run_budget(env: Mapping[str, str], mode: str, provider: str) -> int:
@@ -869,7 +874,8 @@ class Stack:
                 seen.not_started = 1
                 raise NotStarted
             plans = [] if self.mode == rules.COUNTS else plan(seed, line)
-            body = submission(review, line, model=run_model(self.provider), budget=self.budget)
+            model = run_model(self.env, self.provider)
+            body = submission(review, line, model=model, budget=self.budget)
             job_id = self.submit(body)
             self.follow(job_id, line, seen, plans)
             seen.seconds = round(time.monotonic() - submitted, 1)
@@ -1007,7 +1013,7 @@ def run_fields(stack: Stack, line: rules.Line) -> dict[str, Any]:
         "commit": commit(),
         "at": datetime.now(UTC).isoformat(timespec="seconds"),
         "provider": PROVIDER_NAMES[stack.provider],
-        "model": run_model(stack.provider),
+        "model": run_model(stack.env, stack.provider),
         "workers": WORKERS,
         "lease_seconds": LEASE,
         "token_budget": stack.budget,

@@ -19,9 +19,8 @@ flowchart LR
   the fake. See [The Claude API](#the-claude-api).
 - In `.env`, `API_PORT` is the host port the stack publishes the API on.
   Inside the container the API listens on `0.0.0.0:8000`.
-- The stack publishes the API on 8000, Postgres on 5432, the fake provider
-  on 8001, the fake tracker on 8002 and the fake receiver on 8003, all on
-  `127.0.0.1` only.
+- The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
+  the fake tracker on 8002 and the fake receiver on 8003, all on `127.0.0.1` only.
 
 ## The Claude API
 
@@ -142,6 +141,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `KILLS_JOB_LIMIT` | 40 on the Claude API, none on the fake provider | Jobs one invocation may submit. On the Claude API at most 40. |
 | `SWITCHED_OFF` | none | The entry of `scripts/switched_off.py` that `make switched-off` runs |
 | `SWITCHED_OFF_PROVIDER` | `fake` | `claude` lets an entry of the Claude API start. Every job then costs money. |
+| `SWITCHED_OFF_MODEL` | the entry's | The model of a run on the Claude API. One the entry names, or the run does not start. |
 
 Read by the [kill runs](kill-runs.md) and the [switched-off runs](testing.md#must-fail-runs),
 not by a service. A switched-off run sets the `KILLS_*` variables from its entry and ignores any it was given.

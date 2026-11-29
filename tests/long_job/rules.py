@@ -39,9 +39,9 @@ from access_review.commit import SeedError
 # The date the line was fixed. None: every number below is proposed, and no
 # keyed run starts.
 LINE_FIXED: str | None = "2026-11-28"
-# The most tokens the jobs of one keyed short-shape run may be given
-# together. None: not set, and no such run starts. The two jobs of a
-# `must-fail` run, 4,000,000 tokens each, fit under it.
+# The most tokens the jobs of one keyed short-shape run on the line's model
+# may be given together. None: not set, and no such run starts. The two jobs
+# of a `must-fail` run, 4,000,000 tokens each, fit under it.
 LONG_KEYED_TOKEN_BOUND: int | None = 15_000_000
 # How many jobs a `counts` run has. None: not set, and no such run starts.
 # Ten fit the bound only at 1,500,000 tokens each, and a session starts at
@@ -51,7 +51,15 @@ COUNTS_JOBS: int | None = 10
 # The jobs of a `must-fail` run: the control and the edited one.
 MUST_FAIL_JOBS = 2
 
+# The model of the line: of modes `counts` and `graded`, of the crossing
+# count and of the corpus count.
 MODEL = "claude-haiku-5-5"
+# The models a `must-fail` run may name.
+CONTROL_MODELS = (MODEL, "claude-sonnet-5-5")
+# The same bound for each other model of `CONTROL_MODELS`. A token of
+# claude-sonnet-5-5 costs many times one of the line's model, so its bound is
+# the two jobs of one `must-fail` run at the short cap, and nothing more.
+OTHER_TOKEN_BOUNDS: dict[str, int] = {"claude-sonnet-5-5": 8_000_000}
 # The model name the fake provider's scripted reviewer answers to.
 FAKE_MODEL = "fake-long-job"
 MAX_TOKENS = 32_000
@@ -174,6 +182,7 @@ def may_start(elapsed_seconds: float, line: Line) -> bool:
 # The refusals of a keyed run
 
 PROVIDER = "LONG_JOB_PROVIDER"
+MODEL_VARIABLE = "LONG_JOB_MODEL"
 MODE = "LONG_JOB_MODE"
 SEED = "LONG_JOB_SEED"
 BUDGET = "LONG_JOB_TOKEN_BUDGET"
@@ -186,7 +195,9 @@ COMMITMENT_FILE = Path("tests/long_job/commitment.json")
 # Each is a fixed sentence. None quotes a value.
 BAD_PROVIDER = "The provider is not fake or claude."
 PROPOSED = "The pass line is proposed."
+BAD_MODEL = "The model is not set, or is not one the harness runs."
 BAD_MODE = "The mode is not counts, must-fail or graded."
+LINE_MODEL_ONLY = "Modes counts and graded run the model of the pass line only."
 NO_BUDGET = "The token budget is not set."
 BAD_BUDGET = "The token budget is not a whole number from 1 to the cap of the job's shape."
 BUDGET_GIVEN = "A must-fail run takes no token budget."
@@ -216,8 +227,20 @@ def _budget(env: Mapping[str, str], mode: str) -> tuple[int | None, str | None]:
     return int(given), None
 
 
-def _bound(env: Mapping[str, str], mode: str, budget: int | None) -> list[str]:
-    """The refusals of a short-shape run for its number of jobs and their tokens together."""
+def token_bound(model: str) -> int | None:
+    """The most tokens the jobs of one keyed short-shape run on `model` may be given together.
+
+    None: not set, or `model` is not one the harness runs.
+    """
+    return LONG_KEYED_TOKEN_BOUND if model == MODEL else OTHER_TOKEN_BOUNDS.get(model)
+
+
+def _bound(env: Mapping[str, str], mode: str, budget: int | None, model: str | None) -> list[str]:
+    """The refusals of a short-shape run for its number of jobs and their tokens together.
+
+    `model` is None when the run's model is refused: a bound is a model's,
+    so none is asked then.
+    """
     if mode == GRADED:
         return []
     found = []
@@ -226,7 +249,9 @@ def _bound(env: Mapping[str, str], mode: str, budget: int | None) -> list[str]:
         jobs = COUNTS_JOBS
         if jobs is None or env.get(JOBS, "") != str(jobs):
             found.append(JOBS_NOT_FIXED)
-    bound = LONG_KEYED_TOKEN_BOUND
+    if model is None:
+        return found
+    bound = token_bound(model)
     if bound is None or (jobs is not None and budget is not None and jobs * budget > bound):
         found.append(NO_BOUND)
     return found
@@ -292,6 +317,10 @@ def refusals(env: Mapping[str, str], root: Path) -> list[str]:
     `env` is the run's environment and `root` the checkout. The seed is read
     from `env` alone and is in no sentence. The seed's own refusals are left
     out while the mode or the seed itself is refused.
+
+    The model is LONG_JOB_MODEL: one of `CONTROL_MODELS`, and in modes
+    `counts` and `graded` the line's own. The token bound is a model's, so
+    it is asked only of a model the mode runs.
     """
     provider = env.get(PROVIDER, "")
     if provider in FAKE:
@@ -301,13 +330,20 @@ def refusals(env: Mapping[str, str], root: Path) -> list[str]:
     found = []
     if LINE_FIXED is None:
         found.append(PROPOSED)
+    model = env.get(MODEL_VARIABLE, "")
+    runs = model in CONTROL_MODELS
+    if not runs:
+        found.append(BAD_MODEL)
     mode = env.get(MODE, "")
     if mode not in MODES:
         return [*found, BAD_MODE]
+    if runs and mode != MUST_FAIL and model != MODEL:
+        found.append(LINE_MODEL_ONLY)
+        runs = False
     budget, refused = _budget(env, mode)
     if refused is not None:
         found.append(refused)
-    found += _bound(env, mode, budget)
+    found += _bound(env, mode, budget, model if runs else None)
     try:
         seed = parse_seed(env.get(SEED, ""))
     except SeedError:

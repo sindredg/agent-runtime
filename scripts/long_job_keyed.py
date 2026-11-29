@@ -6,10 +6,11 @@
 
 `check` reads the run's LONG_JOB_* variables and prints the refusals of
 `tests/long_job/rules.py`, one fixed sentence a line: the pass line is
-proposed, the mode, the budget, the jobs or the token bound is not set, the
-seed is missing, public or does not fit the commitment, or the seed's job
-fails its checks. A run on the fake provider is refused nothing. It never
-reads the key: the workflow runs it before the step that holds the key, and
+proposed, the model is not one the harness runs or not the mode's, the mode,
+the budget, the jobs or the token bound is not set, the seed is missing,
+public or does not fit the commitment, or the seed's job fails its checks.
+A run on the fake provider is refused nothing. It never reads the key: the
+workflow runs it before the step that holds the key, and
 `make long-job-claude` runs it before the stack starts.
 
 `corpus-count` runs on the Claude API only. It refuses unless
