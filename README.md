@@ -1,8 +1,29 @@
 # agent-runtime
 
-A worker runs an AI agent job by calling a model, running tools and recording
-each step in Postgres. If the worker stops, another worker can claim the
-same job when its lease expires and continue from the step log.
+A Python runtime for long-running AI agent jobs. Workers record model calls
+and tool actions in Postgres. If a worker stops, another can take over when
+the lease expires and continue from the step log.
+
+## What if a worker stops after opening an issue?
+
+Gitea creates the issue, but the worker stops before it can record the
+result. The next worker sees an unfinished tool call. Retrying it could
+open a second issue.
+
+Run the [recovery demo](docs/lab-demo.md) with `make lab`. It stops the
+worker at two points and checks Gitea's own issue list after each takeover.
+
+| When the first worker stops | What the next worker does |
+|---|---|
+| Before it sends the request | Checks Gitea for the operation ID, finds no issue, and opens one. |
+| After Gitea creates the issue, before the worker saves the result | Finds the issue by its operation ID and records the result. |
+
+Each case ends with one new issue. When a tool cannot tell whether an
+interrupted action happened, the runtime can pause for human approval.
+
+A [separate Claude API test](docs/results/kill-runs.md#with-the-intent-write-switched-off) disabled the step
+that records the worker's intent before the tool runs. All five interrupted
+jobs created duplicate issues.
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
 
