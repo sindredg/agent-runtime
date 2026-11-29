@@ -82,7 +82,7 @@ hold them back. A database that cannot be reached yet is tried again every
 The start check trusts the database's administrator. Each case below needs
 a grant or a change by the owner or a superuser first, and the stack makes none:
 
-- It counts the rights a role holds or inherits. Any right in the list above
+- It counts the rights a role holds or inherits. Any right [the check lists](#the-start-check)
   that the role reaches only through `SET ROLE` passes, superuser included.
   Membership in the owner is refused either way.
 - `migrate` creates `runtime_app` only if it is missing, and then sets its login
