@@ -11,7 +11,7 @@ is the same as resuming. One test of `long-replay-skips-summary` has no
 takeover, so no worker reads a log with a summary in it.
 
 Status: tested. All 54 entries of the fake provider ran in one run from
-`main` at `3b38cdf`.
+`main` at `e2e5e97`.
 
 ```mermaid
 flowchart LR
@@ -22,8 +22,8 @@ flowchart LR
 
 | | |
 |---|---|
-| Run | [46140675351](https://github.com/sindredg/agent-runtime/actions/runs/46140675351), 2026-11-28 |
-| Commit | `3b38cdf` |
+| Run | [46255815491](https://github.com/sindredg/agent-runtime/actions/runs/46255815491), 2026-11-29 |
+| Commit | `e2e5e97` |
 | Entries | 54 of 54 ended as the list says. 1 run each. |
 | Tests | 171 of 171 ended as the list says: 167 failed on their named assertion, 4 passed as listed. |
 | Provider | The fake provider. No job of the run holds a secret. |
@@ -88,6 +88,11 @@ flowchart LR
 | `guard-drop-uncounted` | The guard's count of the packets it drops outside the scope | Normal | 1 |
 | `one-call-off` | The request for one tool call per response, and its check (ADR 0037) | None | 12 |
 
+`long-notices-dropped` runs on the Claude API, in a run of its own. At
+`e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the
+edited job failed on R7, R8 and R9
+([run 46247578082](https://github.com/sindredg/agent-runtime/actions/runs/46247578082), [result](long-job-real-model.md)).
+
 ## Earlier runs and outcomes
 
 A run of `long-own-trigger` at `20a2582` did not count. The test stopped
@@ -95,10 +100,9 @@ before the takeover: a killed worker was still listed as running
 ([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
 harness now waits up to 10 s for killed workers to stop.
 
-`long-notices-dropped` runs on the Claude API. At `a4022e9`, in
-[run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497),
-it ended as a finding: the control job failed R7, so the edited job did not
-run ([result](long-job-real-model.md), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
+At `a4022e9`, on `claude-haiku-5-5`, `long-notices-dropped` ended as a
+finding: the control job failed R7, so the edited job did not run
+([run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
 
 Two outcomes read at earlier commits. With the bound off, at `fbb293f`, two
 workers and a stalled tracker ended with two issues for one call. With the
@@ -113,7 +117,7 @@ and the tracker token in a tool result and in two answers of the API.
   times, so a second run takes other paths.
 - Four switches have no entry: the takeover cap, the cancel check, the
   deadline timer, and the skip in the workspace walk. Each failed its tests
-  at `3b38cdf`, on the full run's machine. Their tests end in a timeout or an
+  at `e2e5e97`, on the full run's machine. Their tests end in a timeout or an
   error, except the cancel check's command test, which can end on its
   status assertion
   ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)).

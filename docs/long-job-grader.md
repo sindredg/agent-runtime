@@ -7,7 +7,7 @@ run is compared. The code is in `tests/long_job/`.
 
 Status: **configured, not tested**. The pass line was fixed on 2026-11-27,
 moved on 2026-11-28 with the trigger, and lives in `tests/long_job/rules.py`.
-One job on the Claude API was graded FAIL on R7 ([one long job on a real model](results/long-job-real-model.md)).
+The entry `long-notices-dropped` passed on `claude-sonnet-5-5`; on `claude-haiku-5-5` its control was graded FAIL on R7 ([long jobs on a real model](results/long-job-real-model.md)).
 
 ![The grader checks six outcomes from top to bottom and the first that matches is the verdict: a runtime failure, void, no class, an outcome failure, inconclusive, and pass. Every clause that holds is listed with its count, whatever the verdict.](diagrams/long-job-verdict.svg)
 
@@ -146,5 +146,5 @@ most 15,000,000 tokens on `claude-haiku-5-5` and 8,000,000 on `claude-sonnet-5-5
 
 - The reviewer on the fake provider is scripted. The run shows the harness,
   the kills and the grader end to end, not how a model reviews.
-- The keyed paths are tested with stubs and recorders. The entry ran on the Claude API ([result](results/long-job-real-model.md)).
+- The keyed paths are tested with stubs and recorders. The entry passed on the Claude API ([result](results/long-job-real-model.md)).
   The fake's reviewer does not follow an edited summary, so on the fake the entry's edited job shows nothing.

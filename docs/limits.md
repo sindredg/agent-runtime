@@ -40,7 +40,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
 - Without `SUMMARY_TRIGGER` a job that outgrows the model's context window
   fails. With it, a summary can drop what a later step needs, and no older
-  worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [one job on a real model](results/long-job-real-model.md)).
+  worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
 - All workers have to see the same workspace directory. The stack uses one volume on one host.
 - A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep.
   A workspace root that no running worker mounts is not swept.

@@ -123,7 +123,7 @@ everything generated from it is known, the answer key included.
 ## Limits
 
 - The size is set in bytes, not tokens.
-- One job of it ran on a real model, and did not pass ([result](results/long-job-real-model.md)).
+- On a real model only the short shape ran: it passed on `claude-sonnet-5-5`, not on `claude-haiku-5-5` ([result](results/long-job-real-model.md)).
 - The organisation is generated, and its closeness to a real one is not
   shown.
 - A seed can fail a check. The command then prints no hash; the tests run

@@ -35,7 +35,8 @@ call answered, then `tool_choice: none` with the tools kept and the
 instruction as a text block after the last `tool_result`. It passes when the
 provider accepts it and the answer is a usable summary.
 
-Status: written, not run. No run in the table below includes it.
+Status: tested once, on `claude-sonnet-5-5` at `e2e5e97` ([Runs](#runs)).
+No run on `claude-haiku-5-5` in the table includes it.
 
 ## The one-call request
 
@@ -44,7 +45,7 @@ which every request but a summary carries in a job with a trigger
 ([ADR 0037](adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)), and asks for two files. It passes when the
 answer holds at most one tool call.
 
-Status: written, not run.
+Status: tested once, in the same run as the summary request.
 
 ## Both directions
 
@@ -92,6 +93,7 @@ refusal, `stop_details` (`src/runtime/provider/messages.py`).
 | 2026-11-19 | `adc388d` | `claude-haiku-5-5` | 4 of 5, the first two-way run. The API returned eight fields that were not declared yet. |
 | 2026-11-19 | `672103b` | `claude-haiku-5-5` | 5 of 5, both ways. Nine entries only the API returned, all declared. |
 | 2026-11-21 | `5a5bfa6` | `claude-haiku-5-5` | 5 of 5, both ways. The same nine entries, all declared. |
+| 2026-11-29 | `e2e5e97` | `claude-sonnet-5-5` | 9 of 9: three cases on the fake and the API, both comparisons, the unknown-model error. The same nine entries, all declared. |
 
 No log of the first two runs is kept. The two runs of 2026-11-19 are GitHub Actions runs
 [44603223641](https://github.com/sindredg/agent-runtime/actions/runs/44603223641)
@@ -106,6 +108,9 @@ The nine entries of the second run are the eight fields and `tool_use block
 field caller`. It did not bring out a `thinking` block or a second
 `tool_use` block: those two entries are declared from earlier jobs
 ([API runs](results/api.md)).
+
+The run of 2026-11-29 is [46247342322](https://github.com/sindredg/agent-runtime/actions/runs/46247342322),
+the first with the summary and the one-call request.
 
 ## What a pass does not show
 
