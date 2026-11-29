@@ -70,9 +70,7 @@ a line names another commit. Their output is kept on the machine that ran
 them, not in the repository.
 
 Each switch was built into the stack its tests use, so its worker ran the
-changed code. The two chaos switches with a random-kill test ran 20 kills. A
-property test seldom reaches the cut of a tool result
-([issue 61](https://github.com/sindredg/agent-runtime/issues/61)); a sandbox test covers it.
+changed code. The two chaos switches with a random-kill test ran 20 kills.
 
 Runs at other commits:
 
