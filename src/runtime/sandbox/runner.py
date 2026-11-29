@@ -18,6 +18,7 @@ import ipaddress
 import logging
 import math
 import re
+import socket
 from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -377,6 +378,26 @@ def check_host(ptrace_scope: Path = PTRACE_SCOPE) -> None:
             f"kernel.yama.ptrace_scope is {value!r}: the sandbox needs 1 or above, or a"
             " command could stop its own timeout with ptrace"
         )
+
+
+def check_socket(path: str) -> None:
+    """Refuse to start a sandbox worker that cannot connect to the Docker socket.
+
+    Without this a missing socket shows at the first sandboxed tool call of
+    a job, not at the start of the worker. One connection is opened and
+    closed; nothing is sent. Raises SandboxError.
+    """
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(REQUEST_TIMEOUT)
+            connection.connect(path)
+    except OSError as error:
+        raise SandboxError(
+            f"SANDBOX_IMAGE is set and the Docker socket {path} cannot be connected to"
+            f" ({error.strerror or type(error).__name__})."
+            " Mount the socket and add its group, or set SANDBOX_IMAGE to empty to run"
+            " without sandboxed tools."
+        ) from error
 
 
 class NotStarted(SandboxError):
