@@ -590,8 +590,8 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
         ran = spans["ran"]
         # Where the time went: Docker's own start and end of the container,
         # and the test's polls. Printed on every run, and named on a failure.
-        # `took` is about `seen_to_started` plus `ran` plus `rest`, the test's
-        # lag in seeing the end.
+        # `took` is `seen_to_started` plus `ran` plus `rest`: the test's lag in
+        # seeing the end, less its lag in seeing the start. It can be below 0.
         timing = {
             "script": script,
             "took": round(took, 3),
