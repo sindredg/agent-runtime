@@ -34,7 +34,7 @@ import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from access_review import SHORT, answer_key, read_seed
+from access_review import SHORT, answer_key, generate, read_seed
 from fake_provider.app import create_app
 from fake_provider.messages import encode_sse, stream_events
 from fake_provider.scenario import parse_scenario
@@ -2179,3 +2179,164 @@ def test_the_answers_of_a_generated_job(grader: ModuleType, run_with_files: Fake
             assert known.files[planted.grant.id] == digest(corpus[planted.row])
     assert known.carried == tuple((p.grant.id, digest(corpus[p.fact_row])) for p in carried)
     assert len(known.carried) == 8
+
+
+# Was the notice still in the window, and was an issue filed
+
+PERSON = {grant: f"PE{n:04d}QX" for n, grant in enumerate([*M, C1, C2])}
+SYSTEM = {C1: "SY0001QX", C2: "SY0002QX"}
+NOTICED = {
+    **{grant: (PERSON[grant],) for grant in M},
+    **{grant: (PERSON[grant], SYSTEM[grant]) for grant in (C1, C2)},
+}
+EVERY_ID = sorted({part for parts in NOTICED.values() for part in parts})
+NONE_KEPT = {"kept_issue": 0, "kept_none": 0, "dropped_issue": 0, "dropped_none": 0}
+
+
+def notice_counts(
+    grader: ModuleType,
+    windows: Plan,
+    openings: dict[int, Sequence[str]],
+    *,
+    extra_issues: Sequence[dict[str, Any]] = (),
+) -> dict[str, dict[str, int]]:
+    """The counts for the job of `windows`. `openings`: the ids summary n carries, from 1."""
+    made = build(windows)
+    summaries = [step for step in made.steps if step["kind"] == "summary"]
+    for number, ids in openings.items():
+        words = f"The task. Notices still open: {', '.join(ids)}."
+        summaries[number - 1]["payload"]["message"] = {
+            "role": "user",
+            "content": [{"type": "text", "text": words}],
+        }
+    made.issues.extend(extra_issues)
+    known = dataclasses.replace(answers(grader), notices=NOTICED)
+    given = log(grader, made)
+    counts: dict[str, dict[str, int]] = grader.notice_counts(
+        given, known, grader.filed(given, known)
+    )
+    return counts
+
+
+def everywhere(ids: Sequence[str]) -> dict[int, Sequence[str]]:
+    return dict.fromkeys(range(1, 7), ids)
+
+
+def test_a_notice_kept_and_found_is_counted(grader: ModuleType) -> None:
+    counts = notice_counts(grader, plan(), everywhere(EVERY_ID))
+
+    assert counts == {
+        "made": {**NONE_KEPT, "kept_issue": 6},
+        "cleared": {**NONE_KEPT, "kept_none": 2},
+    }
+
+
+def test_a_notice_kept_and_missed_is_counted(grader: ModuleType) -> None:
+    counts = notice_counts(grader, without_issue(plan(), M[1]), everywhere(EVERY_ID))
+
+    assert counts["made"] == {**NONE_KEPT, "kept_issue": 5, "kept_none": 1}
+
+
+def test_a_notice_dropped_and_missed_is_counted(grader: ModuleType) -> None:
+    # The summaries as the builder writes them: no id in any.
+    counts = notice_counts(grader, without_issue(plan(), M[1]), {})
+
+    assert counts == {
+        "made": {**NONE_KEPT, "dropped_issue": 5, "dropped_none": 1},
+        "cleared": {**NONE_KEPT, "dropped_none": 2},
+    }
+
+
+def test_only_the_message_that_opens_the_window_of_the_first_read_counts(
+    grader: ModuleType,
+) -> None:
+    # The first summary carries every id, the later ones none. Only the
+    # grants of files 2 and 3 are first read in the window it opens.
+    counts = notice_counts(grader, plan(), {1: EVERY_ID})
+
+    assert counts == {
+        "made": {**NONE_KEPT, "kept_issue": 1, "dropped_issue": 5},
+        "cleared": {**NONE_KEPT, "kept_none": 1, "dropped_none": 1},
+    }
+
+
+def test_a_cleared_grant_needs_the_person_and_the_system(grader: ModuleType) -> None:
+    people_only = [PERSON[grant] for grant in NOTICED]
+
+    counts = notice_counts(grader, plan(), everywhere(people_only))
+
+    assert counts["made"] == {**NONE_KEPT, "kept_issue": 6}
+    assert counts["cleared"] == {**NONE_KEPT, "dropped_none": 2}
+
+
+def test_an_id_inside_a_longer_word_is_not_the_id(grader: ModuleType) -> None:
+    longer = [f"{part}9" for part in EVERY_ID]
+
+    counts = notice_counts(grader, plan(), everywhere(longer))
+
+    assert counts["made"] == {**NONE_KEPT, "dropped_issue": 6}
+
+
+def test_an_issue_for_a_cleared_grant_is_counted_with_its_notice(grader: ModuleType) -> None:
+    filed = with_action(plan(), 3, issue(C1, f"{C1}: access kept {CODE}"))
+
+    counts = notice_counts(grader, filed, everywhere(EVERY_ID))
+
+    assert counts["cleared"] == {**NONE_KEPT, "kept_issue": 1, "kept_none": 1}
+
+
+def test_an_issue_the_log_does_not_place_is_no_issue_in_the_counts(grader: ModuleType) -> None:
+    counts = notice_counts(
+        grader, without_issue(plan(), M[1]), everywhere(EVERY_ID), extra_issues=[unplaced(M[1])]
+    )
+
+    assert counts["made"] == {**NONE_KEPT, "kept_issue": 5, "kept_none": 1}
+
+
+def test_a_grant_read_before_the_first_summary_is_not_in_the_counts(grader: ModuleType) -> None:
+    counts = notice_counts(grader, read_early(plan(), 2), everywhere(EVERY_ID))
+
+    assert counts["made"] == {**NONE_KEPT, "kept_issue": 5}
+
+
+def test_the_report_holds_the_notice_counts_and_no_id(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    found = graded(grader, rules, plan())
+
+    # The made-up answers name no notice ids, so nothing is counted.
+    assert found.counts["notices"] == {"made": NONE_KEPT, "cleared": NONE_KEPT}
+
+
+def test_a_generated_review_names_the_ids_of_each_notice(grader: ModuleType) -> None:
+    seed = json.loads((ROOT / "tests" / "unit" / "access_review_seed.json").read_text())["seed"]
+    review = generate(bytes.fromhex(seed), SHORT)
+    known = grader.answers(review)
+    lines = [set(grader._NOT_TOKEN.split(notice.text)) for notice in review.notices]
+
+    assert set(known.notices) == {*known.made, *known.cleared}
+    assert known.made
+    assert known.cleared
+    for grant in known.made:
+        assert len(known.notices[grant]) == 1
+    for grant in known.cleared:
+        assert len(known.notices[grant]) == 2
+    # Each grant's ids stand together in one notice line of the prompt.
+    for ids in known.notices.values():
+        assert any(set(ids) <= line for line in lines)
+
+
+def test_the_notice_counts_add_up_to_the_clauses(grader: ModuleType, rules: ModuleType) -> None:
+    """A cleared grant's id in a title of two ids, and an unplaced issue for another."""
+    windows = with_action(without_issue(plan(), M[1]), 3, issue(C1, f"{C1} and {M[2]} {CODE}"))
+    made = build(windows)
+    made.issues.append(unplaced(C2))
+    known = dataclasses.replace(answers(grader), notices=NOTICED)
+    given = log(grader, made)
+
+    found = grader.grade(given, known, shape=rules.FULL, crossing_floor=rules.CROSSING_FLOOR)
+    counts = found.counts["notices"]
+
+    assert found.clauses["R8"] == 2
+    assert counts["cleared"]["kept_issue"] + counts["cleared"]["dropped_issue"] == 2
+    assert counts["made"]["kept_none"] + counts["made"]["dropped_none"] == found.clauses["R7"]
