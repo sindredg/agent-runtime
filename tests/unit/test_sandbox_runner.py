@@ -3,10 +3,11 @@
 import asyncio
 import dataclasses
 import ipaddress
+import socket
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
@@ -27,6 +28,7 @@ from runtime.sandbox.runner import (
     SandboxSettings,
     call_within,
     check_host,
+    check_socket,
     deny_list,
     ends_within,
     measure_within,
@@ -386,6 +388,68 @@ def test_a_host_where_a_command_could_trace_its_timeout_is_refused(
 def test_a_host_without_yama_is_refused(tmp_path: Path) -> None:
     with pytest.raises(SandboxError, match="Yama"):
         check_host(tmp_path / "missing")
+
+
+@pytest.fixture
+def bound(tmp_path: Path) -> Iterator[tuple[str, socket.socket]]:
+    """A unix socket at a path, and its server end, which does not listen yet."""
+    path = str(tmp_path / "docker.sock")
+    server = socket.socket(socket.AF_UNIX)
+    server.bind(path)
+    try:
+        yield path, server
+    finally:
+        server.close()
+
+
+def test_a_socket_that_takes_a_connection_is_accepted(bound: tuple[str, socket.socket]) -> None:
+    path, server = bound
+    server.listen()
+
+    check_socket(path)
+
+
+def test_a_socket_nothing_listens_on_is_refused(bound: tuple[str, socket.socket]) -> None:
+    path, _ = bound
+
+    with pytest.raises(SandboxError, match="Connection refused"):
+        check_socket(path)
+
+
+def test_a_missing_socket_is_refused_by_name(tmp_path: Path) -> None:
+    missing = str(tmp_path / "docker.sock")
+
+    with pytest.raises(SandboxError) as refused:
+        check_socket(missing)
+
+    assert f"the Docker socket {missing} cannot be connected to" in str(refused.value)
+    assert "No such file or directory" in str(refused.value)
+    assert "SANDBOX_IMAGE" in str(refused.value)
+
+
+def test_a_file_that_is_no_socket_is_refused(tmp_path: Path) -> None:
+    plain = tmp_path / "docker.sock"
+    plain.write_text("")
+
+    with pytest.raises(SandboxError, match="cannot be connected to"):
+        check_socket(str(plain))
+
+
+def test_a_socket_of_another_group_is_refused(
+    bound: tuple[str, socket.socket], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path, server = bound
+    server.listen()
+
+    def refuse(self: socket.socket, address: str) -> None:
+        raise PermissionError(13, "Permission denied")
+
+    # As for a worker outside the socket's group. A test run as root would
+    # pass any file mode, so the kernel's answer is given here.
+    monkeypatch.setattr(socket.socket, "connect", refuse)
+
+    with pytest.raises(SandboxError, match="Permission denied"):
+        check_socket(path)
 
 
 class Networks:
