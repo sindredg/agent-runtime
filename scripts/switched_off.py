@@ -33,7 +33,8 @@ for the run's model and its jobs fit it.
 checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
 from the edited code; a rehearsal ends the same way, and a run with no stack
-only puts the files back. A killed run does none of it: then
+only puts the files back. After Ctrl-C the tests end first: their process
+group gets SIGINT, and SIGKILL after a minute. A killed run does none of it: then
 `git checkout -- .`, `docker image rm agent-runtime:dev`, and `make clean`
 after an entry that edits a migration.
 
@@ -44,12 +45,15 @@ Such a run is refused while the kept database holds a job that is not final:
 its workers would take it. `make clean` deletes it with the database.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -2684,6 +2688,60 @@ def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str])
                 )
 
 
+STOP_WAIT = 60.0  # seconds the tests get to end after SIGINT
+KILL_WAIT = 10.0  # seconds their processes get to go after SIGKILL
+
+
+def run_tests(args: list[str], env: Mapping[str, str]) -> int:
+    """Run the tests in a process group of their own and return pytest's exit status.
+
+    On Ctrl-C or any other exception the group gets SIGINT, and SIGKILL when
+    it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
+    exception is raised again only once every process of the group has gone,
+    so no teardown of the tests starts a container while the run takes its
+    stack down.
+    """
+    # A fixed command; the node ids come from the list.
+    tests = subprocess.Popen(args, cwd=ROOT, env=dict(env), start_new_session=True)  # noqa: S603
+    try:
+        return tests.wait()
+    except BaseException:
+        ended = False
+        try:
+            _signal_group(tests.pid, signal.SIGINT)
+            ended = _group_ended(tests, STOP_WAIT)
+        finally:
+            if not ended:
+                _signal_group(tests.pid, signal.SIGKILL)
+                _group_ended(tests, KILL_WAIT)
+        raise
+
+
+def _signal_group(group: int, signum: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signum)
+
+
+def _group_ended(tests: subprocess.Popen[bytes], seconds: float) -> bool:
+    """Whether the tests' process and every other process of its group end within `seconds`.
+
+    Its group id is its pid: it leads the group it was started in.
+    """
+    deadline = time.monotonic() + seconds
+    try:
+        tests.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return False
+    while True:
+        try:
+            os.killpg(tests.pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+
+
 def run(name: str, *, rehearsal: bool = False) -> int:
     entry = ENTRIES[name]
     # A rehearsal runs on the fake provider, which has a model of its own.
@@ -2743,10 +2801,8 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         before = {found.name for found in kept.glob("*")}
         nodes = [expect.node for expect in entry.expect]
         pytest = ["uv", "run", "--frozen", "pytest", "-v", "-s", "-p", "no:cacheprovider"]
-        command = [*pytest, f"--junitxml={JUNIT}", *nodes]
-        # A fixed command; the node ids come from the list above.
-        tests = subprocess.run(command, cwd=ROOT, check=False, env=env)  # noqa: S603
-        _say(f"pytest exit {tests.returncode}")
+        exit_status = run_tests([*pytest, f"--junitxml={JUNIT}", *nodes], env=env)
+        _say(f"pytest exit {exit_status}")
         found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
         lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
         if entry.record is None:
@@ -2858,11 +2914,8 @@ def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None =
     checked = phase_entry(entry, phase)
     nodes = [expect.node for expect in checked.expect]
     pytest = ["uv", "run", "--frozen", "pytest", *LONG_JOB_PYTEST, "-p", "no:cacheprovider"]
-    # A fixed command; the node ids come from the list above.
-    tests = subprocess.run(  # noqa: S603
-        [*pytest, f"--junitxml={junit}", *nodes], cwd=ROOT, check=False, env=env
-    )
-    _say(f"{phase}: pytest exit {tests.returncode}")
+    exit_status = run_tests([*pytest, f"--junitxml={junit}", *nodes], env=env)
+    _say(f"{phase}: pytest exit {exit_status}")
     found = outcomes(ROOT / junit) if (ROOT / junit).is_file() else {}
     lines = judge(checked, found) if found else ["WRONG: pytest wrote no results"]
     _say("\n".join(f"{phase}: {line}" for line in lines))

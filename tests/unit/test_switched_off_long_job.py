@@ -856,11 +856,11 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
         switched_off, "_sh", lambda *args, env: commands.append((list(args), dict(env)))
     )
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         commands.append((list(args), dict(more["env"])))
-        return SimpleNamespace(returncode=1)
+        return 1
 
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
     monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
     monkeypatch.setenv("SWITCHED_OFF_MODEL", "claude-opus-5-5")
@@ -918,9 +918,9 @@ def test_a_phase_is_leaked_only_when_the_answers_test_failed_on_a_found_answer(
     def pytest_run(args: list[str], **more: Any) -> Any:
         (junit,) = [arg.split("=", 1)[1] for arg in args if arg.startswith("--junitxml=")]
         (tmp_path / junit).write_text(f"<testsuites><testsuite>{case_xml}</testsuite></testsuites>")
-        return SimpleNamespace(returncode=1)
+        return 1
 
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     found = switched_off.run_phase(LONG, "fake", "control")
 
     assert found.leaked is (case in ("found", "teardown-error-after-leak"))
@@ -970,7 +970,7 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
         session.mkdir(parents=True)
         fake = record(provider="fake provider", model="fake-long-job", seed="committed")
         (session / "results.jsonl").write_text(json.dumps(fake) + "\n")
-        return SimpleNamespace(returncode=0)
+        return 0
 
     def edited_files(*args: Any) -> Any:
         raise AssertionError("a rehearsal makes no edit")
@@ -980,7 +980,7 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
     monkeypatch.setattr(
         switched_off, "_sh", lambda *args, env: calls.append((list(args), dict(env)))
     )
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.setattr(switched_off, "edited_files", edited_files)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     for key, value in INHERITED.items():

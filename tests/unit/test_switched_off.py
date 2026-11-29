@@ -9,13 +9,18 @@ what its run may spend, what its edit does and how its record is judged are
 all checked here, on made-up records, before any such run.
 """
 
+import contextlib
 import copy
 import importlib.util
 import json
+import os
 import re
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
+import time
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -404,6 +409,7 @@ def keyed_start(
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
     monkeypatch.setattr(switched_off.subprocess, "run", reached)
+    monkeypatch.setattr(switched_off, "run_tests", reached)
     monkeypatch.setattr(switched_off, "edited_files", reached)
     monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
     monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
@@ -681,14 +687,14 @@ def test_a_run_passes_no_compose_file_to_its_stack_or_its_tests(
     def sh(*args: str, env: Any) -> None:
         envs.append((list(args), dict(env)))
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         envs.append((list(args), dict(more["env"])))
-        return SimpleNamespace(returncode=1)
+        return 1
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     monkeypatch.setenv("COMPOSE_FILE", UNLISTED["COMPOSE_FILE"])
 
@@ -1380,14 +1386,14 @@ def test_a_run_makes_every_edit_and_starts_only_its_stack(
     def sh(*args: str, env: Any) -> None:
         commands.append(list(args))
 
-    def pytest_run(*args: Any, **more: Any) -> Any:
+    def pytest_run(*args: Any, **more: Any) -> int:
         while_tested.append({path: (tmp_path / path).read_text() for path in originals})
-        return SimpleNamespace(returncode=1)
+        return 1
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     # No junit file: the run is wrong, and has edited the files and started its stack.
     assert switched_off.run(name) == 1
@@ -1420,14 +1426,14 @@ def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_rem
         if fails == "stack" and list(args) == ["make", "up"]:
             raise subprocess.CalledProcessError(2, list(args))
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         happened.append((list(args[:4]), back()))
         raise KeyboardInterrupt
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
 
     raised = subprocess.CalledProcessError if fails == "stack" else KeyboardInterrupt
@@ -1455,9 +1461,7 @@ def test_a_run_that_edited_a_migration_says_make_clean_is_needed_and_deletes_no_
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
-    monkeypatch.setattr(
-        switched_off.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1)
-    )
+    monkeypatch.setattr(switched_off, "run_tests", lambda *a, **k: 1)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
 
     assert switched_off.run(name) == 1
@@ -1484,6 +1488,198 @@ def test_a_stop_that_fails_still_removes_the_image(
         switched_off.end_run({"src/x.py": "original\n"}, True, {})
     assert commands == ENDED
     assert (tmp_path / "src/x.py").read_text() == "original\n"
+
+
+# Ctrl-C during the tests: they end before the run does
+
+
+def interrupted_tests(
+    monkeypatch: pytest.MonkeyPatch, events: list[tuple[Any, ...]], cuts: int = 1
+) -> None:
+    """The tests' process as `run_tests` starts it, with its first `cuts` waits cut by Ctrl-C.
+
+    Each start, wait and signal to its group lands in `events`. Asked with
+    signal 0, the group answers that every process of it has gone.
+    """
+
+    class Tests:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            events.append(("tests started", more["start_new_session"]))
+
+        def wait(self, timeout: float | None = None) -> int:
+            nonlocal cuts
+            if cuts:
+                cuts -= 1
+                events.append(("Ctrl-C",))
+                raise KeyboardInterrupt
+            events.append(("waited",))
+            return -2
+
+    def killpg(group: int, signum: int) -> None:
+        assert group == Tests.pid
+        if signum == 0:
+            raise ProcessLookupError
+        events.append(("signal", signal.Signals(signum).name))
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+    monkeypatch.setattr(switched_off.os, "killpg", killpg)
+
+
+@pytest.mark.parametrize("name", ["tool-timeout-off", "long-notices-dropped"])
+def test_after_ctrl_c_the_tests_have_ended_before_the_run_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A run, and the long-job entry's phase: SIGINT to the tests' group, a wait, the end."""
+    entry = switched_off.ENTRIES[name]
+    seeded(tmp_path, entry)
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events)
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: events.append(("sh", list(args))))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run(name, rehearsal=entry.provider == "claude")
+    at = [event[0] for event in events].index("tests started")
+    assert events[at:] == [
+        # In a session of their own: a Ctrl-C at the terminal reaches the script alone.
+        ("tests started", True),
+        ("Ctrl-C",),
+        ("signal", "SIGINT"),
+        ("waited",),
+        *[("sh", command) for command in ENDED],
+    ]
+
+
+def test_a_second_ctrl_c_kills_the_tests_and_still_waits_for_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events, cuts=2)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run_tests(["uv", "run", "--frozen", "pytest"], env={})
+    assert [event[0] for event in events] == [
+        "tests started",
+        "Ctrl-C",
+        "signal",
+        "Ctrl-C",
+        "signal",
+        "waited",
+    ]
+    assert [event[1] for event in events if event[0] == "signal"] == ["SIGINT", "SIGKILL"]
+
+
+# Stands for `uv run pytest`: starts its child, the tests, and ends at once on SIGINT.
+UV = """
+import os, signal, subprocess, sys, time
+signal.signal(signal.SIGINT, lambda *_: os._exit(130))
+subprocess.Popen([sys.executable, "-c", sys.argv[1], *sys.argv[2:]])
+time.sleep(600)
+"""
+# A teardown that traps SIGINT and keeps working for a second, as a `docker compose up` does.
+TRAPS = """
+import os, pathlib, signal, sys, time
+marks, stop = pathlib.Path(sys.argv[1]), []
+signal.signal(signal.SIGINT, lambda *_: stop.append(True))
+(marks / "ready").write_text(str(os.getpid()))
+while not stop:
+    time.sleep(0.05)
+time.sleep(1)
+(marks / "ended").write_text("")
+"""
+# One that ignores SIGINT.
+IGNORES = """
+import os, pathlib, signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+(pathlib.Path(sys.argv[1]) / "ready").write_text(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+def real_tests(
+    monkeypatch: pytest.MonkeyPatch, grandchild: str, marks: Path
+) -> list[subprocess.Popen[bytes]]:
+    """`run_tests` starts UV with `grandchild` in place of pytest; Ctrl-C once it is ready.
+
+    The SIGINT is sent to this process only, as a terminal's Ctrl-C reaches
+    the script and not the tests' own session.
+    """
+    real = subprocess.Popen
+    started: list[subprocess.Popen[bytes]] = []
+
+    def popen(args: list[str], **more: Any) -> subprocess.Popen[bytes]:
+        started.append(real([sys.executable, "-c", UV, grandchild, str(marks)], **more))
+        return started[-1]
+
+    def ctrl_c() -> None:
+        deadline = time.monotonic() + 60
+        while not (marks / "ready").exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGINT)
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", popen)
+    threading.Thread(target=ctrl_c, daemon=True).start()
+    return started
+
+
+def kill_what_is_left(started: list[subprocess.Popen[bytes]], marks: Path) -> None:
+    for tests in started:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(tests.pid, signal.SIGKILL)
+        tests.kill()
+        tests.wait()
+    if (marks / "ready").exists():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int((marks / "ready").read_text()), signal.SIGKILL)
+
+
+def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_stack_goes_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Real processes: the tests' own child outlives their first process, and is waited for."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    ended_at_the_down: list[bool] = []
+
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            ended_at_the_down.append((marks / "ended").exists())
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "STOP_WAIT", 20.0)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    started = real_tests(monkeypatch, TRAPS, marks)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            switched_off.run("tool-timeout-off")
+    finally:
+        kill_what_is_left(started, marks)
+    assert ended_at_the_down == [True]
+
+
+def test_tests_that_ignore_sigint_are_killed_after_the_wait(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "STOP_WAIT", 0.5)
+    started = real_tests(monkeypatch, IGNORES, marks)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            switched_off.run_tests(["uv", "run"], env=dict(os.environ))
+        # No process of the group is left.
+        (tests,) = started
+        with pytest.raises(ProcessLookupError):
+            os.killpg(tests.pid, 0)
+    finally:
+        kill_what_is_left(started, marks)
 
 
 def test_the_workflow_reads_the_repository_only_and_keeps_no_credentials() -> None:
@@ -1562,14 +1758,14 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     def sh(*args: str, env: Any) -> None:
         calls.append((list(args), dict(env)))
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         calls.append((list(args), dict(more["env"])))
-        return SimpleNamespace(returncode=0)
+        return 0
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-key-either")
