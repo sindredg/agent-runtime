@@ -28,8 +28,8 @@ flowchart LR
   not an origin is refused.
 - Behind a proxy that ends TLS, the request comes in as http. Add
   `FORWARDED_ALLOW_IPS` (uvicorn) to the `api` service's environment, set to
-  the address the API sees the proxy at: in the stack not 127.0.0.1, also for
-  a proxy on the same host. Otherwise every change a browser sends gets 403.
+  the address the API sees the proxy at. In the stack that is not 127.0.0.1,
+  even for a proxy on the same host. Otherwise every change a browser sends gets 403.
 - IPv6 addresses are not accepted as names, so `[::1]` is refused.
 
 The check is the package `packages/allowed_hosts/`. The fake provider, the
