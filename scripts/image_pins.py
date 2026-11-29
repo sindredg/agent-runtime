@@ -25,13 +25,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
-# name:tag@digest. A registry with a port is not read: the unit test fails
-# on a digest in a pin file that this does not match.
+# name:tag@digest. The name keeps a registry's host and port when it has
+# them. The unit test fails on a digest in a pin file that this does not match.
 PIN = re.compile(
-    r"(?P<name>[a-z0-9][a-z0-9._/-]*):(?P<tag>\w[\w.-]{0,127})@(?P<digest>sha256:[0-9a-f]{64})",
+    r"(?P<name>(?:[a-z0-9][a-z0-9.-]*:\d{1,5}/)?[a-z0-9][a-z0-9._/-]*)"
+    r":(?P<tag>\w[\w.-]{0,127})@(?P<digest>sha256:[0-9a-f]{64})",
     re.ASCII,
 )
 DATE = re.compile(r"-\d{8}(?=-|$)", re.ASCII)
+# Asks the registry for a tag's digest; pulls nothing. Docker from PATH, as in CI.
+INSPECT = ["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Manifest}}"]
+# A lookup with no answer by then, like one where docker does not start,
+# leaves its pin not read; the other pins are still asked.
+LOOKUP_SECONDS = 120
 
 
 @dataclass(frozen=True)
@@ -77,13 +83,18 @@ def read_pins(files: list[Path], root: Path = ROOT) -> dict[Pin, list[str]]:
 
 def current(reference: str) -> str:
     """The digest the registry gives for `reference` now: an index's, for a multi-platform image."""
-    done = subprocess.run(  # noqa: S603 - fixed program, the reference comes from the repository
-        ["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Manifest}}", reference],  # noqa: S607
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=120,
-    )
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed program, the reference comes from the repository
+            [*INSPECT, reference],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=LOOKUP_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise LookupError(f"no answer in {LOOKUP_SECONDS} s") from None
+    except OSError as error:
+        raise LookupError(f"docker did not start: {error}") from None
     if done.returncode != 0:
         raise LookupError(done.stderr.strip() or f"exit {done.returncode}")
     try:

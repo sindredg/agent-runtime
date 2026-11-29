@@ -2,13 +2,15 @@
 
 `scripts/image_pins.py` compares each digest pinned in a Dockerfile or
 compose file with the digest its tag points to now. No test here reaches a
-registry: the lookup is replaced, or `docker` is a stand-in on PATH.
+registry: the lookup is replaced, or `docker` is a stand-in on PATH or
+missing from it.
 """
 
 import importlib.util
 import json
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -81,6 +83,18 @@ def test_a_dated_tag_is_compared_with_the_tag_that_moves(pins: ModuleType) -> No
     assert follows("28.4.0-rootless") == "debian:28.4.0-rootless"
 
 
+def test_a_registry_with_a_port_stays_in_the_name(pins: ModuleType, tmp_path: Path) -> None:
+    (tmp_path / "docker-compose.yml").write_text(
+        f"    image: localhost:5000/team/app:1.2@{OLD}\n"
+        f"    image: registry.example.com:443/app:3.4-slim@{NEW}\n"
+    )
+    found = pins.read_pins([tmp_path / "docker-compose.yml"], root=tmp_path)
+    assert {(pin.follows, pin.digest) for pin in found} == {
+        ("localhost:5000/team/app:1.2", OLD),
+        ("registry.example.com:443/app:3.4-slim", NEW),
+    }
+
+
 def test_a_moved_tag_fails_with_both_digests_and_where_the_pin_is(
     pins: ModuleType, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -131,6 +145,24 @@ def test_the_lookup_refuses_an_answer_without_a_digest(
     pins: ModuleType, monkeypatch: pytest.MonkeyPatch, answer: SimpleNamespace, error: str
 ) -> None:
     monkeypatch.setattr(pins.subprocess, "run", lambda *args, **kwargs: answer)
+    with pytest.raises(LookupError, match=error):
+        pins.current("python:3.15.2-slim-trixie")
+
+
+@pytest.mark.parametrize(
+    ("raised", "error"),
+    [
+        (subprocess.TimeoutExpired(["docker"], 120), "no answer in 120 s"),
+        (FileNotFoundError(2, "No such file or directory", "docker"), "docker did not start"),
+    ],
+)
+def test_a_lookup_without_an_answer_or_without_docker_is_not_read(
+    pins: ModuleType, monkeypatch: pytest.MonkeyPatch, raised: Exception, error: str
+) -> None:
+    def run(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        raise raised
+
+    monkeypatch.setattr(pins.subprocess, "run", run)
     with pytest.raises(LookupError, match=error):
         pins.current("python:3.15.2-slim-trixie")
 
@@ -199,3 +231,19 @@ def test_the_script_passes_only_when_every_tag_is_read_and_at_its_pin(
     assert unread.returncode == 2
     assert f"NOT READ {postgres.name}:{postgres.tag}" in unread.stdout
     assert f"no such tag: {postgres.follows}" in unread.stdout
+
+
+def test_without_docker_every_pin_is_not_read_and_the_total_still_prints(
+    pins: ModuleType, tmp_path: Path
+) -> None:
+    for program in ("git", "python3"):
+        path = shutil.which(program)
+        assert path is not None
+        (tmp_path / program).symlink_to(path)
+    found = pins.read_pins(pins.pin_files())
+    done = run_script({"PATH": str(tmp_path)})
+    lines = done.stdout.splitlines()
+    assert done.returncode == 2
+    assert len([line for line in lines if line.startswith("NOT READ")]) == len(found) == 5
+    assert "docker did not start" in lines[0]
+    assert lines[-1] == "5 pins: 0 moved, 5 not read"
