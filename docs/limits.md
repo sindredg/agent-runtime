@@ -75,8 +75,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 - A worker with the sandbox holds the Docker socket. Whoever controls it controls
   the host. Tool containers share the host's kernel.
-- The workspace limit is soft, and some writes are not seen at all: a file
-  deleted while it is held open, a large `fallocate`. One call can still
+- The workspace limit is soft. A file deleted while it is held open is not seen at all,
+  and a large `fallocate` only once the space is taken. One call can still
   fill the disk that holds the Docker volumes, Postgres among them. The hard
   limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 - A command can also write to `/dev/shm` (counted against its memory) and

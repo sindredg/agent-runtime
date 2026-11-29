@@ -20,8 +20,8 @@ flowchart LR
 | `runtime` | `migrate`, tests that build a database | Everything. It owns the tables and is a superuser. | Everything |
 | `runtime_app` | `api`, `worker` | SELECT, INSERT | SELECT, INSERT and UPDATE by column: not the [chain's head](step-log-chain.md), and no UPDATE of `id`. No DELETE. |
 
-- `runtime_app` cannot alter a table, add, disable or drop a trigger,
-  create a table, or set `session_replication_role`.
+- `runtime_app` cannot alter a table, add, disable or drop a trigger, create a table in
+  the schema `public`, or set `session_replication_role`. It can create a temporary table.
 - Its INSERT and UPDATE on `jobs` are granted per column. A column that a
   later migration adds is not writable until that migration grants it.
 - Migration 0006 grants the rights. 0007 narrows INSERT to columns and

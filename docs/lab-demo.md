@@ -66,7 +66,7 @@ A case passes when all of these hold:
 | Part | What it is |
 |---|---|
 | Gitea | The rootless image, pinned by digest. SQLite, sign-up off, published on `127.0.0.1` only. |
-| Users | `lab-admin` owns the public repository `shop`, `lab-bot` opens the issues. Both get a new random password each run. |
+| Users | `lab-admin` owns the public repository `shop`, `lab-bot` opens the issues. Passwords are random per run, the admin's unless `LAB_GITEA_PASSWORD` is set. |
 | Token | A new one for `lab-bot` on each run. It can write issues and read its own user. |
 | Workers | Two, on the fake provider. Lease 6 s, restarted when they stop themselves. |
 
