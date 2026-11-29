@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="740" height="256" viewBox="0 0 740 256" role="img" aria-labelledby="notify-runs-title notify-runs-desc">
   <title id="notify-runs-title">The three runs of the G12 test</title>
-  <desc id="notify-runs-desc">Each run parks 20 jobs. With no kill each question arrives once. With workers killed while the receiver holds a POST for 1.5 s, a killed POST is sent again as a repeat. With the receiver down for 30 s, every question arrives after its return.</desc>
+  <desc id="notify-runs-desc">Each run parks 20 jobs. With no kill each question arrives once. With workers killed while the receiver holds a POST for 1.5 s, a killed POST is sent again as a repeat. With the receiver down for 45 s, refusing every POST with a 503, every question arrives after its return.</desc>
   <defs>
     <marker id="notify-runs-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -59,8 +59,8 @@
     <text x="656" y="144" fill="#ffb991" font-weight="600">a repeat</text>
     <text x="248" y="204">Park writes</text>
     <text x="248" y="224">the row</text>
-    <text x="384" y="204">Down 30 s,</text>
-    <text x="384" y="224">tries fail</text>
+    <text x="384" y="204">Down 45 s,</text>
+    <text x="384" y="224">503 at once</text>
     <text x="520" y="204">Receiver</text>
     <text x="520" y="224">back</text>
     <text x="656" y="204">Arrives within</text>

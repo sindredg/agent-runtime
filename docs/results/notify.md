@@ -8,7 +8,7 @@ The three chaos tests also ran in the [full run](README.md#the-run) at
 `e2e5e97`. The other results are from CI and Manual runs on GitHub, each from
 `main`, each named with its commit and run.
 
-![Three runs of 20 parked jobs: with no kill each question arrives once; with workers killed while the receiver holds each POST 1.5 s, a killed POST is sent again; with the receiver down 30 s, every question arrives after its return.](../diagrams/notify-runs.svg)
+![Three runs of 20 parked jobs: with no kill each question arrives once; with workers killed while the receiver holds each POST 1.5 s, a killed POST is sent again; with the receiver refusing every POST for 45 s, every question arrives after its return.](../diagrams/notify-runs.svg)
 
 ## Every question reaches the receiver
 
@@ -32,7 +32,7 @@ Each test's pass line, and its result at each commit:
 |---|---|---|---|---|
 | No kill | Each question arrives exactly once | 20 of 20 once | 20 of 20 once | 20 of 20 once |
 | Random kills | Each arrives at least once; at least one repeat | 20 of 20; 9 kills, 8 repeats | 20 of 20; 8 kills, 5 repeats | 20 of 20; 6 kills, 6 repeats |
-| Receiver down 30 s | No job ends; each arrives within 60 s of the return | 20 of 20, slowest 8.5 s | 20 of 20, slowest 8.0 s | 20 of 20, slowest 9.6 s |
+| Receiver down 30 s, stopped | No job ends; each arrives within 60 s of the return | 20 of 20, slowest 8.5 s | 20 of 20, slowest 8.0 s | 20 of 20, slowest 9.6 s |
 
 At `e2e5e97` the receiver-down test also had 10 takeovers, after lease renewals
 timed out in 11 s of the run. In the three full runs before it had none ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
@@ -45,6 +45,18 @@ In the kill test the receiver holds each POST 1.5 s before it answers.
 Without the hold a kill almost never lands between the claim and the
 record, and no repeat shows. A run with no repeat is not a pass: it does
 not show a POST that is lost and sent again.
+
+The receiver-down runs in the table stopped the receiver for 30 s. In a
+local measurement a try then failed after about 4 s, and no row reached
+the 30 s wait of the retry schedule.
+
+The test now has the receiver refuse every POST at once, with a 503, for
+45 s. A row parked in the first 10 s or so reaches the 30 s wait before the
+return. The test fails unless a question was refused 5 times by then.
+
+That version has no recorded run on `main` yet. It adds about 35 s to the
+chaos job: 15 s more down, and the slowest question waits out a 30 s step.
+That is an estimate from the schedule, not a measurement.
 
 ## The first delivery comes within 5 s
 
@@ -78,9 +90,9 @@ was local, during the build, and is not recorded here.
 
 - One run of each test per commit, 20 jobs, one kill seed. Three commits
   passed; more runs take other paths.
-- The receiver-down test never reaches the longer retry delays. In a local
-  measurement each row failed once or twice in the 30 s
-  ([issue 194](https://github.com/sindredg/agent-runtime/issues/194)).
+- The receiver-down test refuses POSTs; it does not cut the receiver off.
+  A POST that cannot connect is a failure in an integration test
+  (`tests/integration/test_notify_delivery.py`), not in a chaos run.
 - The receiver is a fake on the same host. A real receiver over a network,
   with TLS, was not tested.
 - The accepted limits of a notification are in
