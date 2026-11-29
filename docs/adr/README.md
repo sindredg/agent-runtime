@@ -55,8 +55,10 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 
 There is no record 0024: it was withdrawn before anything was built.
 
-An accepted record keeps its text. Three sentences in them are corrected here:
+An accepted record keeps its text. Four sentences in them are corrected here:
 
+- [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md): the run log no longer shows
+  "raw contract responses". It shows the contract test's [API-only list](../contract-test.md#both-directions). The raw responses are not kept.
 - [0032](0032-seed-files-up-to-8-mib.md): a seed takes "at most a tenth" of the walk's limits in
   bytes and entries. In depth it takes an eighth: 32 of 256 levels.
 - [0033](0033-summarise-a-long-conversation-as-a-step.md): that the API accepts the summary request

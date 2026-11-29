@@ -721,6 +721,18 @@ def test_a_quiet_step_whose_script_changed_by_one_character_is_no_longer_quiet()
     assert unwrapped([("manual-runs.yml", changed)]) == [("manual-runs.yml", "claude", "Commit")]
 
 
+def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
+    """The raw exchanges hold the API's whole answers. A step prints the API-only list only."""
+    paths = [
+        (file, step.job, step.name, path)
+        for file, step in every_step()
+        for line in step.run or []
+        for path in re.findall(r"\.contract\b[^\s;|&)]*", line)
+    ]
+    assert [found for found in paths if found[3] != ".contract/*/api-only.txt"] == []
+    assert ("manual-runs.yml", "claude", "Results", ".contract/*/api-only.txt") in paths
+
+
 def test_the_reader_takes_any_indentation() -> None:
     text = (
         "on: push\n"
