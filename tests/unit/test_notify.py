@@ -271,8 +271,11 @@ def test_a_delivered_posts_address_is_not_logged() -> None:
     assert asyncio.run(run()) == 200
     # The handler sees what the worker logs at INFO.
     assert "posted" in [record.getMessage() for record in kept.records]
+    # The receiver serves in this process too, and its access log is its own.
+    # The worker runs no uvicorn.
     for record in kept.records:
-        assert "tokenInQuery" not in record.getMessage(), record.name
+        if record.name.partition(".")[0] != "uvicorn":
+            assert "tokenInQuery" not in record.getMessage(), record.name
 
 
 def test_a_cancelled_wait_cancels_the_post_too() -> None:

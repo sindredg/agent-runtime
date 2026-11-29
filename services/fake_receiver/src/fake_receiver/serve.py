@@ -13,9 +13,13 @@ from fastapi import FastAPI
 
 @contextlib.asynccontextmanager
 async def serving(app: FastAPI) -> AsyncIterator[str]:
-    """Serve `app` until the block ends. Yields its base URL."""
+    """Serve `app` until the block ends. Yields its base URL.
+
+    uvicorn's loggers are left as they are. Its own logging config, or a log
+    level, would change them for the rest of the process.
+    """
     server = uvicorn.Server(
-        uvicorn.Config(app, host="127.0.0.1", port=0, log_level="warning", lifespan="off")
+        uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None, lifespan="off")
     )
     task = asyncio.create_task(server.serve())
     try:
