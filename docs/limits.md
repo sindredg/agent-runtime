@@ -73,7 +73,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 ## Sandbox and scope
 
-- The worker holds the Docker socket. Whoever controls the worker controls
+- A worker with the sandbox holds the Docker socket. Whoever controls it controls
   the host. Tool containers share the host's kernel.
 - The workspace limit is soft, and some writes are not seen at all: a file
   deleted while it is held open, a large `fallocate`. One call can still
