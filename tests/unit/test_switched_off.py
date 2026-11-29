@@ -474,6 +474,98 @@ def test_the_scripts_own_git_commands_never_get_the_key() -> None:
     }
 
 
+# Names a shell or `.env` may hold that change where the tests look, what compose reads,
+# or what the workers call. None of them is passed on.
+UNLISTED = {
+    "PYTEST_ADDOPTS": "-k nothing",
+    "RUNTIME_API_URL": "http://127.0.0.1:9",
+    "FAKE_TRACKER_URL": "http://127.0.0.1:9",
+    "COMPOSE_FILE": "docker-compose.yml:docker-compose.claude.yml",
+    "CLAUDE_MODEL": "claude-opus-5-5",
+    "POSTGRES_PASSWORD": "not-the-volumes-password",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
+    "UNLISTED": "x",
+}
+LISTED = {
+    "PATH": "/usr/bin",
+    "HOME": "/home/runner",
+    "DOCKER_GID": "999",
+    "DOCKER_HOST": "unix:///run/docker.sock",
+    "DOCKER_CONFIG": "/home/runner/.docker",
+    "DOCKER_CONTEXT": "default",
+    "CI": "true",
+    "GITHUB_ACTIONS": "true",
+    "TMPDIR": "/home/runner/work/_temp",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "UV_CACHE_DIR": "/home/runner/.cache/uv",
+}
+
+
+def set_by_the_run(entry: Any, provider: str) -> set[str]:
+    """The names a run of the entry sets itself, written out here from the entry's fields."""
+    names = {"CLAUDE_API_KEY"} if provider == "claude" else set()
+    if entry.stack == "kills":
+        names |= {"KILLS_PROVIDER", "KILLS_RUNS", "KILLS_FAILPOINT_RUNS", "KILLS_JOB_LIMIT"}
+        names |= {"KILLS_MODEL"} if provider == "claude" else set()
+    if entry.stack == "long":
+        names |= {"FAILPOINT", *LONG_SETTINGS}
+    if isinstance(entry.record, switched_off.Verdicts):
+        names |= {"LONG_JOB_PROVIDER", "LONG_JOB_MODE", "LONG_JOB_PHASE"}
+        names |= {"LONG_JOB_MODEL", "LONG_JOB_SEED"} if provider == "claude" else set()
+    return names
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_a_name_nobody_listed_reaches_neither_the_stack_nor_the_tests(provider: str) -> None:
+    given = {**INHERITED, **UNLISTED, "LONG_JOB_SEED": "00112233"}
+    for name, entry in switched_off.ENTRIES.items():
+        env = switched_off.child_environment(entry, provider, given)
+        assert not UNLISTED.keys() & env.keys(), name
+        passed = {key for key in env if key in LISTED or key.startswith("UV_")}
+        assert env.keys() - passed <= set_by_the_run(entry, provider), name
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_the_listed_names_pass_on_with_their_values(provider: str) -> None:
+    assert len(switched_off.PASSED_ON) == 11
+    assert set(switched_off.PASSED_ON) | {"UV_CACHE_DIR"} == LISTED.keys()
+    for name, entry in switched_off.ENTRIES.items():
+        env = switched_off.child_environment(entry, provider, {**UNLISTED, **LISTED})
+        assert LISTED.items() <= env.items(), name
+
+
+def test_a_run_passes_no_compose_file_to_its_stack_or_its_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A COMPOSE_FILE in the shell would add the Claude overlay to a stack on the fake."""
+    entry = switched_off.ENTRIES["tool-timeout-off"]
+    for edit in entry.edits:
+        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / edit.path).write_text((ROOT / edit.path).read_text())
+    envs: list[tuple[list[str], dict[str, str]]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        envs.append((list(args), dict(env)))
+
+    def pytest_run(args: list[str], **more: Any) -> Any:
+        envs.append((list(args), dict(more["env"])))
+        return SimpleNamespace(returncode=1)
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    monkeypatch.setenv("COMPOSE_FILE", UNLISTED["COMPOSE_FILE"])
+
+    assert switched_off.run("tool-timeout-off") == 1
+    commands = [args for args, _ in envs]
+    assert ["make", "up"] in commands
+    assert ["uv", "run", "--frozen", "pytest"] in [args[:4] for args in commands]
+    assert [args for args, env in envs if "COMPOSE_FILE" in env] == []
+
+
 # The record of a run
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"

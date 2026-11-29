@@ -2460,6 +2460,23 @@ def without_seed(env: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in env.items() if name not in SEED_VARIABLES}
 
 
+# The inherited names a run passes on to its stack and its tests. The script sets the rest.
+PASSED_ON = (
+    "PATH",
+    "HOME",
+    "DOCKER_GID",
+    "DOCKER_HOST",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "CI",
+    "GITHUB_ACTIONS",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+)
+PASSED_ON_PREFIX = "UV_"
+
+
 def child_environment(
     entry: SwitchedOff,
     provider: str,
@@ -2470,29 +2487,26 @@ def child_environment(
 ) -> dict[str, str]:
     """The environment of the stack and the tests of a run, made from the entry.
 
-    No inherited `KILLS_*` or `LONG_JOB_*` variable and no failpoint reaches
-    them: the entry alone names the provider, the model and the number of
-    jobs. The key is passed on only to a run on the Claude API. `model` is
-    the model the run was started with, one of the entry's: the entry's own
-    when none is given.
+    Of the inherited names only those of PASSED_ON and the `UV_*` ones
+    reach them. The entry alone names the provider, the model and the
+    number of jobs. The key is passed on only to a run on the Claude API.
+    `model` is the model the run was started with, one of the entry's: the
+    entry's own when none is given.
 
-    No inherited setting of the long stack reaches them either. A run on the
-    long stack gets each as the empty string, and the failpoint too. A value
-    in `.env` cannot replace a variable that is set: the stack starts on its
-    defaults, and each test sets its own.
+    A run on the long stack gets each of its settings as the empty string,
+    and the failpoint too. A value in `.env` cannot replace a variable that
+    is set: the stack starts on its defaults, and each test sets its own.
 
     An entry of the long-job harness gets the harness's provider, mode
     `must-fail` and `phase`, and no budget: the harness takes the short cap.
     On the Claude API it also gets the run's model as LONG_JOB_MODEL and
-    the seed, LONG_JOB_SEED, and neither on the fake provider. No
-    `ANTHROPIC_*` variable reaches it.
+    the seed, LONG_JOB_SEED, and neither on the fake provider.
     """
     model = model or entry.model
-    dropped = ("FAILPOINT", PROVIDER_VARIABLE, MODEL_VARIABLE, *LONG_VARIABLES)
     kept = {
         name: value
-        for name, value in without_keys(env).items()
-        if not name.startswith(("KILLS_", "LONG_JOB_")) and name not in dropped
+        for name, value in env.items()
+        if name in PASSED_ON or name.startswith(PASSED_ON_PREFIX)
     }
     if provider == "claude" and "CLAUDE_API_KEY" in env:
         kept["CLAUDE_API_KEY"] = env["CLAUDE_API_KEY"]
@@ -2510,7 +2524,6 @@ def child_environment(
         for name in ("FAILPOINT", *LONG_VARIABLES):
             kept[name] = ""
     if isinstance(entry.record, Verdicts):
-        kept = {name: value for name, value in kept.items() if not name.startswith("ANTHROPIC_")}
         kept["LONG_JOB_PROVIDER"] = provider
         kept["LONG_JOB_MODE"] = "must-fail"
         kept["LONG_JOB_PHASE"] = phase
