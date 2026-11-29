@@ -5,7 +5,8 @@ jobs that build or start the stack. Any doubt runs them: no path, a path
 outside `docs/`, a moved file, another base, a push, or a failed `changes`
 job. The long job's tests are split over runners, each test on one, except
 the test that judges the uninterrupted job: it runs on every runner that
-compares with that job.
+compares with that job. The image pin check runs on a schedule, never on a
+change.
 """
 
 import ast
@@ -20,6 +21,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 CI = ROOT / ".github" / "workflows" / "ci.yml"
+PINS = ROOT / ".github" / "workflows" / "image-pins.yml"
 LONG_TESTS = ROOT / "tests" / "long" / "test_long_job.py"
 GATE = [
     "    needs: changes",
@@ -214,6 +216,19 @@ def test_the_required_checks_keep_their_names() -> None:
         if line.startswith("    name: ")
     }
     assert names >= REQUIRED
+
+
+def test_the_pin_check_runs_every_week_and_by_hand_never_on_a_change() -> None:
+    """A tag that moved is not the change's fault, so it must not block a merge."""
+    lines = PINS.read_text().splitlines()
+    triggers = lines[lines.index("on:") + 1 : lines.index("permissions:")]
+    assert [line for line in triggers if line.strip() and not line.lstrip().startswith("#")] == [
+        "  schedule:",
+        '    - cron: "17 6 * * 1"',
+        "  workflow_dispatch:",
+    ]
+    assert "permissions:\n  contents: read\n" in PINS.read_text()
+    assert "          python3 -I scripts/image_pins.py" in lines
 
 
 def long_split() -> list[list[str]]:
