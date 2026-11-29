@@ -47,7 +47,9 @@ def _reason(error: BaseException) -> str:
     The text is shown only for a network error, an error the server sent,
     and this module's own. The driver's other errors, such as a refused
     `command_timeout` or `gsslib`, repeat the value of a query parameter,
-    which can be the tail of a password that was not URL-encoded.
+    which can be the tail of a password that was not URL-encoded. The
+    server's text can still repeat one: it names the user it refused, which
+    a `user=` parameter sets.
     """
     cause: BaseException = error
     if isinstance(error, DBAPIError) and error.orig is not None:

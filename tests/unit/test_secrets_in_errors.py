@@ -222,7 +222,7 @@ def test_verify_reports_a_loop_parameter_as_cannot_check() -> None:
 
 
 def test_verify_still_says_why_it_cannot_connect() -> None:
-    """A network error or the server's own refusal names no part of the URL's query."""
+    """A network error and the server's own refusal keep their text."""
     out, err = io.StringIO(), io.StringIO()
     url = "postgresql://runtime:x@127.0.0.1:9/runtime"
     assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
