@@ -3,7 +3,7 @@
 The evidence that a job goes on past the model's context window through
 summary steps, and that a takeover sends the same requests. How it works is
 on [Long job](../long-job.md). Every run here is on the fake provider. The
-graded job on a real model has [its own page](long-job-real-model.md).
+graded jobs on a real model have [their own page](long-job-real-model.md).
 
 ![One job runs past its context window with nobody interrupting it and is the reference. A job whose worker is stopped or killed is taken over and must send the same requests. A job whose summary answer is bad, or whose next window opens at the trigger, must end failed; after a bad answer no tool runs.](../diagrams/long-job-runs.svg)
 
@@ -11,8 +11,8 @@ graded job on a real model has [its own page](long-job-real-model.md).
 
 | | |
 |---|---|
-| Run | `make long` in the [full run](README.md#the-run), 2026-11-28. 1 run of each test, 8 passed in 30 min. |
-| Commit | `3b38cdf` |
+| Run | `make long` in the [full run](README.md#the-run), 2026-11-29. 1 run of each test, 8 passed in 30 min. |
+| Commit | `e2e5e97` |
 | Workers and lease | 2 in the long stack, the default 30 s lease |
 | Provider | The fake provider, window 3,400 of its tokens, trigger 3,000. The fake tracker. |
 | Seed | `293` for the planned kills of run 4. The other runs draw nothing. |
@@ -36,7 +36,7 @@ Every run passed its clauses ([what a job is checked on](../long-job.md#what-a-j
 ## Runs that have to fail
 
 Each of the five mechanisms was switched off in a run from `main` at
-`3b38cdf`. Every test failed on its named assertion, except one test of
+`e2e5e97`. Every test failed on its named assertion, except one test of
 `long-replay-skips-summary` that passes as listed:
 [switched-off runs](switched-off.md#the-entries).
 

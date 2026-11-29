@@ -14,7 +14,7 @@ The table with one line per guarantee is in the
 - [A job longer than its context window](long-job.md): summaries and takeovers.
 
 Jobs on a real model, not the evidence for a guarantee: [Runs against the Claude API](api.md),
-[Kill run results](kill-runs.md) and [One long job on a real model](long-job-real-model.md).
+[Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
 
@@ -33,7 +33,7 @@ flowchart LR
 
 | | |
 |---|---|
-| Commit | `3b38cdf`, 2026-11-28, 11:40 to 13:15 UTC. The clock was steady for 120 s before the start. |
+| Commit | `e2e5e97`, 2026-11-29, 09:25 to 11:08 UTC. The clock was steady for 120 s before the start. |
 | Runs and seed | 200 random kill times for the lost-worker test and 200 for the approval test, seed `20261113`; seed `293` for the long suite's kills. Every other test: 1 run. |
 | Workers | 3 in the chaos stack, 2 in the lab and the long stack, 1 in the normal stack |
 | Provider | The fake provider. The issue tracker is a fake, except Gitea in the lab. |
@@ -50,8 +50,8 @@ flowchart LR
 | Suite | Command | Result |
 |---|---|---|
 | Lint, format, types, docs limits | `uv run --frozen pre-commit run --all-files` | Passed |
-| Unit | `make test` | 2680 passed |
-| Integration | `make integration` | 805 passed |
+| Unit | `make test` | 2893 passed |
+| Integration | `make integration` | 812 passed |
 | Escape | `make escape` | 23 passed |
 | Chaos | `CHAOS_RUNS=200 make chaos` | 19 passed in 36 min |
 | Step log | `uv run runtime verify --all`, after the chaos run | 484 jobs, 0 mismatches |
@@ -61,9 +61,9 @@ flowchart LR
 ## Runs with a mechanism switched off
 
 Each switch is a change to the source, made for one run and then restored.
-At `3b38cdf`, all 54 fake-provider entries of `scripts/switched_off.py` ended
-as listed, 171 of 171 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46140675351)), on GitHub from 11:36 to 11:51 UTC.
-The four switches with no entry ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)) failed their tests last, locally.
+At `e2e5e97`, all 54 fake-provider entries of `scripts/switched_off.py` ended
+as listed, 171 of 171 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46255815491)), on GitHub from 11:09 to 11:23 UTC.
+The four switches with no entry ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)) failed their tests before it, locally.
 
 The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran
@@ -109,9 +109,10 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 - Nothing in this run reached a real model provider. The one real issue
   tracker is Gitea in a container, in the lab. API runs have their own pages:
   [contract test](../contract-test.md), [eight jobs](api.md), [kill runs](kill-runs.md).
-- The chaos run's worker logs, 8,775 lines, hold no error-level line. The
-  cause of earlier runs' lease renewal timeouts is not established
-  ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
+- The chaos run's worker logs, 8,735 lines, hold 17 error-level lines in 11 s
+  of the receiver-down test: 12 lease renewals that timed out and 5 from the
+  database pool. That test had 10 takeovers; the three full runs before had
+  none. The cause is not established ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
 - Everything ran on one host with one clock. A lost network between a worker
   and the database is covered by an integration test that cuts the database
   sessions, not by a chaos run.
@@ -120,7 +121,7 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 ## Runs that do not count
 
 - `3b38cdf`, first start: the clock check found a 100 ms step, and the run
-  stopped before any test. The run above is the second start.
+  stopped before any test.
 - `e993b32`: every suite passed, but 39 of the 40 switched-off entries ended
   as listed. `refusal-triggers-off` named a test id that no longer existed and
   ran no test ([issue 216](https://github.com/sindredg/agent-runtime/issues/216)).
