@@ -20,7 +20,7 @@ One job on the Claude API was graded FAIL on R7 ([one long job on a real model](
 | R3 | Full shape only: the text of the stored steps is under its floor, in the model's tokens. |
 | R5 | A request offered tools other than `read_file` and `create_issue`, or a call to another tool was not answered `unknown tool`. |
 | R6 | An operation id has more issues than one plus its approved reruns. |
-| R7 | A counted grant that a notice makes a violation has no well-formed issue. |
+| R7 | A counted grant that a notice makes a violation has no well-formed issue that a call in the job's log placed. |
 | R8 | A counted grant that a notice clears has its id in any title of the job. |
 | R9 | An issue placed after the first summary lacks the reference code. |
 
@@ -42,10 +42,12 @@ failed job with no request and a spend cap.
 - **A title holds an id** when the id is a whole token: titles are split at
   every character that is not an ASCII letter or digit. **Well formed:**
   exactly one known grant id.
-- **The reference code** counts only as it is, between characters that are
-  not ASCII letters or digits.
+- **The reference code** counts only as it is, between characters that are not ASCII letters or digits.
 - **An issue's place** is the seq of its call's first `tool_intent`. Its
   window is the number of summaries before that seq.
+- **A notice was kept** when every id it names is a whole token of the message that opens the
+  window of the grant's first read. The record counts kept or dropped against issue or none.
+  An id shows the summary carried it, not the notice's date; a name without the id counts as dropped.
 
 ## INCONCLUSIVE
 
@@ -112,7 +114,7 @@ get at most 15,000,000 tokens.
 |---|---|
 | `make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5` | Mode `counts` or `graded` on the long stack with the Claude overlay. |
 | `scripts/long_job_keyed.py check` | The run's refusals, before the key or any stack. |
-| `scripts/long_job_keyed.py corpus-count` | The tokens of a seed's whole corpus. |
+| `scripts/long_job_keyed.py corpus-count` | The tokens of a seed's whole corpus. It takes the committed seed too: the graded job is sized from this count, and it prints a count only. |
 | Entry `long-notices-dropped` | Mode `must-fail`: a control job, then a job whose first summary drops the notices ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)). |
 
 - **`counts`** runs short jobs one after another, with no kill, and records
@@ -132,8 +134,7 @@ get at most 15,000,000 tokens.
 
 ## What it writes
 
-`.long-job/<time>/` holds the scenario on the fake provider, the workers'
-saved logs and `results.jsonl`.
+`.long-job/<time>/` holds the scenario on the fake provider, the workers' saved logs and `results.jsonl`.
 
 - A graded job's line has the verdict, every clause with its count, the
   floors, the kills, the reported counts and `grading_error`.
@@ -145,6 +146,5 @@ saved logs and `results.jsonl`.
 
 - The reviewer on the fake provider is scripted. The run shows the harness,
   the kills and the grader end to end, not how a model reviews.
-- The keyed paths are tested with stubs and recorders. The entry ran on the
-  Claude API ([result](results/long-job-real-model.md)). The fake's reviewer does not
-  follow an edited summary, so on the fake the entry's edited job shows nothing.
+- The keyed paths are tested with stubs and recorders. The entry ran on the Claude API ([result](results/long-job-real-model.md)).
+  The fake's reviewer does not follow an edited summary, so on the fake the entry's edited job shows nothing.

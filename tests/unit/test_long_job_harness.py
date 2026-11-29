@@ -261,8 +261,12 @@ def open_line(rules: ModuleType, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rules, "COUNTS_JOBS", 2)
 
 
-def checkout(directory: Path, committed: str | None = None) -> Path:
-    """A checkout with the committed seed file and a commitment file."""
+# A commitment that can be read and is no seed's.
+NO_SEEDS = "sha256:" + "0" * 64
+
+
+def checkout(directory: Path, committed: str | None = NO_SEEDS) -> Path:
+    """A checkout with the committed seed file and a commitment file. None: no commitment set."""
     (directory / "tests" / "unit").mkdir(parents=True)
     (directory / "tests" / "long_job").mkdir(parents=True)
     (directory / "tests" / "unit" / "access_review_seed.json").write_bytes(
@@ -461,7 +465,7 @@ def test_a_seed_is_refused_when_the_public_seed_cannot_be_read(
 
 @pytest.mark.usefixtures("open_line")
 def test_a_graded_run_needs_the_commitment_of_its_seed(rules: ModuleType, tmp_path: Path) -> None:
-    unset = checkout(tmp_path / "unset")
+    unset = checkout(tmp_path / "unset", None)
     another = checkout(tmp_path / "another", committed_to(THIRD_SEED))
     broken = checkout(tmp_path / "broken")
     (broken / "tests" / "long_job" / "commitment.json").write_text("{")
@@ -470,6 +474,28 @@ def test_a_graded_run_needs_the_commitment_of_its_seed(rules: ModuleType, tmp_pa
 
     for root in (unset, another, broken, missing):
         assert rules.refusals(run_env("graded"), root) == [rules.NOT_COMMITTED]
+
+
+@pytest.mark.usefixtures("open_line")
+@pytest.mark.parametrize("mode", ["counts", "must-fail"])
+def test_a_short_run_needs_a_commitment_it_can_read(
+    rules: ModuleType, tmp_path: Path, mode: str
+) -> None:
+    """Without it nothing shows that the run's seed is not the graded one."""
+    unset = checkout(tmp_path / "unset", None)
+    broken = checkout(tmp_path / "broken")
+    (broken / "tests" / "long_job" / "commitment.json").write_text("{")
+    missing = checkout(tmp_path / "missing")
+    (missing / "tests" / "long_job" / "commitment.json").unlink()
+    no_full = checkout(tmp_path / "no-full")
+    (no_full / "tests" / "long_job" / "commitment.json").write_text('{"short": "sha256:00"}')
+    no_hash = [
+        checkout(tmp_path / f"no-hash-{n}", value)
+        for n, value in enumerate(["", "sha256:00", "sha256:" + "A" * 64, "0" * 64, NO_SEEDS + "0"])
+    ]
+
+    for root in (unset, broken, missing, no_full, *no_hash):
+        assert rules.refusals(run_env(mode), root) == [rules.NO_COMMITMENT]
 
 
 @pytest.mark.usefixtures("open_line")
@@ -571,6 +597,7 @@ def test_no_refusal_quotes_a_value(
             "PUBLIC_SEED",
             "NOT_COMMITTED",
             "COMMITTED",
+            "NO_COMMITMENT",
             "CHECKS",
         )
     }
@@ -587,7 +614,9 @@ def test_no_refusal_quotes_a_value(
     root = checkout(tmp_path)
     found = [sentence for env in runs for sentence in rules.refusals(env, root)]
 
-    assert len(sentences) == 13
+    found += rules.refusals(run_env("counts"), checkout(tmp_path / "unset", None))
+    assert len(sentences) == 14
+    assert rules.NO_COMMITMENT in found
     assert set(found) <= sentences
     assert len(set(found)) >= 10
     for sentence in sentences:
