@@ -30,7 +30,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - The worker's lease deadline is on its monotonic clock, the lease itself on
   the database clock. A suspended machine, or a database clock set forward,
   lets one check pass on a lease that is over. The write is still refused.
-- A job fails at its sixth takeover, also when the job did not cause them. The cap is a constant.
+- A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant.
 - A 429 or 529 and, up to a cap, an error that may pass are waited out.
   Other failed calls fail the job. Workers share no limit ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
@@ -81,8 +81,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - A command can also write to `/dev/shm` (counted against its memory) and
   `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
-  stays on the host stopped. One whose `create` was cut off can stay in the
-  `created` state, without running. The sweep removes workspaces only.
+  stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
+  creates it after that, it stays `created`, without running. The sweep removes workspaces only.
 - What a scope does not cover is on [Scope](scope.md#limits).
 - `read_file` checks paths and symlinks, not hard links. Nothing built so far
   can create a hard link out of a workspace. It checks the file it opened,

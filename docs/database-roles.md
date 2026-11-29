@@ -82,8 +82,9 @@ hold them back. A database that cannot be reached yet is tried again every
 The start check trusts the database's administrator. Each case below needs
 a grant or a change by the owner or a superuser first, and the stack makes none:
 
-- It counts the rights a role holds or inherits. A right on `steps` or `CREATE`
-  on `public` reached only through `SET ROLE` passes. Membership in the owner is refused either way.
+- It counts the rights a role holds or inherits. Any right in the list above
+  that the role reaches only through `SET ROLE` passes, superuser included.
+  Membership in the owner is refused either way.
 - `migrate` creates `runtime_app` only if it is missing, and then sets its login
   and password. A role made beforehand with CREATEROLE, CREATEDB, REPLICATION or
   BYPASSRLS keeps them, and the check reads only SUPERUSER.
@@ -91,7 +92,7 @@ a grant or a change by the owner or a superuser first, and the stack makes none:
   `pg_write_server_files`, or at `SET` on `session_replication_role`, which
   switches the chain's trigger off for the role's own session.
 - `CREATE` on the database passes: a schema named after the role would shadow
-  `jobs` and `steps` for the services' unqualified names.
+  the services' tables, which they name unqualified.
 - It reads `current_user`, not `session_user`.
 - The summary check reads the text of `steps_kind_valid`. A constraint rewritten
   to name `summary` and refuse it passes. The worker then pays for summaries it cannot store.
