@@ -27,7 +27,7 @@ its control failed R7 ([results](results/long-job-real-model.md)). The full-shap
 A runtime failure is also a crash record for the job in a worker's log, or
 a job that failed on a runtime error. It wins over a void, which stays
 listed. VOID covers a clock step, a tracker restart, a harness error, a
-failed job with no request and a spend cap.
+failed job with no request, a spend cap, and a request step that does not name the record's model.
 
 - A spend cap's `counts.site` names its form: `spend_cap` for a 429 answer,
   `stream_spend_cap` for one inside a stream.

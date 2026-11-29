@@ -937,7 +937,8 @@ class Stack:
         known: grader.Answers | None,
     ) -> list[dict[str, Any]]:
         """One line per job that was sent or failed to be, then the sum of their counts."""
-        logs = [log_of(seen) for seen in seens]
+        model = run_model(self.env, self.provider)
+        logs = [log_of(seen, model) for seen in seens]
         report = grader.counts(logs, known) if known is not None else None
         written = []
         for at, (job_id, seen) in enumerate(zip(ids, seens, strict=True)):
@@ -982,9 +983,11 @@ def verify(job_id: str, provider: str = "fake") -> int | None:
     return done.returncode
 
 
-def log_of(seen: Seen) -> grader.Log:
+def log_of(seen: Seen, model: str) -> grader.Log:
+    """The job as the grader reads it. `model` is the run's, which its record names."""
     return grader.Log(
         job=seen.job,
+        model=model,
         steps=seen.steps,
         issues=seen.issues,
         questions=seen.questions,
@@ -999,8 +1002,8 @@ def log_of(seen: Seen) -> grader.Log:
     )
 
 
-def graded(seen: Seen, known: grader.Answers, line: rules.Line) -> grader.Graded:
-    return grader.grade(log_of(seen), known, shape=line, crossing_floor=rules.CROSSING_FLOOR)
+def graded(seen: Seen, known: grader.Answers, line: rules.Line, model: str) -> grader.Graded:
+    return grader.grade(log_of(seen, model), known, shape=line, crossing_floor=rules.CROSSING_FLOOR)
 
 
 def run_fields(stack: Stack, line: rules.Line) -> dict[str, Any]:
@@ -1055,7 +1058,7 @@ def record_line(
     grading_error: str | None = None
     if known is not None:
         try:
-            result = graded(seen, known, line)
+            result = graded(seen, known, line, run_model(stack.env, stack.provider))
         except Exception as error:
             # The type only: the text could quote a record of the job.
             grading_error = type(error).__name__

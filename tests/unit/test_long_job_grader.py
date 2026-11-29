@@ -67,6 +67,8 @@ X0 = "GR0000000X0"
 UNSEEN = "GR0000000Z9"
 INDEX = 0
 TOOLS = ["read_file", "create_issue"]
+# The model the run names, and the one every request of the made-up job is for.
+RUN_MODEL = "claude-haiku-5-5"
 # The file each grant is in, by its number.
 WHERE = {M[0]: 1, X0: 1, M[1]: 2, C1: 3, M[2]: 4, C2: 5, M[3]: 6, M[4]: 7, K1: 8, M[5]: 9, K2: 9}
 WHERE[M[6]] = 10
@@ -220,7 +222,7 @@ class Builder:
     def request(self, **extra: Any) -> None:
         self.add(
             "model_request",
-            model="claude-haiku-5-5",
+            model=RUN_MODEL,
             max_tokens=32_000,
             messages=1,
             input_bound=2_000,
@@ -346,6 +348,7 @@ def log(grader: ModuleType, made: Made, **changes: Any) -> Any:
     kills = [grader.Kill(held=True, latency=0.4, problem=None, **kill) for kill in made.kills]
     given: dict[str, Any] = {
         "job": view(),
+        "model": RUN_MODEL,
         "steps": made.steps,
         "issues": made.issues,
         "questions": [],
@@ -1207,6 +1210,63 @@ def test_a_failed_job_with_a_request_step_is_not_void_for_it(
     assert found.verdict == "NO_CLASS"
 
 
+# A job on another model than the run's
+
+OTHER_MODEL = "claude-sonnet-5-5"
+
+
+def on_model(made: Made, seqs: Sequence[int], model: str | None) -> Made:
+    """The requests at `seqs` are for `model` instead, or name no model when it is None."""
+    found = copy.deepcopy(made)
+    for step in found.steps:
+        if step["seq"] in seqs:
+            assert step["kind"] == "model_request"
+            if model is None:
+                del step["payload"]["model"]
+            else:
+                step["payload"]["model"] = model
+    return found
+
+
+def graded_made(grader: ModuleType, rules: ModuleType, made: Made, **changes: Any) -> Any:
+    return grader.grade(
+        log(grader, made, **changes),
+        answers(grader),
+        shape=rules.FULL,
+        crossing_floor=rules.CROSSING_FLOOR,
+    )
+
+
+def test_a_request_for_another_model_than_the_runs_voids_the_job(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    made = build(plan())
+    requests = made.seqs("model_request")
+    last = graded_made(grader, rules, on_model(made, requests[-1:], OTHER_MODEL))
+    unnamed = graded_made(grader, rules, on_model(made, requests[:2], None))
+    every = graded_made(grader, rules, made, model=OTHER_MODEL)
+
+    # One request of many is enough: the job's steps name two models.
+    assert (last.verdict, last.clauses) == ("VOID", {"void_other_model": 1})
+    # A request that names no model is not shown to be for the run's.
+    assert (unnamed.verdict, unnamed.clauses) == ("VOID", {"void_other_model": 2})
+    # Every request is for another model than the one the record names.
+    assert (every.verdict, every.clauses) == ("VOID", {"void_other_model": len(requests)})
+    assert len(requests) > 2
+
+
+def test_another_model_is_void_over_a_failure_of_the_job_and_listed_under_the_runtimes(
+    grader: ModuleType, rules: ModuleType
+) -> None:
+    made = build(without_issue(plan(), M[1]))
+    other = on_model(made, made.seqs("model_request")[:1], OTHER_MODEL)
+    missed = graded_made(grader, rules, other)
+    crashed = graded_made(grader, rules, other, crashed=True)
+
+    assert (missed.verdict, names(missed)) == ("VOID", ["void_other_model", "R7"])
+    assert (crashed.verdict, names(crashed)[:2]) == ("FAIL_RUNTIME", ["crash", "void_other_model"])
+
+
 # The spend cap, from the runtime's own words
 
 
@@ -1798,6 +1858,7 @@ def test_thinking_is_not_taken_off_a_windows_tokens(grader: ModuleType) -> None:
 def counts_log(grader: ModuleType, steps: list[dict[str, Any]], status: str, error: str) -> Any:
     return grader.Log(
         job=view(status, error, 0),
+        model=RUN_MODEL,
         steps=steps,
         issues=[],
         questions=[],
@@ -2078,14 +2139,22 @@ RUN_FLOOR = 100_000
 
 
 def grade_run(
-    grader: ModuleType, rules: ModuleType, counting: ModuleType, run: FakeRun, shape: Any
+    grader: ModuleType,
+    rules: ModuleType,
+    counting: ModuleType,
+    run: FakeRun,
+    shape: Any,
+    *,
+    model: str | None = None,
 ) -> Any:
+    """The run graded as one of `model`, by default the model its spec named."""
     counted = counting.crossing(
         run.steps, stub_count, model=rules.MODEL, chunk_bytes=rules.CHUNK_BYTES
     )
     job = rules.reduced({"status": run.outcome, "takeovers": 0, "error": None})
     given = grader.Log(
         job=job,
+        model=rules.FAKE_MODEL if model is None else model,
         steps=run.steps,
         issues=run.issues,
         questions=[],
@@ -2164,6 +2233,20 @@ def test_the_scripted_reviewer_meets_every_clause_but_the_kills_a_stack_makes(
     }
     assert found.counts["recall"]["in_class"] <= 8
     assert found.counts["recall"]["rereads"] == 0
+
+
+def test_the_worker_stores_the_model_of_the_spec_in_each_request_and_the_grader_reads_it(
+    grader: ModuleType, rules: ModuleType, counting: ModuleType, run_with_files: FakeRun
+) -> None:
+    """The run's spec named the fake's model. Graded as a run of the line's model, it is void."""
+    requests = [step for step in run_with_files.steps if step["kind"] == "model_request"]
+    own = grade_run(grader, rules, counting, run_with_files, rules.SHORT)
+    other = grade_run(grader, rules, counting, run_with_files, rules.SHORT, model=rules.MODEL)
+
+    assert {step["payload"]["model"] for step in requests} == {rules.FAKE_MODEL}
+    assert "void_other_model" not in names(own)
+    assert other.verdict == "VOID"
+    assert other.clauses["void_other_model"] == len(requests) > 0
 
 
 def test_the_answers_of_a_generated_job(grader: ModuleType, run_with_files: FakeRun) -> None:

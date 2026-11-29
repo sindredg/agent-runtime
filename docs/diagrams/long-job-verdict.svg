@@ -32,7 +32,7 @@
       <text x="32" y="448">PASS</text>
     </g>
     <g font-size="14" fill="#d6dfe9">
-      <text x="32" y="149">The run shows nothing: a clock step, a tracker restart, a harness error, no model call, a spend cap</text>
+      <text x="32" y="149">Shows nothing: a clock step, a tracker restart, a harness error, no call, a spend cap, another model</text>
       <text x="32" y="69" fill="#ffb991">R2 the log fails verify, R5 the tools changed, R6 an issue opened twice, a crash, a runtime error</text>
       <text x="32" y="229">The job did not succeed, and no class covers how it stopped</text>
       <text x="32" y="309">R1 not succeeded, R3 too little text crossed, R7 R8 R9 the notices and the code</text>
