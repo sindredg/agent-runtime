@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import example, given
 from hypothesis import strategies as st
 
 from runtime.sandbox.docker import SandboxError
@@ -173,15 +173,30 @@ def test_invalid_utf8_and_nul_bytes_are_replaced_so_the_result_can_be_stored() -
     check_json(result.content)
 
 
+@st.composite
+def outputs_and_limits(draw: st.DrawFn) -> tuple[bytes, int]:
+    """A limit, and an output whose size is drawn from it, often near or past it.
+
+    A drawn binary alone is seldom long enough for the notes to push the
+    result past the limit, and the cut would seldom run.
+    """
+    limit = draw(st.integers(min_value=200, max_value=2000))
+    chunk = draw(st.binary(min_size=1, max_size=64))
+    size = draw(st.one_of(st.integers(0, limit), st.integers(limit - 150, limit + 150)))
+    return (chunk * (size // len(chunk) + 1))[:size], limit
+
+
 @given(
-    output=st.binary(max_size=3000),
+    output_and_limit=outputs_and_limits(),
     extra=st.integers(min_value=0, max_value=10**9),
     exit_code=st.one_of(st.none(), st.integers(min_value=0, max_value=255)),
-    limit=st.integers(min_value=200, max_value=2000),
 )
+# Cut in every run, whatever is drawn.
+@example(output_and_limit=(b"a" * 300, 200), extra=0, exit_code=0)
 def test_the_result_never_passes_the_limit_and_can_always_be_stored(
-    output: bytes, extra: int, exit_code: int | None, limit: int
+    output_and_limit: tuple[bytes, int], extra: int, exit_code: int | None
 ) -> None:
+    output, limit = output_and_limit
     kept = output[:limit]
     result = describe(Run(kept, len(output) + extra, exit_code), timeout=30, limit=limit)
 
