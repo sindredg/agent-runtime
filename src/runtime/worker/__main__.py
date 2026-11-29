@@ -14,7 +14,7 @@ from runtime.failpoints import Failpoints
 from runtime.logs import configure_logging
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
-from runtime.sandbox.runner import Sandbox, check_host, deny_list
+from runtime.sandbox.runner import Sandbox, check_host, check_socket, deny_list
 from runtime.store.engine import create_engine
 from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
@@ -63,6 +63,8 @@ async def run(config: WorkerConfig) -> None:
         # Before anything starts: on a host where a command could stop its
         # own timeout, the worker does not run at all.
         check_host()
+        # And a worker that offers sandboxed tools has to reach Docker.
+        check_socket(config.sandbox.docker_socket)
     engine = worker_engine(config.database_url)
     # Before the first claim: a worker connected as the owner could change
     # or delete steps (ADR 0013), and one that summarises needs a schema
