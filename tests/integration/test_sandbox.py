@@ -602,11 +602,13 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
             "polls": polls,
             "slowest_poll": round(slowest, 3),
         }
-        print(f"\nsandbox timing {json.dumps(timing)}")
+        # A text, not the dict: pytest cuts the repr of a long object short.
+        said = json.dumps(timing)
+        print(f"\nsandbox timing {said}")
 
-        assert not still, timing
+        assert not still, said
         # The worker's timeout plus the margin, from when the container was first seen.
-        assert took < short.timeout + 5, timing
+        assert took < short.timeout + 5, said
     finally:
         docker_cli("rm", "--force", container)
 
