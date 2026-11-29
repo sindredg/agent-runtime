@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from runtime.store.chain import ChainCheck, UnknownJob, verify_job
 from runtime.store.engine import DatabaseUrlError, create_engine
+from runtime.text import one_line
 
 # The stack's development default for the app role, published on localhost.
 DEFAULT_DATABASE_URL = "postgresql://runtime_app:runtime-app-dev@127.0.0.1:5432/runtime"
@@ -27,6 +28,10 @@ DEFAULT_DATABASE_URL = "postgresql://runtime_app:runtime-app-dev@127.0.0.1:5432/
 EXIT_HOLDS = 0
 EXIT_MISMATCH = 1
 EXIT_CANNOT_CHECK = 2
+
+# The most characters of an error's text shown. For a name with an IPv4 and
+# an IPv6 address, asyncio joins both connect errors into one of about 125.
+TEXT_LIMIT = 200
 
 _ALL_JOBS = text("SELECT id FROM jobs ORDER BY created_at, id")
 
@@ -44,25 +49,35 @@ def _report(job_id: UUID, check: ChainCheck, out: TextIO, *, quiet: bool) -> Non
 def _reason(error: BaseException) -> str:
     """One line about a database error, without the URL or the statement.
 
-    The text is shown only for a network error, an error the server sent,
-    and this module's own. The driver's other errors, such as a refused
-    `command_timeout` or `gsslib`, repeat the value of a query parameter,
-    which can be the tail of a password that was not URL-encoded. The
-    server's text can still repeat one: it names the user it refused, which
-    a `user=` parameter sets.
+    A network error and this module's own keep their text, passed through
+    `one_line` and cut to TEXT_LIMIT. The driver's other errors, such as a
+    refused `command_timeout` or `gsslib`, repeat the value of a query
+    parameter, which can be the tail of a password that was not URL-encoded.
+
+    An error the server sent shows its class and SQLSTATE, none of its text:
+    that text names the user it refused, which a `user=` parameter sets.
+    The SQLSTATE comes from the server too, so it is shown only in its own
+    shape, five ASCII letters or digits.
     """
     cause: BaseException = error
     if isinstance(error, DBAPIError) and error.orig is not None:
         # The driver's own error is behind SQLAlchemy's adapter.
         cause = error.orig.__cause__ or error.orig
     name = type(cause).__name__
+    if isinstance(cause, PostgresError):
+        state = getattr(cause, "sqlstate", None)
+        if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
+            return f"{name} ({state})"
+        return name
     if isinstance(cause, TypeError) and "unexpected keyword argument" in str(cause):
         # asyncpg names the query key it refused.
         return f"{name}: the URL has a query parameter the driver does not take"
-    if not isinstance(cause, (OSError, PostgresError, DatabaseUrlError)):
+    if not isinstance(cause, (OSError, DatabaseUrlError)):
         return f"{name}: its text is not shown, as it can repeat a part of the URL"
-    lines = str(cause).splitlines()
-    return f"{name}: {lines[0] if lines else ''}"
+    line = one_line(str(cause))
+    if len(line) > TEXT_LIMIT:
+        line = line[: TEXT_LIMIT - 3] + "..."
+    return f"{name}: {line}"
 
 
 async def _connect(engine: AsyncEngine) -> AsyncConnection:
