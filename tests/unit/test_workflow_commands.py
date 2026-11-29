@@ -380,33 +380,165 @@ PRINTS = re.compile(
 )
 # The steps with a `run` that print nothing from the stack or the tests:
 # lint of the repository's own files, setup, checks of inputs, and stops.
-QUIET = {
-    "Sync the environment",
-    "ruff check",
-    "ruff format",
-    "mypy",
-    "yamllint",
-    "JSON syntax",
-    "SVG syntax",
-    "Docs limits",
-    "actionlint",
-    "hadolint",
-    "checkmake",
-    "Docker socket group",
-    "Paths outside the docs",
-    "Validate the compose files",
-    "Call the API from the host",
-    "Gitea is stopped after the demo",
-    "Stop the stack",
-    "Refuse the contract test",
-    "Refuse a switched-off run off main",
-    "Refuse a long-job run off main",
-    "Check the model name",
-    "Check the numbers",
-    "Check the entry against the provider",
-    "Check the entry against the provider and the model",
-    "Names",
-    "Commit",
+# Each name maps to the scripts it may run, each line as `steps_of` reads it.
+# A changed script is no longer quiet: it is wrapped, or reviewed into this
+# list again. The pin is by name, so a quiet script moved to a job that holds
+# a secret stays quiet. It covers a step's `run` text only: the reader does
+# not record `env:`, `shell:`, `working-directory:` or `if:`, and the guard
+# does not read them. No step in the workflows sets `shell:` today.
+QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
+    "Sync the environment": (("uv sync --locked",),),
+    "ruff check": (("uv run --frozen ruff check .",),),
+    "ruff format": (("uv run --frozen ruff format --check .",),),
+    "mypy": (("uv run --frozen mypy",),),
+    "yamllint": (("uv run --frozen yamllint --strict .",),),
+    "JSON syntax": (
+        ("git ls-files -z '*.json' | xargs -0 uv run --frozen python scripts/lint_json.py",),
+    ),
+    "SVG syntax": (
+        ("git ls-files -z '*.svg' | xargs -0 uv run --frozen python scripts/lint_svg.py",),
+    ),
+    "Docs limits": (
+        ("git ls-files -z '*.md' | xargs -0 uv run --frozen python scripts/lint_docs.py",),
+    ),
+    "actionlint": (
+        (
+            'archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"',
+            'curl -fsSL -o "$RUNNER_TEMP/$archive" \\',
+            (
+                '  "https://github.com/rhysd/actionlint/releases/download/'
+                'v${ACTIONLINT_VERSION}/$archive"'
+            ),
+            'echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict',
+            'tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint',
+            '"$RUNNER_TEMP/actionlint" -color',
+        ),
+    ),
+    "hadolint": (
+        (
+            'curl -fsSL -o "$RUNNER_TEMP/hadolint" \\',
+            (
+                '  "https://github.com/hadolint/hadolint/releases/download/'
+                'v${HADOLINT_VERSION}/hadolint-linux-x86_64"'
+            ),
+            'echo "$HADOLINT_SHA256  $RUNNER_TEMP/hadolint" | sha256sum --check --strict',
+            'chmod +x "$RUNNER_TEMP/hadolint"',
+            '"$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile images/guard/Dockerfile',
+        ),
+    ),
+    "checkmake": (
+        (
+            'curl -fsSL -o "$RUNNER_TEMP/checkmake" \\',
+            (
+                '  "https://github.com/checkmake/checkmake/releases/download/'
+                'v${CHECKMAKE_VERSION}/checkmake-v${CHECKMAKE_VERSION}.linux.amd64"'
+            ),
+            'echo "$CHECKMAKE_SHA256  $RUNNER_TEMP/checkmake" | sha256sum --check --strict',
+            'chmod +x "$RUNNER_TEMP/checkmake"',
+            '"$RUNNER_TEMP/checkmake" Makefile',
+        ),
+    ),
+    "Docker socket group": (
+        ('echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"',),
+    ),
+    "Paths outside the docs": (
+        (
+            'if [ "$EVENT" = pull_request ] && [ "$BASE" = main ]; then',
+            "  git diff --name-only --no-renames HEAD^1 HEAD \\",
+            '    | python3 -I scripts/ci_paths.py >> "$GITHUB_OUTPUT"',
+            "else",
+            '  echo "code=true" >> "$GITHUB_OUTPUT"',
+            "fi",
+        ),
+    ),
+    "Validate the compose files": (
+        (
+            "docker compose config --quiet",
+            "CLAUDE_API_KEY=not-a-real-key docker compose \\",
+            "  -f docker-compose.yml -f docker-compose.claude.yml config --quiet",
+            "docker compose -f docker-compose.yml -f docker-compose.lab.yml config --quiet",
+            "docker compose -f docker-compose.yml -f docker-compose.kills.yml config --quiet",
+            "docker compose -f docker-compose.yml -f docker-compose.long.yml config --quiet",
+            "CLAUDE_API_KEY=not-a-real-key docker compose \\",
+            "  -f docker-compose.yml -f docker-compose.kills.yml \\",
+            "  -f docker-compose.claude.yml config --quiet",
+        ),
+    ),
+    "Call the API from the host": (
+        ("curl --fail --silent --show-error --max-time 5 http://127.0.0.1:8000/healthz",),
+    ),
+    "Gitea is stopped after the demo": (
+        (
+            "running=$(docker compose -f docker-compose.yml -f docker-compose.lab.yml \\",
+            "  ps --status running --quiet gitea)",
+            'test -z "$running"',
+            "worker=$(docker compose ps --quiet worker)",
+            'test "$(printf \'%s\' "$worker" | grep -c .)" -eq 1',
+            "docker exec \"$worker\" printenv TRACKER_URL | grep -qx 'http://fake-tracker:8000'",
+            'docker exec "$worker" printenv NOTIFY_URL \\',
+            "  | grep -qx 'http://fake-receiver:8000/notifications'",
+        ),
+    ),
+    "Stop the stack": (("make clean",),),
+    "Refuse the contract test": (
+        (
+            (
+                'echo "The contract test compares the fake with the Claude API:'
+                ' pick provider claude." >&2'
+            ),
+            "exit 1",
+        ),
+    ),
+    "Refuse a switched-off run off main": (
+        ('echo "A switched-off run starts from main only." >&2', "exit 1"),
+    ),
+    "Refuse a long-job run off main": (
+        ('echo "A long-job run on the Claude API starts from main only." >&2', "exit 1"),
+    ),
+    "Check the model name": (
+        (
+            'case "$MODEL" in claude-?*) ;; *) echo "Not a model id." >&2; exit 1;; esac',
+            'case "$MODEL" in *[!a-z0-9.-]*) echo "Not a model id." >&2; exit 1;; esac',
+        ),
+        (
+            'case "$MODEL" in',
+            "  claude-haiku-5-5|claude-sonnet-5-5) ;;",
+            '  *) echo "Not a model of the harness." >&2; exit 1;;',
+            "esac",
+        ),
+    ),
+    "Check the numbers": (
+        (
+            'for value in "$LONG_JOB_TOKEN_BUDGET" "$LONG_JOB_JOBS"; do',
+            '  case "$value" in *[!0-9]*) echo "Not digits." >&2; exit 1;; esac',
+            "done",
+        ),
+    ),
+    "Check the entry against the provider": (
+        ('uv run --frozen python scripts/switched_off.py dispatch "$SWITCHED_OFF" fake',),
+    ),
+    "Check the entry against the provider and the model": (
+        (
+            (
+                "uv run --frozen python scripts/switched_off.py dispatch"
+                ' "$SWITCHED_OFF" claude "$MODEL"'
+            ),
+        ),
+        (
+            (
+                "uv run --frozen python scripts/switched_off.py dispatch"
+                " long-notices-dropped claude \\"
+            ),
+            '  "$MODEL" long-job',
+        ),
+    ),
+    "Names": (
+        (
+            "names=$(uv run --frozen python scripts/switched_off.py names fake)",
+            'echo "names=$names" >> "$GITHUB_OUTPUT"',
+        ),
+    ),
+    "Commit": (("git rev-parse HEAD",),),
 }
 STOP = ["exec 2>&1", "token=$(openssl rand -hex 16)", 'echo "::stop-commands::$token"']
 RESUME = 'echo "::$token::"'
@@ -532,7 +664,8 @@ def unwrapped(steps: list[tuple[str, Step]]) -> list[tuple[str, str, str]]:
         if step.run is None:
             continue
         if step.name in QUIET:
-            ok = not any(PRINTS.search(line) for line in step.run)
+            pinned = tuple(step.run) in QUIET[step.name]
+            ok = pinned and not any(PRINTS.search(line) for line in step.run)
         else:
             ok = (
                 step.run[:3] == STOP
@@ -549,7 +682,7 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert unwrapped(steps) == []
     # Every quiet name is a step's: the list holds nothing stale.
     named = {step.name for _, step in steps if step.run is not None}
-    assert QUIET - named == set()
+    assert QUIET.keys() - named == set()
     wrapped = {
         (file, step.job, step.name) for file, step in steps if step.run and step.run[:3] == STOP
     }
@@ -560,6 +693,59 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     # It prints a registry's error text.
     assert ("image-pins.yml", "pins", "Compare the pins with their tags") in wrapped
     assert len(wrapped) == 41
+
+
+def test_every_pinned_quiet_script_is_a_steps_script() -> None:
+    """The list holds no script that no step of that name runs."""
+    ran = {(step.name, tuple(step.run)) for _, step in every_step() if step.run is not None}
+    pinned = {(name, script) for name, scripts in QUIET.items() for script in scripts}
+    assert pinned - ran == set()
+
+
+def one_step(file: str, job: str, name: str) -> Step:
+    (step,) = [s for f, s in every_step() if (f, s.job, s.name) == (file, job, name)]
+    return step
+
+
+def test_a_quiet_step_with_a_call_to_a_job_route_added_is_no_longer_quiet() -> None:
+    step = one_step("ci.yml", "stack", "Call the API from the host")
+    assert step.run is not None
+    added = Step(step.job, step.name, run=[*step.run, "curl --silent http://127.0.0.1:8000/jobs/x"])
+    assert unwrapped([("ci.yml", step)]) == []
+    assert unwrapped([("ci.yml", added)]) == [("ci.yml", "stack", "Call the API from the host")]
+
+
+def test_a_quiet_step_whose_script_changed_by_one_character_is_no_longer_quiet() -> None:
+    step = one_step("manual-runs.yml", "claude", "Commit")
+    assert step.run == ["git rev-parse HEAD"]
+    changed = Step(step.job, step.name, run=["git rev-parse HEAD~"])
+    assert unwrapped([("manual-runs.yml", step)]) == []
+    assert unwrapped([("manual-runs.yml", changed)]) == [("manual-runs.yml", "claude", "Commit")]
+
+
+@pytest.mark.parametrize("line", ["uv run --frozen pytest -v tests/x", "make chaos"])
+def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
+    monkeypatch: pytest.MonkeyPatch, line: str
+) -> None:
+    """A reviewed script still may not run pytest or a listed target."""
+    step = one_step("manual-runs.yml", "claude", "Commit")
+    assert step.run is not None
+    tests = Step(step.job, step.name, run=[*step.run, line])
+    assert tests.run is not None
+    monkeypatch.setitem(QUIET, step.name, (*QUIET[step.name], tuple(tests.run)))
+    assert unwrapped([("manual-runs.yml", tests)]) == [("manual-runs.yml", "claude", "Commit")]
+
+
+def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
+    """The raw exchanges hold the API's whole answers. A step prints the API-only list only."""
+    paths = [
+        (file, step.job, step.name, path)
+        for file, step in every_step()
+        for line in step.run or []
+        for path in re.findall(r"\.contract\b[^\s;|&)]*", line)
+    ]
+    assert [found for found in paths if found[3] != ".contract/*/api-only.txt"] == []
+    assert ("manual-runs.yml", "claude", "Results", ".contract/*/api-only.txt") in paths
 
 
 def test_the_reader_takes_any_indentation() -> None:
