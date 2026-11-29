@@ -21,17 +21,15 @@ from typing import Any
 import pytest
 
 from runtime.logs import text_safe
+from stack_helpers import FINAL, FIRED, docker
 
 from .conftest import (
     FAILPOINT_LEASE,
-    FINAL,
-    FIRED,
     SHORT_LEASE,
     WORKERS,
     WORKLOAD,
     Chaos,
     Run,
-    docker,
     failpoint_missed,
     record,
 )

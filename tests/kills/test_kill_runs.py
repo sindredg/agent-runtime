@@ -15,7 +15,9 @@ from datetime import UTC, datetime
 
 import pytest
 
-from .conftest import FIRED, WORKERS, Stack, docker, failure, record, show, totals
+from stack_helpers import FIRED, docker
+
+from .conftest import WORKERS, Stack, failure, record, show, totals
 from .rules import (
     FAILPOINTS,
     UNINTERRUPTED,

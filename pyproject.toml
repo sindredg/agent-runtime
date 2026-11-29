@@ -117,6 +117,9 @@ files = [
 # A bare `pytest` runs the unit tests. The other suites need the stack or a key
 # and are named explicitly.
 testpaths = ["tests/unit"]
+# The suites' shared helpers are imported as `stack_helpers`, however pytest
+# loads the conftest that uses them: as a suite's, by a unit test, or nested.
+pythonpath = ["tests"]
 # A typo in a marker or a config key fails the run instead of being ignored.
 addopts = "--strict-markers --strict-config"
 # A warning, such as a deprecation in a dependency, fails the run.

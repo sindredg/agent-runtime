@@ -25,9 +25,10 @@ from typing import Any
 import httpx2
 import pytest
 
+import stack_helpers
 from runtime.logs import json_safe, text_safe
+from stack_helpers import FINAL, REPO_ROOT, commit, docker
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.chaos.yml"]
 CHAOS_DIR = REPO_ROOT / ".chaos"
 WORKERS = 3
@@ -38,35 +39,12 @@ SHORT_LEASE, DEFAULT_LEASE = 2.0, 30.0
 # loaded machine before it does. These tests do not need a takeover within
 # seconds of a kill; the random kills do, and keep the short lease.
 FAILPOINT_LEASE = 6.0
-# What a worker logs when it stops at a failpoint, and when it loses a lease.
-FIRED = "failpoint reached, stopping the worker"
+# What a worker logs when it loses a lease.
 LEASE_TROUBLE = ("lease renewal failed", "lease lost", "job dropped: the lease is gone")
-FINAL = ("succeeded", "failed", "cancelled")
-# Seconds the wall clock may drift from the monotonic clock during one test
-# before the run is void. A clock that is only being disciplined stays far below.
-CLOCK_STEP_LIMIT = 1.0
 # The job the kill tests run: the CI triage workload with every answer half a
 # second late, so that there is a middle to be stopped in.
 WORKLOAD = "ci-triage-slow"
 EXAMPLE = json.loads((REPO_ROOT / "examples" / "ci-triage.json").read_text())
-
-
-def docker(
-    *args: str, env: dict[str, str] | None = None, check: bool = True, both: bool = False
-) -> str:
-    """Run a command and return its standard output, with standard error too if `both`."""
-    done = subprocess.run(  # noqa: S603 - fixed program, arguments come from the tests
-        args,
-        cwd=REPO_ROOT,
-        env={**os.environ, **(env or {})},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
-    if check and done.returncode != 0:
-        raise RuntimeError(f"{' '.join(args)} failed:\n{done.stdout}\n{done.stderr}")
-    return done.stdout + done.stderr if both else done.stdout
 
 
 def normalized(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -191,11 +169,7 @@ class Chaos:
 
     def holder(self, job_id: str) -> str | None:
         """The container that holds the job's lease, or None."""
-        owner = self.job(job_id)["lease_owner"]
-        if not owner:
-            return None
-        # A worker's id is its host name, which is the container id, and its pid.
-        return next((c for c in self.workers() if owner.startswith(c[:12])), None)
+        return stack_helpers.holder(self.job(job_id)["lease_owner"], self.workers)
 
     def logs(self, container: str, since: datetime) -> str:
         # The services log to standard error, and `docker logs` passes that on as its own.
@@ -215,14 +189,10 @@ class Chaos:
         return job_id
 
     def job(self, job_id: str) -> dict[str, Any]:
-        found: dict[str, Any] = self.api.get(f"/jobs/{job_id}").raise_for_status().json()
-        return found
+        return stack_helpers.job(self.api, job_id)
 
     def steps(self, job_id: str) -> list[dict[str, Any]]:
-        found: list[dict[str, Any]] = (
-            self.api.get(f"/jobs/{job_id}/steps").raise_for_status().json()["steps"]
-        )
-        return found
+        return stack_helpers.steps(self.api, job_id)
 
     def question(self, job_id: str) -> dict[str, Any]:
         """The job's last `approval_requested` step: the question it waits on."""
@@ -316,12 +286,6 @@ def failpoint_missed(fired: int, job: dict[str, Any], logs: str) -> str:
     )
 
 
-def commit() -> str:
-    head = docker("git", "rev-parse", "--short", "HEAD").strip()
-    dirty = docker("git", "status", "--porcelain").strip()
-    return f"{head}{' (uncommitted changes)' if dirty else ''}"
-
-
 # The results of the test that is running. They are written when it is over.
 _pending: list[dict[str, Any]] = []
 # How the body of a test ended, kept on the test for the fixture below.
@@ -381,18 +345,16 @@ def steady_clock(request: pytest.FixtureRequest) -> Iterator[None]:
     while a test runs, for example when a virtual machine resumes, a live
     lease is over at once and the job is taken over. That is a known limit of
     the design, not what these tests are about, and a run it happens in
-    proves nothing either way. The wall clock is compared with the monotonic
-    clock, which is never set.
+    proves nothing either way. The check is `stack_helpers.clock_moved`.
 
     The test's results are written here, after that check, so that a line in
     the results file never reads like a pass when the run was void or failed.
     """
     _pending.clear()
-    wall, monotonic = time.time(), time.monotonic()
+    started = stack_helpers.read_clocks()
     yield
-    step = (time.time() - wall) - (time.monotonic() - monotonic)
-    if abs(step) > CLOCK_STEP_LIMIT:
-        moved = f"the wall clock moved {step:+.1f} s against the monotonic clock"
+    moved = stack_helpers.clock_moved(started)
+    if moved is not None:
         _write_results("void", void=moved)
         pytest.fail(
             f"void run: {moved} during this test."

@@ -14,8 +14,9 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from runtime.logs import text_safe
+from stack_helpers import docker
 
-from .conftest import DEFAULT_LEASE, Chaos, docker, record
+from .conftest import DEFAULT_LEASE, Chaos, record
 
 SCENARIO = "ci-triage-stall"
 PAUSE_SECONDS = 45.0

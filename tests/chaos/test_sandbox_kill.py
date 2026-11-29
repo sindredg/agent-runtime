@@ -11,7 +11,9 @@ What happened is read from Docker and from the step log's database times.
 import time
 from datetime import datetime
 
-from .conftest import Chaos, docker, record
+from stack_helpers import docker
+
+from .conftest import Chaos, record
 
 SCENARIO = "sandbox-kill"
 
