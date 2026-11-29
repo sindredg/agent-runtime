@@ -42,6 +42,16 @@ def test_only_this_jobs_lease_lines_are_kept_with_the_error_type(chaos: ModuleTy
     ]
 
 
+def test_a_renewal_refused_by_the_database_is_kept_with_its_named_error(
+    chaos: ModuleType,
+) -> None:
+    """A database error is logged by its name, without a traceback."""
+    named = "DBAPIError (Error), SQLSTATE 57P01"
+    logs = line("lease renewal failed", error=named)
+
+    assert chaos.lease_trouble(logs, JOB) == [f"16:51:54 lease renewal failed {named}"]
+
+
 def test_the_message_names_the_takeovers_and_the_lease_lines(chaos: ModuleType) -> None:
     message = chaos.failpoint_missed(0, {"id": JOB, "takeovers": 1}, LOGS)
     assert "stopped a worker 0 times" in message

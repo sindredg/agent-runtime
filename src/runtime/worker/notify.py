@@ -20,6 +20,7 @@ from typing import Any
 import httpx2
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.store.errors import log_failure
 from runtime.store.notify import Due, claim_due, close_settled, record_delivered, record_failed
 from runtime.tools.trackers import Network, given_up_at_once
 
@@ -138,8 +139,8 @@ async def keep_notifying(
     while not stop.is_set():
         try:
             await deliver_due(engine, url, stop, transport)
-        except Exception:
-            log.exception("notification round failed")
+        except Exception as error:
+            log_failure(log, "notification round failed", error)
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval)
         except TimeoutError:

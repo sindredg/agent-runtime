@@ -265,7 +265,8 @@ def lease_trouble(logs: str, job_id: str) -> list[str]:
             continue
         if entry.get("message") not in LEASE_TROUBLE:
             continue
-        error = str(entry.get("exception", "")).strip().splitlines()
+        # A database error has no traceback: `error` names it.
+        error = str(entry.get("exception") or entry.get("error") or "").strip().splitlines()
         line = " ".join(filter(None, [entry.get("time"), entry["message"], *error[-1:]]))
         found.append(text_safe(line))
     return found

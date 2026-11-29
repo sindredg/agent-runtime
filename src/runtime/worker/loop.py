@@ -8,6 +8,7 @@ from pathlib import Path
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.provider.base import Provider
+from runtime.store.errors import log_failure
 from runtime.store.jobs import Job, claim_job, fail_overdue
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings, run_job
@@ -61,9 +62,9 @@ async def work(
                 job = await claim_job(
                     conn, worker_id=worker_id, lease=settings.lease, failed=failed
                 )
-        except Exception:
+        except Exception as error:
             # The database may be restarting. Keep the worker up and try again.
-            log.exception("claim failed")
+            log_failure(log, "claim failed", error)
             await _wait(stop, poll_interval)
             continue
         # Jobs the claim ended (cancelled, past their deadline, at the
@@ -85,11 +86,11 @@ async def work(
         )
         try:
             await run_job(engine, provider, tools, job, settings, claimed_at=claimed_at, stop=stop)
-        except Exception:
+        except Exception as error:
             # run_job records a job's own failure and drops a job it can no
             # longer write to. This is anything else; the job stays `running`
             # until its lease runs out.
-            log.exception("job could not be finished", extra={"job_id": job.id})
+            log_failure(log, "job could not be finished", error, job_id=job.id)
 
 
 # How often a worker fails the jobs that wait past their deadline. The
@@ -109,6 +110,6 @@ async def keep_failing_overdue(
         try:
             async with engine.begin() as conn:
                 await fail_overdue(conn)
-        except Exception:
-            log.exception("failing overdue jobs failed")
+        except Exception as error:
+            log_failure(log, "failing overdue jobs failed", error)
         await _wait(stop, interval)
