@@ -81,6 +81,7 @@ ERRORS = (
     "oversize",
     "repeat",
     "budget",
+    "budget_max_tokens",
     "max_tokens",
     "refusal",
     "stop_reason",

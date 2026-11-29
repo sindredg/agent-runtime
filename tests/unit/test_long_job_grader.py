@@ -1023,6 +1023,8 @@ def classed(grader: ModuleType, rules: ModuleType, ending: tuple[Any, ...], **ch
     [
         (REFUSED, "refusal", "refusal"),
         (CUT_OFF, "max_tokens", "max_tokens"),
+        # A cut at a cap the budget had lowered is read by its stop reason too.
+        (CUT_OFF, "budget_max_tokens", "max_tokens"),
         (CUT_OFF_BAD_CALL, "response_problem", "max_tokens"),
         (CUT_OFF_NOT_STORED, "response_problem", "max_tokens"),
         (REFUSED_NOT_STORED, "response_problem", "refusal"),
@@ -1072,6 +1074,8 @@ def test_a_job_that_failed_on_a_runtime_error_is_a_failure_of_the_runtime(
     ("ending", "status", "error", "site"),
     [
         (CALLING, "failed", "budget", "budget"),
+        # With no stored answer cut at max_tokens, the class is only a site.
+        (CALLING, "failed", "budget_max_tokens", "budget_max_tokens"),
         # Cancelled by the harness at its deadline.
         (CALLING, "cancelled", "none", "cancelled"),
         (CALLING, "failed", "oversize", "oversize"),

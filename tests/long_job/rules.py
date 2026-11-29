@@ -397,6 +397,12 @@ _STARTS = (
     ("the summary leaves the next window at or over the trigger: ", "oversize"),
     ("the job repeated the same call to ", "repeat"),
     ("the token budget does not cover the next model call: ", "budget"),
+    # A cut at a cap the token budget had lowered: a stop of the budget, not
+    # a response as long as the setting allows. Before the start it extends.
+    (
+        "the model's response was cut off at max_tokens, which the token budget had lowered to ",
+        "budget_max_tokens",
+    ),
     ("the model's response was cut off at max_tokens", "max_tokens"),
     ("the model declined the request", "refusal"),
     ("unexpected stop_reason: ", "stop_reason"),
