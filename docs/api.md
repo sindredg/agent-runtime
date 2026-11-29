@@ -44,7 +44,9 @@ service name, `localhost` and `127.0.0.1`.
 | `POST /jobs/{id}/cancel` | 200 or 202 and the job |
 | `GET /healthz` | 200 while the process serves. It does not check Postgres. |
 
-FastAPI also serves `/docs`, `/redoc` and `/openapi.json`.
+`GET /openapi.json` is the API's schema. The status page is the API's only
+HTML. FastAPI's `/docs` and `/redoc` pages are off: they load a script from a
+CDN, and a script at the API's origin passes the Origin check.
 
 ## Listing jobs
 

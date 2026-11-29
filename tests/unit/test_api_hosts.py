@@ -85,7 +85,7 @@ def test_a_read_from_another_sites_page_is_not_refused_by_origin() -> None:
 
 def test_a_change_from_an_allowed_origin_or_none_reaches_the_route() -> None:
     # Validation runs in the route: a 422 shows the request got past the check.
-    # The API's own pages (FastAPI's /docs) send its own origin.
+    # A page at the API's own origin sends that origin.
     for headers in [{}, {"origin": "http://127.0.0.1:8000"}]:
         assert client().post("/jobs", headers=headers, json={}).status_code == 422
 
