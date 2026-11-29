@@ -2629,6 +2629,7 @@ def run_verdicts(
     fake provider with no edit, no key and no seed, and stops there.
     """
     provider = "fake" if rehearsal else entry.provider
+    model = model or entry.model
     rules = long_job_rules()
     if not rehearsal:
         asked = child_environment(entry, provider, os.environ, model=model)
@@ -2654,7 +2655,6 @@ def run_verdicts(
         except ValueError as error:
             print(f"not started: {error}", file=sys.stderr)
             return 2
-    model = model or entry.model
     phases = {"control": run_phase(entry, provider, "control", model)}
     verdict, reasons = judge_verdicts(
         entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model

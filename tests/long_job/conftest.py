@@ -17,7 +17,7 @@ keyed run also counts the job's text with `counting.keyed_client`). Mode
 
 LONG_JOB_PROVIDER names the provider, LONG_JOB_MODE the mode and
 LONG_JOB_PHASE the phase. The session ends before any stack call when
-`rules.refusals` refuses the run (every keyed run today), when a must-fail
+`rules.refusals` refuses the run, when a must-fail
 run is given a token budget, or when the mode or the phase is not known. It
 ends before the first submission unless every worker calls the run's
 provider.
