@@ -34,6 +34,7 @@ def test_fails(lab):
 
 DOCKER = """#!/bin/sh
 echo "$*" >> "$DOCKER_CALLS"
+[ -n "$DOCKER_FAILS" ] || exit 0
 case "$*" in
   *"$DOCKER_FAILS"*) echo "the command failed" >&2; exit 1 ;;
 esac
@@ -46,7 +47,9 @@ DEFAULT_STACK = "compose up --detach --wait --no-build"
 def lab_session(tmp_path: Path, tests: str, fails: str) -> tuple[str, list[str]]:
     """Run `tests` under the lab's conftest. Returns pytest's output and the docker commands.
 
-    The stand-in fails every command that has `fails` in it.
+    The stand-in fails every command that has `fails` in it, and none when
+    `fails` is empty. A run that never reached docker gives no commands, so
+    that the caller's check of the output is what fails.
     """
     (tmp_path / "test_lab_session_file.py").write_text(tests, encoding="utf-8")
     (tmp_path / "bin").mkdir()
@@ -79,7 +82,8 @@ def lab_session(tmp_path: Path, tests: str, fails: str) -> tuple[str, list[str]]
         timeout=120,
         check=False,
     )
-    return finished.stdout + finished.stderr, calls.read_text(encoding="utf-8").splitlines()
+    ran = calls.read_text(encoding="utf-8").splitlines() if calls.exists() else []
+    return finished.stdout + finished.stderr, ran
 
 
 def test_a_failed_setup_stops_gitea_and_starts_nothing_else(tmp_path: Path) -> None:
@@ -94,7 +98,7 @@ def test_a_failed_setup_stops_gitea_and_starts_nothing_else(tmp_path: Path) -> N
 
 
 def test_a_session_whose_setup_worked_ends_on_the_default_stack(tmp_path: Path) -> None:
-    output, ran = lab_session(tmp_path, SET_UP_WORKS + NEEDS_THE_LAB, fails="no command")
+    output, ran = lab_session(tmp_path, SET_UP_WORKS + NEEDS_THE_LAB, fails="")
     assert "1 passed" in output, output
     assert ran == [f"{LAB} stop gitea", DEFAULT_STACK]
 
