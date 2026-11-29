@@ -68,7 +68,7 @@ class AllowedHosts:
         # A browser sends an origin as exactly `scheme://host[:port]`, so it is
         # compared whole. "null", another scheme, another port, a path and
         # anything that is not an origin are another site.
-        # ASGI leaves `scheme` out for plain http.
+        # ASGI's `scheme` is optional and defaults to `http`.
         own = f"{scope.get('scheme', 'http')}://{hosts[0]}".lower()
         if scope["method"] not in _READS and any(origin.lower() != own for origin in origins):
             await _refuse(send, 403, FOREIGN_ORIGIN)
