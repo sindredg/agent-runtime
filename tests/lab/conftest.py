@@ -10,19 +10,18 @@ runtime's tracker code, and from the workers' own logs.
 
 import os
 import secrets
-import subprocess
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
-from pathlib import Path
 from typing import Any
 
 import httpx2
 import pytest
 
+import stack_helpers
 from runtime.logs import text_safe
+from stack_helpers import FINAL, docker
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.lab.yml"]
 GITEA_URL = f"http://127.0.0.1:{os.environ.get('LAB_GITEA_PORT', '3000')}"
 API_URL = os.environ.get("RUNTIME_API_URL", "http://127.0.0.1:8000")
@@ -38,25 +37,6 @@ ADMIN, BOT, REPO = "lab-admin", "lab-bot", "shop"
 ADMIN_PASSWORD = os.environ.get("LAB_GITEA_PASSWORD") or secrets.token_urlsafe(24)
 TOKEN_NAME = "lab-demo"  # noqa: S105 - the token's name, not a secret
 WORKERS = 2
-# What a worker logs when it stops at a failpoint.
-FIRED = "failpoint reached, stopping the worker"
-FINAL = ("succeeded", "failed", "cancelled")
-
-
-def run(*args: str, env: dict[str, str] | None = None, check: bool = True) -> str:
-    """Run a command in the repository and return its output, standard error included."""
-    done = subprocess.run(  # noqa: S603 - fixed program, arguments come from the tests
-        args,
-        cwd=REPO_ROOT,
-        env={**os.environ, **(env or {})},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
-    if check and done.returncode != 0:
-        raise RuntimeError(f"{' '.join(args[:6])} ... failed:\n{done.stdout}\n{done.stderr}")
-    return done.stdout + done.stderr
 
 
 def show(text: str) -> None:
@@ -79,18 +59,18 @@ class Lab:
     # Setup
 
     def gitea_up(self) -> None:
-        run(*COMPOSE, "up", "--detach", "--wait", "gitea")
+        docker(*COMPOSE, "up", "--detach", "--wait", "gitea")
 
     def user(self, name: str, password: str, *, admin: bool) -> None:
         """Make the user if it is missing, and set its password either way."""
         gitea = [*COMPOSE, "exec", "-T", "gitea", "gitea", "admin", "user"]
-        found = run(*gitea, "list", check=True)
+        found = docker(*gitea, "list", check=True)
         if not any(line.split()[1:2] == [name] for line in found.splitlines()[1:]):
-            run(*gitea, "create", "--username", name, "--password", password,
-                "--email", f"{name}@lab.invalid", "--must-change-password=false",
-                *(["--admin"] if admin else []))  # fmt: skip
-        run(*gitea, "change-password", "--username", name, "--password", password,
-            "--must-change-password=false")  # fmt: skip
+            docker(*gitea, "create", "--username", name, "--password", password,
+                   "--email", f"{name}@lab.invalid", "--must-change-password=false",
+                   *(["--admin"] if admin else []))  # fmt: skip
+        docker(*gitea, "change-password", "--username", name, "--password", password,
+               "--must-change-password=false")  # fmt: skip
 
     def repository(self) -> None:
         response = self.gitea.post("/user/repos", json={"name": REPO, "private": False})
@@ -119,24 +99,25 @@ class Lab:
         self.user(BOT, bot_password, admin=False)
         self.repository()
         # In the process environment, which compose inherits. Never an
-        # argument of run(): pytest prints a failing call's arguments.
+        # argument of docker(): pytest prints a failing call's arguments.
         os.environ["LAB_GITEA_TOKEN"] = self.new_token(bot_password)
 
     def workers_up(self, failpoint: str = "") -> None:
         """The whole stack, with the workers stopping at `failpoint`. Matching containers stay."""
-        run(*COMPOSE, "up", "--detach", "--wait", "--no-build", "--scale", f"worker={WORKERS}",
-            env={"FAILPOINT": failpoint})  # fmt: skip
-        for container in run(*COMPOSE, "ps", "--quiet", "worker").split():
-            provider = run("docker", "exec", container, "printenv", "ANTHROPIC_BASE_URL").strip()
+        docker(*COMPOSE, "up", "--detach", "--wait", "--no-build", "--scale", f"worker={WORKERS}",
+               env={"FAILPOINT": failpoint})  # fmt: skip
+        for container in docker(*COMPOSE, "ps", "--quiet", "worker").split():
+            provider = docker("docker", "exec", container, "printenv", "ANTHROPIC_BASE_URL").strip()
             if provider != "http://fake-provider:8000":
                 raise RuntimeError(f"a worker is not on the fake provider: {provider!r}")
 
     # Reading what happened
 
     def worker_logs(self, since: datetime) -> str:
-        containers = run(*COMPOSE, "ps", "--all", "--quiet", "worker").split()
+        containers = docker(*COMPOSE, "ps", "--all", "--quiet", "worker").split()
         return "".join(
-            run("docker", "logs", "--since", since.isoformat(), c, check=False) for c in containers
+            docker("docker", "logs", "--since", since.isoformat(), c, check=False, both=True)
+            for c in containers
         )
 
     def submit(self, job: dict[str, Any]) -> str:
@@ -144,14 +125,10 @@ class Lab:
         return job_id
 
     def job(self, job_id: str) -> dict[str, Any]:
-        found: dict[str, Any] = self.api.get(f"/jobs/{job_id}").raise_for_status().json()
-        return found
+        return stack_helpers.job(self.api, job_id)
 
     def steps(self, job_id: str) -> list[dict[str, Any]]:
-        found: list[dict[str, Any]] = (
-            self.api.get(f"/jobs/{job_id}/steps").raise_for_status().json()["steps"]
-        )
-        return found
+        return stack_helpers.steps(self.api, job_id)
 
     def finish(self, job_id: str, timeout: float = 90.0) -> dict[str, Any]:
         deadline = time.monotonic() + timeout
@@ -192,8 +169,11 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
     print(f"\nSetting up Gitea at {GITEA_URL} ({ADMIN}/{REPO}, token for {BOT})", flush=True)
     started = datetime.now(UTC)
     lab = Lab()
-    lab.set_up()
+    ready = False
     try:
+        # Inside the `try`: a setup that fails still stops Gitea.
+        lab.set_up()
+        ready = True
         yield lab
     finally:
         lab.api.close()
@@ -203,8 +183,10 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
             show(f"\nLab worker logs:\n{lab.worker_logs(started)}")
         try:
             # Gitea stops, with its data kept for a restart (docs/lab-demo.md).
-            run(*COMPOSE, "stop", "gitea")
+            docker(*COMPOSE, "stop", "gitea")
         finally:
-            # The stack of `make up`: one worker, on the fake tracker.
-            run("docker", "compose", "up", "--detach", "--wait", "--no-build")
+            if ready:
+                # The stack of `make up`: one worker, on the fake tracker. A
+                # setup that failed started Gitea only, so nothing is replaced.
+                docker("docker", "compose", "up", "--detach", "--wait", "--no-build")
         print("\nGitea is stopped. docs/lab-demo.md says how to start it again.", flush=True)

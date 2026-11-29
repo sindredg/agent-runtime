@@ -12,7 +12,9 @@ import os
 
 import pytest
 
-from .conftest import ADMIN, COMPOSE, Lab, run
+from stack_helpers import docker
+
+from .conftest import ADMIN, COMPOSE, Lab
 
 # The admin password the lab used before issue 133. It is in the repository's
 # history, so it must not open the instance.
@@ -24,8 +26,10 @@ STACK_NETWORK = "agent-runtime_default"
 def networks(service: str) -> set[str]:
     """The Docker networks of a service's running containers."""
     found: set[str] = set()
-    for container in run(*COMPOSE, "ps", "--quiet", service).split():
-        out = run("docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container)
+    for container in docker(*COMPOSE, "ps", "--quiet", service).split():
+        out = docker(
+            "docker", "inspect", "--format", "{{json .NetworkSettings.Networks}}", container
+        )
         found |= set(json.loads(out))
     return found
 
@@ -51,6 +55,6 @@ def test_gitea_shares_a_network_with_the_workers_only(lab: Lab) -> None:
 def test_the_lab_workers_deny_scopes_both_networks(lab: Lab) -> None:
     """The guard's deny list, not Docker, keeps a scoped tool away from Gitea."""
     lab.workers_up()
-    for container in run(*COMPOSE, "ps", "--quiet", "worker").split():
-        value = run("docker", "exec", container, "printenv", "SANDBOX_DENY_NETWORKS").strip()
+    for container in docker(*COMPOSE, "ps", "--quiet", "worker").split():
+        value = docker("docker", "exec", container, "printenv", "SANDBOX_DENY_NETWORKS").strip()
         assert set(value.split(",")) == {STACK_NETWORK, LAB_NETWORK}

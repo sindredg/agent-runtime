@@ -29,8 +29,9 @@ from typing import Any
 import httpx2
 
 from runtime.logs import text_safe
+from stack_helpers import FINAL, docker
 
-from .conftest import FINAL, SHORT_LEASE, WORKERS, WORKLOAD, Chaos, docker, record
+from .conftest import SHORT_LEASE, WORKERS, WORKLOAD, Chaos, record
 
 JOBS = int(os.environ.get("CHAOS_NOTIFY_JOBS", "20"))
 SEED = os.environ.get("CHAOS_SEED", "20261113")

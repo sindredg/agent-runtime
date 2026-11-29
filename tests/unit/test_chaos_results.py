@@ -2,8 +2,12 @@
 
 The file is the record the published results are taken from. A line from a
 test that failed, or from a run during which the clock was set, must not
-read like a pass. The chaos fixtures are run here on three small tests, in a
+read like a pass. The chaos fixtures are run here on four small tests, in a
 pytest process of their own and without the stack.
+
+The nested run has a wall clock of its own, which only its clock test sets.
+A step of the host's clock, which some virtual machines make every few
+seconds, cannot void the others.
 """
 
 import importlib.util
@@ -23,9 +27,13 @@ import os
 import time
 from pathlib import Path
 
+import stack_helpers
 import tests.chaos.conftest as chaos
 
 chaos.CHAOS_DIR = Path(os.environ["RESULTS_DIR"])
+# The run's own wall clock: the monotonic clock, plus what the clock test adds.
+set_forward = [0.0]
+stack_helpers.wall_clock = lambda: time.monotonic() + set_forward[0]
 
 
 def test_passes():
@@ -39,8 +47,15 @@ def test_fails_after_it_recorded():
 
 def test_the_clock_is_set_while_it_runs():
     chaos.record("clock set", {"runs": 1})
+    # From here on the run's wall clock is five seconds ahead of the monotonic one.
+    set_forward[0] += 5
+
+
+def test_the_host_clock_steps_while_it_runs():
+    chaos.record("host clock stepped", {"runs": 1})
     real = time.time
-    # From here on the wall clock is five seconds ahead of the monotonic one.
+    # A step of the host's wall clock, as a virtual machine makes it. Left in
+    # place until the fixture has read the clock after the test.
     time.time = lambda: real() + 5
 """
 
@@ -94,8 +109,8 @@ def run_chaos_fixtures(tmp_path: Path) -> tuple[str, dict[str, dict[str, Any]]]:
 
 def test_every_result_line_says_how_its_test_ended(tmp_path: Path) -> None:
     output, results = run_chaos_fixtures(tmp_path)
-    assert "1 failed, 2 passed, 1 error" in output, output
-    assert set(results) == {"passes", "fails", "clock set"}
+    assert "1 failed, 3 passed, 1 error" in output, output
+    assert set(results) == {"passes", "fails", "clock set", "host clock stepped"}
 
     assert results["passes"]["verdict"] == "passed"
     assert "void" not in results["passes"]
@@ -106,6 +121,9 @@ def test_every_result_line_says_how_its_test_ended(tmp_path: Path) -> None:
     # The test body passed, and the clock check that follows it made the run void.
     assert results["clock set"]["verdict"] == "void"
     assert "wall clock moved +5.0 s" in results["clock set"]["void"]
+    # A step of the host's clock during a test that is not about the clock.
+    assert results["host clock stepped"]["verdict"] == "passed"
+    assert "void" not in results["host clock stepped"]
 
 
 def test_a_result_may_not_use_the_fields_the_verdict_is_written_to(tmp_path: Path) -> None:

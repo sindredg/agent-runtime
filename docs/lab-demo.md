@@ -31,7 +31,8 @@ make lab
 
 It needs Docker and pulls Gitea 28.4.0 on the first run. The two cases take
 about a minute. At the end Gitea stops, its data kept, and the stack is back
-to what `make up` starts. `make clean` deletes Gitea's data too.
+to what `make up` starts. A setup that fails stops Gitea too. `make clean`
+deletes Gitea's data.
 
 To read the issues, start Gitea again, and stop it when done:
 
@@ -45,6 +46,10 @@ docker compose -f docker-compose.yml -f docker-compose.lab.yml stop gitea
 
 The repository is public: `http://127.0.0.1:3000/lab-admin/shop/issues`
 needs no login.
+
+Gitea data made before commit `12547f4` (2026-11-21) keeps the fixed admin
+password of that time, which the history shows. Before starting it by hand,
+run `make lab` once, which sets a new password, or `make clean`.
 
 ## The two cases
 

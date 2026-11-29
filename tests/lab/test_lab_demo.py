@@ -17,8 +17,9 @@ import pytest
 
 from runtime.cli import main as runtime_cli
 from runtime.tools.base import operation_id
+from stack_helpers import FIRED, REPO_ROOT
 
-from .conftest import DATABASE_URL, FIRED, REPO_ROOT, Lab, say
+from .conftest import DATABASE_URL, Lab, say
 
 JOB = json.loads((REPO_ROOT / "examples" / "ci-triage.json").read_text())
 

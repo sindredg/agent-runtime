@@ -16,7 +16,6 @@ Each session writes its results and the workers' logs to `.kills/<time>/`.
 import json
 import os
 import platform
-import subprocess
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -26,7 +25,9 @@ from typing import Any
 import httpx2
 import pytest
 
+import stack_helpers
 from runtime.logs import json_safe, text_safe
+from stack_helpers import FINAL, REPO_ROOT, commit, docker
 
 from .rules import (
     TOKEN_BUDGET,
@@ -38,41 +39,12 @@ from .rules import (
     thinking_record,
 )
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = json.loads((REPO_ROOT / "examples" / "ci-triage.json").read_text())
 WORKERS = 3
 # The lease of docker-compose.kills.yml, in seconds.
 LEASE = 6.0
-# What a worker logs when it stops at a failpoint.
-FIRED = "failpoint reached, stopping the worker"
-FINAL = ("succeeded", "failed", "cancelled")
-# Seconds the wall clock may drift from the monotonic clock during one test
-# before the run is void. Leases end by the wall clock.
-CLOCK_STEP_LIMIT = 1.0
 # Seconds a job may take to reach a final status, kill and takeover included.
 JOB_TIMEOUT = {"fake": 90.0, "claude": 300.0}
-
-
-def docker(*args: str, env: dict[str, str] | None = None, check: bool = True) -> str:
-    """Run a command in the repository and return its output, standard error included."""
-    done = subprocess.run(  # noqa: S603 - fixed program, arguments come from the tests
-        args,
-        cwd=REPO_ROOT,
-        env={**os.environ, **(env or {})},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=300,
-    )
-    if check and done.returncode != 0:
-        raise RuntimeError(f"{' '.join(args[:8])} ... failed:\n{done.stdout}\n{done.stderr}")
-    return done.stdout + done.stderr
-
-
-def commit() -> str:
-    head = docker("git", "rev-parse", "--short", "HEAD").strip()
-    dirty = docker("git", "status", "--porcelain").strip()
-    return f"{head}{' (uncommitted changes)' if dirty else ''}"
 
 
 def show(text: str) -> None:
@@ -125,7 +97,7 @@ class Stack:
             ).strip()
             if url != self.settings.url:
                 return (
-                    f"worker {container} calls {url or 'no URL it was given'},"
+                    f"worker {container} calls {url or 'no URL that could be read'},"
                     f" and KILLS_PROVIDER={self.settings.provider} means {self.settings.url}"
                 )
         return None
@@ -136,7 +108,7 @@ class Stack:
         directory.mkdir(parents=True, exist_ok=True)
         self.saved += 1
         for container in self.workers():
-            text = docker("docker", "logs", "--timestamps", container, check=False)
+            text = docker("docker", "logs", "--timestamps", container, check=False, both=True)
             (directory / f"{self.saved:02}-worker-{container[:12]}.log").write_text(
                 text, encoding="utf-8"
             )
@@ -157,16 +129,13 @@ class Stack:
 
     def holder(self, job_id: str) -> str | None:
         """The container that holds the job's lease, or None."""
-        owner = self.job(job_id)["lease_owner"]
-        if not owner:
-            return None
-        # A worker's id is its host name, which is the container id, and its pid.
-        return next((c for c in self.workers() if owner.startswith(c[:12])), None)
+        return stack_helpers.holder(self.job(job_id)["lease_owner"], self.workers)
 
     def worker_logs(self, since: datetime) -> str:
+        # The services log to standard error, and `docker logs` passes that on as its own.
         return "".join(
-            docker("docker", "logs", "--since", since.isoformat(), container, check=False)
-            for container in self.workers()
+            docker("docker", "logs", "--since", since.isoformat(), c, check=False, both=True)
+            for c in self.workers()
         )
 
     # Jobs
@@ -182,14 +151,10 @@ class Stack:
         return job_id
 
     def job(self, job_id: str) -> dict[str, Any]:
-        found: dict[str, Any] = self.api.get(f"/jobs/{job_id}").raise_for_status().json()
-        return found
+        return stack_helpers.job(self.api, job_id)
 
     def steps(self, job_id: str) -> list[dict[str, Any]]:
-        found: list[dict[str, Any]] = (
-            self.api.get(f"/jobs/{job_id}/steps").raise_for_status().json()["steps"]
-        )
-        return found
+        return stack_helpers.steps(self.api, job_id)
 
     def finish(self, job_id: str, *, submitted: float, note: str = "") -> Run:
         """Wait for a final status. A job that asks for approval gets it, and it is counted.
@@ -324,15 +289,15 @@ def steady_clock(request: pytest.FixtureRequest, stack: Stack) -> Iterator[None]
 
     A lease ends by the database's wall clock. If that clock is set forward
     while a test runs, a live lease is over at once and the job is taken
-    over. A run it happens in shows nothing either way. The test's results
-    are written here, after that check, each with its verdict.
+    over. A run it happens in shows nothing either way. The check is
+    `stack_helpers.clock_moved`. The test's results are written here, after
+    that check, each with its verdict.
     """
     _pending.clear()
-    wall, monotonic = time.time(), time.monotonic()
+    started = stack_helpers.read_clocks()
     yield
-    step = (time.time() - wall) - (time.monotonic() - monotonic)
-    if abs(step) > CLOCK_STEP_LIMIT:
-        moved = f"the wall clock moved {step:+.1f} s against the monotonic clock"
+    moved = stack_helpers.clock_moved(started)
+    if moved is not None:
         _write_results(stack.directory, "void", void=moved)
         pytest.fail(f"void run: {moved} during this test. Leases run on the wall clock.")
     passed = request.node.stash.get(_PASSED, False)
