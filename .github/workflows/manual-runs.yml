@@ -450,6 +450,9 @@ jobs:
           make up
           CONTRACT_MODEL="$MODEL" uv run --frozen pytest -v tests/contract
           echo "::$token::"
+      # Of a contract run, the step prints the list of what only the API
+      # sent. The raw exchanges stay on the runner, which is discarded, and
+      # are not kept.
       - name: Results
         if: always()
         run: |
@@ -457,7 +460,7 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           cat .kills/*/results.jsonl 2>/dev/null || true
-          for file in .contract/*/*; do
+          for file in .contract/*/api-only.txt; do
             if [ -f "$file" ]; then echo "== $file"; cat "$file"; fi
           done
           echo "::$token::"
