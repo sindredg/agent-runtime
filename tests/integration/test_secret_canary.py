@@ -2,10 +2,10 @@
 
 One job runs with a marker as the provider's key and another as the tracker's
 token, both also in the process environment. The job prints its tool
-container's environment, opens an issue the tracker refuses, and ends on a
-model call that fails. Then the job's steps and row, every log record the
-process wrote, and every answer of the API about the job are searched for
-both markers.
+container's environment, opens an issue the tracker refuses, opens one more
+on which the tool raises, and ends on a model call that fails. Then the
+job's steps and row, every log record the process wrote, and every answer
+of the API about the job are searched for both markers.
 
 A failure names the place and the secret, never the text searched: that text
 holds an environment dump, and a test log can be public.
@@ -182,9 +182,24 @@ def secrets_in_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TRACKER_TOKEN", TOKEN)
 
 
+class Escaped(RuntimeError):
+    """An error of the tracker's network that `create_issue` does not catch, so the tool raises.
+
+    It holds the request it failed on, token header and all, as an HTTP
+    client's error can. The worker logs its traceback and puts its text in
+    the tool's result.
+    """
+
+    def __init__(self, request: httpx2.Request) -> None:
+        super().__init__("the connection broke in a way the client does not know")
+        self.request = request
+
+
 def run_the_job(stack: Stack, sandbox: SandboxSettings, sent: list[str], keys: list[str]) -> Ran:
-    def refuse(request: httpx2.Request) -> httpx2.Response:
+    def refuse_then_break(request: httpx2.Request) -> httpx2.Response:
         sent.append(request.headers.get("Authorization", ""))
+        if len(sent) > 1:
+            raise Escaped(request)
         return httpx2.Response(403, json={"message": "token is required"})
 
     async def to_the_provider(request: httpx2.Request) -> None:
@@ -195,10 +210,10 @@ def run_the_job(stack: Stack, sandbox: SandboxSettings, sent: list[str], keys: l
     tools = ToolRegistry(
         [
             run_shell_tool(OwnClientSandbox(sandbox)),
-            create_issue_tool(tracker, transport=httpx2.MockTransport(refuse)),
+            create_issue_tool(tracker, transport=httpx2.MockTransport(refuse_then_break)),
         ]
     )
-    spec = {"prompt": "Print the environment, then open an issue.", "model": "secret-canary"}
+    spec = {"prompt": "Print the environment, then open two issues.", "model": "secret-canary"}
     return stack.run_one(spec, tools, api_key=KEY, on_request=to_the_provider)
 
 
@@ -224,24 +239,37 @@ def test_no_secret_reaches_a_step_a_log_line_or_an_answer_of_the_api(
     results = [step.payload for step in ran.steps if step.kind is StepKind.TOOL_RESULT]
     result_count, status, model_calls = len(results), ran.job.status.value, len(ran.requests)
     error = ran.job.error or ""
-    assert result_count == 2
-    environment, refused = results
+    assert result_count == 3
+    environment, refused, raised = results
     printed_an_environment = "PATH=" in environment["content"]
     assert printed_an_environment, "run_shell printed no environment"
     refused_with_403 = refused["is_error"] is True and refused["content"].startswith(
         "the tracker answered 403"
     )
     assert refused_with_403, "create_issue did not end in the tracker's 403"
-    assert sent == [f"token {TOKEN}"]
+    raised_in_the_tool = raised["is_error"] is True and raised["content"].startswith(
+        "the tool failed: "
+    )
+    assert raised_in_the_tool, "create_issue did not raise on the second call"
+    # The token was in the headers of both requests, the one that raised too.
+    assert sent == [f"token {TOKEN}"] * 2
     assert status == "failed"
     failed_on_the_model_call = error.startswith("model call failed: ")
     assert failed_on_the_model_call, "the job did not end on the failed model call"
-    assert model_calls == 3
-    assert keys == [f"Bearer {KEY}"] * 3
-    # The worker's and the API's records went through the handler searched.
-    loggers = {(entry["logger"], "job_id" in entry) for entry in records(written.getvalue())}
+    assert model_calls == 4
+    assert keys == [f"Bearer {KEY}"] * 4
+    # The worker's and the API's records went through the handler searched,
+    # the raise's traceback too.
+    entries = records(written.getvalue())
+    loggers = {(entry["logger"], "job_id" in entry) for entry in entries}
     assert ("runtime.worker", True) in loggers
     assert ("uvicorn.access", False) in loggers
+    tracebacks = [
+        entry
+        for entry in entries
+        if entry["message"] == "tool raised" and "Escaped" in entry.get("exception", "")
+    ]
+    assert len(tracebacks) == 1, "the worker logged no traceback of the raise"
     # Each answer is what it should be, and holds the job where it should.
     job_id = str(ran.job.id)
     shapes = {
