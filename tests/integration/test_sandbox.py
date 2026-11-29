@@ -570,9 +570,10 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
             # leaves a container that never runs, and nothing would be checked.
             while not await asyncio.to_thread(has_started, found[0]):  # noqa: ASYNC110 - Docker has no event to wait on
                 await asyncio.sleep(0.1)
+            seen_to_started = time.monotonic() - seen
         call.cancel()
         await asyncio.gather(call, return_exceptions=True)
-        return found[0], seen, time.monotonic() - seen
+        return found[0], seen, seen_to_started
 
     container, seen, seen_to_started = asyncio.run(abandon())
     try:
@@ -585,14 +586,19 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
                 break
             time.sleep(0.2)
         took = time.monotonic() - seen
+        spans = docker_spans(container)
+        ran = spans["ran"]
         # Where the time went: Docker's own start and end of the container,
         # and the test's polls. Printed on every run, and named on a failure.
+        # `took` is about `seen_to_started` plus `ran` plus `rest`, the test's
+        # lag in seeing the end.
         timing = {
             "script": script,
             "took": round(took, 3),
             "bound": short.timeout + 5,
-            **docker_spans(container),
+            **spans,
             "seen_to_started": round(seen_to_started, 3),
+            "rest": None if ran is None else round(took - seen_to_started - ran, 3),
             "polls": polls,
             "slowest_poll": round(slowest, 3),
         }
