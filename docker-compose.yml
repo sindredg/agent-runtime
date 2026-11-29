@@ -43,7 +43,7 @@ x-http-healthcheck: &http-healthcheck
 services:
   postgres:
     # yamllint disable-line rule:line-length
-    image: postgres:18.7-trixie@sha256:9f4fd4aa918f52ae3d6f3b687f1de90d8f867cd4d520021545a9a50c120eae3b
+    image: postgres:18.7-trixie@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328
     # An init as PID 1 reaps the processes a timed-out health check leaves
     # behind. Without it they go to Postgres, which takes their exit for a
     # crashed server process and restarts every connection.
