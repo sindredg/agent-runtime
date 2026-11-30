@@ -13,8 +13,8 @@ The table with one line per guarantee is in the
 - [A parked job tells the operator](notify.md): the question to `NOTIFY_URL`.
 - [A job longer than its context window](long-job.md): summaries and takeovers.
 
-Jobs on a real model, not the evidence for a guarantee: [Runs against the Claude API](api.md),
-[Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
+Jobs on a real model, named in the README's Real model column; no status rests on them:
+[Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
 

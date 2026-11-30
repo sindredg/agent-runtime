@@ -54,9 +54,14 @@ The test now has the receiver refuse every POST at once, with a 503, for
 45 s. A row parked in the first 10 s or so reaches the 30 s wait before the
 return. The test fails unless a question was refused 5 times by then.
 
-That version has no recorded run on `main` yet. It adds about 35 s to the
-chaos job: 15 s more down, and the slowest question waits out a 30 s step.
-That is an estimate from the schedule, not a measurement.
+Its first run on `main` is the chaos job of CI at `1b3aa98`
+([46380602074](https://github.com/sindredg/agent-runtime/actions/runs/46380602074), 2026-11-30, Linux x86_64, 4 CPUs):
+
+| Test | Pass line | `1b3aa98` |
+|---|---|---|
+| No kill | Each question arrives exactly once | 20 of 20 once |
+| Random kills | Each arrives at least once; at least one repeat | 20 of 20; 8 kills, 8 repeats |
+| Receiver down 45 s, 503 at once | No job ends; a question was refused 5 times before the return; each arrives within 60 s of it | 20 of 20, all at the longest wait, slowest 23.3 s |
 
 ## The first delivery comes within 5 s
 
