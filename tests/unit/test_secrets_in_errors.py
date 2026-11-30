@@ -7,10 +7,14 @@ text does not carry it.
 import asyncio
 import contextlib
 import io
-from collections.abc import AsyncIterator
+import socketserver
+import struct
+import threading
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
+from asyncpg import InvalidPasswordError, PostgresError
 
 from runtime.cli import build_parser, main
 from runtime.config import ApiConfig, ConfigError, ProviderConfig, WorkerConfig
@@ -18,8 +22,11 @@ from runtime.store import migrate, roles
 from runtime.store.engine import DatabaseUrlError, create_engine, sqlalchemy_url
 from runtime.store.roles import wait_for_app_role
 from runtime.tools.trackers import _issue
+from runtime.verify import TEXT_LIMIT, _reason
 
 SECRET = "s3cret-marker"  # noqa: S105 - a marker, not a secret
+# ESC, BEL and U+009B: a terminal acts on each.
+CONTROL = "\x1b[2J\x07\x9b"
 # What a worker needs to start, without a tracker.
 WORKER_ENV = {"DATABASE_URL": "x", "MODEL": "m", "ANTHROPIC_API_KEY": "k"}
 
@@ -192,3 +199,152 @@ def test_verify_does_not_name_a_query_key_the_driver_refuses() -> None:
     assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
     assert err.getvalue().startswith("runtime: cannot check the database: TypeError")
     assert SECRET not in out.getvalue() + err.getvalue()
+
+
+@pytest.mark.parametrize(
+    "key", ["command_timeout", "target_session_attrs", "gsslib", "record_class"]
+)
+def test_verify_does_not_repeat_a_query_value_the_driver_refuses(key: str) -> None:
+    """The password `x@127.0.0.1:9?<key>=<marker>` was not URL-encoded: its tail is the value."""
+    out, err = io.StringIO(), io.StringIO()
+    url = f"postgresql://runtime:x@127.0.0.1:9?{key}={SECRET}@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    assert err.getvalue().startswith("runtime: cannot check the database: ")
+    assert err.getvalue().endswith(": its text is not shown, as it can repeat a part of the URL\n")
+    assert SECRET not in out.getvalue() + err.getvalue()
+
+
+def test_verify_reports_a_loop_parameter_as_cannot_check() -> None:
+    """asyncpg takes `loop=` as its event loop and fails with AttributeError."""
+    out, err = io.StringIO(), io.StringIO()
+    url = f"postgresql://runtime:x@127.0.0.1:9?loop={SECRET}@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    assert err.getvalue() == (
+        "runtime: cannot check the database:"
+        " DatabaseUrlError: the URL has a query parameter the driver cannot use\n"
+    )
+    assert SECRET not in out.getvalue()
+
+
+def test_verify_still_says_why_it_cannot_connect() -> None:
+    """A network error keeps its text, an error the server sent its class and SQLSTATE."""
+    out, err = io.StringIO(), io.StringIO()
+    url = "postgresql://runtime:x@127.0.0.1:9/runtime"
+    assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    # The class only: the errno and its text differ from one system to another.
+    assert "ConnectionRefusedError" in err.getvalue()
+    refused = InvalidPasswordError('password authentication failed for user "runtime"')
+    assert _reason(refused) == "InvalidPasswordError (28P01)"
+
+
+@pytest.mark.parametrize("kind", [ConnectionRefusedError, DatabaseUrlError])
+def test_verify_shows_the_text_it_keeps_on_one_short_line(kind: type[Exception]) -> None:
+    """A network error and the URL check's own error keep their text, filtered and cut."""
+    line = _reason(kind(f"refused{CONTROL}1A {'A' * 5000}"))
+    assert line.startswith(f"{kind.__name__}: refused?[2J??1A AAA")
+    assert line.endswith("...")
+    assert len(line) == len(f"{kind.__name__}: ") + TEXT_LIMIT
+    assert line.isprintable()
+
+
+def test_verify_shows_no_text_of_an_error_the_server_sent() -> None:
+    """Built as the driver builds it from the server's fields: each one is the server's text."""
+    refused = PostgresError.new(
+        {
+            "S": "FATAL",
+            "C": "28P01",
+            "M": f'password authentication failed for user "{SECRET}"{CONTROL}{"A" * 5000}',
+            "D": f"{SECRET}{CONTROL}",
+            "H": f"{SECRET}{CONTROL}",
+        }
+    )
+    assert _reason(refused) == "InvalidPasswordError (28P01)"
+
+
+# The requests for TLS and for GSS encryption that a client sends before its login.
+ENCRYPTION_REQUESTS = {80877103, 80877104}
+
+
+@contextlib.contextmanager
+def refusing_server(state: str) -> Iterator[tuple[int, list[str]]]:
+    """A stand-in for Postgres on a loopback port that refuses every login with `state`.
+
+    As Postgres does, its refusal names the user of the login, here followed
+    by control codes and 5 kB. It answers no to TLS and GSS, so the client
+    goes on in plain text. Yields the port and the users it was sent.
+    """
+    users: list[str] = []
+
+    class Refuse(socketserver.StreamRequestHandler):
+        def handle(self) -> None:
+            while len(head := self.rfile.read(8)) == 8:
+                length, code = struct.unpack("!II", head)
+                body = self.rfile.read(length - 8)
+                if code in ENCRYPTION_REQUESTS:
+                    self.wfile.write(b"N")
+                    continue
+                words = body.split(b"\0")
+                login = dict(zip(words[::2], words[1::2], strict=False))
+                users.append(login.get(b"user", b"").decode())
+                message = f'password authentication failed for user "{users[-1]}"'
+                fields = [("S", "FATAL"), ("C", state), ("M", f"{message}{CONTROL}{'A' * 5000}")]
+                answer = b"".join(f"{key}{value}\0".encode() for key, value in fields) + b"\0"
+                self.wfile.write(b"E" + struct.pack("!I", len(answer) + 4) + answer)
+                return
+
+    with socketserver.TCPServer(("127.0.0.1", 0), Refuse) as server:
+        thread = threading.Thread(
+            target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True
+        )
+        thread.start()
+        try:
+            yield server.server_address[1], users
+        finally:
+            server.shutdown()
+            thread.join(timeout=5)
+
+
+@pytest.mark.parametrize(
+    ("state", "shown"),
+    [
+        ("28P01", "InvalidPasswordError (28P01)"),
+        # Class 01 is a warning, which asyncpg does not build as a PostgresError.
+        ("01000", "PostgresWarning (01000)"),
+        (f"{CONTROL}{'A' * 5000}", "UnknownPostgresError"),
+    ],
+    ids=["a SQLSTATE", "a warning's SQLSTATE", "not a SQLSTATE"],
+)
+def test_verify_prints_no_text_of_a_refused_login(state: str, shown: str) -> None:
+    """The password `x@127.0.0.1:<port>?user=<marker>` was not URL-encoded: its tail is the user."""
+    out, err = io.StringIO(), io.StringIO()
+    with refusing_server(state) as (port, users):
+        url = f"postgresql://runtime:x@127.0.0.1:{port}?user={SECRET}@127.0.0.1:{port}/runtime"
+        assert main(["verify", "--database-url", url, "--all"], out=out, err=err) == 2
+    # The server was sent the marker as the user, and named it.
+    assert users
+    assert all(SECRET in user for user in users)
+    assert out.getvalue() == ""
+    assert err.getvalue() == f"runtime: cannot check the database: {shown}\n"
+
+
+@pytest.mark.parametrize(
+    "url",
+    # The fullwidth sign is a `#` after NFKC normalization, which urlsplit refuses.
+    [f"http://tracker\N{FULLWIDTH NUMBER SIGN}{SECRET}:8000", f"http://tracker:{SECRET}"],
+    ids=["not NFKC", "port not a number"],
+)
+def test_a_tracker_url_that_does_not_parse_is_not_repeated(url: str) -> None:
+    with pytest.raises(ConfigError) as refused:
+        WorkerConfig.from_env({**WORKER_ENV, "TRACKER_URL": url})
+    assert str(refused.value) == "TRACKER_URL is not a URL"
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__ is True
+
+
+def test_the_provider_config_leaves_the_base_url_out_of_its_repr() -> None:
+    """A login written into ANTHROPIC_BASE_URL would show if the object were logged."""
+    base_url = f"https://user:{SECRET}@provider.example"
+    provider = ProviderConfig(api_key="k", base_url=base_url, model="m", max_tokens=1)
+    assert SECRET not in repr(provider)
+    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": base_url})
+    assert SECRET not in repr(worker)

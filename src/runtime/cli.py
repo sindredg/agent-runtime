@@ -242,10 +242,13 @@ def _detail(kind: str, payload: dict[str, Any]) -> str:
         refusal = payload.get("refusal")
         category = refusal.get("category") if isinstance(refusal, dict) else None
         declined = f" refusal={_preview(category)}" if isinstance(category, str) else ""
-        return (
-            f"stop_reason={payload['stop_reason']}{declined}"
-            f" tokens={usage['input_tokens']}+{usage['output_tokens']} {_preview(text)}"
-        )
+        # The stop reason and the counts are the provider's. The provider
+        # client refuses a stop reason that is not a short word and a count
+        # that is not a number. A step stored before that check keeps
+        # whatever the endpoint sent.
+        stop_reason = _preview(str(payload["stop_reason"]))
+        tokens = f"{_preview(str(usage['input_tokens']))}+{_preview(str(usage['output_tokens']))}"
+        return f"stop_reason={stop_reason}{declined} tokens={tokens} {_preview(text)}"
     if kind == "tool_intent":
         return f"{_preview(str(payload['name']))} {_preview(json.dumps(payload['input']))}"
     if kind == "tool_result":

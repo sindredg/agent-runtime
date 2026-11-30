@@ -682,6 +682,35 @@ def test_a_refused_summary_shows_its_category_and_not_its_explanation() -> None:
     assert line == "   2  summary         stop_reason=refusal refusal=cyber tokens=12+7 No."
 
 
+def stored_response(stop_reason: Any, input_tokens: Any, output_tokens: Any) -> dict[str, Any]:
+    """A response step as an older runtime stored it, before the provider client checked it."""
+    return {
+        "id": "msg_1",
+        "content": [{"type": "text", "text": "Done."}],
+        "stop_reason": stop_reason,
+        "usage": {"input_tokens": input_tokens, "output_tokens": output_tokens},
+    }
+
+
+@pytest.mark.parametrize("kind", ["model_response", "summary"])
+def test_a_stop_reason_and_counts_are_shown_without_terminal_control_codes(kind: str) -> None:
+    payload = stored_response(f"end{HOSTILE}", f"1{HOSTILE}", f"2{HOSTILE}")
+    line = format_step(step(2, kind, payload))
+    assert not {"\x1b", "\x07", "\x9b", "\n"} & set(line)
+    shown = "?[2Kgone?]0;title??1A next"
+    assert f"stop_reason=end{shown} tokens=1{shown}+2{shown} Done." in line
+
+
+@pytest.mark.parametrize("kind", ["model_response", "summary"])
+@pytest.mark.parametrize("field", ["stop_reason", "input_tokens", "output_tokens"])
+def test_a_long_stop_reason_or_count_is_cut_on_its_line(kind: str, field: str) -> None:
+    values: dict[str, Any] = {"stop_reason": "end_turn", "input_tokens": 1, "output_tokens": 2}
+    values[field] = "x" * 200_000
+    line = format_step(step(2, kind, stored_response(**values)))
+    assert "x" * cli.PREVIEW not in line
+    assert len(line) < 300
+
+
 def test_a_step_of_a_kind_with_no_line_of_its_own_leaves_the_explanation_out() -> None:
     payload = {"refusal": {"category": "cyber", "explanation": MARKER}}
     line = format_step(step(2, "some_later_kind", payload))
