@@ -4,7 +4,7 @@ Status: accepted, 2026-11-29. Extends
 [0022](0022-run-switched-off-entries-on-the-claude-api-from-the-list.md)
 with a second record a keyed entry of the kill runs can be judged by.
 
-![The judge checks four outcomes from top to bottom and the first that matches is the verdict: no record or a void run, a stop that left one issue, enough jobs with two issues and the test as listed, and anything else.](../diagrams/intent-write-judge.svg)
+![The judge checks five outcomes from top to bottom and the first that matches is the verdict: no record or a void run, a stop that left one issue, too few jobs with two issues, the test not ended as listed, and a pass.](../diagrams/intent-write-judge.svg)
 
 ## Context
 
@@ -32,8 +32,9 @@ B.
 - The failpoint test's record gains a count: jobs the failpoint stopped
   once whose call has two issues for one operation id.
 - The first match is the verdict: no record of this run, or a void run,
-  INCONCLUSIVE; more stops than such jobs, FINDING; at least 3 of 5 such
-  jobs and the test as listed, PASS; else INCONCLUSIVE.
+  INCONCLUSIVE; more stops than such jobs, FINDING; fewer than 3 of 5 such
+  jobs, INCONCLUSIVE; the test not ended as listed, FINDING, as in 0022;
+  else PASS.
 - `intent-write-off-kills-claude` runs 5 jobs on `claude-haiku-5-5`, at
   most 250,000 counted tokens. `intent-write-off-kills` runs the same on
   the fake provider.
@@ -45,6 +46,8 @@ B.
 - The fake entry and the keyed entry's rehearsal pass at 5 of 5 only: the
   fake provider answers every job alike, and the edit acts on it too.
 - A stop that left one issue is a FINDING at any count: replay without an
-  intent runs the call again, so the test does not see the mechanism.
+  intent runs the call again, so something else stopped it.
 - More stops than such jobs also covers a job stopped twice. The failpoint
   fires only before a takeover, so that is not expected.
+- Enough such jobs beside a test that passed is a FINDING: the record sees
+  what the test does not.

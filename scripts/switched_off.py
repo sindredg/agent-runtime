@@ -2437,11 +2437,14 @@ def judge_duplicates(
        run is void: INCONCLUSIVE. A job that is not final in time leaves
        no record: the test raises before it writes one.
     2. The failpoint stopped a worker more often than jobs show two issues
-       for one call: a stop left the call with one issue, and the test does
-       not see the mechanism. FINDING.
-    3. At least `at_least` jobs show them, the test ended as listed, and
-       its record says `failed`: PASS.
-    4. INCONCLUSIVE: too few jobs show them, or the test ended otherwise.
+       for one call: a stop left the call with one issue, so something
+       else kept it from running again, or a job was stopped twice. FINDING.
+    3. Fewer than `at_least` jobs show them: the run shows too little.
+       INCONCLUSIVE.
+    4. The test did not end as listed, or its record does not say
+       `failed`: the test does not fail on what the record shows. FINDING,
+       as a refusals run is judged (ADR 0022).
+    5. PASS.
     """
     if not isinstance(entry.record, Duplicates):
         raise ValueError("only an entry with `Duplicates` is judged by its duplicates")
@@ -2471,8 +2474,8 @@ def judge_duplicates(
     if fired > duplicated:
         return "FINDING", [
             *lines,
-            f"{fired - duplicated} stops left the call with one issue: the test does not see"
-            " a call that runs again",
+            f"{fired - duplicated} stops did not leave a job stopped once with two issues for"
+            " one call: a call that did not run again, or a job stopped twice",
         ]
     if duplicated < entry.record.at_least:
         return "INCONCLUSIVE", [
@@ -2480,7 +2483,7 @@ def judge_duplicates(
             f"{duplicated} jobs show two issues, fewer than {entry.record.at_least}",
         ]
     if record.get("verdict") != "failed" or not all(line.startswith("ok") for line in tests):
-        return "INCONCLUSIVE", [
+        return "FINDING", [
             *lines,
             f"the test did not end as the list says; its record's verdict is"
             f" {record.get('verdict')!r}",

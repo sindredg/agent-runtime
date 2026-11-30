@@ -1000,13 +1000,16 @@ def duplicates_judged(
         (stopped(2, 2), "INCONCLUSIVE", "2 jobs show two issues, fewer than 3"),
         (stopped(0, 0), "INCONCLUSIVE", "0 jobs show two issues, fewer than 3"),
         # A stop that left one issue is a finding, before the floor is asked.
-        (stopped(5, 4), "FINDING", "1 stops left the call with one issue"),
-        (stopped(2, 1), "FINDING", "1 stops left the call with one issue"),
+        (stopped(5, 4), "FINDING", "1 stops did not leave a job stopped once"),
+        (stopped(2, 1), "FINDING", "1 stops did not leave a job stopped once"),
         # A job stopped twice: its stops are not all in the count.
-        (stopped(6, 5), "FINDING", "1 stops left the call with one issue"),
+        (stopped(6, 5), "FINDING", "or a job stopped twice"),
         # A void comes first.
         (stopped(5, 0, verdict="void", void="the wall clock moved +9.0 s"), "INCONCLUSIVE", "void"),
-        (stopped(verdict="passed"), "INCONCLUSIVE", "the test did not end as the list says"),
+        # Enough duplicates and a test that passed: it does not see them.
+        (stopped(verdict="passed"), "FINDING", "the test did not end as the list says"),
+        # Too few comes first.
+        (stopped(2, 2, verdict="passed"), "INCONCLUSIVE", "fewer than 3"),
         (stopped(model="claude-opus-5-5"), "INCONCLUSIVE", "the record's model"),
         (stopped(provider="fake provider"), "INCONCLUSIVE", "the record's provider"),
         (stopped(runs=20), "INCONCLUSIVE", "the record's runs is 20, not 5"),
@@ -1024,7 +1027,10 @@ def test_a_run_judged_by_its_duplicates_takes_the_first_verdict_that_holds(
 
 
 def test_a_run_without_its_record_or_its_listed_test_does_not_pass_on_duplicates() -> None:
-    """A job not final in time raises before the record is written: no record, INCONCLUSIVE."""
+    """A job not final in time raises before the record is written: no record, INCONCLUSIVE.
+
+    A record of enough duplicates beside a test that ended otherwise is a finding.
+    """
     no_record = ["the run left 0 new directories in .kills, not one"]
     assert duplicates_judged(stopped(), trouble=no_record) == (
         "INCONCLUSIVE",
@@ -1033,7 +1039,7 @@ def test_a_run_without_its_record_or_its_listed_test_does_not_pass_on_duplicates
     wrong = [
         f"WRONG: {switched_off.AFTER_TOOL_RAN}: error, expected failed on 'assert not failures'"
     ]
-    assert duplicates_judged(stopped(), tests=wrong)[0] == "INCONCLUSIVE"
+    assert duplicates_judged(stopped(), tests=wrong)[0] == "FINDING"
 
 
 @pytest.mark.parametrize(
