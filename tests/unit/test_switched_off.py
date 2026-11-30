@@ -231,7 +231,8 @@ RANDOM_KILLS = replace(
         ),
         (
             replace(switched_off.ENTRIES["budget-off"], runs=5),
-            "`runs` and `record` are for an entry of the kills stack or the long-job harness",
+            "`runs` and `record` are for an entry of the kills stack, or of the long-job"
+            " harness on the Claude API",
         ),
     ],
 )
@@ -1000,8 +1001,8 @@ def duplicates_judged(
         (stopped(2, 2), "INCONCLUSIVE", "2 jobs show two issues, fewer than 3"),
         (stopped(0, 0), "INCONCLUSIVE", "0 jobs show two issues, fewer than 3"),
         # A stop that left one issue is a finding, before the floor is asked.
-        (stopped(5, 4), "FINDING", "1 stops did not leave a job stopped once"),
-        (stopped(2, 1), "FINDING", "1 stops did not leave a job stopped once"),
+        (stopped(5, 4), "FINDING", "left no job stopped once with two issues for one call: 1;"),
+        (stopped(2, 1), "FINDING", "left no job stopped once with two issues for one call: 1;"),
         # A job stopped twice: its stops are not all in the count.
         (stopped(6, 5), "FINDING", "or a job stopped twice"),
         # A void comes first.
@@ -1453,6 +1454,44 @@ def test_an_assertion_counts_in_the_test_what_it_calls_and_the_constants_either_
         "def imported():\n    assert imported_done\n"
     )
     problem = switched_off.expect_problem(switched_off.Expect(f"{NODE}[a]", text), tmp_path)
+    assert (problem is None) is found, problem
+
+
+COMMENTED = '''\
+def helper(done):
+    """assert helper_doc"""
+    assert done  # assert helper_comment
+
+
+def test_y():
+    """Ünïcode first. assert doc_only"""
+    # assert comment_only
+    helper(True)
+    assert x == "éééé"  # éé assert trailing_comment
+    assert real_one
+'''
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("assert real_one", True),
+        ("assert done", True),
+        # Code before a comment on a line of wide characters is kept whole: tokenize
+        # counts characters, the tree counts bytes.
+        ('assert x == "éééé"', True),
+        # No assertion prints a docstring or a comment.
+        ("assert doc_only", False),
+        ("assert comment_only", False),
+        ("assert trailing_comment", False),
+        ("assert helper_doc", False),
+        ("assert helper_comment", False),
+    ],
+)
+def test_a_docstring_or_a_comment_is_no_assertion(tmp_path: Path, text: str, found: bool) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(COMMENTED)
+    problem = switched_off.expect_problem(switched_off.Expect(NODE, text), tmp_path)
     assert (problem is None) is found, problem
 
 

@@ -55,6 +55,7 @@ its workers would take it. `make clean` deletes it with the database.
 import ast
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -62,6 +63,7 @@ import signal
 import subprocess
 import sys
 import time
+import tokenize
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -1992,9 +1994,11 @@ def searched(source: str, function: str) -> list[str] | None:
     name; and the value of each constant at the top of the file that one
     of these names. A string's value is added as well, so a message split
     over lines is found too. A function imported from another file is not
-    read, nor one that only a helper calls. Raises SyntaxError.
+    read, nor one that only a helper calls. Comments and docstrings are left
+    out: no assertion prints them. Raises SyntaxError.
     """
     tree = ast.parse(source)
+    code, docstrings = _code_only(source, tree)
     functions = {n.name: n for n in tree.body if isinstance(n, Function)}
     constants: dict[str, ast.expr] = {}
     for node in tree.body:
@@ -2016,10 +2020,49 @@ def searched(source: str, function: str) -> list[str] | None:
     read += [constants[name] for name in sorted(names & constants.keys())]
     texts = []
     for part in read:
-        texts.append(ast.get_source_segment(source, part) or "")
-        strings = (n.value for n in ast.walk(part) if isinstance(n, ast.Constant))
-        texts += [value for value in strings if isinstance(value, str)]
+        texts.append(ast.get_source_segment(code, part) or "")
+        strings = (n for n in ast.walk(part) if isinstance(n, ast.Constant))
+        texts += [n.value for n in strings if isinstance(n.value, str) and id(n) not in docstrings]
     return texts
+
+
+def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:
+    """`source` with each comment and docstring blanked, and the ids of the docstrings' nodes.
+
+    A blank takes the bytes it replaces, so a node's place in `tree`, which
+    counts UTF-8 bytes in its line, is the same in the result.
+    """
+    original = source.splitlines(keepends=True)
+    lines = [line.encode() for line in original]
+
+    def blank(start: tuple[int, int], end: tuple[int, int]) -> None:
+        for row in range(start[0], end[0] + 1):
+            line = lines[row - 1]
+            first = start[1] if row == start[0] else 0
+            last = end[1] if row == end[0] else len(line.rstrip(b"\r\n"))
+            lines[row - 1] = line[:first] + b" " * (last - first) + line[last:]
+
+    def at(row: int, column: int) -> tuple[int, int]:
+        # tokenize counts characters; the tree and `blank` count bytes.
+        return row, len(original[row - 1][:column].encode())
+
+    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+        if token.type == tokenize.COMMENT:
+            blank(at(*token.start), at(*token.end))
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Module | ast.ClassDef | Function) or not node.body:
+            continue
+        first = node.body[0]
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+            and first.end_lineno is not None
+        ):
+            blank((first.lineno, first.col_offset), (first.end_lineno, first.end_col_offset or 0))
+            docstrings.add(id(first.value))
+    return b"".join(lines).decode(), docstrings
 
 
 PYTEST_NO_TESTS = 5  # pytest's exit code when it collected nothing
@@ -2160,7 +2203,8 @@ def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
     if not kills:
         if entry.runs or entry.record is not None:
             problems.append(
-                "`runs` and `record` are for an entry of the kills stack or the long-job harness"
+                "`runs` and `record` are for an entry of the kills stack, or of the long-job"
+                " harness on the Claude API"
             )
         return problems
     rules = kill_rules(root)
@@ -2474,8 +2518,8 @@ def judge_duplicates(
     if fired > duplicated:
         return "FINDING", [
             *lines,
-            f"{fired - duplicated} stops did not leave a job stopped once with two issues for"
-            " one call: a call that did not run again, or a job stopped twice",
+            f"stops that left no job stopped once with two issues for one call:"
+            f" {fired - duplicated}; a call that did not run again, or a job stopped twice",
         ]
     if duplicated < entry.record.at_least:
         return "INCONCLUSIVE", [
