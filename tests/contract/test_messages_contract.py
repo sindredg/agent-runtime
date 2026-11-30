@@ -13,6 +13,12 @@ exchange from each is compared, both ways: everything the fake returns must
 also be in what the real API returns, and everything the API returns and the
 fake does not must be declared in NOT_MODELLED. The raw responses and that
 list are written to `.contract/<time>/`.
+
+A recorded run's log is public, so a failed assert names the field and the
+check, never a value from the API's answer. pytest explains an assert with
+the values it compared: PYTEST_DONT_REWRITE turns that off for this module,
+and each assert carries its own message. The fixture of the raw exchanges
+prints as its name, since pytest also prints a failed test's arguments.
 """
 
 import asyncio
@@ -145,18 +151,22 @@ def exchange(name: str) -> tuple[ModelResponse, ModelResponse]:
 def test_tool_call_then_answer(name: str) -> None:
     first, second = exchange(name)
 
-    assert first.stop_reason == "tool_use"
+    assert first.stop_reason == "tool_use", "the first answer stops for a tool call"
     calls = [block for block in first.content if block["type"] == "tool_use"]
-    assert [call["name"] for call in calls] == ["read_file"]
-    assert calls[0]["input"] == {"path": "hello.txt"}
-    assert calls[0]["id"]
-    assert first.input_tokens > 0
-    assert first.output_tokens > 0
+    assert [call["name"] for call in calls] == ["read_file"], (
+        "the first answer calls read_file once"
+    )
+    assert calls[0]["input"] == {"path": "hello.txt"}, "the call's input is the path hello.txt"
+    assert calls[0]["id"], "the call has an id"
+    assert first.input_tokens > 0, "the first answer counts its input tokens"
+    assert first.output_tokens > 0, "the first answer counts its output tokens"
 
     # The second request sent the first response's content back unchanged,
     # and the provider accepted it.
-    assert second.stop_reason == "end_turn"
-    assert any(block["type"] == "text" and block["text"] for block in second.content)
+    assert second.stop_reason == "end_turn", "the second answer ends its turn"
+    assert any(block["type"] == "text" and block["text"] for block in second.content), (
+        "the second answer has text"
+    )
 
     # The budget's bound (ADR 0010) holds against the provider's own count.
     # It rests on a token never being shorter than a byte.
@@ -178,8 +188,8 @@ def test_tool_call_then_answer(name: str) -> None:
         counted=first.input_tokens + first.output_tokens,
         counted_messages=2,
     )
-    assert first.input_tokens <= first_bound
-    assert second.input_tokens <= second_bound
+    assert first.input_tokens <= first_bound, "the first request's input is within the bound"
+    assert second.input_tokens <= second_bound, "the second request's input is within the bound"
 
 
 def summary_exchange(name: str) -> ModelResponse:
@@ -238,8 +248,12 @@ def test_a_summary_request_keeps_the_tools_and_is_answered_with_text_only(name: 
     and the answer is a usable summary."""
     summary = summary_exchange(name)
 
-    assert summary_problem(summary.stop_reason, summary.content) is None
-    assert all(block["type"] != "tool_use" for block in summary.content)
+    assert summary_problem(summary.stop_reason, summary.content) is None, (
+        "the summary ends its turn, has text and calls no tool"
+    )
+    assert all(block["type"] != "tool_use" for block in summary.content), (
+        "the summary calls no tool"
+    )
 
 
 TWO_FILES = {
@@ -280,7 +294,9 @@ def test_a_one_call_request_is_answered_with_one_tool_call_at_most(name: str) ->
     The provider accepts it, and the answer calls one tool at most."""
     answer = one_call_answer(name)
 
-    assert len([block for block in answer.content if block["type"] == "tool_use"]) <= 1
+    assert len([block for block in answer.content if block["type"] == "tool_use"]) <= 1, (
+        "the answer calls one tool at most"
+    )
 
 
 def raw_message(name: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
@@ -341,8 +357,9 @@ def differences(fake: list[dict[str, Any]], real: list[dict[str, Any]]) -> list[
             found.append(f"turn {turn}: message fields only the fake has: {sorted(extra)}")
         if extra := set(ours["usage"]) - set(theirs["usage"]):
             found.append(f"turn {turn}: usage fields only the fake has: {sorted(extra)}")
+        # The fake's value only: the API's can be any text.
         found += [
-            f"turn {turn}: {field} is {ours[field]!r} in the fake and {theirs[field]!r} in the API"
+            f"turn {turn}: {field} is {ours[field]!r} in the fake and not in the API"
             for field in ("type", "role", "stop_reason", "stop_sequence")
             if ours[field] != theirs[field]
         ]
@@ -391,14 +408,24 @@ def api_only(fake: list[dict[str, Any]], real: list[dict[str, Any]]) -> list[str
     return sorted(found)
 
 
+class Exchanges(tuple[list[dict[str, Any]], list[dict[str, Any]]]):
+    """The raw exchanges (fake, API). pytest prints a failed test's arguments: this prints
+    its name, not the answers."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:
+        return "Exchanges(fake, api)"
+
+
 @pytest.fixture(scope="module")
-def exchanges() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+def exchanges() -> Exchanges:
     """The raw exchange with each provider, once, written to `.contract/<time>/`."""
     fake = raw_exchange("fake")
     real = raw_exchange("claude")
     report = REPORTS / datetime.now(UTC).strftime("%Y-%m-%dT%H%M%SZ")
     write_report(report, fake, real)
-    return fake, real
+    return Exchanges((fake, real))
 
 
 def write_report(report: Path, fake: list[dict[str, Any]], real: list[dict[str, Any]]) -> None:
@@ -411,19 +438,18 @@ def write_report(report: Path, fake: list[dict[str, Any]], real: list[dict[str, 
     )
 
 
-def test_everything_the_fake_returns_is_also_in_the_real_responses(
-    exchanges: tuple[list[dict[str, Any]], list[dict[str, Any]]],
-) -> None:
+def test_everything_the_fake_returns_is_also_in_the_real_responses(exchanges: Exchanges) -> None:
     fake, real = exchanges
-    assert differences(fake, real) == []
+    found = differences(fake, real)
+    assert not found, f"the fake returns what the API does not: {found}"
 
 
-def test_what_only_the_api_returns_is_declared(
-    exchanges: tuple[list[dict[str, Any]], list[dict[str, Any]]],
-) -> None:
+def test_what_only_the_api_returns_is_declared(exchanges: Exchanges) -> None:
     """A new entry is a decision: model it in the fake, or declare it and say why."""
     fake, real = exchanges
-    assert [entry for entry in api_only(fake, real) if entry not in NOT_MODELLED] == []
+    assert not [entry for entry in api_only(fake, real) if entry not in NOT_MODELLED], (
+        "an entry of api-only.txt is not in NOT_MODELLED"
+    )
 
 
 def test_both_refuse_an_unknown_model_with_the_same_error_shape() -> None:
@@ -439,7 +465,9 @@ def test_both_refuse_an_unknown_model_with_the_same_error_shape() -> None:
 
     fake_status, fake = refusal("fake")
     real_status, real = refusal("claude")
-    assert fake_status == real_status == 404
-    assert fake["type"] == real["type"] == "error"
-    assert fake["error"]["type"] == real["error"]["type"] == "not_found_error"
-    assert set(fake) <= set(real)
+    assert fake_status == real_status == 404, "both answer the unknown model with 404"
+    assert fake["type"] == real["type"] == "error", "both answer with an error"
+    assert fake["error"]["type"] == real["error"]["type"] == "not_found_error", (
+        "both name the error not_found_error"
+    )
+    assert set(fake) <= set(real), "the API's error has every field the fake's has"

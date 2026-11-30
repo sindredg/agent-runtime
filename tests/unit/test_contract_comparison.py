@@ -6,9 +6,13 @@ the run of 2026-11-14: it called the tool without writing text first, and
 its `tool_use` block had a `caller` field that the fake does not return.
 """
 
+import ast
 import copy
 import importlib.util
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -195,3 +199,153 @@ def test_the_key_is_not_shown_where_pytest_prints_a_value(
     assert "x9" not in repr(key)
     assert "x9" not in saferepr(key)
     assert "x9" not in saferepr(("https://api.example", key, "some-model"))
+
+
+# The API's answer in a failure report
+
+# A pytest plugin for the contract test's own run: every call to a provider is
+# replaced by a made-up answer that fails its asserts. Each string of an answer
+# holds MARK, and its token counts are numbers found nowhere else.
+MARK = "zq-made-up-answer"
+ANSWERS = """
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+from runtime.provider.base import ModelResponse
+
+MARK = "zq-made-up-answer"
+SCENARIO = os.environ["MADE_UP_SCENARIO"]
+TEXT = {"type": "text", "text": f"{MARK} text"}
+
+
+def response(content, stop_reason="end_turn", input_tokens=24680, output_tokens=13579):
+    return ModelResponse(
+        id=f"{MARK}-id", model=f"{MARK}-model", content=content, stop_reason=stop_reason,
+        input_tokens=input_tokens, output_tokens=output_tokens,
+    )
+
+
+def call(name="read_file", path="hello.txt"):
+    return {"type": "tool_use", "id": f"{MARK}-call", "name": name, "input": {"path": path}}
+
+
+def exchange(name):
+    if SCENARIO == "names":
+        # The fake calls another tool; the API reads another path.
+        made_up = call(name=f"{MARK}-tool") if name == "fake" else call(path=f"{MARK}-path")
+        first = response([TEXT, made_up], "tool_use")
+    else:
+        # The fake counts no input; the API counts more than the bound.
+        tokens = 0 if name == "fake" else 987654321
+        first = response([TEXT, call()], "tool_use", input_tokens=tokens)
+    return first, response([TEXT])
+
+
+def summary_exchange(name):
+    if name == "fake":
+        return response([TEXT, call()], "tool_use")
+    return response([TEXT], f"{MARK}-stop")
+
+
+def one_call_answer(name):
+    return response([call(path=f"{MARK}-a"), call(path=f"{MARK}-b")], "tool_use")
+
+
+def raw_exchange(name):
+    stop = "end_turn" if name == "fake" else f"{MARK}-stop"
+    usage = {"input_tokens": 24680, "output_tokens": 13579}
+    return [{
+        "type": "message", "role": "assistant", "stop_reason": stop, "stop_sequence": None,
+        "content": [TEXT], "usage": usage,
+    }]
+
+
+def target(name):
+    return f"http://{name}.invalid", "made-up-key", "made-up-model"
+
+
+def post(url, **more):
+    body = {"type": "error", "error": {"type": "not_found_error", "message": "x"}}
+    if url.startswith("http://claude."):
+        body = {"type": f"{MARK}-type", "error": {"type": f"{MARK}-error", "message": MARK}}
+    return SimpleNamespace(status_code=404, json=lambda: body)
+
+
+def no_provider(*args, **more):
+    raise RuntimeError("no provider is called here")
+
+
+def pytest_collection_finish(session):
+    for module in {item.module for item in session.items}:
+        module.exchange = exchange
+        module.summary_exchange = summary_exchange
+        module.one_call_answer = one_call_answer
+        module.raw_exchange = raw_exchange
+        module.target = target
+        module.httpx2 = SimpleNamespace(post=post)
+        module.AnthropicProvider = no_provider
+        module.REPORTS = Path(os.environ["MADE_UP_REPORTS"])
+"""
+# Each failure every scenario must reach, by the message of its assert.
+BOTH = [
+    "the summary ends its turn, has text and calls no tool",
+    "the answer calls one tool at most",
+    "the fake returns what the API does not: [\"turn 0: stop_reason is 'end_turn' in the fake",
+    "an entry of api-only.txt is not in NOT_MODELLED",
+    "both answer with an error",
+]
+REACHED = {
+    "names": ["the first answer calls read_file once", "the call's input is the path hello.txt"],
+    "counts": ["the first answer counts its input tokens", "the first request's input is within"],
+}
+
+
+@pytest.mark.parametrize("scenario", list(REACHED))
+def test_a_failed_contract_assert_prints_no_text_of_the_answer(
+    tmp_path: Path, scenario: str
+) -> None:
+    """The contract test runs as the workflow runs it, `CI=true` and `-v`, on made-up answers.
+
+    Under `CI=true` pytest does not shorten what it prints. No key and no call.
+    """
+    (tmp_path / "made_up_answers.py").write_text(ANSWERS)
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("PYTEST_ADDOPTS", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "CONTRACT_MODEL")
+    }
+    done = subprocess.run(  # noqa: S603 - this interpreter and the repository's own test
+        [
+            *(sys.executable, "-m", "pytest", "-v", "-p", "no:cacheprovider"),
+            *("-p", "made_up_answers", str(CONTRACT)),
+        ],
+        cwd=CONTRACT.parents[2],
+        env={
+            **environment,
+            "CI": "true",
+            "PYTHONPATH": str(tmp_path),
+            "MADE_UP_SCENARIO": scenario,
+            "MADE_UP_REPORTS": str(tmp_path / "reports"),
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
+    out = done.stdout + done.stderr
+    assert done.returncode == 1, out
+    assert "9 failed" in out
+    for message in [*REACHED[scenario], *BOTH]:
+        assert f"AssertionError: {message}" in out
+    assert MARK not in out
+    assert [number for number in ("24680", "13579", "987654321") if number in out] == []
+
+
+def test_every_assert_of_the_contract_test_says_what_it_checks() -> None:
+    """Without rewriting, an assert prints only its message."""
+    tree = ast.parse(CONTRACT.read_text(encoding="utf-8"))
+    assert "PYTEST_DONT_REWRITE" in (ast.get_docstring(tree) or "")
+    asserts = [node for node in ast.walk(tree) if isinstance(node, ast.Assert)]
+    assert len(asserts) > 15
+    assert [node.lineno for node in asserts if node.msg is None] == []
