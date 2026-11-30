@@ -2818,6 +2818,8 @@ def run(name: str, *, rehearsal: bool = False) -> int:
     starts = stack_commands(entry.stack, provider)
     texts = edited_files(entry.edits, ROOT)
     originals = {path: (ROOT / path).read_text() for path in texts}
+    # Set before the first stack command: a start that fails part way leaves containers.
+    started = False
     try:
         for path, text in texts.items():
             (ROOT / path).write_text(text)
@@ -2827,6 +2829,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
             # The chaos workers write their records here, as with `make chaos`.
             (ROOT / ".chaos").chmod(0o777)
         for command in starts:
+            started = True
             _sh(*command, env=without_seed(env))
         (ROOT / JUNIT).parent.mkdir(exist_ok=True)
         (ROOT / JUNIT).unlink(missing_ok=True)
@@ -2854,7 +2857,7 @@ def run(name: str, *, rehearsal: bool = False) -> int:
         _say(f"{verdict}: {name}")
         return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
     finally:
-        end_run(originals, bool(starts), quiet)
+        end_run(originals, started, quiet)
 
 
 def run_verdicts(

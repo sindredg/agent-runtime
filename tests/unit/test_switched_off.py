@@ -1476,6 +1476,31 @@ def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_rem
     assert happened[at + 1 :] == [(ENDED[0], True), (ENDED[1], True)]
 
 
+def test_a_run_that_fails_before_its_stack_starts_takes_no_stack_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The diff of the edits fails: no stack command ran, so a stack already up stays up."""
+    entry = switched_off.ENTRIES["tool-timeout-off"]
+    originals = seeded(tmp_path, entry)
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        if args[:2] == ("git", "--no-pager"):
+            raise subprocess.CalledProcessError(128, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", lambda *a, **k: pytest.fail("tests ran"))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.run("tool-timeout-off")
+    assert [command[:3] for command in commands] == [["git", "--no-pager", "diff"]]
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+
+
 @pytest.mark.parametrize(("name", "said"), [("refusal-triggers-off", True), ("budget-off", False)])
 def test_a_run_that_edited_a_migration_says_make_clean_is_needed_and_deletes_no_volume(
     tmp_path: Path,
@@ -1675,6 +1700,37 @@ def test_a_second_ctrl_c_kills_the_tests_and_still_waits_for_them(
         "waited",
     ]
     assert [event[1] for event in events if event[0] == "signal"] == ["SIGINT", "SIGKILL"]
+
+
+def test_tests_that_ended_just_as_ctrl_c_came_still_end_the_run_as_ctrl_c_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No group is left to signal: the run still raises Ctrl-C, after its stack went down."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events)
+
+    def gone(group: int, signum: int) -> None:
+        events.append(("no group", signum))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(switched_off.os, "killpg", gone)
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: events.append(("sh", list(args))))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run("tool-timeout-off")
+    at = [event[0] for event in events].index("tests started")
+    assert events[at:] == [
+        ("tests started", True),
+        ("Ctrl-C",),
+        ("no group", signal.SIGINT),
+        ("waited",),
+        ("no group", 0),
+        *[("sh", command) for command in ENDED],
+    ]
 
 
 # Stands for `uv run pytest`: starts its child, the tests, and ends at once on SIGINT.
