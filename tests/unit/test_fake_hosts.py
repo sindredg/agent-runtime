@@ -81,11 +81,39 @@ def test_a_refused_request_changes_nothing() -> None:
         (create_receiver, "/notifications"),
     ],
 )
-@pytest.mark.parametrize("origin", ["https://evil.example", "null", "http://localhost:3000"])
+@pytest.mark.parametrize(
+    "origin",
+    [
+        "https://evil.example",
+        "null",
+        "http://localhost:3000",
+        # Another scheme on the same name and port, and two that are not origins.
+        "https://localhost:8001",
+        "http://[",
+        "http://localhost:8001/",
+    ],
+)
 def test_a_change_from_another_sites_page_is_refused(create: Any, path: str, origin: str) -> None:
     client = TestClient(create(), base_url="http://localhost:8001")
     response = client.delete(path, headers={"origin": origin})
     assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    ("create", "path"),
+    [
+        (create_provider, "/_fake/busy"),
+        (lambda: create_tracker({}), "/issues"),
+        (create_receiver, "/notifications"),
+    ],
+)
+@pytest.mark.parametrize("base_url", ["http://localhost:8001", "https://localhost:8001"])
+def test_a_change_from_the_fakes_own_origin_is_not_refused(
+    create: Any, path: str, base_url: str
+) -> None:
+    client = TestClient(create(), base_url=base_url)
+    response = client.delete(path, headers={"origin": base_url})
+    assert response.status_code < 400
 
 
 @pytest.mark.parametrize(

@@ -228,3 +228,17 @@ def test_the_page_is_refused_by_a_name_the_api_does_not_answer_to() -> None:
 @pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
 def test_the_page_takes_no_change(method: str) -> None:
     assert client().request(method, "/").status_code == 405
+
+
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/docs/oauth2-redirect"])
+def test_the_status_page_is_the_only_html_the_api_serves(path: str) -> None:
+    """FastAPI's Swagger UI and ReDoc pages load a script from a CDN at the API's origin."""
+    response = client().get(path)
+    assert response.status_code == 404
+    assert "text/html" not in response.headers["content-type"]
+
+
+def test_the_api_schema_is_still_served() -> None:
+    response = client().get("/openapi.json")
+    assert response.status_code == 200
+    assert response.json()["info"]["title"] == "agent-runtime"

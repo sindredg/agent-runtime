@@ -83,8 +83,11 @@ def _http_url(env: Mapping[str, str], name: str) -> str | None:
         raise ConfigError(f"{name} must not hold a user name or password")
     try:
         parts = urlsplit(value)
-    except ValueError as error:
-        raise ConfigError(f"{name} is not a URL: {error}") from error
+        parts.port  # noqa: B018 - raises on a port that is not a number
+    except ValueError:
+        # Never the library's text, nor the error as the cause: both repeat
+        # the part they could not read.
+        raise ConfigError(f"{name} is not a URL") from None
     if parts.scheme not in ("http", "https") or not parts.netloc or "?" in value or "#" in value:
         # The value is not repeated: a query or a fragment may hold a token.
         raise ConfigError(f"{name} must be an http or https URL without a query or fragment")
@@ -176,9 +179,10 @@ class ProviderConfig:
     jobs that do not name one. No model id is written in the code.
     """
 
-    # Left out of repr(), as TrackerConfig.token is.
+    # Left out of repr(), as TrackerConfig.token is. The base URL can hold
+    # a login.
     api_key: str = field(repr=False)
-    base_url: str | None
+    base_url: str | None = field(repr=False)
     model: str
     max_tokens: int
 
