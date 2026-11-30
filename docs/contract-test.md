@@ -45,7 +45,7 @@ which every request but a summary carries in a job with a trigger
 ([ADR 0037](adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)), and asks for two files. It passes when the
 answer holds at most one tool call.
 
-Status: tested once, in the same run as the summary request.
+Status: tested twice, in the same runs as the summary request.
 
 ## Both directions
 
