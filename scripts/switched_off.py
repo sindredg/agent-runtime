@@ -34,10 +34,10 @@ for the run's model and its jobs fit it.
 checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
 from the edited code; a rehearsal ends the same way, and a run with no stack
-only puts the files back. Each command of a run, its tests and its stack's
-start alike, runs in a session of its own, which a terminal's Ctrl-C does
-not reach. On Ctrl-C the script stops the command before the run's end
-starts: its process group gets SIGINT, and SIGKILL after a minute. During
+only puts the files back. From the first edit on, each command of a run,
+its tests and its stack's start alike, runs in a session of its own, which
+a terminal's Ctrl-C does not reach. On Ctrl-C the script stops the command
+before the run's end starts: its process group gets SIGINT, and SIGKILL after a minute. During
 the end, Ctrl-C is held until the end is done.
 
 SIGTERM and SIGHUP to the script, a kill or a closed terminal, do as Ctrl-C
