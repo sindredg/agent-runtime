@@ -1994,8 +1994,10 @@ def searched(source: str, function: str) -> list[str] | None:
     name; and the value of each constant at the top of the file that one
     of these names. A string's value is added as well, so a message split
     over lines is found too. A function imported from another file is not
-    read, nor one that only a helper calls. Comments and docstrings are left
-    out: no assertion prints them. Raises SyntaxError.
+    read, nor one that only a helper calls. A name that the test, or for a
+    constant the helper, binds itself (`bound`) is not looked up at the top
+    of the file. Comments and docstrings are left out: no assertion prints
+    them. Raises SyntaxError.
     """
     tree = ast.parse(source)
     code, docstrings = _code_only(source, tree)
@@ -2009,14 +2011,18 @@ def searched(source: str, function: str) -> list[str] | None:
     test = functions.get(function)
     if test is None:
         return None
+    own = bound(test)
     calls = [
         functions[call.func.id]
         for call in ast.walk(test)
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-        if call.func.id in functions and call.func.id != function
+        if call.func.id in functions.keys() - own and call.func.id != function
     ]
-    read: list[ast.AST] = [test, *dict.fromkeys(calls)]
-    names = {n.id for node in read for n in ast.walk(node) if isinstance(n, ast.Name)}
+    functions_read = [test, *dict.fromkeys(calls)]
+    names: set[str] = set()
+    for node in functions_read:
+        names |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - bound(node)
+    read: list[ast.AST] = [*functions_read]
     read += [constants[name] for name in sorted(names & constants.keys())]
     texts = []
     for part in read:
@@ -2024,6 +2030,40 @@ def searched(source: str, function: str) -> list[str] | None:
         strings = (n for n in ast.walk(part) if isinstance(n, ast.Constant))
         texts += [n.value for n in strings if isinstance(n.value, str) and id(n) not in docstrings]
     return texts
+
+
+def bound(function: Function) -> set[str]:
+    """Every name `function` binds itself: there it names no function or constant of the file.
+
+    An argument, an assignment or other store target (`for`, `with`, `:=`,
+    a comprehension), an import, an `except ... as`, a nested function or
+    class, a `match` capture, a type parameter. A name bound only in a
+    nested function or lambda counts for the whole function: the lookup
+    then reads less, and an assertion found nowhere else is refused, never
+    passed.
+    """
+    names: set[str] = set()
+    for node in ast.walk(function):
+        match node:
+            case ast.arg(arg=name) | ast.ExceptHandler(name=str(name)):
+                names.add(name)
+            case ast.Name(id=name, ctx=ast.Store() | ast.Del()):
+                names.add(name)
+            case ast.alias(name=imported, asname=asname):
+                names.add(asname or imported.partition(".")[0])
+            case (
+                ast.FunctionDef(name=name)
+                | ast.AsyncFunctionDef(name=name)
+                | ast.ClassDef(name=name)
+            ) if node is not function:
+                names.add(name)
+            case ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)):
+                names.add(name)
+            case ast.MatchMapping(rest=str(name)):
+                names.add(name)
+            case ast.TypeVar(name=name) | ast.ParamSpec(name=name) | ast.TypeVarTuple(name=name):
+                names.add(name)
+    return names
 
 
 def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:

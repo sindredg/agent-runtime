@@ -1457,6 +1457,87 @@ def test_an_assertion_counts_in_the_test_what_it_calls_and_the_constants_either_
     assert (problem is None) is found, problem
 
 
+SHADOWED = """\
+import pytest
+
+LIMIT = "assert under_limit"
+
+
+def helper(*args):
+    assert in_helper
+
+
+def test_y(helper):
+    helper()
+"""
+
+
+def test_a_name_the_test_binds_is_not_read_as_a_function_of_its_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The test calls its fixture `helper`, not the file's `helper`: the entry is refused."""
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(SHADOWED)
+    entry = replace(ENTRY, stack="none", expect=(switched_off.Expect(NODE, "assert in_helper"),))
+    monkeypatch.setattr(switched_off, "ENTRIES", {"shadowed": entry})
+    assert switched_off.check(tmp_path) == [
+        f"shadowed: {NODE} has no 'assert in_helper': not in the test, a function of its"
+        " file it calls, or a constant of its file either names"
+    ]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "def test_y(*helper):\n    helper()",
+        "def test_y(**helper):\n    helper()",
+        "def test_y(x, /, *, helper):\n    helper()",
+        "def test_y():\n    helper = print\n    helper()",
+        "def test_y():\n    helper: object = print\n    helper()",
+        "def test_y():\n    for helper in [print]:\n        helper()",
+        "def test_y():\n    with open('x') as helper:\n        helper()",
+        "def test_y():\n    if (helper := print):\n        helper()",
+        "def test_y():\n    [helper() for helper in [print]]",
+        "def test_y():\n    import helper\n    helper()",
+        "def test_y():\n    from os import sep as helper\n    helper()",
+        "def test_y():\n    try:\n        pass\n    except Exception as helper:\n        helper()",
+        "def test_y():\n    def helper():\n        pass\n    helper()",
+        "def test_y():\n    class helper:\n        pass\n    helper()",
+        "def test_y():\n    match 1:\n        case helper:\n            helper()",
+        "def test_y():\n    match [1]:\n        case [*helper]:\n            helper()",
+        "def test_y():\n    match {}:\n        case {**helper}:\n            helper()",
+        "def test_y[helper]():\n    helper()",
+        # A constant's name, bound in the test: the constant is not read either.
+        "def test_y():\n    LIMIT = 1\n    assert LIMIT",
+        # Nor in the helper it calls.
+        "def test_y():\n    helper()\n\n\ndef helper():\n    LIMIT = 1\n    assert LIMIT",
+        # Bound in a nested function only: it counts for the whole test, so the lookup
+        # reads less, never more.
+        "def test_y():\n    helper()\n    def inner(helper):\n        pass",
+    ],
+)
+def test_no_name_the_test_binds_is_looked_up_at_the_top_of_its_file(body: str) -> None:
+    source = SHADOWED.replace("def test_y(helper):\n    helper()\n", body + "\n")
+    texts = switched_off.searched(source, "test_y")
+    assert texts is not None
+    assert not any("in_helper" in text or "under_limit" in text for text in texts), texts
+
+
+@pytest.mark.parametrize(
+    ("body", "text"),
+    [
+        ("def test_y():\n    helper()", "in_helper"),
+        ("def test_y(other):\n    helper(other)", "in_helper"),
+        ("def test_y():\n    assert LIMIT", "under_limit"),
+    ],
+)
+def test_a_name_the_test_does_not_bind_is_still_looked_up(body: str, text: str) -> None:
+    source = SHADOWED.replace("def test_y(helper):\n    helper()\n", body + "\n")
+    texts = switched_off.searched(source, "test_y")
+    assert texts is not None
+    assert any(text in found for found in texts), texts
+
+
 COMMENTED = '''\
 def helper(done):
     """assert helper_doc"""
