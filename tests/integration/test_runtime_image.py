@@ -1,9 +1,14 @@
-"""The runtime image holds no Python package outside /app/.venv (issue 292).
+"""The runtime image holds no installed distribution, package archive or pip outside
+/app/.venv (issue 292).
 
 Every service runs from /app/.venv. The base image also ships pip, which
 carries packages of its own, and the wheel ensurepip installs it from. The
 Dockerfile removes both. The test runs the image that `make up` builds and
-lists the package files a scan of its filesystem reads.
+lists, outside the environment, every `.dist-info`, `.egg-info`, `.egg` and
+`.whl` its filesystem holds, whether `pip` imports, and any `pip` script.
+
+What it does not see: a package or module copied in without metadata. Such
+code would import, and the test would pass.
 """
 
 import json
@@ -70,7 +75,7 @@ def in_image() -> dict[str, Any]:
     return found
 
 
-def test_the_runtime_image_holds_no_python_package_outside_its_virtual_environment() -> None:
+def test_the_runtime_image_holds_no_distribution_archive_or_pip_outside_its_environment() -> None:
     found = in_image()
     # The walk reads packages where they are: the runtime's own is in the environment.
     assert any(Path(path).name.startswith("agent_runtime-") for path in found["inside"])
