@@ -142,9 +142,9 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 ## Images
 
-- A Trivy scan on 2026-11-29 lists findings that wait for a rebuild: `libzstd1`
-  in the Debian-based images, Go's standard library in Postgres's `gosu`, which
-  links no TLS or network code, and `libxml2` in the [lab's](lab-demo.md) Gitea.
-- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails
-  when a tag moves past its pin; the pin is moved by hand. A new version under
-  a new tag is not reported.
+- A Trivy scan on 2026-11-29 lists findings a rebuild fixes (`libzstd1` in the
+  Debian-based images, Go's standard library in Postgres's `gosu`, with no TLS
+  or network code, `libxml2` in the [lab's](lab-demo.md) Gitea), and findings no release
+  fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
+- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
+  past its pin (the pin is moved by hand); a new tag is not reported.
