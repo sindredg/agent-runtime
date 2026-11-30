@@ -12,6 +12,7 @@ all checked here, on made-up records, before any such run.
 import contextlib
 import copy
 import importlib.util
+import io
 import json
 import os
 import re
@@ -2015,9 +2016,41 @@ def test_the_stack_goes_down_also_when_its_command_cannot_be_printed(
         def flush(self) -> None:
             raise OSError(5, "Input/output error")
 
-    monkeypatch.setattr(switched_off.subprocess, "run", lambda args, **more: ran.append(list(args)))
+    monkeypatch.setattr(switched_off.subprocess, "Popen", commands_that_end(ran))
     monkeypatch.setattr(sys, "stdout", Gone())
     switched_off._sh(*ENDED[0], env={})
+    assert ran == [ENDED[0]]
+
+
+def commands_that_end(ran: list[list[str]], status: int = 0) -> Any:
+    """A stand-in for Popen: each command is listed in `ran` and ends with `status` at once.
+
+    One started outside a session of its own fails the test: a terminal's
+    Ctrl-C would reach it.
+    """
+
+    class Command:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            assert more["start_new_session"] is True
+            ran.append(list(args))
+
+        def wait(self, timeout: float | None = None) -> int:
+            return status
+
+    return Command
+
+
+def test_each_command_of_a_run_is_in_a_session_of_its_own_and_fails_on_its_status(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A terminal's Ctrl-C reaches the script alone, which stops the command or lets it end."""
+    ran: list[list[str]] = []
+    monkeypatch.setattr(switched_off.subprocess, "Popen", commands_that_end(ran, status=3))
+    with pytest.raises(subprocess.CalledProcessError) as failed:
+        switched_off._sh(*ENDED[0], env={})
+    assert (failed.value.returncode, failed.value.cmd) == (3, ENDED[0])
     assert ran == [ENDED[0]]
 
 
@@ -2091,6 +2124,63 @@ def test_a_stop_that_fails_after_an_edited_migration_still_says_make_clean_is_ne
     with pytest.raises(subprocess.CalledProcessError):
         switched_off.end_run({"migrations/x.py": "original\n"}, True, {})
     assert "`make clean` deletes it with every job" in capsys.readouterr().out
+
+
+@pytest.fixture
+def guarded() -> Iterator[None]:
+    """Ctrl-C raises KeyboardInterrupt; SIGTERM and SIGHUP fail the test unless the script
+    handles them. The handlers before are put back after."""
+    before = {
+        signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
+        **{signum: signal.signal(signum, reached_the_test) for signum in STOPS},
+    }
+    try:
+        yield
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+
+
+@pytest.mark.parametrize(
+    "signum",
+    [signal.SIGINT, signal.SIGTERM, signal.SIGHUP],
+    ids=["SIGINT", "SIGTERM", "SIGHUP"],
+)
+@pytest.mark.usefixtures("guarded")
+def test_a_signal_during_the_end_waits_until_the_stack_is_down_and_the_image_removed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signum: signal.Signals
+) -> None:
+    """Ctrl-C, a kill or a closed terminal while the stack goes down: it is raised after."""
+    entry = switched_off.ENTRIES["tool-timeout-off"]
+    originals = seeded(tmp_path, entry)
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            os.kill(os.getpid(), signum)
+            # Reached only when the signal did not cut the `down` short.
+            commands.append(list(args))
+        elif list(args) == ENDED[1]:
+            commands.append(list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", lambda *args, **more: 1)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises((KeyboardInterrupt, SystemExit)) as stopped:
+        switched_off.run("tool-timeout-off")
+    if signum == signal.SIGINT:
+        assert type(stopped.value) is KeyboardInterrupt
+    else:
+        assert isinstance(stopped.value, SystemExit)
+        assert stopped.value.code == 128 + signum
+    assert commands == ENDED
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+    # The handlers are put back.
+    assert signal.getsignal(signal.SIGINT) is signal.default_int_handler
+    assert all(signal.getsignal(stop) is reached_the_test for stop in STOPS)
 
 
 def test_a_keyed_run_counts_and_ends_without_the_key(
@@ -2205,6 +2295,18 @@ def test_a_second_ctrl_c_kills_the_tests_and_still_waits_for_them(
     assert [event[1] for event in events if event[0] == "signal"] == ["SIGINT", "SIGKILL"]
 
 
+def test_a_stack_start_cut_by_ctrl_c_is_stopped_and_waited_for_as_the_tests_are(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No part of the start runs on while the run takes its stack down."""
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events)
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    with pytest.raises(KeyboardInterrupt):
+        switched_off._sh("make", "up", env={})
+    assert events == [("tests started", True), ("Ctrl-C",), ("signal", "SIGINT"), ("waited",)]
+
+
 def test_tests_that_ended_just_as_ctrl_c_came_still_end_the_run_as_ctrl_c_does(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2264,7 +2366,7 @@ time.sleep(600)
 
 
 def reached_the_test(signum: int, frame: object) -> None:
-    raise AssertionError(f"{signal.Signals(signum).name} reached the test, not run_tests")
+    raise AssertionError(f"{signal.Signals(signum).name} reached the test, not the script")
 
 
 @pytest.fixture
@@ -2276,7 +2378,7 @@ def real_tests(
     The signal, SIGINT unless named, is sent to this process only, as a
     terminal's Ctrl-C reaches the script and not the tests' own session.
     SIGINT raises KeyboardInterrupt here even when pytest was started with
-    it ignored. SIGTERM and SIGHUP fail the test unless `run_tests` handles
+    it ignored. SIGTERM and SIGHUP fail the test unless the script handles
     them. The grandchild writes its marks to `tmp_path / "marks"`.
     """
     marks = tmp_path / "marks"
@@ -2374,30 +2476,80 @@ def test_a_kill_or_a_closed_terminal_ends_the_tests_as_ctrl_c_does_before_the_st
     assert signal.getsignal(signum) is reached_the_test
 
 
-def test_a_signal_the_script_ignores_stays_ignored_while_the_tests_run(
+@pytest.mark.parametrize(
+    ("name", "start"),
+    [("tool-timeout-off", ["make", "up"]), ("long-notices-dropped", ["make", "long-up"])],
+)
+@pytest.mark.parametrize("signum", STOPS, ids=[signum.name for signum in STOPS])
+@pytest.mark.usefixtures("guarded")
+def test_a_kill_or_a_closed_terminal_during_the_stack_start_ends_the_run_as_ctrl_c_does(
+    tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    start: list[str],
+    signum: signal.Signals,
 ) -> None:
-    """As under `nohup`: a closed terminal does not stop such a run."""
-    seen: list[Any] = []
+    """A run, and the long-job entry's control: files back, stack down, image removed."""
+    entry = switched_off.ENTRIES[name]
+    originals = seeded(tmp_path, entry)
+    commands: list[list[str]] = []
+    # Whether every edited file was back to its original at each command.
+    back: list[bool] = []
 
-    class Tests:
-        pid = 4242
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        back.append(all((tmp_path / p).read_text() == t for p, t in originals.items()))
+        if list(args) == start:
+            os.kill(os.getpid(), signum)
 
-        def __init__(self, args: list[str], **more: Any) -> None:
-            pass
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", lambda *a, **k: pytest.fail("tests ran"))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
 
-        def wait(self, timeout: float | None = None) -> int:
-            seen.append(signal.getsignal(signal.SIGHUP))
-            return 0
+    with pytest.raises(SystemExit) as stopped:
+        switched_off.run(name, rehearsal=entry.provider == "claude")
+    assert stopped.value.code == 128 + signum
+    assert commands[-3:] == [start, *ENDED]
+    assert back[-2:] == [True, True]
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+    assert signal.getsignal(signum) is reached_the_test
 
-    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+
+def test_a_signal_the_script_ignores_stays_ignored_through_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As under `nohup`: a closed terminal stops neither the start, the tests nor the end."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    seen: list[tuple[str, Any]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        seen.append((args[1], signal.getsignal(signal.SIGHUP)))
+
+    def pytest_run(*args: Any, **more: Any) -> int:
+        seen.append(("tests", signal.getsignal(signal.SIGHUP)))
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
     try:
-        assert switched_off.run_tests(PYTEST, env={}) == 0
+        assert switched_off.run("tool-timeout-off") == 1
         assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
     finally:
         signal.signal(signal.SIGHUP, before)
-    assert seen == [signal.SIG_IGN]
+    ignored = signal.SIG_IGN
+    assert seen == [
+        ("--no-pager", ignored),
+        ("up", ignored),
+        ("tests", ignored),
+        ("compose", ignored),
+        ("image", ignored),
+    ]
 
 
 def test_tests_that_ignore_sigint_are_killed_after_the_wait(
