@@ -10,9 +10,8 @@ Postgres. An unsafe tool call does not run twice without a person's approval.
 Jobs also get token budgets, deadlines, cancel, approval before risky calls,
 and a container for each shell command.
 
-Unlike a plain loop around a model API, each tested guarantee has a test with
-a pass line fixed before the run, and a run with the mechanism switched off
-that the test catches. The kill runs also passed on the Claude API. Main
+Each tested guarantee has a test with a pass line fixed before the run, and
+a run with the mechanism switched off that the test catches. The kill runs also passed on the Claude API. Main
 limits: one host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
@@ -87,7 +86,7 @@ provider. CI runs the suites on each pull request that changes more than
 | Guarantee | Status | Evidence | Real model |
 |---|---|---|---|
 | A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs](docs/results/kill-runs.md#runs) on three models: every killed job was taken over and succeeded |
-| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. [Intent write off](docs/results/kill-runs.md#with-the-intent-write-switched-off) on Haiku: red. |
+| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. [Intent write off](docs/results/kill-runs.md#with-the-intent-write-switched-off) on Haiku: the test failed, as it must. |
 | A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
 | Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel) | Budget only, in [two single jobs](docs/results/api.md#the-runs). No deadline or cancel run. |
