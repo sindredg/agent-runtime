@@ -118,7 +118,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
 - A job that names no tool is asked only about an interrupted call that
   nobody can vouch for, such as an interrupted `run_shell` call.
-- Entering a call's result by hand is not built ([how a wait ends](approval.md#ending-the-wait)).
+- Entering a call's result by hand is not built: a wait ends by [an approval, a denial, a cancel or its deadline](approval.md#ending-the-wait).
 - The log records that a call was approved or denied, not by whom.
 - A question is posted at least once: a kill, a lost answer or a stall past
   the claim's 12 s repeats it. A worker posts one at a time, so a hanging
@@ -142,9 +142,9 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 
 ## Images
 
-- A Trivy scan on 2026-11-29 lists findings that wait for a rebuild: `libzstd1`
-  in the Debian-based images, Go's standard library in Postgres's `gosu`, which
-  links no TLS or network code, and `libxml2` in the [lab's](lab-demo.md) Gitea.
-- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails
-  when a tag moves past its pin; the pin is moved by hand. A new version under
-  a new tag is not reported.
+- A Trivy scan on 2026-11-29 lists findings a rebuild fixes (`libzstd1` in the
+  Debian-based images, Go's standard library in Postgres's `gosu`, with no TLS
+  or network code, `libxml2` in the [lab's](lab-demo.md) Gitea), and findings no release
+  fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
+- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
+  past its pin (the pin is moved by hand); a new tag is not reported.

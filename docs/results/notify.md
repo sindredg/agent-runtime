@@ -54,9 +54,14 @@ The test now has the receiver refuse every POST at once, with a 503, for
 45 s. A row parked in the first 10 s or so reaches the 30 s wait before the
 return. The test fails unless a question was refused 5 times by then.
 
-That version has no recorded run on `main` yet. It adds about 35 s to the
-chaos job: 15 s more down, and the slowest question waits out a 30 s step.
-That is an estimate from the schedule, not a measurement.
+Its first run on `main` is the chaos job of CI at `1b3aa98`
+([46380602074](https://github.com/sindredg/agent-runtime/actions/runs/46380602074), 2026-11-30, Linux x86_64, 4 CPUs):
+
+| Test | Pass line | `1b3aa98` |
+|---|---|---|
+| No kill | Each question arrives exactly once | 20 of 20 once |
+| Random kills | Each arrives at least once; at least one repeat | 20 of 20; 8 kills, 8 repeats |
+| Receiver down 45 s, 503 at once | No job ends; a question was refused 5 times before the return; each arrives within 60 s of it | 20 of 20, all at the longest wait, slowest 23.3 s |
 
 ## The first delivery comes within 5 s
 
@@ -76,7 +81,7 @@ suite `notify-timing`.
 Two entries of the [switched-off list](switched-off.md), each run once from
 `main` at `30108d4` on the chaos stack. Each ended 3 of 3 tests on
 `assert missing == []`: no question arrived. Both ended as listed again in
-the [run at `e2e5e97`](https://github.com/sindredg/agent-runtime/actions/runs/46255815491).
+the [run at `f712da4`](https://github.com/sindredg/agent-runtime/actions/runs/46384832246).
 
 | Entry | Removed | Run |
 |---|---|---|
@@ -85,12 +90,13 @@ the [run at `e2e5e97`](https://github.com/sindredg/agent-runtime/actions/runs/46
 
 The no-kill test also fails when a delivered row is not closed. That run
 was local, during the build, and is not recorded here. Its entry is
-`notify-row-not-closed`, with [no run from `main` yet](switched-off.md#entries-with-no-run-from-main-yet).
+`notify-row-not-closed`, which ended as listed in the [run at `f712da4`](https://github.com/sindredg/agent-runtime/actions/runs/46384832246).
 
 ## What these results do not show
 
-- One run of each test per commit, 20 jobs, one kill seed. Three commits
-  passed; more runs take other paths.
+- One run of each test per commit, 20 jobs, one kill seed. Four commits
+  passed, the last with the 45 s receiver-down test. More runs take other
+  paths.
 - The receiver-down test refuses POSTs; it does not cut the receiver off.
   A POST that cannot connect is a failure in an integration test
   (`tests/integration/test_notify_delivery.py`), not in a chaos run.

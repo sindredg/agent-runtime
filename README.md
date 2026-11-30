@@ -4,26 +4,23 @@ A Python runtime for long-running AI agent jobs. Workers record model calls
 and tool actions in Postgres. If a worker stops, another can take over when
 the lease expires and continue from the step log.
 
-## What if a worker stops after opening an issue?
+## What happens when a worker dies mid-request?
 
-Gitea creates the issue, but the worker stops before it can record the
-result. The next worker sees an unfinished tool call. Retrying it could
-open a second issue.
+Gitea has created the issue, but the worker stops before saving the
+result. Repeating the request would open a duplicate issue, so the next
+worker checks Gitea first:
 
-Run the [recovery demo](docs/lab-demo.md) with `make lab`. It stops the
-worker at two points and checks Gitea's own issue list after each takeover.
-
-| When the first worker stops | What the next worker does |
+| The first worker stopped | The next worker |
 |---|---|
-| Before it sends the request | Checks Gitea for the operation ID, finds no issue, and opens one. |
-| After Gitea creates the issue, before the worker saves the result | Finds the issue by its operation ID and records the result. |
+| Before sending the request | Finds no issue and opens one |
+| After Gitea created the issue | Finds the issue and records the result |
 
-Each case ends with one new issue. When a tool cannot tell whether an
-interrupted action happened, the runtime can pause for human approval.
+If a tool cannot tell whether the request went through, the job waits
+for a person.
 
-A [separate Claude API test](docs/results/kill-runs.md#with-the-intent-write-switched-off) disabled the step
-that records the worker's intent before the tool runs. All five interrupted
-jobs created duplicate issues.
+In the tests that kill workers, no job opened a duplicate issue: [206 jobs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) on
+the fake provider, [132](docs/results/kill-runs.md#runs) on the Claude API, and the [Gitea demo](docs/lab-demo.md) (`make lab`).
+With the safeguard removed, [5 of 5](docs/results/kill-runs.md#with-the-intent-write-switched-off) interrupted jobs opened a duplicate issue.
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
 
@@ -60,10 +57,6 @@ clean` stops the stack and deletes its database.
 
 ## On the Claude API
 
-- **Kill runs**, 2026-11-19, at `adc388d`: 33 jobs on each of `claude-haiku-5-5`,
-  `claude-opus-5-5` and `claude-fable-5-2`, workers killed at random times and at
-  two failpoints. Every job succeeded and no operation id has two issues.
-  `claude-fable-5-2` again at `88e652a` ([results](docs/results/kill-runs.md#runs)).
 - **Long job**, 2026-11-29, at `e2e5e97`: on `claude-sonnet-5-5` the control passed
   through 15 summaries and 3 takeovers. Its copy whose first summary lost the notices
   failed, as it must. On `claude-haiku-5-5`, 2026-11-28, the control missed 2 of 12 violations ([results](docs/results/long-job-real-model.md)).
