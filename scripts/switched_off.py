@@ -37,13 +37,23 @@ for the run's model and its jobs fit it.
 `run` and `rehearse` change files in the checkout: run them on a clean
 checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
-from the edited code; a rehearsal ends the same way, and a run with no stack
-only puts the files back. After Ctrl-C the tests end first: their process
-group gets SIGINT, and SIGKILL after a minute. While they run, SIGTERM and
-SIGHUP to the script, a kill or a closed terminal, do the same.
+from the edited code. A rehearsal ends the same way; with no stack, only the files.
 
-A run killed otherwise, as by SIGKILL, does none of it, and its tests, in a
-session of their own, may still run. Once no `pytest` of it is left:
+From the first edit on, each command of a run, its tests and its stack's
+start alike, runs in a session of its own, which a terminal's Ctrl-C does
+not reach. On Ctrl-C the script stops the command before the run's end:
+its process group gets SIGINT, and SIGKILL after a minute.
+
+During the end, Ctrl-C is held until the end is done; a `down` that hangs
+holds the run until SIGKILL. SIGTERM and SIGHUP, a kill or a closed
+terminal, do as Ctrl-C from a run's first edit, or the first start of a
+long-job run's stack, until its end is done.
+
+A signal in the few instructions between the run's last step and the start
+of its end is not covered. A run killed otherwise, as by SIGKILL, does none
+of it, and its commands may still run. Once no `pytest` or stack command of
+it is left, run the commands below.
+
 `git checkout -- .`, `docker compose -f docker-compose.yml down --remove-orphans`,
 `docker image rm agent-runtime:dev`, and `make clean` after an entry that
 edits a migration. Started without make, a run and that `down` need
@@ -69,7 +79,7 @@ import sys
 import time
 import tokenize
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from types import ModuleType
@@ -1998,8 +2008,10 @@ def searched(source: str, function: str) -> list[str] | None:
     name; and the value of each constant at the top of the file that one
     of these names. A string's value is added as well, so a message split
     over lines is found too. A function imported from another file is not
-    read, nor one that only a helper calls. Comments and docstrings are left
-    out: no assertion prints them. Raises SyntaxError.
+    read, nor one that only a helper calls. A name that the test, or for a
+    constant the helper, binds itself (`bound`) is not looked up at the top
+    of the file. Comments and docstrings are left out: no assertion prints
+    them. Raises SyntaxError.
     """
     tree = ast.parse(source)
     code, docstrings = _code_only(source, tree)
@@ -2013,14 +2025,18 @@ def searched(source: str, function: str) -> list[str] | None:
     test = functions.get(function)
     if test is None:
         return None
+    own = bound(test)
     calls = [
         functions[call.func.id]
         for call in ast.walk(test)
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
-        if call.func.id in functions and call.func.id != function
+        if call.func.id in functions.keys() - own and call.func.id != function
     ]
-    read: list[ast.AST] = [test, *dict.fromkeys(calls)]
-    names = {n.id for node in read for n in ast.walk(node) if isinstance(n, ast.Name)}
+    functions_read = [test, *dict.fromkeys(calls)]
+    names: set[str] = set()
+    for node in functions_read:
+        names |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name)} - bound(node)
+    read: list[ast.AST] = [*functions_read]
     read += [constants[name] for name in sorted(names & constants.keys())]
     texts = []
     for part in read:
@@ -2028,6 +2044,40 @@ def searched(source: str, function: str) -> list[str] | None:
         strings = (n for n in ast.walk(part) if isinstance(n, ast.Constant))
         texts += [n.value for n in strings if isinstance(n.value, str) and id(n) not in docstrings]
     return texts
+
+
+def bound(function: Function) -> set[str]:
+    """Every name `function` binds itself: there it names no function or constant of the file.
+
+    An argument, an assignment or other store target (`for`, `with`, `:=`,
+    a comprehension), an import, an `except ... as`, a nested function or
+    class, a `match` capture, a type parameter. A name bound only in a
+    nested function or lambda counts for the whole function: the lookup
+    then reads less, and an assertion found nowhere else is refused, never
+    passed.
+    """
+    names: set[str] = set()
+    for node in ast.walk(function):
+        match node:
+            case ast.arg(arg=name) | ast.ExceptHandler(name=str(name)):
+                names.add(name)
+            case ast.Name(id=name, ctx=ast.Store() | ast.Del()):
+                names.add(name)
+            case ast.alias(name=imported, asname=asname):
+                names.add(asname or imported.partition(".")[0])
+            case (
+                ast.FunctionDef(name=name)
+                | ast.AsyncFunctionDef(name=name)
+                | ast.ClassDef(name=name)
+            ) if node is not function:
+                names.add(name)
+            case ast.MatchAs(name=str(name)) | ast.MatchStar(name=str(name)):
+                names.add(name)
+            case ast.MatchMapping(rest=str(name)):
+                names.add(name)
+            case ast.TypeVar(name=name) | ast.ParamSpec(name=name) | ast.TypeVarTuple(name=name):
+                names.add(name)
+    return names
 
 
 def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:
@@ -2990,10 +3040,17 @@ def child_environment(
 
 
 def _sh(*args: str, env: Mapping[str, str]) -> None:
+    """Run a command in a process group of its own, as `in_own_group` does. Raise when it fails.
+
+    A terminal's Ctrl-C reaches the script alone: the script stops the
+    command, or lets it finish during the run's end.
+    """
     # After SIGHUP from a closed terminal, a write to it fails: the command runs all the same.
     with contextlib.suppress(OSError):
         print("+", " ".join(args), flush=True)
-    subprocess.run(args, cwd=ROOT, check=True, env=dict(env))  # noqa: S603 - fixed commands
+    status = in_own_group(list(args), env)
+    if status != 0:
+        raise subprocess.CalledProcessError(status, list(args))
 
 
 def _say(text: str) -> None:
@@ -3106,76 +3163,139 @@ STOP_STACK = (*BASE_FILE, "down", "--remove-orphans")
 def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str]) -> None:
     """Put each edited file back, then take a started stack down and remove its image.
 
-    Each step runs even when one before it raised. After an edited migration
-    a line says that the database keeps its schema; no volume is deleted.
+    Each step runs, and each file is written, even when one before it
+    failed. The errors are raised at the end: one as it is, several in one
+    group. Ctrl-C, SIGTERM and SIGHUP wait until every step is done, and
+    are raised then when nothing else is. After an edited migration a line
+    says that the database keeps its schema; no volume is deleted.
     """
-    try:
+    errors: list[BaseException] = []
+    with _held() as held:
         for path, text in originals.items():
-            (ROOT / path).write_text(text)
-    finally:
-        try:
-            if started:
+            try:
+                (ROOT / path).write_text(text)
+            except BaseException as error:  # raised below, after every other step
+                errors.append(error)
+        if started:
+            for command in (STOP_STACK, ("docker", "image", "rm", "--force", IMAGE)):
                 try:
-                    _sh(*STOP_STACK, env=env)
-                finally:
-                    _sh("docker", "image", "rm", "--force", IMAGE, env=env)
-        finally:
+                    _sh(*command, env=env)
+                except BaseException as error:  # raised below, after every other step
+                    errors.append(error)
+        try:
             if any(_inside(path, ("migrations/",)) for path in originals):
                 _say(
                     "The database keeps the schema of the edited migration. `make clean`"
                     " deletes it with every job; this run deleted no volume."
                 )
+        except OSError as error:
+            errors.append(error)
+    if len(errors) == 1:
+        raise errors[0]
+    if errors:
+        raise BaseExceptionGroup(f"the run's end failed {len(errors)} times", errors)
+    if held:
+        with contextlib.suppress(OSError):
+            _say(f"{held[0].name} came during the run's end, which ran to its finish first")
+        if held[0] == signal.SIGINT:
+            raise KeyboardInterrupt
+        raise SystemExit(128 + held[0])
+
+
+# Ctrl-C, a kill and a closed terminal.
+HELD_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
+
+
+@contextlib.contextmanager
+def _held() -> Iterator[list[signal.Signals]]:
+    """Hold Ctrl-C, SIGTERM and SIGHUP for the block: each that comes is listed, none raised."""
+    held: list[signal.Signals] = []
+
+    def hold(signum: int, frame: object) -> None:
+        held.append(signal.Signals(signum))
+
+    with _handled(HELD_SIGNALS, hold):
+        yield held
+
+
+@contextlib.contextmanager
+def _handled(
+    signums: tuple[signal.Signals, ...], handler: Callable[[int, Any], object]
+) -> Iterator[None]:
+    """`handler` handles each of `signums` in the block; the handlers before are put back after.
+
+    A signal the script ignores, as under `nohup`, stays ignored.
+    """
+    before = {signum: signal.getsignal(signum) for signum in signums}
+    try:
+        for signum, old in before.items():
+            if old is not signal.SIG_IGN:
+                signal.signal(signum, handler)
+        yield
+    finally:
+        for signum, old in before.items():
+            signal.signal(signum, signal.SIG_DFL if old is None else old)
 
 
 # pytest as a run starts it. `.env` is the stack's: through a UV_ENV_FILE that the
 # shell passes on, `uv run` would load its names into the tests.
 UV_PYTEST = ("uv", "run", "--frozen", "--no-env-file", "pytest")
-STOP_WAIT = 60.0  # seconds the tests get to end after SIGINT
-KILL_WAIT = 10.0  # seconds their processes get to go after SIGKILL
-# A kill or a closed terminal: while the tests run, each stops the run as Ctrl-C does.
+STOP_WAIT = 60.0  # seconds a command's process group gets to end after SIGINT
+KILL_WAIT = 10.0  # seconds its processes get to go after SIGKILL
+# A kill or a closed terminal: during a run, each stops it as Ctrl-C does.
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
 def run_tests(args: list[str], env: Mapping[str, str]) -> int:
-    """Run the tests in a process group of their own and return pytest's exit status.
+    """Run the tests as `in_own_group` does and return pytest's exit status."""
+    return in_own_group(args, env)
 
-    On Ctrl-C or any other exception the group gets SIGINT, and SIGKILL when
-    it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
-    exception is raised again only once every process of the group has gone,
-    so no teardown of the tests starts a container while the run takes its
-    stack down. Meanwhile SIGTERM and SIGHUP raise SystemExit, unless the
-    script ignores them, as under `nohup`; their handlers are put back after.
-    """
-    before = {signum: signal.getsignal(signum) for signum in STOP_SIGNALS}
-    for signum, handler in before.items():
-        if handler is not signal.SIG_IGN:
-            signal.signal(signum, _exit_on_signal)
-    try:
-        return _run_tests(args, env)
-    finally:
-        for signum, handler in before.items():
-            signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+def _stops_as_ctrl_c() -> contextlib.AbstractContextManager[None]:
+    """In the block SIGTERM and SIGHUP raise SystemExit, as Ctrl-C raises KeyboardInterrupt."""
+    return _handled(STOP_SIGNALS, _exit_on_signal)
 
 
 def _exit_on_signal(signum: int, frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
-def _run_tests(args: list[str], env: Mapping[str, str]) -> int:
-    # A fixed command; the node ids come from the list.
-    tests = subprocess.Popen(args, cwd=ROOT, env=dict(env), start_new_session=True)  # noqa: S603
+def in_own_group(args: list[str], env: Mapping[str, str]) -> int:
+    """Run a command in a process group of its own and return its exit status.
+
+    On Ctrl-C or any other exception the group gets SIGINT, and SIGKILL when
+    it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
+    exception is raised again once every process of the group has gone, so
+    no teardown of the tests, and no part of a stack's start, starts a
+    container while the run takes its stack down. The wait after SIGKILL is
+    bounded by KILL_WAIT: a process still there then, as one stuck in the
+    kernel, is named in a line, and the exception is raised all the same.
+    """
+    # Fixed commands; a run's node ids come from the list.
+    child = subprocess.Popen(args, cwd=ROOT, env=dict(env), start_new_session=True)  # noqa: S603
     try:
-        return tests.wait()
+        return child.wait()
     except BaseException:
         ended = False
         try:
-            _signal_group(tests.pid, signal.SIGINT)
-            ended = _group_ended(tests, STOP_WAIT)
+            _signal_group(child.pid, signal.SIGINT)
+            ended = _group_ended(child, STOP_WAIT)
         finally:
             if not ended:
-                _signal_group(tests.pid, signal.SIGKILL)
-                _group_ended(tests, KILL_WAIT)
+                _signal_group(child.pid, signal.SIGKILL)
+                if not _group_ended(child, KILL_WAIT):
+                    _left(child.pid)
         raise
+
+
+def _left(group: int) -> None:
+    """Say that a process of `group` outlived the wait after SIGKILL."""
+    # After SIGHUP from a closed terminal, a write to it fails: the run goes on to its end.
+    with contextlib.suppress(OSError):
+        _say(
+            f"process group {group} still has a process {KILL_WAIT:g} s after SIGKILL;"
+            " the run's end starts all the same"
+        )
 
 
 def _signal_group(group: int, signum: int) -> None:
@@ -3183,19 +3303,19 @@ def _signal_group(group: int, signum: int) -> None:
         os.killpg(group, signum)
 
 
-def _group_ended(tests: subprocess.Popen[bytes], seconds: float) -> bool:
-    """Whether the tests' process and every other process of its group end within `seconds`.
+def _group_ended(child: subprocess.Popen[bytes], seconds: float) -> bool:
+    """Whether `child` and every other process of its group end within `seconds`.
 
     Its group id is its pid: it leads the group it was started in.
     """
     deadline = time.monotonic() + seconds
     try:
-        tests.wait(timeout=seconds)
+        child.wait(timeout=seconds)
     except subprocess.TimeoutExpired:
         return False
     while True:
         try:
-            os.killpg(tests.pid, 0)
+            os.killpg(child.pid, 0)
         except ProcessLookupError:
             return True
         if time.monotonic() >= deadline:
@@ -3248,56 +3368,59 @@ def run(name: str, *, rehearsal: bool = False) -> int:
     originals = {path: (ROOT / path).read_text() for path in texts}
     # Set before the first stack command: a start that fails part way leaves containers.
     started = False
-    try:
-        for path, text in texts.items():
-            (ROOT / path).write_text(text)
-        _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
-        if entry.stack == "chaos":
-            (ROOT / ".chaos").mkdir(exist_ok=True)
-            # The chaos workers write their records here, as with `make chaos`.
-            (ROOT / ".chaos").chmod(0o777)
-        for command in starts:
-            started = True
-            _sh(*command, env=without_seed(env))
-        (ROOT / JUNIT).parent.mkdir(exist_ok=True)
-        (ROOT / JUNIT).unlink(missing_ok=True)
-        kept = ROOT / KILL_RECORDS
-        before = {found.name for found in kept.glob("*")}
-        nodes = [expect.node for expect in entry.expect]
-        pytest = [*UV_PYTEST, "-v", "-s", "-p", "no:cacheprovider"]
-        exit_status = run_tests([*pytest, f"--junitxml={JUNIT}", *nodes], env=env)
-        _say(f"pytest exit {exit_status}")
-        found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
-        lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
-        if entry.record is None:
-            _say("\n".join(lines))
-            return 1 if any(line.startswith("WRONG") for line in lines) else 0
-        records, trouble = new_records(kept, before, entry.record.test)
-        rules = kill_rules()
-        if rehearsal and isinstance(entry.record, Refusals):
-            # The test passes: its lines are not the result.
-            verdict, reasons = judge_rehearsal(
-                entry, found, records, trouble, head=head, rules=rules
-            )
-        else:
-            _say("\n".join(lines))
-            if rehearsal:
-                verdict, reasons = rehearse_duplicates(
-                    entry, lines, records, trouble, head=head, rules=rules
-                )
-            elif isinstance(entry.record, Duplicates):
-                verdict, reasons = judge_duplicates(
-                    entry, lines, records, trouble, head=head, provider=provider, rules=rules
+    # From the first edit until the end is done, a kill or a closed terminal ends the
+    # run as Ctrl-C does.
+    with _stops_as_ctrl_c():
+        try:
+            for path, text in texts.items():
+                (ROOT / path).write_text(text)
+            _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
+            if entry.stack == "chaos":
+                (ROOT / ".chaos").mkdir(exist_ok=True)
+                # The chaos workers write their records here, as with `make chaos`.
+                (ROOT / ".chaos").chmod(0o777)
+            for command in starts:
+                started = True
+                _sh(*command, env=without_seed(env))
+            (ROOT / JUNIT).parent.mkdir(exist_ok=True)
+            (ROOT / JUNIT).unlink(missing_ok=True)
+            kept = ROOT / KILL_RECORDS
+            before = {found.name for found in kept.glob("*")}
+            nodes = [expect.node for expect in entry.expect]
+            pytest = [*UV_PYTEST, "-v", "-s", "-p", "no:cacheprovider"]
+            exit_status = run_tests([*pytest, f"--junitxml={JUNIT}", *nodes], env=env)
+            _say(f"pytest exit {exit_status}")
+            found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
+            lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
+            if entry.record is None:
+                _say("\n".join(lines))
+                return 1 if any(line.startswith("WRONG") for line in lines) else 0
+            records, trouble = new_records(kept, before, entry.record.test)
+            rules = kill_rules()
+            if rehearsal and isinstance(entry.record, Refusals):
+                # The test passes: its lines are not the result.
+                verdict, reasons = judge_rehearsal(
+                    entry, found, records, trouble, head=head, rules=rules
                 )
             else:
-                verdict, reasons = judge_record(
-                    entry, lines, records, trouble, head=head, rules=rules
-                )
-        _say("\n".join(reasons))
-        _say(f"{verdict}: {name}")
-        return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
-    finally:
-        end_run(originals, started, quiet)
+                _say("\n".join(lines))
+                if rehearsal:
+                    verdict, reasons = rehearse_duplicates(
+                        entry, lines, records, trouble, head=head, rules=rules
+                    )
+                elif isinstance(entry.record, Duplicates):
+                    verdict, reasons = judge_duplicates(
+                        entry, lines, records, trouble, head=head, provider=provider, rules=rules
+                    )
+                else:
+                    verdict, reasons = judge_record(
+                        entry, lines, records, trouble, head=head, rules=rules
+                    )
+            _say("\n".join(reasons))
+            _say(f"{verdict}: {name}")
+            return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
+        finally:
+            end_run(originals, started, quiet)
 
 
 def run_verdicts(
@@ -3349,29 +3472,38 @@ def run_verdicts(
         return 2
     originals = {path: (ROOT / path).read_text() for path in texts}
     # A rehearsal ends the same way: its stack down and the image removed.
-    try:
-        phases = {"control": run_phase(entry, provider, "control", model)}
-        verdict, reasons = judge_verdicts(
-            entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
-        )
-        if rehearsal:
-            _say("\n".join([*reasons, f"control: {verdict}"]))
-            verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
-            _say(f"{verdict}: {name}")
-            return 0 if verdict == "REHEARSAL OK" else 1
-        if verdict == "PASS":
-            for path, text in texts.items():
-                (ROOT / path).write_text(text)
-            _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
-            phases["edited"] = run_phase(entry, provider, "edited", model)
+    # From the first stack's start until the end is done, a kill or a closed terminal
+    # ends the run as Ctrl-C does.
+    with _stops_as_ctrl_c():
+        try:
+            phases = {"control": run_phase(entry, provider, "control", model)}
             verdict, reasons = judge_verdicts(
-                entry, phases, head=head, provider=provider, rules=rules, model=model
+                entry,
+                phases,
+                head=head,
+                provider=provider,
+                rules=rules,
+                control_only=True,
+                model=model,
             )
-        _say("\n".join(reasons))
-        _say(f"{verdict}: {name}")
-        return 0 if verdict == "PASS" else 1
-    finally:
-        end_run(originals, True, quiet)
+            if rehearsal:
+                _say("\n".join([*reasons, f"control: {verdict}"]))
+                verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
+                _say(f"{verdict}: {name}")
+                return 0 if verdict == "REHEARSAL OK" else 1
+            if verdict == "PASS":
+                for path, text in texts.items():
+                    (ROOT / path).write_text(text)
+                _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
+                phases["edited"] = run_phase(entry, provider, "edited", model)
+                verdict, reasons = judge_verdicts(
+                    entry, phases, head=head, provider=provider, rules=rules, model=model
+                )
+            _say("\n".join(reasons))
+            _say(f"{verdict}: {name}")
+            return 0 if verdict == "PASS" else 1
+        finally:
+            end_run(originals, True, quiet)
 
 
 def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None = None) -> Phase:
