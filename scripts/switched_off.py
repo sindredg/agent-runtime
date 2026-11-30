@@ -51,6 +51,7 @@ Such a run is refused while the kept database holds a job that is not final:
 its workers would take it. `make clean` deletes it with the database.
 """
 
+import ast
 import contextlib
 import importlib.util
 import json
@@ -1773,15 +1774,77 @@ def check(root: Path = ROOT) -> list[str]:
         except (ValueError, SyntaxError) as error:
             problems.append(f"{name}: {error}")
         for expect in entry.expect:
-            path, _, function = expect.node.partition("::")
-            function = function.partition("[")[0]
-            test_file = root / path
-            if not test_file.is_file() or f"def {function}(" not in test_file.read_text():
-                problems.append(f"{name}: no test {expect.node}")
-            elif expect.fails_with is not None and expect.fails_with not in test_file.read_text():
-                problems.append(f"{name}: {path} has no {expect.fails_with!r}")
+            if (problem := expect_problem(expect, root)) is not None:
+                problems.append(f"{name}: {problem}")
         problems += [f"{name}: {problem}" for problem in run_problems(entry, root)]
     return problems
+
+
+def expect_problem(expect: Expect, root: Path = ROOT) -> str | None:
+    """Why an expectation does not fit its test file, or None.
+
+    The test is a function at the top of its file. Its `fails_with` is in
+    the text `searched` returns for it, so an assertion of another test of
+    the file does not count.
+    """
+    path, _, function = expect.node.partition("::")
+    function = function.partition("[")[0]
+    test_file = root / path
+    if not test_file.is_file():
+        return f"no test {expect.node}"
+    try:
+        texts = searched(test_file.read_text(), function)
+    except SyntaxError as error:
+        return f"{path} cannot be read as Python: {error.msg}, line {error.lineno}"
+    if texts is None:
+        return f"no test {expect.node}"
+    if expect.fails_with is not None and not any(expect.fails_with in text for text in texts):
+        return (
+            f"{expect.node} has no {expect.fails_with!r}: not in the test, a function of its"
+            " file it calls, or a constant of its file either names"
+        )
+    return None
+
+
+Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def searched(source: str, function: str) -> list[str] | None:
+    """The texts a test's named assertion is looked for in. None when the file has no such test.
+
+    Each is the source of: the test function, with any function nested in
+    it; each function at the top of the same file that the test calls by
+    name; and the value of each constant at the top of the file that one
+    of these names. A string's value is added as well, so a message split
+    over lines is found too. A function imported from another file is not
+    read, nor one that only a helper calls. Raises SyntaxError.
+    """
+    tree = ast.parse(source)
+    functions = {n.name: n for n in tree.body if isinstance(n, Function)}
+    constants: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            constants |= {t.id: node.value for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+            constants[node.target.id] = node.value
+    test = functions.get(function)
+    if test is None:
+        return None
+    calls = [
+        functions[call.func.id]
+        for call in ast.walk(test)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+        if call.func.id in functions and call.func.id != function
+    ]
+    read: list[ast.AST] = [test, *dict.fromkeys(calls)]
+    names = {n.id for node in read for n in ast.walk(node) if isinstance(n, ast.Name)}
+    read += [constants[name] for name in sorted(names & constants.keys())]
+    texts = []
+    for part in read:
+        texts.append(ast.get_source_segment(source, part) or "")
+        strings = (n.value for n in ast.walk(part) if isinstance(n, ast.Constant))
+        texts += [value for value in strings if isinstance(value, str)]
+    return texts
 
 
 PYTEST_NO_TESTS = 5  # pytest's exit code when it collected nothing

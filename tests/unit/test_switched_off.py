@@ -1136,6 +1136,113 @@ def test_the_check_reads_an_entrys_edits_of_one_file_together(
     assert switched_off.check(tmp_path) == []
 
 
+TWO_TESTS = """\
+LIMIT = 5
+
+
+def test_y():
+    total = 9
+    assert total <= LIMIT
+
+
+def test_z():
+    assert total <= BUDGET
+"""
+
+
+def test_an_assertion_only_in_another_test_of_the_file_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(TWO_TESTS)
+    elsewhere = replace(ENTRY, stack="none")
+    monkeypatch.setattr(switched_off, "ENTRIES", {"elsewhere": elsewhere})
+    assert switched_off.check(tmp_path) == [
+        f"elsewhere: {NODE} has no 'total <= BUDGET': not in the test, a function of its"
+        " file it calls, or a constant of its file either names"
+    ]
+    own = replace(elsewhere, expect=(switched_off.Expect(NODE, "assert total <= LIMIT"),))
+    monkeypatch.setattr(switched_off, "ENTRIES", {"own": own})
+    assert switched_off.check(tmp_path) == []
+
+
+HELPERS = """\
+import pytest
+
+from .helpers import imported
+
+PARTS = ("the job " "did not end", "unread")
+MESSAGE = "a stuck job"
+
+
+def helper(done):
+    assert done, PARTS
+
+
+def nested(gone):
+    assert gone
+
+
+def uncalled():
+    assert never
+
+
+def calls_nested():
+    nested(False)
+
+
+@pytest.mark.parametrize("case", ["a"])
+def test_y(case):
+    helper(case)
+    calls_nested()
+    imported()
+    assert case, MESSAGE
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("assert case, MESSAGE", True),
+        # A function of the file the test calls, and a constant that one names.
+        ("assert done, PARTS", True),
+        # Its value: a message split over lines is found.
+        ("the job did not end", True),
+        ("a stuck job", True),
+        # Only what the test calls itself, not what a helper calls.
+        ("assert gone", False),
+        ("assert never", False),
+        # A helper from another file is not read.
+        ("assert imported_done", False),
+    ],
+)
+def test_an_assertion_counts_in_the_test_what_it_calls_and_the_constants_either_names(
+    tmp_path: Path, text: str, found: bool
+) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(HELPERS)
+    (tmp_path / "tests" / "unit" / "helpers.py").write_text(
+        "def imported():\n    assert imported_done\n"
+    )
+    problem = switched_off.expect_problem(switched_off.Expect(f"{NODE}[a]", text), tmp_path)
+    assert (problem is None) is found, problem
+
+
+def test_a_test_file_that_is_not_python_or_lacks_the_test_is_a_problem(tmp_path: Path) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    expect = switched_off.Expect(NODE, "assert")
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text("def test_y(:\n")
+    assert switched_off.expect_problem(expect, tmp_path) == (
+        "tests/unit/test_x.py cannot be read as Python: invalid syntax, line 1"
+    )
+    # A function of that name inside a class or another function is not the test.
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(
+        "class T:\n    def test_y(self):\n        assert x\n"
+    )
+    assert switched_off.expect_problem(expect, tmp_path) == f"no test {NODE}"
+    assert switched_off.expect_problem(expect, tmp_path / "missing") == f"no test {NODE}"
+
+
 def test_pytest_collects_every_listed_test() -> None:
     assert switched_off.uncollected() == []
 
