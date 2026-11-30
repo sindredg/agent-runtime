@@ -1495,6 +1495,28 @@ def test_a_docstring_or_a_comment_is_no_assertion(tmp_path: Path, text: str, fou
     assert (problem is None) is found, problem
 
 
+# A line break of str.splitlines that Python's own parser does not count, in a string
+# and a comment above the test; and a line that ends at a lone \r, which tokenize only
+# sees when it reads with newline="".
+@pytest.mark.parametrize(
+    "source",
+    [
+        f'X = "a{sep}b"  # {sep}\n\n\ndef test_y():\n    """assert doc_only"""\n'
+        "    # assert comment_only\n    assert real_one\n"
+        for sep in ("\x0c", "\x0b", "\x1c", "\x85", "\u2028")
+    ]
+    + [
+        'X = 1\r# note\r\r\rdef test_y():\r    """assert doc_only"""\r'
+        "    # assert comment_only\r    assert real_one\r"
+    ],
+)
+def test_a_blank_lands_on_the_line_the_tree_counts(source: str) -> None:
+    texts = switched_off.searched(source, "test_y")
+    assert texts is not None
+    assert any("assert real_one" in text for text in texts)
+    assert not any("doc_only" in text or "comment_only" in text for text in texts), texts
+
+
 def test_a_test_file_that_is_not_python_or_lacks_the_test_is_a_problem(tmp_path: Path) -> None:
     (tmp_path / "tests" / "unit").mkdir(parents=True)
     expect = switched_off.Expect(NODE, "assert")

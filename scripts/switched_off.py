@@ -2030,9 +2030,11 @@ def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:
     """`source` with each comment and docstring blanked, and the ids of the docstrings' nodes.
 
     A blank takes the bytes it replaces, so a node's place in `tree`, which
-    counts UTF-8 bytes in its line, is the same in the result.
+    counts UTF-8 bytes in its line, is the same in the result. Lines end at
+    \\n, \\r and \\r\\n only, as for the tree: `str.splitlines` also ends one
+    at a form feed and the like, which would move every row after it.
     """
-    original = source.splitlines(keepends=True)
+    original = io.StringIO(source, newline="").readlines()
     lines = [line.encode() for line in original]
 
     def blank(start: tuple[int, int], end: tuple[int, int]) -> None:
@@ -2046,7 +2048,7 @@ def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:
         # tokenize counts characters; the tree and `blank` count bytes.
         return row, len(original[row - 1][:column].encode())
 
-    for token in tokenize.generate_tokens(io.StringIO(source).readline):
+    for token in tokenize.generate_tokens(io.StringIO(source, newline="").readline):
         if token.type == tokenize.COMMENT:
             blank(at(*token.start), at(*token.end))
     docstrings: set[int] = set()
