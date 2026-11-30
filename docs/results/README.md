@@ -76,9 +76,9 @@ Runs at other commits:
 | Commit | What ran | Page |
 |---|---|---|
 | `185c89b`, `81750b6` | Two switches, on branch commits. Both are entries now. | [Sandbox](sandbox.md), [Controls](controls.md) |
-| `49b9c6e` | Intent write off, fake provider and Claude API | [Kill runs](kill-runs.md#with-the-intent-write-switched-off) |
+| `49b9c6e` | Intent write off, fake provider and Claude API. Entries `intent-write-off-kills` and `intent-write-off-kills-claude`. | [Kill runs](kill-runs.md#with-the-intent-write-switched-off) |
 | `11b6792` | Seven switched-off runs | [Durability](durability.md), [Controls](controls.md) |
-| `5a5bfa6` | Stored signature changed, Claude API: 5 of 5 jobs refused | [Kill runs](kill-runs.md#with-the-stored-signature-changed) |
+| `5a5bfa6` | Stored signature changed, Claude API: 5 of 5 jobs refused. Entry `thinking-signature-changed`. | [Kill runs](kill-runs.md#with-the-stored-signature-changed) |
 | `30108d4` | The notification's 5 s timing run | [Notification](notify.md#the-first-delivery-comes-within-5-s) |
 
 ## How a kill run works

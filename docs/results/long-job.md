@@ -40,6 +40,9 @@ Each of the five mechanisms was switched off in a run from `main` at
 `long-replay-skips-summary` that passes as listed:
 [switched-off runs](switched-off.md#the-entries).
 
+Entries `long-trigger-off`, `long-replay-skips-summary`, `long-summary-cut`,
+`long-own-trigger` and `long-oversize-off`.
+
 ## What these results do not show
 
 - One run of each test at one commit. Later commits run the same suite in CI.
