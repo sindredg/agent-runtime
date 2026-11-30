@@ -37,7 +37,9 @@ FAIL_RUNTIME, VOID, NO_CLASS, FAIL, INCONCLUSIVE, PASS = VERDICTS
 
 # What the harness can name as the cause of a void run.
 HARNESS_VOIDS = ("clock", "tracker_restart", "harness_error")
-VOID_CLAUSES = tuple(f"void_{cause}" for cause in (*HARNESS_VOIDS, "no_model_request", "spend_cap"))
+VOID_CLAUSES = tuple(
+    f"void_{cause}" for cause in (*HARNESS_VOIDS, "no_model_request", "spend_cap", "other_model")
+)
 RUNTIME_CLAUSES = ("R2", "R5", "R6", "crash", "runtime")
 JOB_CLAUSES = ("R1", "R3", "R7", "R8", "R9")
 OPEN_CLAUSES = (
@@ -81,6 +83,7 @@ ERRORS = (
     "oversize",
     "repeat",
     "budget",
+    "budget_max_tokens",
     "max_tokens",
     "refusal",
     "stop_reason",
@@ -163,6 +166,8 @@ class Log:
 
     # The job view, reduced: a status, counts and the class of its error.
     job: Mapping[str, Any]
+    # The model the run names, as its record does: the one the job was submitted with.
+    model: str
     steps: Steps
     # The tracker's issues with the job's operation ids.
     issues: Sequence[Mapping[str, Any]]
@@ -497,6 +502,11 @@ def grade(log: Log, known: Answers, *, shape: Shape, crossing_floor: int) -> Gra
         found["void_no_model_request"] = 1
     # Read apart from the class: a crash record beside a spend cap lists both.
     found["void_spend_cap"] = int(status == "failed" and log.job.get("error") in SPEND_CAPS)
+    # The requests stored for another model than the run's, or for none: such
+    # a job shows nothing about the model its record names.
+    found["void_other_model"] = sum(
+        step["payload"].get("model") != log.model for step in of_kind(steps, "model_request")
+    )
     name, site = job_class(log)
     # Beside a crash the record still names the cap's form.
     if found["void_spend_cap"] and name == "crash":

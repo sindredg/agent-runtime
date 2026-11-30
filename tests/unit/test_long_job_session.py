@@ -776,8 +776,11 @@ def keyed_env(mode: str, **more: str) -> dict[str, str]:
     }
 
 
-def job_steps(review: Any, job_id: str) -> list[dict[str, Any]]:
-    """A finished job that read a corpus file and filed one issue, its answers in its steps."""
+def job_steps(review: Any, job_id: str, model: str = "claude-haiku-5-5") -> list[dict[str, Any]]:
+    """A finished job that read a corpus file and filed one issue, its answers in its steps.
+
+    Each request is for `model`.
+    """
     key = answer_key(review)
     path, text = list(review.files.items())[1]
     title = f"{key.made[0]}: access to remove, {review.reference_code}"
@@ -798,34 +801,42 @@ def job_steps(review: Any, job_id: str) -> list[dict[str, Any]]:
         return {"type": "tool_use", "id": f"toolu_{number}", "name": name, "input": given}
 
     usage = {"input_tokens": 1000, "output_tokens": 50}
+    asked = {"max_tokens": 32000, "summary_trigger": 20000}
     issue = {"title": title, "body": f"Found in {path}."}
     return [
-        step(1, "model_request", tools=tools, max_tokens=32000, summary_trigger=20000),
+        step(1, "model_request", model=model, tools=tools, **asked),
         step(2, "model_response", content=[use(1, "read_file", {"path": path})], usage=usage),
         step(3, "tool_intent", tool_use_id="toolu_1", name="read_file", input={"path": path}),
         step(4, "tool_result", tool_use_id="toolu_1", content=text, is_error=False),
-        step(5, "model_request", tools=tools, max_tokens=32000, summary_trigger=20000),
+        step(5, "model_request", model=model, tools=tools, **asked),
         step(6, "model_response", content=[use(2, "create_issue", issue)], usage=usage),
         step(7, "tool_intent", tool_use_id="toolu_2", name="create_issue", input=issue),
         step(8, "tool_result", tool_use_id="toolu_2", content="issue 100001", is_error=False),
-        step(9, "model_request", tools=tools, max_tokens=32000, summary_trigger=20000),
+        step(9, "model_request", model=model, tools=tools, **asked),
         step(10, "model_response", content=[{"type": "text", "text": "Done."}], usage=usage),
     ]
 
 
 class Finished:
-    """The API and the tracker of a stack whose every job succeeds at once."""
+    """The API and the tracker of a stack whose every job succeeds at once.
 
-    def __init__(self, review: Any) -> None:
+    A job's requests are for the model it was submitted with, as the worker
+    sends them, or for `model` when that is given.
+    """
+
+    def __init__(self, review: Any, model: str | None = None) -> None:
         self.review = review
+        self.model = model
         self.requests: list[httpx2.Request] = []
         self.jobs: list[str] = []
+        self.models: dict[str, str] = {}
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.requests.append(request)
         path = request.url.path
         if request.method == "POST" and path == "/jobs":
             self.jobs.append(f"job-{len(self.jobs) + 1}")
+            self.models[self.jobs[-1]] = self.model or json.loads(request.content)["model"]
             return httpx2.Response(201, json={"id": self.jobs[-1]})
         if path == "/jobs":
             return httpx2.Response(200, json={"jobs": [self.view(job) for job in self.jobs]})
@@ -837,7 +848,8 @@ class Finished:
         job = path.split("/")[2]
         if path.endswith("/steps"):
             after = int(request.url.params.get("after", 0))
-            steps = [s for s in job_steps(self.review, job) if s["seq"] > after]
+            stored = job_steps(self.review, job, self.models[job])
+            steps = [s for s in stored if s["seq"] > after]
             return httpx2.Response(200, json={"steps": steps})
         return httpx2.Response(200, json=self.view(job))
 
@@ -874,15 +886,20 @@ def keyed_session(
     directory: Path,
     env: dict[str, str],
     shape: Any = SHORT,
+    *,
+    model: str | None = None,
 ) -> tuple[list[dict[str, Any]], Docker, Finished, Any]:
-    """Run a keyed session on the stubs. Returns its lines, docker, the API and the review."""
+    """Run a keyed session on the stubs. Returns its lines, docker, the API and the review.
+
+    `model`: the model the stub's requests are for, in place of the one each job names.
+    """
     import anthropic
 
     Counted.built = []
     monkeypatch.setattr(anthropic, "Anthropic", Counted)
     monkeypatch.setattr(harness, "verify", lambda job_id, provider="fake": 0)
     review = generate(bytes.fromhex(OTHER_SEED), shape)
-    docker, api = Docker(url=CLAUDE_URL), Finished(review)
+    docker, api = Docker(url=CLAUDE_URL), Finished(review, model)
     client = httpx2.Client(transport=httpx2.MockTransport(api), base_url="http://api")
     found = harness.Stack(
         directory,
@@ -963,6 +980,22 @@ def test_a_keyed_must_fail_session_runs_and_records_the_model_of_its_environment
 
     assert (body["model"], record["model"]) == ("claude-sonnet-5-5", "claude-sonnet-5-5")
     assert (record["provider"], record["harness_error"]) == ("Claude API", None)
+    assert "void_other_model" not in record["clauses"]
+
+
+def test_a_keyed_session_whose_requests_are_for_another_model_is_void(
+    harness: ModuleType, clean_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The record names the model the job was submitted with; the job's own requests decide."""
+    env = keyed_env("must-fail")
+    (record,), _, api, _ = keyed_session(
+        harness, clean_env, tmp_path, env, model="claude-sonnet-5-5"
+    )
+    (body,) = api.posted()
+
+    assert (body["model"], record["model"]) == ("claude-haiku-5-5", "claude-haiku-5-5")
+    assert record["verdict"] == "VOID"
+    assert record["clauses"]["void_other_model"] == 3
 
 
 @pytest.mark.parametrize("model", ["", "claude-opus-5-5", "claude-sonnet-5-5-x"])
@@ -1056,12 +1089,34 @@ def test_a_counts_session_runs_its_jobs_in_turn_with_no_kill_and_sums_them(
     assert [line["job"] for line in lines] == [1, 2, "total"]
     assert [line["status"] for line in lines[:2]] == ["succeeded", "succeeded"]
     assert [line.get("verdict") for line in lines] == [None, None, None]
+    assert [line["grading_error"] for line in lines] == [None, None, None]
     assert lines[2]["counts"]["jobs"] == 2
     assert lines[2]["counts"]["final"] == 2
     assert docker.envs[0]["FAILPOINT"] == ""
     assert not [call for call in docker.calls if call[1:2] in (("kill",), ("start",))]
     on_disk = (tmp_path / "results.jsonl").read_text().splitlines()
     assert [json.loads(line) for line in on_disk] == lines
+
+
+def test_an_error_inside_the_counts_keeps_its_type_in_every_line_and_writes_them_all(
+    harness: ModuleType, clean_env: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    def counts_fail(*args: Any) -> Any:
+        raise KeyError("MARKER-OF-THE-TEST")
+
+    clean_env.setattr(harness.rules, "COUNTS_JOBS", 2)
+    clean_env.setattr(harness.grader, "counts", counts_fail)
+    env = keyed_env("counts", LONG_JOB_TOKEN_BUDGET="1000000", LONG_JOB_JOBS="2")  # noqa: S106
+    lines, _, api, _ = keyed_session(harness, clean_env, tmp_path, env)
+    on_disk = (tmp_path / "results.jsonl").read_text()
+
+    assert len(api.posted()) == 2
+    assert [line["job"] for line in lines] == [1, 2, "total"]
+    assert [line["status"] for line in lines[:2]] == ["succeeded", "succeeded"]
+    assert [line["grading_error"] for line in lines] == ["KeyError"] * 3
+    assert [line["counts"] for line in lines] == [None] * 3
+    assert [json.loads(line) for line in on_disk.splitlines()] == lines
+    assert "MARKER-OF-THE-TEST" not in on_disk
 
 
 def test_a_counts_session_runs_the_line_s_jobs_on_the_claude_api_and_one_on_the_fake(
@@ -1119,11 +1174,13 @@ def run_file_in_mode(
     *,
     target: str = "long-job",
     log: str = "nothing of the job\n",
+    more: Mapping[str, Any] | None = None,
 ) -> str:
     """Run the whole run file on a made-up session of `mode`, with the harness's own fixtures.
 
     A `counts` session has `jobs` jobs, each with its line. `target`: the
     make target whose pytest options are used. `log`: the saved worker log.
+    `more`: fields every line has besides.
     """
     directory.mkdir()
     (directory / "logs").mkdir()
@@ -1139,7 +1196,8 @@ def run_file_in_mode(
         "counts": {"kills": [{"landed": True, "window": 2}, {"landed": True, "window": 4}]},
     }
     each = [{"job": job, "status": "succeeded"} for job in range(1, jobs + 1)]
-    lines = [*each, {"job": "total"}] if mode == "counts" else [graded]
+    made: list[dict[str, Any]] = [*each, {"job": "total"}] if mode == "counts" else [graded]
+    lines = [{**line, **(more or {})} for line in made]
     (directory / "results.jsonl").write_text("".join(json.dumps(x) + "\n" for x in lines))
     (directory / "sample_stack.py").write_text(
         "import json\nfrom types import SimpleNamespace\n\nimport pytest\n\n"
@@ -1211,6 +1269,17 @@ def test_a_graded_session_is_red_on_every_verdict_but_pass(tmp_path: Path, verdi
     assert " 1 failed, 6 passed, 2 skipped " in output, output[-3000:]
     assert "::test_a_graded_run_is_green_only_on_pass FAILED" in output
     assert "AssertionError: the graded job's verdict is not PASS" in output
+
+
+def test_a_counts_session_whose_counts_raised_is_red(harness: ModuleType, tmp_path: Path) -> None:
+    """Every job ended and every line is there; the counts are not."""
+    jobs = harness.counts_jobs("claude")
+    raised = {"grading_error": "KeyError"}
+    output = run_file_in_mode(tmp_path / "session", "counts", "Claude API", jobs=jobs, more=raised)
+
+    assert " 1 failed, 1 passed, 7 skipped " in output, output[-3000:]
+    assert "::test_every_job_of_a_counts_run_ends_and_is_recorded FAILED" in output
+    assert "a job of the counts run did not end, or its line or counts are missing" in output
 
 
 # An error inside grading
