@@ -95,7 +95,7 @@ Tested. `tests/chaos/test_crash_loop.py`.
 With the mechanism off: with the limit removed, the job was still running
 after 180 s and had been taken over 29 times. That test ends in its wait,
 not on an assertion. The entry `takeover-cap-off` runs the store test of
-the cap instead, which fails on its named assertion.
+the cap instead, and names the assertion it must fail on.
 
 ## The step log cannot be changed without detection
 
