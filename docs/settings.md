@@ -15,8 +15,6 @@ flowchart LR
     C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
 ```
 
-- The provider is not in this picture: `make up` always puts the worker on
-  the fake. See [The Claude API](#the-claude-api).
 - In `.env`, `API_PORT` is the host port the stack publishes the API on.
   Inside the container the API listens on `0.0.0.0:8000`.
 - The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
@@ -144,7 +142,9 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `SWITCHED_OFF_MODEL` | the entry's | The model of a run on the Claude API. One the entry names, or the run does not start. |
 
 Read by the [kill runs](kill-runs.md) and the [switched-off runs](testing.md#must-fail-runs),
-not by a service. A switched-off run sets the `KILLS_*` variables from its entry and ignores any it was given.
+not by a service. The switches for failure tests are in [Testing](testing.md#failure-switches).
 
-The switches for failure tests (`FAILPOINT`, `FAILPOINT_TOOL`, `FAILPOINT_SUMMARY`,
-`CHAOS_TOOLS`, `CHAOS_LOG_DIR`) are in [Testing](testing.md#failure-switches).
+- A switched-off run sets the `KILLS_*` ones from its entry; on the Claude API it also passes on the key, and the seed to the long-job entry.
+  Of the rest it passes on only `PASSED_ON` of `scripts/switched_off.py` and `UV_*`; compose reads `.env` for others.
+- So a port or password moved in `.env` reaches the stack, not the tests: they get no `DATABASE_URL`, `APP_DATABASE_URL`,
+  `RUNTIME_API_URL`, `RUNTIME_DATABASE_URL`, `FAKE_*_URL` or `LAB_GITEA_PORT`. It needs the default ports and passwords.

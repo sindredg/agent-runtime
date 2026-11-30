@@ -23,6 +23,13 @@ flowchart LR
 - A form sent from another site's page, also one on another port of
   localhost, carries that site in `Origin`. Reads are left to the browser:
   the API sends no CORS header.
+- The API's own origin is the scheme the request came in on and its `Host`.
+  An `Origin` is compared whole: another scheme, a path, or a value that is
+  not an origin is refused.
+- Behind a proxy that ends TLS, the request comes in as http. Add
+  `FORWARDED_ALLOW_IPS` (uvicorn) to the `api` service's environment, set to
+  the address the API sees the proxy at. In the stack that is not 127.0.0.1,
+  even for a proxy on the same host. Otherwise every change a browser sends gets 403.
 - IPv6 addresses are not accepted as names, so `[::1]` is refused.
 
 The check is the package `packages/allowed_hosts/`. The fake provider, the
@@ -44,7 +51,9 @@ service name, `localhost` and `127.0.0.1`.
 | `POST /jobs/{id}/cancel` | 200 or 202 and the job |
 | `GET /healthz` | 200 while the process serves. It does not check Postgres. |
 
-FastAPI also serves `/docs`, `/redoc` and `/openapi.json`.
+`GET /openapi.json` is the API's schema. The status page is the API's only
+HTML. FastAPI's `/docs` and `/redoc` pages are off: they load a script from a
+CDN, and a script at the API's origin passes the Origin check.
 
 ## Listing jobs
 
@@ -76,7 +85,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | Status | When |
 |---|---|
 | 400 | A `Host` that is not one of the allowed names |
-| 403 | A change sent with an `Origin` that is not the API's own address |
+| 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 422 | A job id that is not a UUID, a parameter out of range, an unknown status, an unknown field, a missing question number |
