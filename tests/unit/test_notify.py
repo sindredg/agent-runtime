@@ -149,15 +149,15 @@ def test_a_redirect_is_not_followed(status: int) -> None:
 UNJOINABLE = "/" + "a" * (MAX_URL_LENGTH - 1)
 
 
-def a_redirect_then_ok() -> httpx2.MockTransport:
-    """Answers the first POST with a redirect that cannot be read, every later one with 200."""
+def a_redirect_then_ok(location: str) -> httpx2.MockTransport:
+    """Answers the first POST with a redirect to `location`, every later one with 200."""
     posts = 0
 
     def answer(request: httpx2.Request) -> httpx2.Response:
         nonlocal posts
         posts += 1
         if posts == 1:
-            return httpx2.Response(302, headers={"location": UNJOINABLE})
+            return httpx2.Response(302, headers={"location": location})
         return httpx2.Response(200)
 
     return httpx2.MockTransport(answer)
@@ -192,8 +192,12 @@ class Engine:
         yield None
 
 
+# Too long once joined; an empty host, which the client refuses with a ValueError.
+@pytest.mark.parametrize(
+    ("location", "failure"), [(UNJOINABLE, "InvalidURL"), ("//:80", "ValueError")]
+)
 def test_a_redirect_that_cannot_be_read_is_a_failed_post(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, location: str, failure: str
 ) -> None:
     """The row is recorded as failed, so it gets its backoff, and the next row goes out."""
     first, second = DUE, dataclasses.replace(DUE, question=5)
@@ -206,14 +210,14 @@ def test_a_redirect_that_cannot_be_read_is_a_failed_post(
             Engine(),  # type: ignore[arg-type]
             "http://receiver/notifications",
             asyncio.Event(),
-            a_redirect_then_ok(),
+            a_redirect_then_ok(location),
         )
     )
 
     assert delivered == 1
     assert (rows.failed, rows.delivered) == ([first], [second])
     failures = [r for r in caplog.records if r.getMessage() == "notification not delivered"]
-    assert [r.failure for r in failures] == ["InvalidURL"]  # type: ignore[attr-defined]
+    assert [r.failure for r in failures] == [failure]  # type: ignore[attr-defined]
 
 
 def test_a_proxy_named_in_the_environment_is_not_used(monkeypatch: pytest.MonkeyPatch) -> None:

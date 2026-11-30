@@ -46,13 +46,14 @@ def body(due: Due) -> dict[str, Any]:
 async def post(
     url: str, due: Due, transport: Network | None = None, *, deadline: float | None = None
 ) -> int:
-    """POST the question and return the status. Raises TimeoutError, HTTPError or InvalidURL.
+    """POST the question and return the status.
 
-    `deadline` is a time of the event loop's clock, POST_WITHIN from now by
-    default. The answer's body is left unread: the response is closed after
-    its headers. The client builds the request of a redirect also when it
-    does not follow it: a `Location` that cannot be joined to the URL raises
-    httpx2.InvalidURL, which is no HTTPError.
+    Raises TimeoutError, HTTPError, InvalidURL or ValueError. `deadline` is a
+    time of the event loop's clock, POST_WITHIN from now by default. The
+    answer's body is left unread: the response is closed after its headers.
+    The client builds the request of a redirect also when it does not follow
+    it: a `Location` that cannot be joined to the URL raises InvalidURL, and
+    one with an empty host, as `//:80`, a ValueError. Neither is an HTTPError.
     """
     if deadline is None:
         deadline = asyncio.get_running_loop().time() + POST_WITHIN
@@ -108,7 +109,7 @@ async def deliver_due(
         try:
             sending = asyncio.create_task(post(url, due, transport, deadline=deadline))
             status = await _unless_stopped(stop, sending)
-        except (TimeoutError, httpx2.HTTPError, httpx2.InvalidURL) as error:
+        except (TimeoutError, httpx2.HTTPError, httpx2.InvalidURL, ValueError) as error:
             # The type only: an error's text can hold the URL.
             failure = type(error).__name__
         else:
