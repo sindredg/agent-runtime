@@ -102,7 +102,8 @@ edited job failed on R7, R8 and R9
 ([run 46247578082](https://github.com/sindredg/agent-runtime/actions/runs/46247578082), [result](long-job-real-model.md)).
 
 `intent-write-off-kills-claude`, the same entry as `intent-write-off-kills` on
-`claude-haiku-5-5`, has no run yet.
+`claude-haiku-5-5`, ended PASS at `cc20e88`: 5 stops, 5 jobs with two issues
+for one call ([run 46527850393](https://github.com/sindredg/agent-runtime/actions/runs/46527850393), [result](kill-runs.md#with-the-intent-write-switched-off)).
 
 ## Earlier runs and outcomes
 
