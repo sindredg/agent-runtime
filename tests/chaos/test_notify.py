@@ -7,8 +7,10 @@ is the job plus the `seq` of its `approval_requested` step, as in the POST.
 - No kill: every question arrives exactly once.
 - Workers killed at random times while the receiver holds each POST: every
   question arrives at least once; repeats are counted.
-- The receiver down for 30 s: no job stops or fails for it, and every
-  question arrives within 60 s of the receiver's return.
+- The receiver down for 45 s, refusing every POST at once with a 503: no
+  job stops or fails for it, a question is refused often enough to reach
+  the last and longest wait of the retry schedule, and every question
+  arrives within 60 s of the receiver's return.
 
 A question that is answered before it was sent is closed without a POST. So
 each run answers a question only after it arrived, and the first questions
@@ -25,8 +27,6 @@ from collections import Counter
 from collections.abc import Callable
 from datetime import UTC, datetime
 from typing import Any
-
-import httpx2
 
 from runtime.logs import text_safe
 from stack_helpers import FINAL, docker
@@ -45,9 +45,19 @@ HOLD = 16.0
 HANG = 1.5
 # A kill every this many seconds, drawn from the seed, in the kill run.
 KILL_EVERY = (0.5, 2.5)
-# The receiver's time down, and the pass line after its return (G12).
-DOWN = 30.0
+# The receiver's time down, and the pass line after its return (G12). The
+# waits after a failed try are 2, 4, 8 and 16 s, then 30 s: the 30 s wait
+# starts about 30 s after a row's first try. A receiver that refuses at once
+# lets a row parked in the first 10 s or so reach it before the return. One
+# that is stopped could not: each try then fails after about 4 s, and a
+# worker posts one row at a time.
+DOWN = 45.0
 AFTER_RETURN = 60.0
+# Refused tries after which a row waits the longest step, 30 s.
+LONGEST_AFTER = 5
+# 503 answers queued for the time down: the most the receiver keeps, far
+# more than the rows use up in it.
+REFUSALS = 1000
 # Seconds a run may take to park every job and post every question.
 PARK_WITHIN = 90.0
 # A job's own deadline: far past the receiver's time down and its return.
@@ -58,27 +68,30 @@ def at(text: str) -> datetime:
     return datetime.fromisoformat(text)
 
 
-def arrivals(chaos: Chaos, jobs: list[str]) -> dict[str, list[datetime]]:
-    """When each question of these jobs reached the receiver, by its id, oldest first."""
-    found: dict[str, list[datetime]] = {}
+def posts(chaos: Chaos, jobs: list[str]) -> list[tuple[str, datetime, int]]:
+    """Each POST of these jobs' questions in the receiver's log: id, time, status it answered."""
+    found: list[tuple[str, datetime, int]] = []
     for arrival in chaos.receiver.get("/notifications").raise_for_status().json():
         body = arrival["body"]
         if isinstance(body, dict) and body.get("job_id") in jobs:
-            found.setdefault(str(body["id"]), []).append(at(arrival["received_at"]))
+            found.append((str(body["id"]), at(arrival["received_at"]), arrival["status"]))
     return found
 
 
-def wait_for_the_receiver(chaos: Chaos, timeout: float = 30.0) -> None:
-    """Wait until a started receiver answers. Its first seconds refuse or reset connections."""
-    deadline = time.monotonic() + timeout
-    while True:
-        try:
-            if chaos.receiver.get("/healthz").status_code == 200:
-                return
-        except httpx2.TransportError:
-            pass
-        assert time.monotonic() < deadline, f"the receiver did not answer in {timeout:g} s"
-        time.sleep(0.2)
+def taken(status: int) -> bool:
+    return 200 <= status < 300
+
+
+def arrivals(chaos: Chaos, jobs: list[str]) -> dict[str, list[datetime]]:
+    """When each question of these jobs reached the receiver, by its id, oldest first.
+
+    A POST the receiver refused did not reach it.
+    """
+    found: dict[str, list[datetime]] = {}
+    for key, when, status in posts(chaos, jobs):
+        if taken(status):
+            found.setdefault(key, []).append(when)
+    return found
 
 
 def questions(chaos: Chaos, jobs: list[str]) -> dict[str, dict[str, Any]]:
@@ -281,10 +294,10 @@ def test_every_question_reaches_the_receiver_when_workers_are_killed(chaos: Chao
 
 def test_every_question_reaches_the_receiver_after_it_was_down(chaos: Chaos) -> None:
     chaos.workers_up()
-    receiver = docker("docker", "compose", "ps", "--all", "--quiet", "fake-receiver").strip()
-    assert receiver, "no fake-receiver container"
-    # Stopped before the jobs start: a stop wipes the receiver's log.
-    docker("docker", "stop", receiver)
+    # Down from before the jobs start: every POST is answered 503 at once.
+    chaos.receiver.delete("/notifications").raise_for_status()
+    refuse = [{"status": 503} for _ in range(REFUSALS)]
+    chaos.receiver.post("/_fake/answers", json={"answers": refuse}).raise_for_status()
     down = time.monotonic()
     returned: datetime | None = None
     try:
@@ -294,14 +307,21 @@ def test_every_question_reaches_the_receiver_after_it_was_down(chaos: Chaos) -> 
             time.sleep(0.2)
         time.sleep(max(0.0, deadline - time.monotonic()))
         statuses = {job_id: chaos.job(job_id)["status"] for job_id in jobs}
+        # Read before the clear below, which forgets every POST.
+        while_down = posts(chaos, jobs)
         returned = datetime.now(UTC)
-        docker("docker", "start", receiver)
+        # The return: the 503s left are dropped, and every POST is taken.
+        chaos.receiver.delete("/notifications").raise_for_status()
     finally:
         if returned is None:
-            docker("docker", "start", receiver, check=False)
-        wait_for_the_receiver(chaos)
+            # The 503s left would refuse the POSTs of the tests after this one.
+            chaos.receiver.delete("/notifications")
     ended = sorted(job_id for job_id, status in statuses.items() if status in FINAL)
     not_parked = sorted(job_id for job_id, status in statuses.items() if status != "needs_approval")
+    taken_while_down = sorted({key for key, _, status in while_down if taken(status)})
+    refused = Counter(key for key, _, status in while_down if not taken(status))
+    # Questions whose next wait was the longest step when the receiver returned.
+    at_longest = sorted(key for key, count in refused.items() if count >= LONGEST_AFTER)
     # Waits past the pass line, so a late arrival is judged late, not missing.
     missing = wait_until_told(chaos, jobs, timeout=2 * AFTER_RETURN)
     arrived = arrivals(chaos, jobs)
@@ -314,7 +334,8 @@ def test_every_question_reaches_the_receiver_after_it_was_down(chaos: Chaos) -> 
     left = answer_all(chaos, jobs, timeout=PARK_WITHIN)
     problems, counts = judge(chaos, jobs, exactly_once=False)
     print(
-        f"\n{JOBS} jobs, receiver down {DOWN:g} s, slowest first arrival"
+        f"\n{JOBS} jobs, receiver down {DOWN:g} s, {sum(refused.values())} POSTs refused,"
+        f" {len(at_longest)} questions at the longest wait, slowest first arrival"
         f" {slowest} s after its return, {repeats(counts)} repeats"
     )
     record(
@@ -324,6 +345,10 @@ def test_every_question_reaches_the_receiver_after_it_was_down(chaos: Chaos) -> 
             "scenario": SCENARIO,
             "lease_seconds": SHORT_LEASE,
             "down_seconds": DOWN,
+            "down_answer": 503,
+            "refused": sum(refused.values()),
+            "most_refusals": max(refused.values(), default=0),
+            "questions_at_longest_wait": len(at_longest),
             "questions": len(counts),
             "arrivals": sum(counts.values()),
             "repeats": repeats(counts),
@@ -334,6 +359,10 @@ def test_every_question_reaches_the_receiver_after_it_was_down(chaos: Chaos) -> 
     assert ended == [], f"jobs final while the receiver was down: {ended}"
     assert not_parked == [], f"jobs not waiting when the receiver returned: {not_parked}"
     assert missing == [], f"no question reached the receiver for: {missing}"
+    assert taken_while_down == [], f"taken while the receiver was down: {taken_while_down}"
+    # A run in which no question reached the longest wait does not show the
+    # pass line against it.
+    assert at_longest, f"no question was refused {LONGEST_AFTER} times before the return"
     assert late == {}, f"arrived later than {AFTER_RETURN:g} s after the return: {late}"
     assert left == [], f"jobs not final: {left}"
     assert problems == [], "\n".join(problems)
