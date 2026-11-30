@@ -29,8 +29,9 @@ from runtime.store.status import TRANSITIONS, JobStatus
 from runtime.store.steps import StepConflict, StepKind, read_progress, read_steps
 
 from .conftest import (
-    DEADLINE,
     add_step,
+    an_hour_ahead,
+    database_now,
     expire_lease,
     in_transaction,
     move_to_the_heap_end,
@@ -54,9 +55,33 @@ def test_created_job_is_queued_and_can_be_read_back(migrated_database_url: str) 
     assert created.status is S.QUEUED
     assert created.spec == {"task": "hello"}
     assert created.token_budget == 1000
-    assert created.deadline == DEADLINE
     assert created.lease_epoch == 0
     assert created.lease_owner is None
+
+
+def test_a_test_job_made_after_a_pause_gets_its_deadline_then_and_can_be_claimed(
+    database_url: str,
+) -> None:
+    """The deadline counts from when the job is made, by the database clock.
+
+    A deadline fixed at import is in the past once the host sleeps longer
+    than it during a run, and every job made after that fails at its claim
+    (issue 225). The bracket holds for a pause of any length.
+    """
+
+    async def body(conn: AsyncConnection) -> tuple[datetime, Job, datetime, Job | None]:
+        # A pause in the run before the job is made. A host sleep is a long one.
+        await conn.execute(text("SELECT pg_sleep(0.5)"))
+        before = await database_now(conn)
+        created = await new_job(conn)
+        after = await database_now(conn)
+        return before, created, after, await claim_job(conn, worker_id="w1")
+
+    before, created, after, claimed = in_transaction(database_url, body)
+    hour = timedelta(hours=1)
+    assert before + hour <= created.deadline <= after + hour
+    assert claimed is not None
+    assert claimed.id == created.id
 
 
 def test_get_job_returns_none_for_an_unknown_id(migrated_database_url: str) -> None:
@@ -737,7 +762,7 @@ def test_payload_jsonb_cannot_hold_is_rejected_before_the_insert(
         with pytest.raises(InvalidPayload):
             await add_step(conn, job.id, 1, bad)
         with pytest.raises(InvalidPayload):
-            await create_job(conn, spec=bad, token_budget=1, deadline=DEADLINE)
+            await create_job(conn, spec=bad, token_budget=1, deadline=await an_hour_ahead(conn))
         # The transaction is still usable.
         await add_step(conn, job.id, 1, {"ok": True})
         return await read_steps(conn, job.id)

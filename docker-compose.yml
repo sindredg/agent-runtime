@@ -157,7 +157,10 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 10s
+      # The file is first touched after the start-up checks, which took over
+      # 30 s on a loaded host. A failed probe in this period does not count,
+      # and the first probe that passes ends it.
+      start_period: 60s
     depends_on:
       migrate:
         condition: service_completed_successfully
