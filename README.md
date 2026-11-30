@@ -19,7 +19,7 @@ If a tool cannot tell whether the request went through, the job waits
 for a person.
 
 In the tests that kill workers, no job opened a duplicate issue: [206 jobs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) on
-the fake provider, [132](docs/results/kill-runs.md#runs) on the Claude API, and the [Gitea demo](docs/lab-demo.md) (`make lab`).
+the fake provider, [137](docs/results/kill-runs.md#runs) on the Claude API, and the [Gitea demo](docs/lab-demo.md) (`make lab`).
 With the safeguard removed, [5 of 5](docs/results/kill-runs.md#with-the-intent-write-switched-off) interrupted jobs opened a duplicate issue.
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
@@ -60,7 +60,8 @@ clean` stops the stack and deletes its database.
 - **Long job**, 2026-11-29, at `e2e5e97`: on `claude-sonnet-5-5` the control passed
   through 15 summaries and 3 takeovers. Its copy whose first summary lost the notices
   failed, as it must. On `claude-haiku-5-5`, 2026-11-28, the control missed 2 of 12 violations ([results](docs/results/long-job-real-model.md)).
-- **Contract test**, 2026-11-29, at `e2e5e97`: the fake provider compared with `claude-sonnet-5-5`, 9 of 9 ([runs](docs/contract-test.md#runs)).
+- **Kill test**, 2026-11-30, at `cc20e88`, on `claude-sonnet-5-5`: 5 of 5 jobs stopped after the tool ran were taken over, with one issue each ([run](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet)).
+- **Contract test**, 2026-11-30, at `cc20e88`: the fake provider compared with `claude-sonnet-5-5`, 9 of 9 ([runs](docs/contract-test.md#runs)).
 - **Eight single jobs**, 2026-11-17, at `a27b0f8`, on `claude-haiku-5-5`: tools, approval, budgets, one takeover ([runs](docs/results/api.md)).
 
 The kill test prints one line per job. Four lines of [run 44623481715](https://github.com/sindredg/agent-runtime/actions/runs/44623481715)
@@ -90,7 +91,7 @@ host with one Postgres, and an API with no authentication ([Known limits](docs/l
 
 | Guarantee | Status | Evidence | Real model |
 |---|---|---|---|
-| A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs](docs/results/kill-runs.md#runs) on three models: every killed job was taken over and succeeded |
+| A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs](docs/results/kill-runs.md#runs) on three models, one test on a fourth: every killed job was taken over and succeeded |
 | An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. |
 | A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |

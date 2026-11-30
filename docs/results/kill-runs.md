@@ -37,6 +37,19 @@ the fake provider and on `claude-haiku-5-5` (below). The other three tests,
 and the Opus, Fable and `88e652a` rows, passed with no switched-off run of
 their own.
 
+### The `after_tool_ran` test on Sonnet
+
+Only that test, 5 jobs on `claude-sonnet-5-5`, at `cc20e88`, run
+[46526364136](https://github.com/sindredg/agent-runtime/actions/runs/46526364136).
+1 of 1 test passed.
+
+| Jobs | Failpoint fired | Taken over | Issues per operation id | Tokens, all jobs | Most in one job |
+|---|---|---|---|---|---|
+| 5 | 5 of 5 | 5 of 5 | 1 | 20,264 | 4,148 |
+
+No response held a `thinking` block. The random-kill and `after_tool_intent`
+tests have no Sonnet run.
+
 ### Thinking blocks sent back after a takeover
 
 The runs at `88e652a` count `thinking` blocks
@@ -73,19 +86,20 @@ at `5a5bfa6`. The 15 answered jobs are from `88e652a`.
 
 ### With the intent write switched off
 
-The same commit with the intent write removed, as branch
-`must-fail/g2-intent-skipped` (`49b9c6e`, deleted afterwards). Five jobs at
-`after_tool_ran`. The run has to end red.
+The intent write removed, five jobs at `after_tool_ran`. The first two rows
+ran the same commit as branch `must-fail/g2-intent-skipped` (`49b9c6e`,
+deleted afterwards), the last from `main` as a list entry. Each run has to end red.
 
 | Provider, model | Result | Run |
 |---|---|---|
 | Fake provider | Red. 5 of 5 jobs have two issues for one operation id. | [44602234151](https://github.com/sindredg/agent-runtime/actions/runs/44602234151) |
 | Claude API, `claude-haiku-5-5` | Red. 5 of 5 jobs have two issues for one operation id. | [44605952449](https://github.com/sindredg/agent-runtime/actions/runs/44605952449) |
+| Claude API, `claude-haiku-5-5`, from `main` at `cc20e88` | Red, judged PASS. 5 of 5 stops left two issues for one call. | [46527850393](https://github.com/sindredg/agent-runtime/actions/runs/46527850393) |
 
 The list holds this edit now, as `intent-write-off-kills` on the fake
 provider and `intent-write-off-kills-claude` on Haiku ([how they are judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)).
-The fake entry [ran from `main`](switched-off.md#the-entries) at `f712da4`;
-the Haiku entry has no run yet.
+The fake entry [ran from `main`](switched-off.md#the-entries) at `f712da4`,
+and the Haiku entry at `cc20e88` (the last row).
 
 ## What a pass does not show
 
@@ -96,8 +110,9 @@ the Haiku entry has no run yet.
   14 percent, at 95 percent confidence, and no lower.
 - A kill during a model's second call of a tool. The failpoints fire in the
   job's first `create_issue` call.
-- A `thinking` block sent back after a takeover on Haiku or Opus. Those
-  runs are from before the results counted it.
+- A `thinking` block sent back after a takeover on Haiku, Opus or Sonnet.
+  The Haiku and Opus runs are from before the results counted it; the
+  Sonnet run returned none.
 - More than one run per model, except two on `claude-fable-5-2`. GitHub
   Actions deletes a run's log after 90 days; a copy is kept outside the
   repository.
