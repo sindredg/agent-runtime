@@ -113,10 +113,10 @@ flowchart LR
 - INCONCLUSIVE: fewer than 3 jobs sent a changed block, the run is void, or
   it left no one record that is its own.
 
-`intent-write-off-kills-claude` removes the intent write: 5 jobs of the same
-test on `claude-haiku-5-5`. It passes at 3 jobs stopped once with two issues
-for one call and the test as listed. A stop that left one, or another ending
-of the test, is a FINDING ([ADR 0039](adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)). `intent-write-off-kills` runs it on the fake provider, at 5 of 5.
+`intent-write-off-kills-claude` removes the intent write: 5 jobs of the test
+on `claude-haiku-5-5`. It passes at 3 jobs with two issues for one call and
+the test as listed. A stop that left one issue, or another ending, is a
+FINDING ([ADR 0039](adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)). `intent-write-off-kills` runs it on the fake provider, at 5 of 5.
 
 `make switched-off-rehearsal` runs each keyed entry on the fake provider
 first, and is not a result.
