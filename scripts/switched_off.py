@@ -33,19 +33,23 @@ for the run's model and its jobs fit it.
 `run` and `rehearse` change files in the checkout: run them on a clean
 checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
-from the edited code; a rehearsal ends the same way, and a run with no stack
-only puts the files back. From the first edit on, each command of a run,
-its tests and its stack's start alike, runs in a session of its own, which
-a terminal's Ctrl-C does not reach. On Ctrl-C the script stops the command
-before the run's end starts: its process group gets SIGINT, and SIGKILL
-after a minute. During the end, Ctrl-C is held until the end is done.
+from the edited code. A rehearsal ends the same way; with no stack, only the files.
 
-SIGTERM and SIGHUP to the script, a kill or a closed terminal, do as Ctrl-C
-does from a run's first edit, or the first start of a long-job run's stack,
-until its end is done. A signal in the few instructions between the run's
-last step and the start of its end is not covered. A run killed otherwise,
-as by SIGKILL, does none of it, and its commands may still run. Once no
-`pytest` or stack command of it is left:
+From the first edit on, each command of a run, its tests and its stack's
+start alike, runs in a session of its own, which a terminal's Ctrl-C does
+not reach. On Ctrl-C the script stops the command before the run's end:
+its process group gets SIGINT, and SIGKILL after a minute.
+
+During the end, Ctrl-C is held until the end is done; a `down` that hangs
+holds the run until SIGKILL. SIGTERM and SIGHUP, a kill or a closed
+terminal, do as Ctrl-C from a run's first edit, or the first start of a
+long-job run's stack, until its end is done.
+
+A signal in the few instructions between the run's last step and the start
+of its end is not covered. A run killed otherwise, as by SIGKILL, does none
+of it, and its commands may still run. Once no `pytest` or stack command of
+it is left, run the commands below.
+
 `git checkout -- .`, `docker compose -f docker-compose.yml down --remove-orphans`,
 `docker image rm agent-runtime:dev`, and `make clean` after an entry that
 edits a migration. Started without make, a run and that `down` need
