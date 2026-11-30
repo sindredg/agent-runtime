@@ -46,8 +46,8 @@ flowchart LR
   approves ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and `make long-job-claude` have none: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
 - `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
-- `make up-claude`, `make kills-claude` and `make long-job-claude` start no stack while the kept database
-  holds a job that is not final: a worker with the key would take it. `make clean` deletes it.
+- `make up-claude`, `make kills-claude` and `make long-job-claude` first start Postgres alone, without the key,
+  and start no worker while it holds a job that is not final: a worker with the key would take it. `make clean` deletes it.
 
 ## Worker: job and provider
 

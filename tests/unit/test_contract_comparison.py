@@ -348,4 +348,44 @@ def test_every_assert_of_the_contract_test_says_what_it_checks() -> None:
     assert "PYTEST_DONT_REWRITE" in (ast.get_docstring(tree) or "")
     asserts = [node for node in ast.walk(tree) if isinstance(node, ast.Assert)]
     assert len(asserts) > 15
-    assert [node.lineno for node in asserts if node.msg is None] == []
+    assert [node.lineno for node in asserts if not fixed_message(node.msg)] == []
+
+
+# The names an assert's message may print: `found` holds what `differences`
+# found, which names the fake's values only.
+FAKE_ONLY = {"found"}
+
+
+def fixed_message(msg: ast.expr | None) -> bool:
+    """Whether a message is a string constant, or an f-string of names that hold no answer."""
+    if isinstance(msg, ast.Constant):
+        return isinstance(msg.value, str)
+    if isinstance(msg, ast.JoinedStr):
+        return all(
+            isinstance(part, ast.Constant)
+            or (
+                isinstance(part, ast.FormattedValue)
+                and isinstance(part.value, ast.Name)
+                and part.value.id in FAKE_ONLY
+            )
+            for part in msg.values
+        )
+    return False
+
+
+@pytest.mark.parametrize(
+    ("message", "fixed"),
+    [
+        ('"the call has an id"', True),
+        ('f"the fake returns what the API does not: {found}"', True),
+        ('f"the call is {calls[0]}"', False),
+        ('f"the answer is {first}"', False),
+        ("str(first.content)", False),
+        ('"the answer: " + first.stop_reason', False),
+        ("None", False),
+    ],
+)
+def test_a_message_that_can_hold_an_answer_is_refused(message: str, fixed: bool) -> None:
+    node = ast.parse(f"assert ok, {message}").body[0]
+    assert isinstance(node, ast.Assert)
+    assert fixed_message(node.msg) is fixed
