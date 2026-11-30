@@ -39,8 +39,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DATABASE_URL = "postgresql://runtime:runtime-dev@127.0.0.1:5432/runtime"
 DEFAULT_APP_DATABASE_URL = "postgresql://runtime_app:runtime-app-dev@127.0.0.1:5432/runtime"
 
-DEADLINE = datetime.now(UTC) + timedelta(hours=1)
-
 
 def with_engine[T](
     database_url: str, body: Callable[[AsyncEngine], Awaitable[T]], *, connections: int = 5
@@ -69,8 +67,20 @@ def in_transaction[T](database_url: str, body: Callable[[AsyncConnection], Await
     return with_engine(database_url, run)
 
 
+async def an_hour_ahead(conn: AsyncConnection) -> datetime:
+    """A deadline an hour after the database clock now.
+
+    Read when the job is made: a deadline taken once, at import, is in the
+    past after the host sleeps for an hour during a run, and every later
+    claim fails its job as overdue (issue 225).
+    """
+    return await database_now(conn) + timedelta(hours=1)
+
+
 async def new_job(conn: AsyncConnection) -> Job:
-    return await create_job(conn, spec={"task": "hello"}, token_budget=1000, deadline=DEADLINE)
+    return await create_job(
+        conn, spec={"task": "hello"}, token_budget=1000, deadline=await an_hour_ahead(conn)
+    )
 
 
 async def add_step(

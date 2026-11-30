@@ -34,10 +34,17 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --all-packages --no-editable
 
 FROM python:3.15.2-slim-trixie@sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e
+# Everything runs from /app/.venv. The base image's pip, and the wheel that
+# ensurepip keeps to install it again, are removed: nothing uses them, and pip
+# carries packages of its own. -B writes no bytecode for what pip imports.
+# tests/integration/test_runtime_image.py fails if a Python package is left
+# outside /app/.venv.
 # Services run as an unprivileged user with a fixed ID. /workspaces is where
 # the compose stack mounts the volume for job workspaces: a new volume takes
 # its owner from this directory, so the worker can write to it.
-RUN useradd --system --uid 10001 --no-create-home runtime \
+RUN python3 -B -m pip uninstall --yes --root-user-action=ignore pip \
+    && rm /usr/local/lib/python3.*/ensurepip/_bundled/pip-*.whl \
+    && useradd --system --uid 10001 --no-create-home runtime \
     && mkdir /workspaces \
     && chown 10001 /workspaces
 COPY --from=build /app/.venv /app/.venv

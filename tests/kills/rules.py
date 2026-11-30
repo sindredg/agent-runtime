@@ -37,12 +37,13 @@ TOOL = "create_issue"
 MAX_WINDOW = 300.0
 # The block type a model's reasoning comes back in. A later request sends it
 # back unchanged. The API's documentation says Claude Fable 5.2 checks such a
-# block; no run here has shown it refuse one.
+# block, and run 44901355863 showed it refuse a changed one.
 THINKING = "thinking"
 # What the error of a job holds when the API refused a `thinking` block whose
-# `signature` it could not read: the worker's words for the status, and the
-# API's two names.
-REFUSED = ("provider answered 400", "signature", "thinking")
+# `signature` it could not read: the worker's words for the status and the
+# API's phrase, as run 44901355863 recorded it. Lower case: the error is
+# compared casefolded.
+REFUSED = ("provider answered 400", "invalid `signature` in `thinking` block")
 # The API adds this when the signature is intact and the conversation before
 # the block is not the one that produced it. That is another refusal.
 OTHER_CONVERSATION = "bound to a different conversation"
@@ -397,7 +398,7 @@ def refused_after_sending_one(run: Run) -> bool:
     """Whether the job failed because the API refused the signature of a rebuilt block.
 
     The job sent one, got no answer after it, and failed with the worker's
-    words for a 400 and the API's names for the block and its signature. A
+    words for a 400 and the API's phrase for a signature it could not read. A
     400 that says the block belongs to another conversation is not counted:
     it means the conversation was rebuilt differently, not the signature.
     """

@@ -134,7 +134,8 @@ notify-timing: up
 # One switched-off run from scripts/switched_off.py, named by SWITCHED_OFF:
 # switches one mechanism off in the checkout, starts the stack, runs the tests
 # that guard it, and fails unless each ends as the list says (ADR 0021).
-# Changes the checkout: `git checkout -- .` afterwards. The entry names its
+# At the end it puts the checkout back. A run that started a stack takes it
+# down and removes agent-runtime:dev; `make up` brings it back. The entry names its
 # provider. One on the Claude API costs money, and starts only with
 # SWITCHED_OFF_PROVIDER=claude and CLAUDE_API_KEY in .env or the environment
 # (ADR 0022). SWITCHED_OFF_MODEL names its model when the entry runs on more

@@ -556,10 +556,12 @@ def test_a_results_line_gets_the_counts_of_its_jobs(rules: ModuleType) -> None:
 
 # A rebuilt thinking block: sent, answered, refused. A switched-off run is judged by these.
 
-# The API's words for a signature it could not read, as the worker stores them.
+# The API's words for a signature it could not read, as the worker stored them in
+# run 44901355863, with another request id.
 REFUSAL = (
-    "model call failed: provider answered 400: messages.3.content.0:"
-    " Invalid `signature` in `thinking` block."
+    "model call failed: provider answered 400: Error code: 400 - {'type': 'error', 'error':"
+    " {'type': 'invalid_request_error', 'message': 'messages.3.content.0: Invalid `signature`"
+    " in `thinking` block'}, 'request_id': 'req_test'}"
 )
 # Its words when the signature is intact and the conversation before the block changed.
 OTHER_CONVERSATION = REFUSAL + " The block is bound to a different conversation. Remove the block."
@@ -644,6 +646,24 @@ def test_a_block_without_a_signature_is_not_a_rebuilt_block(rules: ModuleType) -
 def test_a_400_about_another_conversation_is_not_the_refusal(rules: ModuleType) -> None:
     """It means the conversation was rebuilt differently. The signature was read."""
     assert counts(rules, refused_job(rules, OTHER_CONVERSATION)) == (True, False, False)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "messages.3.content.0: thinking: the signature field is required",
+        "a thinking block needs a signature",
+    ],
+)
+def test_a_400_that_names_the_signature_and_the_thinking_block_in_other_words_is_not_refused(
+    rules: ModuleType, message: str
+) -> None:
+    """Only the API's own phrase is the refusal, not any 400 that holds both words."""
+    error = (
+        "model call failed: provider answered 400: Error code: 400 - {'type': 'error', 'error':"
+        f" {{'type': 'invalid_request_error', 'message': '{message}'}}, 'request_id': 'req_test'}}"
+    )
+    assert counts(rules, refused_job(rules, error)) == (True, False, False)
 
 
 @pytest.mark.parametrize(
