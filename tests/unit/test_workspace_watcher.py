@@ -133,7 +133,9 @@ def test_a_walk_told_to_stop_cannot_be_measured(tmp_path: Path) -> None:
         workspace_size(tmp_path, bounds)
 
 
-@pytest.mark.parametrize("code", [errno.ENOENT, errno.ENOTDIR, errno.ELOOP])
+@pytest.mark.parametrize(
+    "code", [errno.ENOENT, errno.ENOTDIR, errno.ELOOP], ids=errno.errorcode.get
+)
 def test_a_directory_replaced_since_the_listing_is_skipped(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
@@ -148,7 +150,12 @@ def test_a_directory_replaced_since_the_listing_is_skipped(
         return real_open(path, flags, mode, dir_fd=dir_fd)
 
     monkeypatch.setattr(os, "open", swapped)
-    assert size(tmp_path) == blocks(tmp_path) + blocks(tmp_path / "d")
+    # A walk that cannot measure is a value here, so the assert below is what fails.
+    try:
+        measured: int | str = size(tmp_path)
+    except Unmeasurable as error:
+        measured = f"unmeasurable: {error}"
+    assert measured == blocks(tmp_path) + blocks(tmp_path / "d")
 
 
 def test_any_error_of_the_file_system_cannot_be_measured(

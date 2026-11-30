@@ -58,6 +58,7 @@ on:
           - intent-write-off-chaos
           - every-tool-idempotent
           - epoch-check-off
+          - takeover-cap-off
           - gitea-check-not-done
           - issue-marker-off
           - refusal-triggers-off
@@ -65,6 +66,8 @@ on:
           - budget-check-off
           - repeat-stop-off
           - claim-deadline-off
+          - cancel-check-off
+          - deadline-timer-off
           - approval-gate-off
           - approval-gate-off-chaos
           - busy-answer-fails
@@ -74,6 +77,7 @@ on:
           - provider-error-cap-off
           - stream-cut-off
           - result-cut-off
+          - list-dir-cuts-off
           - tool-timeout-off
           - halt-leaves-the-call-running
           - workspace-watcher-off
@@ -84,12 +88,15 @@ on:
           - workspace-timeout-off
           - workspace-stop-signal-off
           - workspace-walk-stop-off
+          - walk-skip-off
           - takeover-wait-for-a-request-off
           - create-deadline-off
           - abortive-close-off
           - notify-loop-off
           - notify-row-off
+          - notify-row-not-closed
           - tool-env-passed-on
+          - deny-list-without-networks
           - long-trigger-off
           - long-replay-skips-summary
           - long-summary-cut

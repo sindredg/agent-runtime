@@ -751,7 +751,16 @@ def halted_during_a_call(
             started = time.monotonic()
             async with engine.begin() as conn:
                 await cancel_job(conn, claimed.id)
-        status = await asyncio.wait_for(run, 60)
+        # Half the command's timeout: a halt that does not stop the call ends
+        # the test on this assert, not in a race with the command's own end.
+        try:
+            await asyncio.wait({run}, timeout=TIMEOUT / 2)
+            assert run.done(), f"the job's run had not ended {TIMEOUT / 2:g} s after the halt"
+        finally:
+            if not run.done():
+                run.cancel()
+                await asyncio.wait({run})
+        status = run.result()
         took = time.monotonic() - started
         if not cancel:
             took -= time_left

@@ -82,6 +82,7 @@ CHAIN_MIGRATION = "migrations/versions/0007_step_log_chain.py"
 KILLS = "tests/chaos/test_kills.py"
 FAILPOINT = f"{KILLS}::test_a_job_survives_its_worker_stopping_at_the_failpoint"
 HALT = "tests/integration/test_halt_store.py"
+HALT_WORKER = "tests/integration/test_halt_worker.py"
 SANDBOX = "tests/integration/test_sandbox.py"
 STALLED = "tests/integration/test_stalled_tool_call.py"
 CREATE_ISSUE_TESTS = "tests/unit/test_create_issue.py"
@@ -316,6 +317,18 @@ CHANGED_SIGNATURES = (
 """
 )
 
+# The cut of a command's output stream, and of a tool result, at their limits.
+STREAM_CUT = Edit(
+    "src/runtime/sandbox/output.py",
+    "            room = self.limit - len(self.kept)\n",
+    "            room = len(data)  # switched off\n",
+)
+RESULT_CUT = Edit(
+    SANDBOXED,
+    "    if len(content.encode()) > limit:\n",
+    "    if False:  # switched off: the result is not cut\n",
+)
+
 # Every run of G12 ends on the question that never reached the receiver.
 NOTIFY_EXPECT = tuple(
     Expect(f"{CHAOS_NOTIFY}::{test}", "assert missing == []")
@@ -534,6 +547,26 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
         ),
     ),
+    "takeover-cap-off": SwitchedOff(
+        issue=163,
+        what="the cap on takeovers: a job is taken over however often its worker stops",
+        edits=(
+            Edit(
+                "src/runtime/store/jobs.py",
+                "jobs.c.takeovers >= TAKEOVER_LIMIT)\n",
+                "jobs.c.takeovers < 0)  # switched off\n",
+            ),
+        ),
+        stack="up",
+        # The chaos test of the cap ends in its wait for a final job, not on an assertion.
+        expect=(
+            Expect(
+                "tests/integration/test_store.py"
+                "::test_the_sixth_takeover_fails_the_job_with_an_error_step",
+                "assert counts == [0, 1, 2, 3, 4, 5]",
+            ),
+        ),
+    ),
     "gitea-check-not-done": SwitchedOff(
         issue=158,
         what="the Gitea check of create_issue, which always says not done",
@@ -694,6 +727,50 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "assert claimed is None",
             )
             for held in ("False", "True")
+        ),
+    ),
+    "cancel-check-off": SwitchedOff(
+        issue=163,
+        what="the check that halts a running job once its cancel is requested",
+        edits=(
+            Edit(
+                "src/runtime/worker/halt.py",
+                "        if wanted:\n",
+                "        if False:  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                f"{HALT_WORKER}::test_a_cancel_stops_a_job_in_the_middle_of_a_model_call",
+                "assert run.done()",
+            ),
+            Expect(
+                f"{SANDBOX}::test_a_cancel_kills_a_running_command_and_its_container",
+                "assert run.done()",
+            ),
+        ),
+    ),
+    "deadline-timer-off": SwitchedOff(
+        issue=163,
+        what="the timer that halts a running job at its deadline",
+        edits=(
+            Edit(
+                AGENT,
+                "call_later(max(left, 0), halt.set, HaltReason.DEADLINE)\n",
+                "call_later(86400, halt.set, HaltReason.DEADLINE)  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                f"{HALT_WORKER}::test_the_deadline_stops_a_job_in_the_middle_of_a_model_call",
+                "assert run.done()",
+            ),
+            Expect(
+                f"{SANDBOX}::test_the_deadline_kills_a_running_command_and_fails_the_job",
+                "assert run.done()",
+            ),
         ),
     ),
     "approval-gate-off": SwitchedOff(
@@ -936,13 +1013,7 @@ ENTRIES: dict[str, SwitchedOff] = {
     "stream-cut-off": SwitchedOff(
         issue=158,
         what="the cut of a command's output stream at the limit",
-        edits=(
-            Edit(
-                "src/runtime/sandbox/output.py",
-                "            room = self.limit - len(self.kept)\n",
-                "            room = len(data)  # switched off\n",
-            ),
-        ),
+        edits=(STREAM_CUT,),
         stack="up",
         expect=(
             Expect(
@@ -954,18 +1025,25 @@ ENTRIES: dict[str, SwitchedOff] = {
     "result-cut-off": SwitchedOff(
         issue=158,
         what="the cut of a tool result to its limit",
-        edits=(
-            Edit(
-                SANDBOXED,
-                "    if len(content.encode()) > limit:\n",
-                "    if False:  # switched off: the result is not cut\n",
-            ),
-        ),
+        edits=(RESULT_CUT,),
         stack="up",
         expect=(
             Expect(
                 f"{SANDBOX}::test_bad_output_becomes_tool_results_and_the_job_goes_on",
                 'assert len(flood["content"].encode()) <= LIMIT',
+            ),
+        ),
+    ),
+    "list-dir-cuts-off": SwitchedOff(
+        issue=158,
+        what="both cuts of a command's output, for list_dir: the stream's and the result's",
+        edits=(STREAM_CUT, RESULT_CUT),
+        stack="up",
+        expect=(
+            Expect(
+                f"{SANDBOX}"
+                "::test_a_long_listing_with_a_bad_name_becomes_a_cut_result_and_the_job_goes_on",
+                'assert ran.job.status == "succeeded"',
             ),
         ),
     ),
@@ -1183,6 +1261,25 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
         ),
     ),
+    "walk-skip-off": SwitchedOff(
+        issue=163,
+        what="the skip of a directory that was removed or replaced during the walk",
+        edits=(
+            Edit(
+                WORKSPACE,
+                "                    if error.errno in _CHANGED:\n",
+                "                    if False:  # switched off\n",
+            ),
+        ),
+        stack="none",
+        expect=tuple(
+            Expect(
+                f"{WATCHER}::test_a_directory_replaced_since_the_listing_is_skipped[{code}]",
+                'assert measured == blocks(tmp_path) + blocks(tmp_path / "d")',
+            )
+            for code in ("ENOENT", "ENOTDIR", "ELOOP")
+        ),
+    ),
     # A request to the tracker that outlives its worker's lease (ADR 0025)
     "takeover-wait-for-a-request-off": SwitchedOff(
         issue=103,
@@ -1276,6 +1373,25 @@ ENTRIES: dict[str, SwitchedOff] = {
         stack="chaos",
         expect=NOTIFY_EXPECT,
     ),
+    "notify-row-not-closed": SwitchedOff(
+        issue=158,
+        what="the close of a notification row once its question was delivered",
+        edits=(
+            Edit(
+                "src/runtime/store/notify.py",
+                ".values(delivered_at=func.now(), closed_at=func.now())\n",
+                ".values(delivered_at=func.now())  # switched off\n",
+            ),
+        ),
+        stack="chaos",
+        expect=(
+            Expect(
+                f"{CHAOS_NOTIFY}"
+                "::test_every_question_reaches_the_receiver_exactly_once_when_nothing_fails",
+                "assert problems == []",
+            ),
+        ),
+    ),
     "tool-env-passed-on": SwitchedOff(
         issue=169,
         what="the tool container's environment, which holds nothing of the worker's",
@@ -1300,6 +1416,25 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/integration/test_secret_canary.py"
                 "::test_no_secret_reaches_a_step_a_log_line_or_an_answer_of_the_api",
                 "a secret was found in:",
+            ),
+        ),
+    ),
+    "deny-list-without-networks": SwitchedOff(
+        issue=158,
+        what="the runtime's own networks in the worker's deny list",
+        edits=(
+            Edit(
+                "src/runtime/worker/__main__.py",
+                "deny=await deny_list(docker, config.sandbox.denied_networks)\n",
+                "deny=await deny_list(docker, ())  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                "tests/integration/test_scope_in_stack.py"
+                "::test_a_scope_that_names_the_stacks_postgres_starts_no_call",
+                'assert "tool_intent" not in kinds',
             ),
         ),
     ),

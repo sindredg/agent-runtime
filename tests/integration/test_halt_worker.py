@@ -23,6 +23,9 @@ from .conftest import Stack, database_now
 
 # The pass line of G7.
 WITHIN = 5.0
+# How long a test waits for the job's run to end. A halt that never comes
+# ends the test on the assert of `ended`, not on a timeout.
+WAIT = 30.0
 
 
 class Silent:
@@ -42,6 +45,22 @@ class Silent:
 
     async def aclose(self) -> None:
         return None
+
+
+async def ended(run: asyncio.Task[JobStatus | None]) -> JobStatus | None:
+    """The status the job's run returned. One still running after WAIT seconds fails the test.
+
+    That run is cancelled and awaited first, so nothing of it is left when
+    the test's event loop closes.
+    """
+    try:
+        await asyncio.wait({run}, timeout=WAIT)
+        assert run.done(), f"the job's run had not ended {WAIT:g} s later"
+        return run.result()
+    finally:
+        if not run.done():
+            run.cancel()
+            await asyncio.wait({run})
 
 
 async def start(engine: AsyncEngine, stack: Stack, deadline_in: timedelta) -> Job:
@@ -68,7 +87,7 @@ def test_a_cancel_stops_a_job_in_the_middle_of_a_model_call(stack: Stack) -> Non
         async with engine.begin() as conn:
             requested, done = await cancel_job(conn, job.id)
         assert (done, requested.status) == (False, JobStatus.RUNNING)
-        status = await asyncio.wait_for(run, 30)
+        status = await ended(run)
         took = time.monotonic() - asked
         assert status is JobStatus.CANCELLED
         async with engine.connect() as conn:
@@ -94,9 +113,8 @@ def test_the_deadline_stops_a_job_in_the_middle_of_a_model_call(stack: Stack) ->
         async with engine.connect() as conn:
             left = (job.deadline - await database_now(conn)).total_seconds()
         started = time.monotonic()
-        status = await asyncio.wait_for(
-            run_job(engine, provider, default_tools(), job, stack.settings()), 30
-        )
+        run = asyncio.create_task(run_job(engine, provider, default_tools(), job, stack.settings()))
+        status = await ended(run)
         late = time.monotonic() - started - left
         assert status is JobStatus.FAILED
         async with engine.connect() as conn:
