@@ -13,7 +13,7 @@ from collections.abc import Sequence
 from typing import TextIO
 from uuid import UUID
 
-from asyncpg import PostgresError
+from asyncpg import PostgresError, PostgresWarning
 from sqlalchemy import text
 from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -64,7 +64,7 @@ def _reason(error: BaseException) -> str:
         # The driver's own error is behind SQLAlchemy's adapter.
         cause = error.orig.__cause__ or error.orig
     name = type(cause).__name__
-    if isinstance(cause, PostgresError):
+    if isinstance(cause, (PostgresError, PostgresWarning)):
         state = getattr(cause, "sqlstate", None)
         if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
             return f"{name} ({state})"
@@ -126,7 +126,9 @@ async def verify(
             await conn.close()
     # TypeError: asyncpg refuses a URL parameter it does not know, such as
     # libpq's `sslmode`. ValueError: it refuses the value of one it knows.
-    except (SQLAlchemyError, OSError, TypeError, ValueError) as error:
+    # PostgresWarning: a server error of SQLSTATE class 01 or 02, which
+    # asyncpg builds apart from PostgresError.
+    except (SQLAlchemyError, OSError, TypeError, ValueError, PostgresWarning) as error:
         print(f"runtime: cannot check the database: {_reason(error)}", file=err)
         return EXIT_MISMATCH if mismatched else EXIT_CANNOT_CHECK
     finally:

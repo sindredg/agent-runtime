@@ -306,8 +306,13 @@ def refusing_server(state: str) -> Iterator[tuple[int, list[str]]]:
 
 @pytest.mark.parametrize(
     ("state", "shown"),
-    [("28P01", "InvalidPasswordError (28P01)"), (f"{CONTROL}{'A' * 5000}", "UnknownPostgresError")],
-    ids=["a SQLSTATE", "not a SQLSTATE"],
+    [
+        ("28P01", "InvalidPasswordError (28P01)"),
+        # Class 01 is a warning, which asyncpg does not build as a PostgresError.
+        ("01000", "PostgresWarning (01000)"),
+        (f"{CONTROL}{'A' * 5000}", "UnknownPostgresError"),
+    ],
+    ids=["a SQLSTATE", "a warning's SQLSTATE", "not a SQLSTATE"],
 )
 def test_verify_prints_no_text_of_a_refused_login(state: str, shown: str) -> None:
     """The password `x@127.0.0.1:<port>?user=<marker>` was not URL-encoded: its tail is the user."""
