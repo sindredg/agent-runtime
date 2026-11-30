@@ -2416,6 +2416,48 @@ def test_tests_that_ignore_sigint_are_killed_after_the_wait(
         os.killpg(tests.pid, 0)
 
 
+def test_a_group_still_there_after_sigkill_is_named_before_the_stack_goes_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A stand-in group that never ends, as a process stuck in the kernel: one line names it."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    printed_at_the_down: list[str] = []
+
+    class Tests:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            self.cut = False
+
+        def wait(self, timeout: float | None = None) -> int:
+            if not self.cut:
+                self.cut = True
+                raise KeyboardInterrupt
+            raise subprocess.TimeoutExpired("pytest", timeout or 0)
+
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            printed_at_the_down.append(capsys.readouterr().out)
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+    monkeypatch.setattr(switched_off.os, "killpg", lambda group, signum: None)
+    monkeypatch.setattr(switched_off, "STOP_WAIT", 0.01)
+    monkeypatch.setattr(switched_off, "KILL_WAIT", 0.01)
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run("tool-timeout-off")
+    (out,) = printed_at_the_down
+    left = [line for line in out.splitlines() if "4242" in line]
+    assert left == [
+        "process group 4242 still has a process 0.01 s after SIGKILL;"
+        " the run's end starts all the same"
+    ]
+
+
 def test_the_workflow_reads_the_repository_only_and_keeps_no_credentials() -> None:
     """One `permissions` block, the top-level one, and each checkout drops its token."""
     assert "\npermissions:\n  contents: read\n\njobs:\n" in WORKFLOW

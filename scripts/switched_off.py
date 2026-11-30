@@ -3173,9 +3173,11 @@ def run_tests(args: list[str], env: Mapping[str, str]) -> int:
 
     On Ctrl-C or any other exception the group gets SIGINT, and SIGKILL when
     it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
-    exception is raised again only once every process of the group has gone,
-    so no teardown of the tests starts a container while the run takes its
-    stack down. Meanwhile SIGTERM and SIGHUP raise SystemExit, unless the
+    exception is raised again once every process of the group has gone, so
+    no teardown of the tests starts a container while the run takes its
+    stack down. The wait after SIGKILL is bounded by KILL_WAIT: a process
+    still there then, as one stuck in the kernel, is named in a line, and
+    the exception is raised all the same. Meanwhile SIGTERM and SIGHUP raise SystemExit, unless the
     script ignores them, as under `nohup`; their handlers are put back after.
     """
     before = {signum: signal.getsignal(signum) for signum in STOP_SIGNALS}
@@ -3206,8 +3208,19 @@ def _run_tests(args: list[str], env: Mapping[str, str]) -> int:
         finally:
             if not ended:
                 _signal_group(tests.pid, signal.SIGKILL)
-                _group_ended(tests, KILL_WAIT)
+                if not _group_ended(tests, KILL_WAIT):
+                    _left(tests.pid)
         raise
+
+
+def _left(group: int) -> None:
+    """Say that a process of `group` outlived the wait after SIGKILL."""
+    # After SIGHUP from a closed terminal, a write to it fails: the run goes on to its end.
+    with contextlib.suppress(OSError):
+        _say(
+            f"process group {group} still has a process {KILL_WAIT:g} s after SIGKILL;"
+            " the run's end starts all the same"
+        )
 
 
 def _signal_group(group: int, signum: int) -> None:
