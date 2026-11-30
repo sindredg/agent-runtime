@@ -81,7 +81,7 @@ suite `notify-timing`.
 Two entries of the [switched-off list](switched-off.md), each run once from
 `main` at `30108d4` on the chaos stack. Each ended 3 of 3 tests on
 `assert missing == []`: no question arrived. Both ended as listed again in
-the [run at `e2e5e97`](https://github.com/sindredg/agent-runtime/actions/runs/46255815491).
+the [run at `f712da4`](https://github.com/sindredg/agent-runtime/actions/runs/46384832246).
 
 | Entry | Removed | Run |
 |---|---|---|
@@ -90,7 +90,7 @@ the [run at `e2e5e97`](https://github.com/sindredg/agent-runtime/actions/runs/46
 
 The no-kill test also fails when a delivered row is not closed. That run
 was local, during the build, and is not recorded here. Its entry is
-`notify-row-not-closed`, with [no run from `main` yet](switched-off.md#entries-with-no-run-from-main-yet).
+`notify-row-not-closed`, which ended as listed in the [run at `f712da4`](https://github.com/sindredg/agent-runtime/actions/runs/46384832246).
 
 ## What these results do not show
 

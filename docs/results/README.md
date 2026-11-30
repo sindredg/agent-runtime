@@ -61,9 +61,8 @@ flowchart LR
 ## Runs with a mechanism switched off
 
 Each switch is a change to the source, made for one run and then restored.
-At `e2e5e97`, all 54 fake-provider entries of `scripts/switched_off.py` ended
-as listed, 171 of 171 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46255815491)), on GitHub from 11:09 to 11:23 UTC.
-Four switches with no entry then failed their tests before it, locally ([entries since](switched-off.md#entries-with-no-run-from-main-yet)).
+At `f712da4`, all 62 fake-provider entries of `scripts/switched_off.py` ended
+as listed, 183 of 183 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46384832246)), on GitHub from 08:48 to 09:03 UTC.
 
 The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran

@@ -10,22 +10,22 @@ The list can also say that a test passes, with the reason. Three tests of
 is the same as resuming. One test of `long-replay-skips-summary` has no
 takeover, so no worker reads a log with a summary in it.
 
-Status: tested. All 54 entries of the fake provider ran in one run from
-`main` at `e2e5e97`.
+Status: tested. All 62 entries of the fake provider ran in one run from
+`main` at `f712da4`.
 
 ```mermaid
 flowchart LR
-    S[one start,<br/>suite switched-off-all] --> N[54 entries of the<br/>fake provider, from main]
+    S[one start,<br/>suite switched-off-all] --> N[62 entries of the<br/>fake provider, from main]
     N --> J[one job each:<br/>edit, stack, tests]
-    J --> V[171 tests judged:<br/>167 failed on their assertion,<br/>4 passed as listed]
+    J --> V[183 tests judged:<br/>179 failed on their assertion,<br/>4 passed as listed]
 ```
 
 | | |
 |---|---|
-| Run | [46255815491](https://github.com/sindredg/agent-runtime/actions/runs/46255815491), 2026-11-29 |
-| Commit | `e2e5e97` |
-| Entries | 54 of 54 ended as the list says. 1 run each. |
-| Tests | 171 of 171 ended as the list says: 167 failed on their named assertion, 4 passed as listed. |
+| Run | [46384832246](https://github.com/sindredg/agent-runtime/actions/runs/46384832246), 2026-11-30 |
+| Commit | `f712da4` |
+| Entries | 62 of 62 ended as the list says. 1 run each. |
+| Tests | 183 of 183 ended as the list says: 179 failed on their named assertion, 4 passed as listed. |
 | Provider | The fake provider. No job of the run holds a secret. |
 | Where | GitHub-hosted `ubuntu-26.04` runners, one job per entry. The logs are public and kept 90 days. |
 
@@ -87,14 +87,27 @@ flowchart LR
 | `summary-split-blocks` | The summary as one text block: the window's opening message parses its lines | None | 1 |
 | `guard-drop-uncounted` | The guard's count of the packets it drops outside the scope | Normal | 1 |
 | `one-call-off` | The request for one tool call per response, and its check (ADR 0037) | None | 12 |
+| `takeover-cap-off` | The cap on takeovers | Normal | 1 |
+| `cancel-check-off` | The check that halts a running job once its cancel is requested | Normal | 2 |
+| `deadline-timer-off` | The timer that halts a running job at its deadline | Normal | 2 |
+| `walk-skip-off` | The skip of a directory removed or replaced during the walk | None | 3 |
+| `list-dir-cuts-off` | Both cuts of a command's output, for `list_dir` | Normal | 1 |
+| `notify-row-not-closed` | The close of a notification row once its question was delivered | Chaos | 1 |
+| `deny-list-without-networks` | The runtime's own networks in the worker's deny list | Normal | 1 |
+| `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the
 edited job failed on R7, R8 and R9
 ([run 46247578082](https://github.com/sindredg/agent-runtime/actions/runs/46247578082), [result](long-job-real-model.md)).
 
+`intent-write-off-kills-claude`, the same entry as `intent-write-off-kills` on
+`claude-haiku-5-5`, has no run yet.
+
 ## Earlier runs and outcomes
 
+- At `e2e5e97` the 54 entries then on the list ended as listed, 171 of 171
+  tests ([run 46255815491](https://github.com/sindredg/agent-runtime/actions/runs/46255815491), 2026-11-29).
 - A run of `long-own-trigger` at `20a2582` did not count. The test stopped
   before the takeover: a killed worker was still listed as running
   ([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
@@ -107,24 +120,6 @@ edited job failed on R7, R8 and R9
 - With the environment passed on, at `7096a5c`, the secret test found the
   provider key and the tracker token in a tool result and in two answers of the API.
 - `thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
-
-## Entries with no run from `main` yet
-
-Added after the run at `e2e5e97`. None has a recorded run yet.
-
-| Entry | Mechanism switched off | Stack | Tests |
-|---|---|---|---|
-| `takeover-cap-off` | The cap on takeovers | Normal | 1 |
-| `cancel-check-off` | The check that halts a running job once its cancel is requested | Normal | 2 |
-| `deadline-timer-off` | The timer that halts a running job at its deadline | Normal | 2 |
-| `walk-skip-off` | The skip of a directory removed or replaced during the walk | None | 3 |
-| `list-dir-cuts-off` | Both cuts of a command's output, for `list_dir` | Normal | 1 |
-| `notify-row-not-closed` | The close of a notification row once its question was delivered | Chaos | 1 |
-| `deny-list-without-networks` | The runtime's own networks in the worker's deny list | Normal | 1 |
-| `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
-
-`intent-write-off-kills-claude` is the same entry on `claude-haiku-5-5`, with
-no run either.
 
 ## What this run does not show
 
