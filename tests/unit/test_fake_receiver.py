@@ -1,14 +1,20 @@
 """The fake notification receiver in process: log POSTs, answer as queued, clear."""
 
+import asyncio
+import logging
 import time
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from fake_receiver.app import MAX_BODY_BYTES, MAX_QUEUED, create_app
+from fake_receiver.serve import serving
 
 LOCAL = "http://localhost"
+# Every logger uvicorn configures (uvicorn.config).
+UVICORN_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access", "uvicorn.asgi")
 NOTE = {"id": "j:3", "job_id": "j", "question": 3, "tool": "create_issue", "reason": "before_run"}
 
 
@@ -103,3 +109,45 @@ def test_a_queued_endless_body_keeps_coming() -> None:
             if read > 1024 * 1024:
                 break
     assert read > 1024 * 1024
+
+
+# A logger's level, handlers, `propagate` and `disabled`.
+type LoggerState = tuple[int, list[logging.Handler], bool, bool]
+
+
+def state_of(logger: logging.Logger) -> LoggerState:
+    return logger.level, logger.handlers[:], logger.propagate, logger.disabled
+
+
+def set_state(logger: logging.Logger, state: LoggerState) -> None:
+    level, logger.handlers[:], logger.propagate, logger.disabled = state
+    # setLevel, not the attribute: it also clears the cache of enabled levels.
+    logger.setLevel(level)
+
+
+def test_serving_leaves_the_loggers_of_the_process_as_it_found_them() -> None:
+    """A later test that reads records on the root logger still gets uvicorn's.
+
+    uvicorn's own logging config would leave `uvicorn.access` on WARNING, with
+    handlers of its own, off the root logger, for the rest of the process.
+    The loggers start from the state the API runs with, so a test that
+    served before this one cannot hide the change.
+    """
+    loggers = [logging.getLogger(name) for name in ("", *UVICORN_LOGGERS)]
+    kept = [state_of(logger) for logger in loggers]
+
+    async def serve() -> int:
+        async with serving(create_app()) as url:
+            response = await asyncio.to_thread(httpx2.get, f"{url}/healthz")
+            return response.status_code
+
+    try:
+        for logger in loggers[1:]:
+            set_state(logger, (logging.NOTSET, [], True, False))
+        before = [state_of(logger) for logger in loggers]
+        assert asyncio.run(serve()) == 200
+        after = [state_of(logger) for logger in loggers]
+    finally:
+        for logger, state in zip(loggers, kept, strict=True):
+            set_state(logger, state)
+    assert after == before
