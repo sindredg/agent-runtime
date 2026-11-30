@@ -605,6 +605,155 @@ def test_no_job_is_counted_on_the_fake_provider(monkeypatch: pytest.MonkeyPatch)
     assert switched_off.unfinished_problem("claude", {}) is None
 
 
+@pytest.mark.parametrize(
+    ("left", "code", "said"),
+    [
+        (0, 0, "no job of the kept database is unfinished"),
+        (3, 2, "not started: 3 jobs of an earlier run are not final"),
+        (None, 2, "not started: the jobs of the kept database could not be counted"),
+    ],
+)
+def test_the_unfinished_command_refuses_while_a_job_is_not_final(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    left: int | None,
+    code: int,
+    said: str,
+) -> None:
+    counted: list[dict[str, str]] = []
+
+    def unfinished_jobs(env: Any) -> int | None:
+        counted.append(dict(env))
+        return left
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    for name in ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"):
+        monkeypatch.setenv(name, "made-up")
+    assert switched_off.main(["unfinished"]) == code
+    out, err = capsys.readouterr()
+    assert said in (out if code == 0 else err)
+    # The count gets neither key nor the seed.
+    assert len(counted) == 1
+    assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & counted[0].keys()
+
+
+# The three keyed make targets, each with a stub docker and a stub uv. Each
+# answer of the stub docker: (output of the table check, output of the count),
+# an exit code 1 for None.
+KEY = "sk-ant-made-up-for-the-count"
+KEYED_TARGETS = {
+    "up-claude": [],
+    "kills-claude": ["KILLS_MODEL=claude-haiku-5-5"],
+    "long-job-claude": ["LONG_JOB_MODEL=claude-haiku-5-5"],
+}
+
+
+def keyed_target(
+    tmp_path: Path, target: str, table: str, count: str | None
+) -> tuple[subprocess.CompletedProcess[str], list[str]]:
+    """Run a keyed make target with stubs; return its result and the commands it ran.
+
+    make runs in `tmp_path` with the Makefile named, so a docker that the stub
+    failed to shadow finds no compose file there and starts nothing. The stub
+    uv runs this script for real and records every other command it is given.
+    """
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    log = tmp_path / "commands"
+    keys = "key=${CLAUDE_API_KEY:+claude}${ANTHROPIC_API_KEY:+anthropic}"
+    answer = "exit 1" if count is None else f"echo {count}"
+    (stub / "docker").write_text(
+        "#!/bin/sh\n"
+        f'echo "docker $* {keys}" >> {log}\n'
+        f'case "$*" in *to_regclass*) echo {table};; *"count("*) {answer};; esac\n'
+    )
+    (stub / "uv").write_text(
+        "#!/bin/sh\n"
+        f'echo "uv $* {keys}" >> {log}\n'
+        f'case "$4" in scripts/switched_off.py) shift 4; exec {sys.executable} {SCRIPT} "$@";;'
+        " esac\n"
+    )
+    for program in ("docker", "uv"):
+        (stub / program).chmod(0o755)
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("CLAUDE_API_KEY", "ANTHROPIC_API_KEY")
+        and not name.startswith(("KILLS_", "LONG_JOB_", "MAKE"))
+    }
+    done = subprocess.run(  # noqa: S603 - fixed program and targets
+        [  # noqa: S607
+            "make",
+            "--no-print-directory",
+            "-f",
+            str(ROOT / "Makefile"),
+            target,
+            *KEYED_TARGETS[target],
+        ],
+        cwd=tmp_path,
+        env={
+            **environment,
+            "PATH": f"{stub}:{os.environ['PATH']}",
+            "DOCKER_GID": "0",
+            "CLAUDE_API_KEY": KEY,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    return done, log.read_text().splitlines() if log.exists() else []
+
+
+def started(commands: list[str]) -> list[str]:
+    """The stack starts among the commands: the count's Postgres-only start is not one."""
+    return [
+        line for line in commands if line.startswith("docker compose") and " up --build" in line
+    ]
+
+
+@pytest.mark.parametrize("target", list(KEYED_TARGETS))
+@pytest.mark.parametrize(
+    ("count", "said"),
+    [
+        ("2", "not started: 2 jobs of an earlier run are not final"),
+        (None, "not started: the jobs of the kept database could not be counted"),
+    ],
+    ids=["unfinished", "not-counted"],
+)
+def test_a_keyed_make_target_refuses_before_its_stack_while_a_job_is_not_final(
+    tmp_path: Path, target: str, count: str | None, said: str
+) -> None:
+    done, commands = keyed_target(tmp_path, target, "t", count)
+    assert done.returncode != 0
+    assert said in done.stderr
+    assert started(commands) == []
+    counts = [line for line in commands if "scripts/switched_off.py unfinished" in line]
+    assert len(counts) == 1
+    # Postgres started alone, then the two questions to it, all without the key.
+    after = commands[commands.index(counts[0]) + 1 :]
+    assert [line.split(" up ", 1)[-1].split()[:2] for line in after[:1]] == [["--wait", "postgres"]]
+    assert len(after) == 3
+    assert [line for line in [counts[0], *after] if not line.endswith(" key=")] == []
+    assert KEY not in done.stdout + done.stderr
+
+
+@pytest.mark.parametrize("target", list(KEYED_TARGETS))
+@pytest.mark.parametrize(
+    ("table", "count"), [("t", "0"), ("f", None)], ids=["none-left", "new-volume"]
+)
+def test_a_keyed_make_target_starts_its_stack_after_a_count_of_none(
+    tmp_path: Path, target: str, table: str, count: str | None
+) -> None:
+    """A new volume has no `jobs` table, as on each machine of the Manual runs workflow."""
+    done, commands = keyed_target(tmp_path, target, table, count)
+    assert done.returncode == 0, done.stderr
+    (start,) = started(commands)
+    counts = [i for i, line in enumerate(commands) if "scripts/switched_off.py unfinished" in line]
+    assert counts and counts[0] < commands.index(start)
+    assert KEY not in done.stdout + done.stderr
+
+
 # The environment of a run
 
 INHERITED = {
