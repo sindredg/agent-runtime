@@ -1,19 +1,29 @@
 # agent-runtime
 
-agent-runtime is for AI agent jobs that run unattended for minutes or hours
-and act on other systems, such as opening issues or running commands. If the
-worker running such a job dies, the job must not be lost and no side effect
-may happen twice.
+A Python runtime for long-running AI agent jobs. Workers record model calls
+and tool actions in Postgres. If a worker stops, another can take over when
+the lease expires and continue from the step log.
 
-When a worker stops, another takes the job over from the step log in
-Postgres. An unsafe tool call does not run twice without a person's approval.
-Jobs also get token budgets, deadlines, cancel, approval before risky calls,
-and a container for each shell command.
+## What if a worker stops after opening an issue?
 
-Each tested guarantee has a test with a pass line fixed before the run, and
-a run with the mechanism switched off that the test catches. The kill runs
-also passed on the Claude API. Main limits: one host with one Postgres, and
-an API with no authentication ([Known limits](docs/limits.md)).
+Gitea creates the issue, but the worker stops before it can record the
+result. The next worker sees an unfinished tool call. Retrying it could
+open a second issue.
+
+Run the [recovery demo](docs/lab-demo.md) with `make lab`. It stops the
+worker at two points and checks Gitea's own issue list after each takeover.
+
+| When the first worker stops | What the next worker does |
+|---|---|
+| Before it sends the request | Checks Gitea for the operation ID, finds no issue, and opens one. |
+| After Gitea creates the issue, before the worker saves the result | Finds the issue by its operation ID and records the result. |
+
+Each case ends with one new issue. When a tool cannot tell whether an
+interrupted action happened, the runtime can pause for human approval.
+
+A [separate Claude API test](docs/results/kill-runs.md#with-the-intent-write-switched-off) disabled the step
+that records the worker's intent before the tool runs. All five interrupted
+jobs created duplicate issues.
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
 
@@ -44,9 +54,6 @@ step, and the outcome:
    6  model_response  stop_reason=end_turn tokens=553+22 The file hello.txt holds a short greeting. The job is done.
 succeeded  tokens_used=1079
 ```
-
-The fake provider scripts the model responses. The worker reads
-`hello.txt` from the job workspace and records its contents in `tool_result`.
 
 Next: [the other examples, job files and the CLI](docs/usage.md). `make
 clean` stops the stack and deletes its database.
@@ -84,10 +91,14 @@ Status and evidence are from one run at `e2e5e97` of the suites named on
 provider. CI runs the suites on each pull request that changes more than
 `docs/`, with 20 kills. A check that no switched-off run reached is named with its result.
 
+Each tested guarantee has a test with a pass line fixed before the run, and
+a run with the mechanism switched off that the test catches. Main limits: one
+host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
+
 | Guarantee | Status | Evidence | Real model |
 |---|---|---|---|
 | A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs](docs/results/kill-runs.md#runs) on three models: every killed job was taken over and succeeded |
-| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. [Intent write off](docs/results/kill-runs.md#with-the-intent-write-switched-off) on Haiku: the test failed, as it must. |
+| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. |
 | A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
 | Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel) | Budget only, in [two single jobs](docs/results/api.md#the-runs). No deadline or cancel run. |
