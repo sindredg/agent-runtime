@@ -36,7 +36,8 @@ from the edited code; a rehearsal ends the same way, and a run with no stack
 only puts the files back. After Ctrl-C the tests end first: their process
 group gets SIGINT, and SIGKILL after a minute.
 
-A killed run does none of it: then `git checkout -- .`,
+A killed run does none of it, and its tests, in a session of their own,
+may still run. Once no `pytest` of it is left: `git checkout -- .`,
 `docker compose -f docker-compose.yml down --remove-orphans`,
 `docker image rm agent-runtime:dev`, and `make clean` after an entry that
 edits a migration. Started without make, a run and that `down` need
