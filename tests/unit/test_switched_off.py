@@ -16,6 +16,7 @@ import json
 import os
 import re
 import signal
+import sqlite3
 import subprocess
 import sys
 import textwrap
@@ -31,7 +32,7 @@ from uuid import UUID
 
 import pytest
 
-from runtime.store.status import FINAL_STATUSES
+from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.worker.replay import replay
 
@@ -559,6 +560,15 @@ def test_the_jobs_that_are_not_final_are_counted_with_postgres_alone(
     assert set(re.findall(r"'(\w+)'", switched_off.UNFINISHED)) == {
         status.value for status in FINAL_STATUSES
     }
+
+
+def test_the_count_takes_the_jobs_that_are_not_final_and_no_other() -> None:
+    """The SQL itself, on a table with one job in each of the store's statuses."""
+    with contextlib.closing(sqlite3.connect(":memory:")) as db:
+        db.execute("CREATE TABLE jobs (status TEXT NOT NULL)")
+        db.executemany("INSERT INTO jobs VALUES (?)", [(status.value,) for status in JobStatus])
+        ((counted,),) = db.execute(switched_off.UNFINISHED).fetchall()
+    assert counted == len(JobStatus) - len(FINAL_STATUSES) == 4
 
 
 def test_a_database_without_a_jobs_table_holds_no_unfinished_job(
