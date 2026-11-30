@@ -289,6 +289,26 @@ def test_a_skipped_intent_shows_as_a_duplicate(rules: ModuleType) -> None:
     ]
 
 
+def test_the_record_counts_the_jobs_stopped_once_with_two_issues_for_one_call(
+    rules: ModuleType,
+) -> None:
+    """What a run with the intent write removed is judged by: each stop left a second issue."""
+    duplicated = rules.Run(job(takeovers=1), [result(2)], {OPERATION: [7, 8]})
+    approved = rules.Run(
+        job(takeovers=1), [intent(1), result(2)], {OPERATION: [7, 8]}, {OPERATION: 1}
+    )
+    runs = [duplicated, after_ran(rules), duplicated, approved, duplicated]
+    assert rules.failpoint_record(runs, [1, 1, 2, 1, 0]) == {
+        "failpoint_fired": 5,
+        # The third stopped twice, the fifth not at all, the fourth's rerun was approved.
+        "jobs_stopped_once_with_two_issues_for_one_call": 1,
+    }
+    every = rules.failpoint_record([duplicated] * 5, [1] * 5)
+    assert every == {"failpoint_fired": 5, "jobs_stopped_once_with_two_issues_for_one_call": 5}
+    with pytest.raises(ValueError):
+        rules.failpoint_record(runs, [1])
+
+
 def test_the_failpoint_is_judged_on_the_first_call_of_the_tool(rules: ModuleType) -> None:
     """A second issue the model opens later is a call of its own."""
     steps = [

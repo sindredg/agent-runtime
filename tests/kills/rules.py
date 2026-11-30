@@ -301,6 +301,24 @@ def failpoint_problems(run: Run, failpoint: str, fired: int) -> list[str]:
     return found
 
 
+def failpoint_record(runs: list[Run], fired: list[int]) -> dict[str, int]:
+    """What a failpoint test's jobs show of the failpoint, for its record.
+
+    `fired` holds how often the workers' logs have the failpoint line for
+    each job, in the order of `runs`. The second count is the jobs whose
+    worker the failpoint stopped once and whose tracker has two issues for
+    one operation id. In a normal run it is 0. With the intent write
+    removed, the next worker runs the call again, so every stopped job
+    counts (scripts/switched_off.py reads it).
+    """
+    return {
+        "failpoint_fired": sum(fired),
+        "jobs_stopped_once_with_two_issues_for_one_call": sum(
+            count == 1 and bool(run.duplicates()) for run, count in zip(runs, fired, strict=True)
+        ),
+    }
+
+
 def block_types(run: Run) -> dict[str, int]:
     """How many blocks of each type the job's model responses hold."""
     counted: dict[str, int] = {}

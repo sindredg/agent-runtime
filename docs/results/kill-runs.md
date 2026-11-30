@@ -82,6 +82,11 @@ The same commit with the intent write removed, as branch
 | Fake provider | Red. 5 of 5 jobs have two issues for one operation id. | [44602234151](https://github.com/sindredg/agent-runtime/actions/runs/44602234151) |
 | Claude API, `claude-haiku-5-5` | Red. 5 of 5 jobs have two issues for one operation id. | [44605952449](https://github.com/sindredg/agent-runtime/actions/runs/44605952449) |
 
+The list holds this edit now, as `intent-write-off-kills` on the fake
+provider and `intent-write-off-kills-claude` on Haiku
+([how they are judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)).
+Neither has a run from `main` yet.
+
 ## What a pass does not show
 
 - The order of the requests the provider got. On the fake provider the

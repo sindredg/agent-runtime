@@ -9,7 +9,8 @@ is a finding for the results page, not a reason to change the entry.
 The Manual runs workflow runs one entry, or every entry of the fake provider
 with one job each, on `main` (ADR 0021). An entry names its provider. One on
 the Claude API runs in a job that holds the key, and is judged by a record
-as well. On the kills stack that is the kill runner's record (ADR 0022). On
+as well. On the kills stack that is the kill runner's record (ADR 0022,
+0039), which an entry of the fake provider there is judged by too. On
 the long stack it is the long-job harness's: two graded jobs, a control on
 the checkout as it is and, only after it passed, one with the edit made.
 Such an entry starts only while the token bound of keyed long jobs is set
@@ -51,8 +52,10 @@ Such a run is refused while the kept database holds a job that is not final:
 its workers would take it. `make clean` deletes it with the database.
 """
 
+import ast
 import contextlib
 import importlib.util
+import io
 import json
 import os
 import re
@@ -60,6 +63,7 @@ import signal
 import subprocess
 import sys
 import time
+import tokenize
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -81,6 +85,7 @@ CHAIN_MIGRATION = "migrations/versions/0007_step_log_chain.py"
 KILLS = "tests/chaos/test_kills.py"
 FAILPOINT = f"{KILLS}::test_a_job_survives_its_worker_stopping_at_the_failpoint"
 HALT = "tests/integration/test_halt_store.py"
+HALT_WORKER = "tests/integration/test_halt_worker.py"
 SANDBOX = "tests/integration/test_sandbox.py"
 STALLED = "tests/integration/test_stalled_tool_call.py"
 CREATE_ISSUE_TESTS = "tests/unit/test_create_issue.py"
@@ -194,6 +199,10 @@ SENT = "jobs_that_sent_a_rebuilt_thinking_block"
 ANSWERED = "jobs_answered_after_sending_one"
 REFUSED = "jobs_refused_after_sending_one"
 JUDGED = (SENT, ANSWERED, REFUSED, "failed_runs", "problems")
+# The counts of a failpoint test's record that a `Duplicates` entry is judged by.
+FIRED = "failpoint_fired"
+DUPLICATED = "jobs_stopped_once_with_two_issues_for_one_call"
+JUDGED_DUPLICATES = (FIRED, DUPLICATED)
 
 
 @dataclass(frozen=True)
@@ -224,6 +233,21 @@ class Refusals:
     # The `test` of the record.
     test: str
     # With fewer refused jobs than this the run shows too little: inconclusive.
+    at_least: int
+
+
+@dataclass(frozen=True)
+class Duplicates:
+    """What the kill runner's record of a failpoint test must show, besides the test's failure.
+
+    With the intent write removed, the worker the failpoint stops after the
+    tool ran leaves a call with no intent, and the next worker runs it
+    again. Each stop leaves two issues for one operation id (ADR 0039).
+    """
+
+    # The `test` of the record.
+    test: str
+    # With fewer jobs that show it than this the run shows too little: inconclusive.
     at_least: int
 
 
@@ -263,7 +287,7 @@ class SwitchedOff:
     # On the Claude API: the jobs of the run. On the kills stack the most the
     # test may submit; on the long stack the control and the edited job.
     runs: int = 0
-    record: Refusals | Verdicts | None = None
+    record: Refusals | Duplicates | Verdicts | None = None
 
 
 # The first summary's text when its notices are dropped: the task and the rules
@@ -313,6 +337,28 @@ CHANGED_SIGNATURES = (
             if isinstance(signature, str) and signature:
                 block["signature"] = ("B" if signature[0] == "A" else "A") + signature[1:]
 """
+)
+
+# The intent written before a tool call runs, removed.
+INTENT_WRITE_OFF = Edit(
+    AGENT,
+    "    await writer.append(StepKind.TOOL_INTENT, intent)\n",
+    "    pass  # switched off: no intent\n",
+)
+AFTER_TOOL_RAN = (
+    f"{KILL_RUNS}::test_jobs_survive_their_worker_stopping_inside_the_call[after_tool_ran]"
+)
+
+# The cut of a command's output stream, and of a tool result, at their limits.
+STREAM_CUT = Edit(
+    "src/runtime/sandbox/output.py",
+    "            room = self.limit - len(self.kept)\n",
+    "            room = len(data)  # switched off\n",
+)
+RESULT_CUT = Edit(
+    SANDBOXED,
+    "    if len(content.encode()) > limit:\n",
+    "    if False:  # switched off: the result is not cut\n",
 )
 
 # Every run of G12 ends on the question that never reached the receiver.
@@ -458,13 +504,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         what="sending a stored `thinking` block back as it was stored",
         edits=(Edit(AGENT, REPLAY, CHANGED_SIGNATURES),),
         stack="kills",
-        expect=(
-            Expect(
-                f"{KILL_RUNS}::test_jobs_survive_their_worker_stopping_inside_the_call"
-                "[after_tool_ran]",
-                "assert not failures",
-            ),
-        ),
+        expect=(Expect(AFTER_TOOL_RAN, "assert not failures"),),
         provider="claude",
         model="claude-fable-5-2",
         runs=5,
@@ -483,13 +523,7 @@ ENTRIES: dict[str, SwitchedOff] = {
     "intent-write-off-chaos": SwitchedOff(
         issue=158,
         what="the step that records a tool call's intent before it runs",
-        edits=(
-            Edit(
-                AGENT,
-                "    await writer.append(StepKind.TOOL_INTENT, intent)\n",
-                "    pass  # switched off: no intent\n",
-            ),
-        ),
+        edits=(INTENT_WRITE_OFF,),
         stack="chaos",
         expect=(
             Expect(
@@ -498,6 +532,28 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
             Expect(f"{FAILPOINT}[after_tool_ran]", "assert verdict(run, uninterrupted) == []"),
         ),
+    ),
+    # The same edit, judged by what is left when the job is over: also on a real model.
+    "intent-write-off-kills": SwitchedOff(
+        issue=150,
+        what="the step that records a tool call's intent before it runs, in the kill runs",
+        edits=(INTENT_WRITE_OFF,),
+        stack="kills",
+        expect=(Expect(AFTER_TOOL_RAN, "assert not failures"),),
+        runs=5,
+        # The fake provider answers every job the same way: each stop shows it.
+        record=Duplicates(test="failpoint after_tool_ran", at_least=5),
+    ),
+    "intent-write-off-kills-claude": SwitchedOff(
+        issue=150,
+        what="the step that records a tool call's intent before it runs, on the Claude API",
+        edits=(INTENT_WRITE_OFF,),
+        stack="kills",
+        expect=(Expect(AFTER_TOOL_RAN, "assert not failures"),),
+        provider="claude",
+        model="claude-haiku-5-5",
+        runs=5,
+        record=Duplicates(test="failpoint after_tool_ran", at_least=3),
     ),
     "every-tool-idempotent": SwitchedOff(
         issue=158,
@@ -530,6 +586,26 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/chaos/test_stale_worker.py"
                 "::test_a_worker_paused_past_its_lease_writes_nothing_when_it_wakes",
                 "assert stale_steps == []",
+            ),
+        ),
+    ),
+    "takeover-cap-off": SwitchedOff(
+        issue=163,
+        what="the cap on takeovers: a job is taken over however often its worker stops",
+        edits=(
+            Edit(
+                "src/runtime/store/jobs.py",
+                "jobs.c.takeovers >= TAKEOVER_LIMIT)\n",
+                "jobs.c.takeovers < 0)  # switched off\n",
+            ),
+        ),
+        stack="up",
+        # The chaos test of the cap ends in its wait for a final job, not on an assertion.
+        expect=(
+            Expect(
+                "tests/integration/test_store.py"
+                "::test_the_sixth_takeover_fails_the_job_with_an_error_step",
+                "assert counts == [0, 1, 2, 3, 4, 5]",
             ),
         ),
     ),
@@ -693,6 +769,50 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "assert claimed is None",
             )
             for held in ("False", "True")
+        ),
+    ),
+    "cancel-check-off": SwitchedOff(
+        issue=163,
+        what="the check that halts a running job once its cancel is requested",
+        edits=(
+            Edit(
+                "src/runtime/worker/halt.py",
+                "        if wanted:\n",
+                "        if False:  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                f"{HALT_WORKER}::test_a_cancel_stops_a_job_in_the_middle_of_a_model_call",
+                "assert run.done()",
+            ),
+            Expect(
+                f"{SANDBOX}::test_a_cancel_kills_a_running_command_and_its_container",
+                "assert run.done()",
+            ),
+        ),
+    ),
+    "deadline-timer-off": SwitchedOff(
+        issue=163,
+        what="the timer that halts a running job at its deadline",
+        edits=(
+            Edit(
+                AGENT,
+                "call_later(max(left, 0), halt.set, HaltReason.DEADLINE)\n",
+                "call_later(86400, halt.set, HaltReason.DEADLINE)  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                f"{HALT_WORKER}::test_the_deadline_stops_a_job_in_the_middle_of_a_model_call",
+                "assert run.done()",
+            ),
+            Expect(
+                f"{SANDBOX}::test_the_deadline_kills_a_running_command_and_fails_the_job",
+                "assert run.done()",
+            ),
         ),
     ),
     "approval-gate-off": SwitchedOff(
@@ -935,13 +1055,7 @@ ENTRIES: dict[str, SwitchedOff] = {
     "stream-cut-off": SwitchedOff(
         issue=158,
         what="the cut of a command's output stream at the limit",
-        edits=(
-            Edit(
-                "src/runtime/sandbox/output.py",
-                "            room = self.limit - len(self.kept)\n",
-                "            room = len(data)  # switched off\n",
-            ),
-        ),
+        edits=(STREAM_CUT,),
         stack="up",
         expect=(
             Expect(
@@ -953,18 +1067,25 @@ ENTRIES: dict[str, SwitchedOff] = {
     "result-cut-off": SwitchedOff(
         issue=158,
         what="the cut of a tool result to its limit",
-        edits=(
-            Edit(
-                SANDBOXED,
-                "    if len(content.encode()) > limit:\n",
-                "    if False:  # switched off: the result is not cut\n",
-            ),
-        ),
+        edits=(RESULT_CUT,),
         stack="up",
         expect=(
             Expect(
                 f"{SANDBOX}::test_bad_output_becomes_tool_results_and_the_job_goes_on",
                 'assert len(flood["content"].encode()) <= LIMIT',
+            ),
+        ),
+    ),
+    "list-dir-cuts-off": SwitchedOff(
+        issue=158,
+        what="both cuts of a command's output, for list_dir: the stream's and the result's",
+        edits=(STREAM_CUT, RESULT_CUT),
+        stack="up",
+        expect=(
+            Expect(
+                f"{SANDBOX}"
+                "::test_a_long_listing_with_a_bad_name_becomes_a_cut_result_and_the_job_goes_on",
+                'assert ran.job.status == "succeeded"',
             ),
         ),
     ),
@@ -1182,6 +1303,25 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
         ),
     ),
+    "walk-skip-off": SwitchedOff(
+        issue=163,
+        what="the skip of a directory that was removed or replaced during the walk",
+        edits=(
+            Edit(
+                WORKSPACE,
+                "                    if error.errno in _CHANGED:\n",
+                "                    if False:  # switched off\n",
+            ),
+        ),
+        stack="none",
+        expect=tuple(
+            Expect(
+                f"{WATCHER}::test_a_directory_replaced_since_the_listing_is_skipped[{code}]",
+                'assert measured == blocks(tmp_path) + blocks(tmp_path / "d")',
+            )
+            for code in ("ENOENT", "ENOTDIR", "ELOOP")
+        ),
+    ),
     # A request to the tracker that outlives its worker's lease (ADR 0025)
     "takeover-wait-for-a-request-off": SwitchedOff(
         issue=103,
@@ -1275,6 +1415,25 @@ ENTRIES: dict[str, SwitchedOff] = {
         stack="chaos",
         expect=NOTIFY_EXPECT,
     ),
+    "notify-row-not-closed": SwitchedOff(
+        issue=158,
+        what="the close of a notification row once its question was delivered",
+        edits=(
+            Edit(
+                "src/runtime/store/notify.py",
+                ".values(delivered_at=func.now(), closed_at=func.now())\n",
+                ".values(delivered_at=func.now())  # switched off\n",
+            ),
+        ),
+        stack="chaos",
+        expect=(
+            Expect(
+                f"{CHAOS_NOTIFY}"
+                "::test_every_question_reaches_the_receiver_exactly_once_when_nothing_fails",
+                "assert problems == []",
+            ),
+        ),
+    ),
     "tool-env-passed-on": SwitchedOff(
         issue=169,
         what="the tool container's environment, which holds nothing of the worker's",
@@ -1299,6 +1458,25 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/integration/test_secret_canary.py"
                 "::test_no_secret_reaches_a_step_a_log_line_or_an_answer_of_the_api",
                 "a secret was found in:",
+            ),
+        ),
+    ),
+    "deny-list-without-networks": SwitchedOff(
+        issue=158,
+        what="the runtime's own networks in the worker's deny list",
+        edits=(
+            Edit(
+                "src/runtime/worker/__main__.py",
+                "deny=await deny_list(docker, config.sandbox.denied_networks)\n",
+                "deny=await deny_list(docker, ())  # switched off\n",
+            ),
+        ),
+        stack="up",
+        expect=(
+            Expect(
+                "tests/integration/test_scope_in_stack.py"
+                "::test_a_scope_that_names_the_stacks_postgres_starts_no_call",
+                'assert "tool_intent" not in kinds',
             ),
         ),
     ),
@@ -1773,15 +1951,120 @@ def check(root: Path = ROOT) -> list[str]:
         except (ValueError, SyntaxError) as error:
             problems.append(f"{name}: {error}")
         for expect in entry.expect:
-            path, _, function = expect.node.partition("::")
-            function = function.partition("[")[0]
-            test_file = root / path
-            if not test_file.is_file() or f"def {function}(" not in test_file.read_text():
-                problems.append(f"{name}: no test {expect.node}")
-            elif expect.fails_with is not None and expect.fails_with not in test_file.read_text():
-                problems.append(f"{name}: {path} has no {expect.fails_with!r}")
+            if (problem := expect_problem(expect, root)) is not None:
+                problems.append(f"{name}: {problem}")
         problems += [f"{name}: {problem}" for problem in run_problems(entry, root)]
     return problems
+
+
+def expect_problem(expect: Expect, root: Path = ROOT) -> str | None:
+    """Why an expectation does not fit its test file, or None.
+
+    The test is a function at the top of its file. Its `fails_with` is in
+    the text `searched` returns for it, so an assertion of another test of
+    the file does not count.
+    """
+    path, _, function = expect.node.partition("::")
+    function = function.partition("[")[0]
+    test_file = root / path
+    if not test_file.is_file():
+        return f"no test {expect.node}"
+    try:
+        texts = searched(test_file.read_text(), function)
+    except SyntaxError as error:
+        return f"{path} cannot be read as Python: {error.msg}, line {error.lineno}"
+    if texts is None:
+        return f"no test {expect.node}"
+    if expect.fails_with is not None and not any(expect.fails_with in text for text in texts):
+        return (
+            f"{expect.node} has no {expect.fails_with!r}: not in the test, a function of its"
+            " file it calls, or a constant of its file either names"
+        )
+    return None
+
+
+Function = ast.FunctionDef | ast.AsyncFunctionDef
+
+
+def searched(source: str, function: str) -> list[str] | None:
+    """The texts a test's named assertion is looked for in. None when the file has no such test.
+
+    Each is the source of: the test function, with any function nested in
+    it; each function at the top of the same file that the test calls by
+    name; and the value of each constant at the top of the file that one
+    of these names. A string's value is added as well, so a message split
+    over lines is found too. A function imported from another file is not
+    read, nor one that only a helper calls. Comments and docstrings are left
+    out: no assertion prints them. Raises SyntaxError.
+    """
+    tree = ast.parse(source)
+    code, docstrings = _code_only(source, tree)
+    functions = {n.name: n for n in tree.body if isinstance(n, Function)}
+    constants: dict[str, ast.expr] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            constants |= {t.id: node.value for t in node.targets if isinstance(t, ast.Name)}
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value:
+            constants[node.target.id] = node.value
+    test = functions.get(function)
+    if test is None:
+        return None
+    calls = [
+        functions[call.func.id]
+        for call in ast.walk(test)
+        if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)
+        if call.func.id in functions and call.func.id != function
+    ]
+    read: list[ast.AST] = [test, *dict.fromkeys(calls)]
+    names = {n.id for node in read for n in ast.walk(node) if isinstance(n, ast.Name)}
+    read += [constants[name] for name in sorted(names & constants.keys())]
+    texts = []
+    for part in read:
+        texts.append(ast.get_source_segment(code, part) or "")
+        strings = (n for n in ast.walk(part) if isinstance(n, ast.Constant))
+        texts += [n.value for n in strings if isinstance(n.value, str) and id(n) not in docstrings]
+    return texts
+
+
+def _code_only(source: str, tree: ast.Module) -> tuple[str, set[int]]:
+    """`source` with each comment and docstring blanked, and the ids of the docstrings' nodes.
+
+    A blank takes the bytes it replaces, so a node's place in `tree`, which
+    counts UTF-8 bytes in its line, is the same in the result. Lines end at
+    \\n, \\r and \\r\\n only, as for the tree: `str.splitlines` also ends one
+    at a form feed and the like, which would move every row after it.
+    """
+    original = io.StringIO(source, newline="").readlines()
+    lines = [line.encode() for line in original]
+
+    def blank(start: tuple[int, int], end: tuple[int, int]) -> None:
+        for row in range(start[0], end[0] + 1):
+            line = lines[row - 1]
+            first = start[1] if row == start[0] else 0
+            last = end[1] if row == end[0] else len(line.rstrip(b"\r\n"))
+            lines[row - 1] = line[:first] + b" " * (last - first) + line[last:]
+
+    def at(row: int, column: int) -> tuple[int, int]:
+        # tokenize counts characters; the tree and `blank` count bytes.
+        return row, len(original[row - 1][:column].encode())
+
+    for token in tokenize.generate_tokens(io.StringIO(source, newline="").readline):
+        if token.type == tokenize.COMMENT:
+            blank(at(*token.start), at(*token.end))
+    docstrings: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Module | ast.ClassDef | Function) or not node.body:
+            continue
+        first = node.body[0]
+        if (
+            isinstance(first, ast.Expr)
+            and isinstance(first.value, ast.Constant)
+            and isinstance(first.value.value, str)
+            and first.end_lineno is not None
+        ):
+            blank((first.lineno, first.col_offset), (first.end_lineno, first.end_col_offset or 0))
+            docstrings.add(id(first.value))
+    return b"".join(lines).decode(), docstrings
 
 
 PYTEST_NO_TESTS = 5  # pytest's exit code when it collected nothing
@@ -1863,16 +2146,21 @@ def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
 
     An entry on the Claude API gets the key. So each of its models is one
     the workflow offers and it is judged by its record. On the kills stack
-    the record is `Refusals`, and its jobs times the budget of each stay
-    inside the bound. On the long stack it is `Verdicts`: the model is the
-    harness's, each further model is one it runs, the jobs are its two, and
-    the grader has each clause that must fire. Only such an entry names a
-    further model. Nothing else gets the key. The long bound is not asked
-    here: `bound_problem` asks it when a run starts.
+    the record is `Refusals` or `Duplicates`, and its jobs times the budget
+    of each stay inside the bound. On the long stack it is `Verdicts`: the
+    model is the harness's, each further model is one it runs, the jobs are
+    its two, and the grader has each clause that must fire. Only such an
+    entry names a further model. Nothing else gets the key. The long bound
+    is not asked here: `bound_problem` asks it when a run starts.
+
+    An entry of the kills stack names its jobs, also on the fake provider.
+    There it is judged by `Duplicates`, every job showing them, or by its
+    tests alone.
     """
     problems = edit_path_problems(entry)
     kills = entry.stack == "kills"
     long = keyed_long(entry)
+    kill_records = (Refusals, Duplicates)
     if entry.provider == "claude":
         offered = options((root / WORKFLOW).read_text(), "model")
         for model in (entry.model, *entry.also_models):
@@ -1884,12 +2172,23 @@ def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
             )
         if entry.record is None:
             problems.append("a run on the Claude API is judged by its record, and names none")
-        elif kills and not isinstance(entry.record, Refusals):
-            problems.append("a run on the Claude API and the kills stack is judged by `Refusals`")
+        elif kills and not isinstance(entry.record, kill_records):
+            problems.append(
+                "a run on the Claude API and the kills stack is judged by `Refusals`"
+                " or `Duplicates`"
+            )
         elif long and not isinstance(entry.record, Verdicts):
             problems.append("a run on the Claude API and the long stack is judged by `Verdicts`")
-    elif entry.model is not None:
-        problems.append(f"the fake provider takes no model, and the entry names {entry.model!r}")
+    else:
+        if entry.model is not None:
+            problems.append(
+                f"the fake provider takes no model, and the entry names {entry.model!r}"
+            )
+        if kills and not isinstance(entry.record, Duplicates | None):
+            problems.append(
+                "a run on the fake provider and the kills stack is judged by `Duplicates`,"
+                " or by its tests alone"
+            )
     if entry.also_models and not (long and isinstance(entry.record, Verdicts)):
         problems.append("`also_models` is for an entry of the long-job harness")
     tests = stack_tests(entry)
@@ -1905,26 +2204,38 @@ def run_problems(entry: SwitchedOff, root: Path = ROOT) -> list[str]:
         return problems + verdicts_problems(entry, root)
     if not kills:
         if entry.runs or entry.record is not None:
-            problems.append("`runs` and `record` are for an entry on the Claude API")
-        return problems
-    if not isinstance(entry.record, Refusals):
+            problems.append(
+                "`runs` and `record` are for an entry of the kills stack, or of the long-job"
+                " harness on the Claude API"
+            )
         return problems
     rules = kill_rules(root)
+    # The kill runner refuses a run of no jobs: the entry's number reaches it.
     if not 1 <= entry.runs <= rules.API_JOB_LIMIT:
         problems.append(f"`runs` is {entry.runs}, not 1 to {rules.API_JOB_LIMIT}")
-    spent = entry.runs * rules.TOKEN_BUDGET
-    if entry.provider == "claude" and spent > KEYED_TOKEN_BOUND:
-        problems.append(f"{entry.runs} jobs may spend {spent} tokens, over {KEYED_TOKEN_BOUND}")
     outside = [expect.node for expect in entry.expect if not expect.node.startswith("tests/kills/")]
     if outside:
         problems.append(f"the kills stack runs tests/kills only, not {outside}")
-    if entry.record is None:
+    if not isinstance(entry.record, kill_records):
         return problems
-    missing = sorted({SENT, ANSWERED, REFUSED} - set(rules.thinking_record([])))
+    spent = entry.runs * rules.TOKEN_BUDGET
+    if entry.provider == "claude" and spent > KEYED_TOKEN_BOUND:
+        problems.append(f"{entry.runs} jobs may spend {spent} tokens, over {KEYED_TOKEN_BOUND}")
+    tests = (root / KILL_RUNS).read_text()
+    if isinstance(entry.record, Refusals):
+        missing = sorted({SENT, ANSWERED, REFUSED} - set(rules.thinking_record([])))
+        problems += [f"{KILL_RUNS} records no {k}" for k in JUDGED[3:] if f'"{k}"' not in tests]
+    else:
+        missing = sorted(set(JUDGED_DUPLICATES) - set(rules.failpoint_record([], [])))
+        if "**failpoint_record(" not in tests:
+            problems.append(f"{KILL_RUNS} records no {' or '.join(JUDGED_DUPLICATES)}")
+        if entry.provider == "fake" and entry.record.at_least != entry.runs:
+            problems.append(
+                f"on the fake provider every job shows the duplicate: `at_least` is"
+                f" {entry.record.at_least}, not {entry.runs}"
+            )
     if missing:
         problems.append(f"{KILL_RULES} records no {missing}")
-    tests = (root / KILL_RUNS).read_text()
-    problems += [f"{KILL_RUNS} records no {key}" for key in JUDGED[3:] if f'"{key}"' not in tests]
     # The record of a failpoint test is named after its failpoint.
     named = [f for f in rules.FAILPOINTS if entry.record.test == f"failpoint {f}"]
     nodes = [expect.node for expect in entry.expect]
@@ -2151,6 +2462,106 @@ def judge_record(
         *lines,
         "every job that sent a changed block was refused, and every other job passed",
     ]
+
+
+def judge_duplicates(
+    entry: SwitchedOff,
+    tests: list[str],
+    records: list[dict[str, Any]],
+    trouble: list[str],
+    *,
+    head: str,
+    provider: str,
+    rules: ModuleType,
+) -> tuple[str, list[str]]:
+    """PASS, FINDING or INCONCLUSIVE for an entry judged by `Duplicates`, and the reasons.
+
+    `tests` are the lines of `judge`, and `provider` is the run's: `fake` or
+    `claude`. The first of these that holds gives the verdict (ADR 0039):
+
+    1. The run left no one record of its own, a count is missing, or the
+       run is void: INCONCLUSIVE. A job that is not final in time leaves
+       no record: the test raises before it writes one.
+    2. The failpoint stopped a worker more often than jobs show two issues
+       for one call: a stop left the call with one issue, so something
+       else kept it from running again, or a job was stopped twice. FINDING.
+    3. Fewer than `at_least` jobs show them: the run shows too little.
+       INCONCLUSIVE.
+    4. The test did not end as listed, or its record does not say
+       `failed`: the test does not fail on what the record shows. FINDING,
+       as a refusals run is judged (ADR 0022).
+    5. PASS.
+    """
+    if not isinstance(entry.record, Duplicates):
+        raise ValueError("only an entry with `Duplicates` is judged by its duplicates")
+    if trouble:
+        return "INCONCLUSIVE", [f"no record to judge: {problem}" for problem in trouble]
+    record = records[0]
+    claude = provider == "claude"
+    wrong = not_this_run(
+        record,
+        runs=entry.runs,
+        provider="Claude API" if claude else "fake provider",
+        model=str(entry.model) if claude else rules.FAKE_MODEL,
+        head=head,
+        edited=True,
+    )
+    counts = {key: _count(record, key) for key in JUDGED_DUPLICATES}
+    wrong += [f"the record has no count {key}" for key, count in counts.items() if count is None]
+    if wrong:
+        return "INCONCLUSIVE", wrong
+    if record.get("verdict") == "void":
+        return "INCONCLUSIVE", [f"the run is void: {record.get('void')}"]
+    fired, duplicated = counts[FIRED] or 0, counts[DUPLICATED] or 0
+    lines = [
+        f"{entry.runs} jobs: the failpoint stopped a worker {fired} times; {duplicated} jobs"
+        " it stopped once have two issues for one call"
+    ]
+    if fired > duplicated:
+        return "FINDING", [
+            *lines,
+            f"stops that left no job stopped once with two issues for one call:"
+            f" {fired - duplicated}; a call that did not run again, or a job stopped twice",
+        ]
+    if duplicated < entry.record.at_least:
+        return "INCONCLUSIVE", [
+            *lines,
+            f"{duplicated} jobs show two issues, fewer than {entry.record.at_least}",
+        ]
+    if record.get("verdict") != "failed" or not all(line.startswith("ok") for line in tests):
+        return "FINDING", [
+            *lines,
+            f"the test did not end as the list says; its record's verdict is"
+            f" {record.get('verdict')!r}",
+        ]
+    return "PASS", [*lines, "every stop left two issues for one call"]
+
+
+def rehearse_duplicates(
+    entry: SwitchedOff,
+    tests: list[str],
+    records: list[dict[str, Any]],
+    trouble: list[str],
+    *,
+    head: str,
+    rules: ModuleType,
+) -> tuple[str, list[str]]:
+    """REHEARSAL OK or REHEARSAL WRONG for an entry of `Duplicates` run on the fake provider.
+
+    The edit removes the intent on the fake provider too. So the run is
+    judged as the entry of the fake provider is, with every job showing two
+    issues for one call. Anything else is a fault in the run's steps, found
+    before a run that costs money.
+    """
+    if not isinstance(entry.record, Duplicates):
+        raise ValueError("only an entry with `Duplicates` is rehearsed by its duplicates")
+    every = replace(entry, record=replace(entry.record, at_least=entry.runs))
+    verdict, reasons = judge_duplicates(
+        every, tests, records, trouble, head=head, provider="fake", rules=rules
+    )
+    if verdict == "PASS":
+        return "REHEARSAL OK", [*reasons, "On the fake provider. Not a result."]
+    return "REHEARSAL WRONG", [*reasons, f"judged as on the fake provider: {verdict}, not PASS"]
 
 
 def judge_rehearsal(
@@ -2846,13 +3257,25 @@ def run(name: str, *, rehearsal: bool = False) -> int:
             return 1 if any(line.startswith("WRONG") for line in lines) else 0
         records, trouble = new_records(kept, before, entry.record.test)
         rules = kill_rules()
-        if rehearsal:
+        if rehearsal and isinstance(entry.record, Refusals):
+            # The test passes: its lines are not the result.
             verdict, reasons = judge_rehearsal(
                 entry, found, records, trouble, head=head, rules=rules
             )
         else:
             _say("\n".join(lines))
-            verdict, reasons = judge_record(entry, lines, records, trouble, head=head, rules=rules)
+            if rehearsal:
+                verdict, reasons = rehearse_duplicates(
+                    entry, lines, records, trouble, head=head, rules=rules
+                )
+            elif isinstance(entry.record, Duplicates):
+                verdict, reasons = judge_duplicates(
+                    entry, lines, records, trouble, head=head, provider=provider, rules=rules
+                )
+            else:
+                verdict, reasons = judge_record(
+                    entry, lines, records, trouble, head=head, rules=rules
+                )
         _say("\n".join(reasons))
         _say(f"{verdict}: {name}")
         return 0 if verdict in ("PASS", "REHEARSAL OK") else 1

@@ -56,8 +56,8 @@ With the mechanism off:
 |---|---|
 | The check that the next call fits | The call was made with no valid `max_tokens`, and the provider refused it. The job failed with that error, not the budget's. |
 | The check and the cut of `max_tokens`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808413841)) | The job spent 282,118 tokens against its 20,000, by the provider's count. The test fails on the spend. |
-| The cancel check | Both cancel tests fail. The other test ends in the test's wait; the command test ends there or on its status, `succeeded` not `cancelled` |
-| The deadline timer | Both deadline tests fail |
+| The cancel check. Entry `cancel-check-off`. | Both cancel tests fail |
+| The deadline timer. Entry `deadline-timer-off`. | Both deadline tests fail |
 | The claim's deadline check | Both cases of the claim's deadline test fail. The job stayed `running`. |
 | The claim's cancel, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808446584)) | The claim took the job, still `running`, instead of cancelling it. The test fails. |
 | The workers' timer, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808456953)) | The parked job was never failed. The test fails. |
@@ -145,4 +145,4 @@ With the mechanism off:
 | The cut of the stream | The worker kept all 100 MB, and the runner's test fails. The job's test passes: the result is still cut. |
 | The cut of the result | The stored result was 65,612 bytes. The job's test fails. |
 | The tool timeout | Both timeout tests fail. The command was not stopped. |
-| Both cuts, for the `list_dir` test, at `81750b6` | The test fails: the whole listing went to the model, the next call's bound passed the budget, and the job failed. |
+| Both cuts, for the `list_dir` test, at `81750b6`. Entry `list-dir-cuts-off`. | The test fails: the whole listing went to the model, the next call's bound passed the budget, and the job failed. |

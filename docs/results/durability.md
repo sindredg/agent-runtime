@@ -93,7 +93,9 @@ Tested. `tests/chaos/test_crash_loop.py`.
   with 6 runs in the tool's own log, all of one operation id.
 
 With the mechanism off: with the limit removed, the job was still running
-after 180 s and had been taken over 29 times.
+after 180 s and had been taken over 29 times. That test ends in its wait,
+not on an assertion. The entry `takeover-cap-off` runs the store test of
+the cap instead, and names the assertion it must fail on.
 
 ## The step log cannot be changed without detection
 
@@ -113,7 +115,7 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The refusal triggers | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail, and the downgrade test |
+| The refusal triggers | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail |
 | The hash comparison in verify | 15 tests fail. The 3 changes in place went unfound, and 4 more cases were flagged only by the order or head check. |
 
 ## Also tested
