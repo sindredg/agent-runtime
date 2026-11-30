@@ -115,7 +115,7 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The refusal triggers | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail on their assertion. The downgrade test ends in an error. |
+| The refusal triggers | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail on their assertion. |
 | The hash comparison in verify | 15 tests fail. The 3 changes in place went unfound, and 4 more cases were flagged only by the order or head check. |
 
 ## Also tested
