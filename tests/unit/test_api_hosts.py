@@ -76,6 +76,35 @@ def test_a_change_sent_from_another_sites_page_is_refused(origin: str, path: str
     assert response.json() == {"detail": "a change sent from another site's page is refused"}
 
 
+@pytest.mark.parametrize(
+    ("base_url", "origin"),
+    [
+        ("http://127.0.0.1:8000", "https://127.0.0.1:8000"),
+        ("http://localhost", "https://localhost"),
+        ("https://localhost", "http://localhost"),
+    ],
+)
+def test_an_origin_with_another_scheme_is_refused(base_url: str, origin: str) -> None:
+    """With the API on port 80 or 443, another web service can have the same name."""
+    response = client(base_url).post("/jobs", headers={"origin": origin}, json={})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "origin",
+    ["http://[", "http://[::1", "http://127.0.0.1:8000/", "http://127.0.0.1:8000/jobs", "://"],
+)
+def test_an_origin_that_is_not_one_is_refused_with_403(origin: str) -> None:
+    response = client().post("/jobs", headers={"origin": origin}, json={})
+    assert response.status_code == 403
+    assert response.json() == {"detail": "a change sent from another site's page is refused"}
+
+
+def test_a_request_over_https_takes_its_own_https_origin() -> None:
+    api = client("https://localhost")
+    assert api.post("/jobs", headers={"origin": "https://localhost"}, json={}).status_code == 422
+
+
 def test_a_read_from_another_sites_page_is_not_refused_by_origin() -> None:
     # The browser keeps the answer from that page: no CORS header is sent.
     response = client().get("/healthz", headers={"origin": "https://evil.example"})
@@ -85,7 +114,7 @@ def test_a_read_from_another_sites_page_is_not_refused_by_origin() -> None:
 
 def test_a_change_from_an_allowed_origin_or_none_reaches_the_route() -> None:
     # Validation runs in the route: a 422 shows the request got past the check.
-    # The API's own pages (FastAPI's /docs) send its own origin.
+    # A page at the API's own origin sends that origin.
     for headers in [{}, {"origin": "http://127.0.0.1:8000"}]:
         assert client().post("/jobs", headers=headers, json={}).status_code == 422
 

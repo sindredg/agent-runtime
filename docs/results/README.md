@@ -18,8 +18,8 @@ Jobs on a real model, not the evidence for a guarantee: [Runs against the Claude
 
 ## The run
 
-The results in the README's table are from one run of the suites below at
-one commit, on one machine with no other test run, in this order:
+The status and evidence in the README's table are from one run of the suites
+below at one commit, on one machine with no other test run, in this order:
 
 ```mermaid
 flowchart LR

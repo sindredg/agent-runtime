@@ -95,21 +95,18 @@ edited job failed on R7, R8 and R9
 
 ## Earlier runs and outcomes
 
-A run of `long-own-trigger` at `20a2582` did not count. The test stopped
-before the takeover: a killed worker was still listed as running
-([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
-harness now waits up to 10 s for killed workers to stop.
-
-At `a4022e9`, on `claude-haiku-5-5`, `long-notices-dropped` ended as a
-finding: the control job failed R7, so the edited job did not run
-([run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
-
-Two outcomes read at earlier commits. With the bound off, at `fbb293f`, two
-workers and a stalled tracker ended with two issues for one call. With the
-environment passed on, at `7096a5c`, the secret test found the provider key
-and the tracker token in a tool result and in two answers of the API.
-
-`thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
+- A run of `long-own-trigger` at `20a2582` did not count. The test stopped
+  before the takeover: a killed worker was still listed as running
+  ([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
+  harness now waits up to 10 s for killed workers to stop.
+- At `a4022e9`, on `claude-haiku-5-5`, `long-notices-dropped` ended as a
+  finding: the control job failed R7, so the edited job did not run
+  ([run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
+- With the bound off, at `fbb293f`, two workers and a stalled tracker ended
+  with two issues for one call.
+- With the environment passed on, at `7096a5c`, the secret test found the
+  provider key and the tracker token in a tool result and in two answers of the API.
+- `thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
 
 ## Entries with no run from `main` yet
 
