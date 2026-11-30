@@ -93,7 +93,7 @@ flowchart LR
 |---|---|---|
 | Measurement | 3 s | The walk of the workspace before the call. Only with a workspace limit. |
 | `SANDBOX_TIMEOUT_SECONDS` | 30 s | The command's time, from the start request to the exit status. Then the container is killed. |
-| Start bound | 15 s | Docker is not asked to start the command later than this after the call began |
+| Start bound | 15 s | Docker is not asked to start the command later than this after the measurement's part. Counted, like `ends_within`, from before the intent is written. |
 | Start request | 10 s | One Docker request's timeout |
 | `ends_within` | 60 s | By then the container has ended, also when its worker is gone. Two cases are [not covered](limits.md#tool-calls). |
 | `call_within` | 70 s | By then the whole call has returned, removal included |

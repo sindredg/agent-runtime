@@ -117,9 +117,13 @@ def _is_name(value: Any) -> bool:
 def _wrong_fields(message: Any) -> list[str]:
     """The provider-written fields of the message that are not what the runtime stores.
 
-    The SDK does not check these on a stream: each arrives as whatever JSON
-    the provider sent. The token counts are charged to the job and compared
-    with the summary trigger, and the stop reason is stored in steps.
+    On a stream the SDK refuses none of these. It converts some counts before
+    they get here: `true` and `false` arrive as 1 and 0, and a whole number
+    as text or a float, such as "5" or 5.0, as 5. Any other value arrives as
+    the provider sent it, so 1.5 and "1.5" are refused here. An
+    `input_tokens` on `message_delta` replaces the one of `message_start`.
+    The token counts are charged to the job and compared with the summary
+    trigger, and the stop reason is stored in steps.
     Each is named with the type that arrived, never with its value. Cache
     counts are not read: no request of the runtime asks for a cache.
     """

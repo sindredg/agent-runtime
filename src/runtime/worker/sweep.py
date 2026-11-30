@@ -20,6 +20,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.store.errors import log_failure
 from runtime.store.schema import jobs
 from runtime.store.status import FINAL_STATUSES
 from runtime.worker.workspace import remove_workspace
@@ -85,8 +86,8 @@ async def keep_sweeping(
     while not stop.is_set():
         try:
             await sweep_workspaces(engine, root)
-        except Exception:
-            log.exception("workspace sweep failed")
+        except Exception as error:
+            log_failure(log, "workspace sweep failed", error)
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval)
         except TimeoutError:

@@ -53,7 +53,13 @@ class Sandbox:
         self.runs = 0
 
     async def run(
-        self, job_id: uuid.UUID, lease_epoch: int, argv: Sequence[str], scope: Any = None
+        self,
+        job_id: uuid.UUID,
+        lease_epoch: int,
+        argv: Sequence[str],
+        scope: Any = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         self.runs += 1
         return Run(b"", 0, 0)

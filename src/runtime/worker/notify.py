@@ -20,6 +20,7 @@ from typing import Any
 import httpx2
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.store.errors import log_failure
 from runtime.store.notify import Due, claim_due, close_settled, record_delivered, record_failed
 from runtime.tools.trackers import Network, given_up_at_once
 
@@ -45,11 +46,14 @@ def body(due: Due) -> dict[str, Any]:
 async def post(
     url: str, due: Due, transport: Network | None = None, *, deadline: float | None = None
 ) -> int:
-    """POST the question and return the status. Raises TimeoutError or httpx2.HTTPError.
+    """POST the question and return the status.
 
-    `deadline` is a time of the event loop's clock, POST_WITHIN from now by
-    default. The answer's body is left unread: the response is closed after
-    its headers.
+    Raises TimeoutError, HTTPError, InvalidURL or ValueError. `deadline` is a
+    time of the event loop's clock, POST_WITHIN from now by default. The
+    answer's body is left unread: the response is closed after its headers.
+    The client builds the request of a redirect also when it does not follow
+    it: a `Location` that cannot be joined to the URL raises InvalidURL, and
+    one with an empty host, as `//:80`, a ValueError. Neither is an HTTPError.
     """
     if deadline is None:
         deadline = asyncio.get_running_loop().time() + POST_WITHIN
@@ -105,7 +109,7 @@ async def deliver_due(
         try:
             sending = asyncio.create_task(post(url, due, transport, deadline=deadline))
             status = await _unless_stopped(stop, sending)
-        except (TimeoutError, httpx2.HTTPError) as error:
+        except (TimeoutError, httpx2.HTTPError, httpx2.InvalidURL, ValueError) as error:
             # The type only: an error's text can hold the URL.
             failure = type(error).__name__
         else:
@@ -136,8 +140,8 @@ async def keep_notifying(
     while not stop.is_set():
         try:
             await deliver_due(engine, url, stop, transport)
-        except Exception:
-            log.exception("notification round failed")
+        except Exception as error:
+            log_failure(log, "notification round failed", error)
         try:
             await asyncio.wait_for(stop.wait(), timeout=interval)
         except TimeoutError:

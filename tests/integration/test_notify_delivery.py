@@ -13,6 +13,7 @@ from uuid import UUID
 
 import httpx2
 import pytest
+from httpx2._urlparse import MAX_URL_LENGTH
 from sqlalchemy import select, text, update
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -395,6 +396,40 @@ def test_an_unreachable_receiver_is_a_failure_and_its_address_is_not_logged(
     assert len(failures) == 1
     for record in caplog.records:
         assert "tokenIn" not in str(record.__dict__), record.getMessage()
+
+
+def test_a_redirect_that_cannot_be_read_gives_the_row_its_backoff(database_url: str) -> None:
+    """The client builds a redirect's request also when it does not follow it.
+
+    A relative `Location` as long as a URL may be parses alone, and is too
+    long once joined to the address. The round goes on to the next row.
+    """
+    unjoinable = "/" + "a" * (MAX_URL_LENGTH - 1)
+    posts = 0
+
+    def answer(request: httpx2.Request) -> httpx2.Response:
+        nonlocal posts
+        posts += 1
+        if posts == 1:
+            return httpx2.Response(302, headers={"location": unjoinable})
+        return httpx2.Response(200)
+
+    async def body(engine: AsyncEngine) -> tuple[int, datetime, list[dict[str, Any]]]:
+        first, _ = await parked_job(engine)
+        second, _ = await parked_job(engine)
+        before = await now(engine)
+        delivered = await deliver_due(
+            engine, "http://receiver/notifications", asyncio.Event(), httpx2.MockTransport(answer)
+        )
+        return delivered, before, [await row(engine, first.id), await row(engine, second.id)]
+
+    delivered, before, found = with_engine(database_url, body)
+    assert (delivered, posts) == (1, 2)
+    (failed,) = [r for r in found if r["delivered_at"] is None]
+    assert failed["attempts"] == 1 and failed["closed_at"] is None
+    # Its 2 s backoff by the database clock, not the claim's 12 s push.
+    wait = (failed["next_try"] - before).total_seconds()
+    assert 1.5 < wait < 4
 
 
 def test_a_stop_during_a_post_leaves_the_row_to_come_due_again(database_url: str) -> None:

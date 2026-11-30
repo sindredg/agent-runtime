@@ -170,6 +170,20 @@ def test_a_quick_set_up_starts_the_command() -> None:
     assert [call for call, _ in docker.calls] == ["create", "attach", "start", "wait", "remove"]
 
 
+def test_a_call_that_reaches_the_sandbox_after_its_start_bound_asks_docker_for_nothing() -> None:
+    """Behind a slow write of its intent: nothing to start, so nothing to remove."""
+    docker = FakeDocker()
+    sandbox = Sandbox(docker, settings(start_within=0.2))  # type: ignore[arg-type]
+
+    async def late() -> Run:
+        return await sandbox.run(JOB, 1, ["true"], began=time.monotonic() - 0.3)
+
+    with pytest.raises(NotStarted, match=r"took more than 0\.2 s to reach the sandbox"):
+        asyncio.run(late())
+
+    assert docker.calls == []
+
+
 def test_one_container_that_cannot_be_removed_does_not_stop_the_others() -> None:
     docker = FakeDocker(
         [container("first", "1"), container("second", "1")], refuse_removal=frozenset({"first"})
@@ -276,6 +290,21 @@ def test_with_a_workspace_limit_the_run_leaves_the_measurement_its_part_of_the_b
     assert took < run_bound + 0.3
     assert isinstance(outcome, NotStarted), outcome
     assert f"within {run_bound:g} s" in str(outcome)
+
+
+def test_the_calls_bound_counts_from_when_the_call_began(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A call that began 0.9 s before it got here has 0.6 s of its 1.5 s left."""
+    monkeypatch.setattr(runner, "REQUEST_TIMEOUT", 0.1)
+    monkeypatch.setattr(runner, "KILL_MARGIN", 0.1)
+    roomy = settings(start_within=1.0, timeout=0.2)
+    sandbox = Sandbox(FakeDocker(late=EVERY_REQUEST), roomy)  # type: ignore[arg-type]
+
+    took, outcome = timed(lambda: sandbox.run(JOB, 1, ["true"], began=time.monotonic() - 0.9))
+
+    assert call_within(roomy) == pytest.approx(1.5)
+    # Counted from its arrival instead, the call would take about 1.5 s.
+    assert took < 1.0
+    assert isinstance(outcome, NotStarted), outcome
 
 
 def test_a_late_daemon_becomes_a_failed_result_that_says_the_command_did_not_run(

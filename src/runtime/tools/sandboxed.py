@@ -30,7 +30,13 @@ class Runner(Protocol):
     def settings(self) -> SandboxSettings: ...
 
     async def run(
-        self, job_id: UUID, lease_epoch: int, argv: Sequence[str], scope: Resolved | None = None
+        self,
+        job_id: UUID,
+        lease_epoch: int,
+        argv: Sequence[str],
+        scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run: ...
 
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int: ...
@@ -160,7 +166,12 @@ class SandboxTool:
         return tool_definition(self.name, self.description, self.input_schema)
 
     async def run(self, call: ToolCall) -> ToolResult:
-        """Run the call's command in the job's workspace. A failure is an error result."""
+        """Run the call's command in the job's workspace. A failure is an error result.
+
+        The sandbox's bounds count from `call.started`, before the intent was
+        written, or from here for a call outside a worker.
+        """
+        began = time.monotonic() if call.started is None else call.started
         argv = self.command(call.input)
         if isinstance(argv, ToolResult):
             return argv
@@ -176,7 +187,7 @@ class SandboxTool:
             return ToolResult(f"{reason}. The command did not start.", is_error=True)
         try:
             scope = call.scope if self.networked else None
-            started = self.sandbox.run(job_id, call.lease_epoch, argv, scope)
+            started = self.sandbox.run(job_id, call.lease_epoch, argv, scope, began=began)
             if limit is None:
                 run = await started
             else:

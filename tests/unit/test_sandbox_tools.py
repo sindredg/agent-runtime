@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import time
 import uuid
 from collections.abc import Sequence
 from pathlib import Path
@@ -39,6 +40,7 @@ class FakeSandbox:
         self.answer = answer
         self.calls: list[tuple[uuid.UUID, int, list[str]]] = []
         self.scopes: list[Resolved | None] = []
+        self.began: list[float | None] = []
 
     async def run(
         self,
@@ -46,9 +48,12 @@ class FakeSandbox:
         lease_epoch: int,
         argv: Sequence[str],
         scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         self.calls.append((job_id, lease_epoch, list(argv)))
         self.scopes.append(scope)
+        self.began.append(began)
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -112,6 +117,21 @@ def test_list_dir_refuses_a_path_that_is_not_plain_and_relative(path: object) ->
 
     assert result.is_error
     assert sandbox.calls == []
+
+
+def test_the_sandbox_counts_its_bounds_from_before_the_intent() -> None:
+    """A takeover waits from the intent: the call's start bound counts from there too."""
+    sandbox = FakeSandbox()
+    workspace = Path("/workspaces") / str(JOB)
+    started = ToolCall(workspace, {"command": "true"}, f"{JOB}:toolu_1", EPOCH, started=12.5)
+
+    asyncio.run(run_shell_tool(sandbox).run(started))
+    before = time.monotonic()
+    call(run_shell_tool(sandbox), {"command": "true"})
+
+    # Outside a worker there is no intent: the bounds count from the tool's own start.
+    assert sandbox.began[0] == 12.5
+    assert sandbox.began[1] is not None and before <= sandbox.began[1] <= time.monotonic()
 
 
 def test_only_list_dir_is_idempotent() -> None:

@@ -14,14 +14,9 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from runtime.store import roles
+from runtime.store.errors import named
 from runtime.store.roles import SchemaError, check_holds_summaries, wait_for_app_role
-from runtime.worker.agent import (
-    _FailureRefused,
-    _JobFailed,
-    _named,
-    _stored,
-    _StoreUnreachable,
-)
+from runtime.worker.agent import _FailureRefused, _JobFailed, _stored, _StoreUnreachable
 
 MARKER = "payload-marker"
 DETAIL = f'new row for relation "steps" violates check constraint\nDETAIL: ({MARKER}'
@@ -81,14 +76,14 @@ def test_a_network_error_is_named_by_its_type(error: BaseException) -> None:
 
 
 def test_an_os_error_keeps_its_number_and_the_pools_timeout_its_module() -> None:
-    assert _named(ConnectionRefusedError(111, MARKER)) == "ConnectionRefusedError, errno 111"
-    assert _named(PoolTimeout(MARKER)) == "sqlalchemy.exc.TimeoutError"
-    assert _named(TimeoutError(MARKER)) == "TimeoutError"
+    assert named(ConnectionRefusedError(111, MARKER)) == "ConnectionRefusedError, errno 111"
+    assert named(PoolTimeout(MARKER)) == "sqlalchemy.exc.TimeoutError"
+    assert named(TimeoutError(MARKER)) == "TimeoutError"
 
 
 @pytest.mark.parametrize("sqlstate", [None, 23514, "2351", "23514; x", MARKER, "23\n14"])
 def test_a_sqlstate_that_is_not_five_letters_or_digits_is_left_out(sqlstate: Any) -> None:
-    assert _named(refused(sqlstate)) == "IntegrityError (DriverError)"
+    assert named(refused(sqlstate)) == "IntegrityError (DriverError)"
 
 
 # The start check of a worker that summarises

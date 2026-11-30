@@ -53,7 +53,8 @@ class ToolCall:
     # The worker's monotonic clock just before the call's intent was written.
     # A worker that takes the job over counts its wait from the intent, so a
     # tool that names `ends_within` counts its own deadline from here, not
-    # from when its thread got to run (ADR 0025). None outside a worker.
+    # from when its thread got to run (ADR 0025). So does a sandboxed call
+    # (ADR 0008). None outside a worker.
     started: float | None = None
 
 

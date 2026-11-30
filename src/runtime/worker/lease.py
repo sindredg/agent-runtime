@@ -16,6 +16,7 @@ from uuid import UUID
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.store import held
+from runtime.store.errors import log_failure
 from runtime.store.held import LeaseLost
 
 log = logging.getLogger("runtime.worker")
@@ -100,7 +101,7 @@ async def keep_renewing(engine: AsyncEngine, lease: Lease, interval: float) -> N
             lease.mark_lost()
             log.warning("lease lost", extra={"job_id": lease.job_id, "lease_epoch": lease.epoch})
             return
-        except Exception:
-            log.exception("lease renewal failed", extra={"job_id": lease.job_id})
+        except Exception as error:
+            log_failure(log, "lease renewal failed", error, job_id=lease.job_id)
             continue
         lease.renewed(sent_at)

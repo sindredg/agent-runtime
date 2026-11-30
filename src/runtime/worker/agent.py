@@ -44,6 +44,7 @@ from runtime.scope import ScopeRefused, Target, resolve
 from runtime.spec import JobSpec
 from runtime.store import held
 from runtime.store.clock import seconds_until
+from runtime.store.errors import database_error, described, log_failure, named
 from runtime.store.held import LeaseLost, Wait
 from runtime.store.jobs import DEADLINE_ERROR, Job
 from runtime.store.payload import InvalidPayload, check_json
@@ -161,30 +162,6 @@ def _wait(waiting: _ProviderWait, rng: random.Random) -> Wait:
     )
 
 
-def _named(error: BaseException) -> str:
-    """The error's type, its driver error's type and the SQLSTATE. Never its text.
-
-    The server's text for a refused row holds the start of each of its
-    values, a step's payload among them, and `hide_parameters` covers only
-    what the client bound.
-    """
-    name = type(error).__name__
-    orig = getattr(error, "orig", None)
-    if orig is None:
-        # Told apart here: the pool's TimeoutError from the built-in one,
-        # and one OSError from another.
-        if type(error).__module__ != "builtins":
-            name = f"{type(error).__module__}.{name}"
-        if isinstance(error, OSError) and isinstance(error.errno, int):
-            name = f"{name}, errno {error.errno}"
-        return name
-    name = f"{name} ({type(orig).__name__})"
-    state = getattr(orig, "sqlstate", None)
-    if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
-        name = f"{name}, SQLSTATE {state}"
-    return name
-
-
 async def _stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
     """Await a call to the store. A database or network error becomes _StoreUnreachable.
 
@@ -200,10 +177,10 @@ async def _stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
         return await call
     except IntegrityError as error:
         if failing:
-            raise _FailureRefused(_named(error)) from error
-        raise _JobFailed(f"the database refused a write: {_named(error)}") from error
+            raise _FailureRefused(named(error)) from error
+        raise _JobFailed(f"the database refused a write: {named(error)}") from error
     except (SQLAlchemyError, OSError, TimeoutError) as error:
-        raise _StoreUnreachable(_named(error)) from error
+        raise _StoreUnreachable(named(error)) from error
 
 
 class _StepWriter:
@@ -1030,8 +1007,12 @@ async def _run(
     except LeaseLost, _StoreUnreachable:
         raise
     except Exception as error:
-        log.exception("job crashed", extra={"job_id": job.id})
-        failure = f"{type(error).__name__}: {error}"
+        log_failure(log, "job crashed", error, job_id=job.id)
+        if database_error(error) is None:
+            failure = f"{type(error).__name__}: {error}"
+        else:
+            # The job's error is shown to whoever reads the job.
+            failure = described(error)
     finally:
         deadline.cancel()
 

@@ -144,10 +144,14 @@ class OwnClientSandbox:
         lease_epoch: int,
         argv: Sequence[str],
         scope: Resolved | None = None,
+        *,
+        began: float | None = None,
     ) -> Run:
         docker = Docker(SOCKET)
         try:
-            return await self.kind(docker, self.settings).run(job_id, lease_epoch, argv, scope)
+            return await self.kind(docker, self.settings).run(
+                job_id, lease_epoch, argv, scope, began=began
+            )
         finally:
             await docker.aclose()
 

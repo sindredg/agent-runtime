@@ -13,6 +13,7 @@ from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.store.errors import log_failure
 from runtime.store.jobs import cancel_wanted
 
 log = logging.getLogger("runtime.worker")
@@ -71,8 +72,8 @@ async def watch_cancel(
         try:
             async with engine.connect() as conn:
                 wanted = await cancel_wanted(conn, job_id)
-        except Exception:
-            log.exception("cancel check failed", extra={"job_id": job_id})
+        except Exception as error:
+            log_failure(log, "cancel check failed", error, job_id=job_id)
             continue
         if wanted:
             halt.set(HaltReason.CANCELLED)
