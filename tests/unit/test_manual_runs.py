@@ -349,6 +349,8 @@ def test_make_long_job_claude_starts_the_long_and_claude_stack_then_the_harness(
     assert code == 0
     assert called == [
         "uv python scripts/long_job_keyed.py check provider=claude phase=",
+        # The count of unfinished jobs, before the stack.
+        "uv python scripts/switched_off.py unfinished provider= phase=",
         "docker compose",
         "uv pytest -v --tb=short provider=claude phase=control",
     ]
@@ -371,8 +373,9 @@ def test_the_model_reaches_the_check_and_the_harness_through_the_environment(
     code, called, _ = long_job_claude(tmp_path, "claude-haiku-5-5")
 
     assert code == 0
-    assert [line.split()[0] for line in called] == ["uv", "docker", "uv"]
-    assert (tmp_path / "models").read_text().splitlines() == ["claude-haiku-5-5"] * 2
+    assert [line.split()[0] for line in called] == ["uv", "uv", "docker", "uv"]
+    # The count of unfinished jobs between them gets it too, and does not read it.
+    assert (tmp_path / "models").read_text().splitlines() == ["claude-haiku-5-5"] * 3
     # A refused model reaches the check as it was given, and nothing after it.
     other = tmp_path / "other"
     other.mkdir()

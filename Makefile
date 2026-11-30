@@ -31,9 +31,12 @@ up:
 # The same stack with the workers on the Claude API. Every job costs money.
 # Needs CLAUDE_API_KEY in .env; CLAUDE_MODEL picks the model. The test suites
 # refuse to run against it, all but the kill runs of `make kills-claude`.
-# `make up` puts the workers back on the fake.
+# `make up` puts the workers back on the fake. The first line refuses while
+# the kept database holds a job that is not final: a worker with the key
+# would take it. It counts without the key; `make clean` deletes such jobs.
 # The last line prints the provider and model the worker got, not the key.
 up-claude:
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
 	docker compose -f docker-compose.yml -f docker-compose.claude.yml up --build --wait
 	docker compose exec -T worker printenv ANTHROPIC_BASE_URL MODEL
 
@@ -79,14 +82,16 @@ long-job: long-up
 # get it through the overlay, and mode graded counts the job's text with it.
 # The first line asks scripts/long_job_keyed.py for the run's refusals, the
 # model's among them, before any stack starts. LONG_JOB_MODEL reaches it and
-# the harness through the environment, never pasted into a shell line.
+# the harness through the environment, never pasted into a shell line. After
+# the checks of the model and the mode, the count of `make up-claude`, on the
+# line of the stack's start: checkmake allows a recipe five lines.
 # Recorded runs start from the Manual runs workflow. `make up` afterwards
 # brings the normal stack back.
 long-job-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY LONG_JOB_PROVIDER=claude uv run --frozen python scripts/long_job_keyed.py check
 	@case "$$LONG_JOB_MODEL" in claude-haiku-5-5) ;; *) echo "Name the model: make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
 	@case "$$LONG_JOB_MODE" in must-fail) echo "Mode must-fail runs as the list's entry: make switched-off SWITCHED_OFF=long-notices-dropped" >&2; exit 1;; esac
-	env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished && env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait
 	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short --show-capture=no tests/long_job
 
 # Stop the services and keep the database volume.
@@ -181,9 +186,11 @@ kills:
 # workers back on the fake.
 # KILLS_MODEL reaches the recipe through the environment, never pasted into a
 # shell line, and the whole string must be a model id: no newline, no other
-# character. It is taken as raw text where it is defined, below.
+# character. It is taken as raw text where it is defined, below. After the
+# checks of the model, the count of `make up-claude`.
 kills-claude:
 	@case "$$KILLS_MODEL" in claude-?*) ;; *) echo "Name the model: make kills-claude KILLS_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
 	@case "$$KILLS_MODEL" in *[!a-z0-9.-]*) echo "Not a model id: lower-case letters, digits, dots and hyphens only" >&2; exit 1;; esac
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
 	docker compose -f docker-compose.yml -f docker-compose.kills.yml -f docker-compose.claude.yml up --build --wait
 	KILLS_PROVIDER=claude uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)

@@ -60,7 +60,7 @@ An accepted record keeps its text. Five sentences in them are corrected here:
 
 - [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md): the Results step no longer
   prints the "raw contract responses". It prints the [API-only list](../contract-test.md#both-directions).
-  A failed assert in the contract test can still print part of an answer ([issue 308](https://github.com/sindredg/agent-runtime/issues/308)).
+  A failed assert in the contract test prints no value from the API's answer.
 - [0022](0022-run-switched-off-entries-on-the-claude-api-from-the-list.md): the must-fail run with the
   intent write removed has two entries now, judged by [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md).
 - [0032](0032-seed-files-up-to-8-mib.md): a seed takes "at most a tenth" of the walk's limits in

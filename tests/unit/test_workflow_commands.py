@@ -542,6 +542,19 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "Commit": (("git rev-parse HEAD",),),
 }
+# The make targets a quiet step runs, each with its prerequisites and recipe
+# as the Makefile has them. `QUIET` pins the step's own line; this pins what
+# that line runs. A target whose rule changed in any way is no longer quiet:
+# the step is wrapped, or the rule is reviewed into this list again.
+QUIET_TARGETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
+    "clean": (
+        (),
+        (
+            "docker compose -f docker-compose.yml -f docker-compose.lab.yml"
+            " down --volumes --remove-orphans",
+        ),
+    ),
+}
 STOP = ["exec 2>&1", "token=$(openssl rand -hex 16)", 'echo "::stop-commands::$token"']
 RESUME = 'echo "::$token::"'
 
@@ -679,9 +692,76 @@ def unwrapped(steps: list[tuple[str, Step]]) -> list[tuple[str, str, str]]:
     return wrong
 
 
+# A variable assignment, and a rule: its targets, then what follows the colon.
+ASSIGNMENT = re.compile(r"^(?:(?:override|export|private)\s+)*[^\s:#=]+\s*(?:\?|:{1,3}|\+|!)?=")
+RULE = re.compile(r"^([^\s:#=][^:#=]*?)\s*:(.*)$")
+CONDITIONAL = re.compile(r"^\s*(ifdef|ifndef|ifeq|ifneq|else|endif)(\s|$)")
+
+
+def makefile_rules(text: str) -> dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]]:
+    """Each target's rules in the order they come: prerequisites, then recipe lines.
+
+    A target named in two rules, alone or beside others, gets two entries. A
+    second colon or a target-specific variable stays in the prerequisites. make
+    goes on with a recipe past a conditional, so the conditional's lines are
+    kept in it. A recipe line outside a rule is refused.
+    """
+    found: list[tuple[list[str], tuple[str, ...], list[str]]] = []
+    recipe: list[str] | None = None
+    for line in text.replace("\\\n", " ").splitlines():
+        if line.startswith("\t"):
+            assert recipe is not None, f"a recipe line outside a rule: {line!r}"
+            recipe.append(line[1:])
+        elif not line.strip() or line.lstrip().startswith("#"):
+            continue
+        elif CONDITIONAL.match(line):
+            if recipe is not None:
+                recipe.append(line.strip())
+        elif (rule := RULE.match(line)) and not ASSIGNMENT.match(line):
+            recipe = []
+            found.append((rule[1].split(), tuple(rule[2].split()), recipe))
+        else:
+            recipe = None
+    rules: dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]] = {}
+    for targets, needs, lines in found:
+        for target in targets:
+            rules.setdefault(target, []).append((needs, tuple(lines)))
+    return rules
+
+
+def unpinned_targets(
+    steps: list[tuple[str, Step]], makefile: str
+) -> list[tuple[str, str, str, str]]:
+    """The make calls of quiet steps that run a rule other than the pinned one.
+
+    A call is `make TARGET` alone on its line. Anything else that names make,
+    and any target whose rule or prerequisites differ from the pin, is listed.
+    """
+    rules = makefile_rules(makefile)
+    wrong = []
+    for file, step in steps:
+        if step.run is None or step.name not in QUIET:
+            continue
+        for line in step.run:
+            if not re.search(r"\bmake\b", line):
+                continue
+            call = re.fullmatch(r"make ([a-z][\w-]*)", line)
+            todo, seen = [call[1] if call else line], set()
+            while todo:
+                target = todo.pop()
+                seen.add(target)
+                pin = QUIET_TARGETS.get(target)
+                if pin is None or rules.get(target) != [pin]:
+                    wrong.append((file, step.job, step.name, target))
+                    continue
+                todo += [needed for needed in pin[0] if needed not in seen]
+    return wrong
+
+
 def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_stored() -> None:
     steps = every_step()
     assert unwrapped(steps) == []
+    assert unpinned_targets(steps, (ROOT / "Makefile").read_text()) == []
     # Every quiet name is a step's: the list holds nothing stale.
     named = {step.name for _, step in steps if step.run is not None}
     assert QUIET.keys() - named == set()
@@ -736,6 +816,87 @@ def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
     assert tests.run is not None
     monkeypatch.setitem(QUIET, step.name, (*QUIET[step.name], tuple(tests.run)))
     assert unwrapped([("manual-runs.yml", tests)]) == [("manual-runs.yml", "claude", "Commit")]
+
+
+CLEAN = (
+    "clean:\n"
+    "\tdocker compose -f docker-compose.yml -f docker-compose.lab.yml"
+    " down --volumes --remove-orphans\n"
+)
+
+
+def stops() -> list[tuple[str, Step]]:
+    """Every `Stop the stack` step, keyed or not: each runs `make clean`."""
+    found = [(file, step) for file, step in every_step() if step.name == "Stop the stack"]
+    assert [step.run for _, step in found] == [["make clean"]] * len(found)
+    # The two jobs that hold the key among them.
+    assert {("manual-runs.yml", "claude"), ("manual-runs.yml", "long-job")} <= {
+        (file, step.job) for file, step in found
+    }
+    return found
+
+
+def unpinned_after(makefile: str) -> list[tuple[str, str, str, str]]:
+    return unpinned_targets(stops(), makefile)
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        "\tcat .kills/*/results.jsonl\n",
+        "\tdocker compose exec -T postgres psql -c 'SELECT * FROM steps'\n",
+        "\t@curl --silent http://127.0.0.1:8000/jobs/x\n",
+        "\techo the stack is down\n",
+    ],
+    ids=["record", "database", "job-route", "anything"],
+)
+def test_a_quiet_steps_make_target_whose_recipe_gained_a_command_is_no_longer_quiet(
+    added: str,
+) -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    assert makefile.count(CLEAN) == 1
+    assert unpinned_after(makefile) == []
+    wrong = unpinned_after(makefile.replace(CLEAN, CLEAN + added))
+    assert wrong == [(file, step.job, "Stop the stack", "clean") for file, step in stops()]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        # A prerequisite runs first.
+        ("clean:\n", "clean: logs\n"),
+        # A second rule for the target, alone or beside another.
+        ("logs:\n", "clean:\n\techo x\n\nlogs:\n"),
+        ("logs:\n", "logs clean:\n"),
+        # A double-colon rule, and a variable set for the target.
+        ("clean:\n", "clean::\n"),
+        ("clean:\n", "clean: SHELL = /bin/x\nclean:\n"),
+        # make goes on with the recipe inside a conditional, and CI sets CI.
+        (CLEAN, CLEAN + "ifdef CI\n\tcat .kills/*/results.jsonl\nendif\n"),
+    ],
+    ids=[
+        "prerequisite",
+        "second-rule",
+        "shared-rule",
+        "double-colon",
+        "target-variable",
+        "conditional",
+    ],
+)
+def test_a_quiet_steps_make_target_with_another_rule_is_no_longer_quiet(
+    changed: tuple[str, str],
+) -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    assert makefile.count(changed[0]) == 1
+    assert len(unpinned_after(makefile.replace(*changed))) == len(stops())
+
+
+@pytest.mark.parametrize("line", ["make clean logs", "make -f other.mk clean", "make up"])
+def test_a_quiet_step_that_calls_make_otherwise_is_no_longer_quiet(line: str) -> None:
+    step = stops()[0][1]
+    changed = Step(step.job, step.name, run=[line])
+    makefile = (ROOT / "Makefile").read_text()
+    assert unpinned_targets([("manual-runs.yml", changed)], makefile) != []
 
 
 def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
