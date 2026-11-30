@@ -11,8 +11,9 @@ Jobs also get token budgets, deadlines, cancel, approval before risky calls,
 and a container for each shell command.
 
 Each tested guarantee has a test with a pass line fixed before the run, and
-a run with the mechanism switched off that the test catches. The kill runs also passed on the Claude API. Main
-limits: one host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
+a run with the mechanism switched off that the test catches. The kill runs
+also passed on the Claude API. Main limits: one host with one Postgres, and
+an API with no authentication ([Known limits](docs/limits.md)).
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
 
