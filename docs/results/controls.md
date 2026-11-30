@@ -54,13 +54,13 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The check that the next call fits | The call was made with no valid `max_tokens`, and the provider refused it. The job failed with that error, not the budget's. |
-| The check and the cut of `max_tokens`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808413841)) | The job spent 282,118 tokens against its 20,000, by the provider's count. The test fails on the spend. |
+| The check that the next call fits. Entry `budget-check-off`. | The call was made with no valid `max_tokens`, and the provider refused it. The job failed with that error, not the budget's. |
+| The check and the cut of `max_tokens`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808413841)). Entry `budget-off`. | The job spent 282,118 tokens against its 20,000, by the provider's count. The test fails on the spend. |
 | The cancel check. Entry `cancel-check-off`. | Both cancel tests fail |
 | The deadline timer. Entry `deadline-timer-off`. | Both deadline tests fail |
-| The claim's deadline check | Both cases of the claim's deadline test fail. The job stayed `running`. |
-| The claim's cancel, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808446584)) | The claim took the job, still `running`, instead of cancelling it. The test fails. |
-| The workers' timer, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808456953)) | The parked job was never failed. The test fails. |
+| The claim's deadline check. Entry `claim-deadline-off`. | Both cases of the claim's deadline test fail. The job stayed `running`. |
+| The claim's cancel, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808446584)). Entry `claim-cancel-off`. | The claim took the job, still `running`, instead of cancelling it. The test fails. |
+| The workers' timer, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808456953)). Entry `overdue-timer-off`. | The parked job was never failed. The test fails. |
 
 ## Approval before a tool call
 
@@ -85,9 +85,9 @@ records its own runs. It also checks that a spec cannot take a tool out, and
 that an answer counts only for the question it names.
 
 With the mechanism off: with the gate removed, all 4 chaos tests fail. In 20
-short runs the tracker holds 20 issues for 0 approvals. At `1f57ee4`, 14 of the 19
-integration tests failed. The file has 21 tests now; its list entry runs
-14 of them ([switched-off runs](switched-off.md#the-entries)).
+short runs the tracker holds 20 issues for 0 approvals. Entry `approval-gate-off-chaos`.
+At `1f57ee4`, 14 of the 19 integration tests failed. The file has 21 tests now;
+entry `approval-gate-off` runs 14 of them ([switched-off runs](switched-off.md#the-entries)).
 
 ## A busy provider slows a job
 
@@ -104,7 +104,8 @@ integration suite.
 
 With the mechanism off, at `e2e5e97`, each of the three failed its tests: a
 429 treated as an error (5), `retry-after` ignored (4), the claim ignoring
-`not_before` (5).
+`not_before` (5). Entries `busy-answer-fails`, `retry-after-ignored` and
+`claim-ignores-not-before`, in that order.
 
 ## A job that repeats itself
 
@@ -142,7 +143,7 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The cut of the stream | The worker kept all 100 MB, and the runner's test fails. The job's test passes: the result is still cut. |
-| The cut of the result | The stored result was 65,612 bytes. The job's test fails. |
-| The tool timeout | Both timeout tests fail. The command was not stopped. |
+| The cut of the stream. Entry `stream-cut-off`, for the runner's test. | The worker kept all 100 MB, and the runner's test fails. The job's test passes: the result is still cut. |
+| The cut of the result. Entry `result-cut-off`. | The stored result was 65,612 bytes. The job's test fails. |
+| The tool timeout. Entry `tool-timeout-off`. | Both timeout tests fail. The command was not stopped. |
 | Both cuts, for the `list_dir` test, at `81750b6`. Entry `list-dir-cuts-off`. | The test fails: the whole listing went to the model, the next call's bound passed the budget, and the job failed. |

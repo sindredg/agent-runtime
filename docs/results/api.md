@@ -58,8 +58,8 @@ workers killed at random times and at two failpoints:
 ## What these eight runs do not show
 
 - No run with a mechanism switched off. Two such runs on the API:
-  [stored signature changed](kill-runs.md#with-the-stored-signature-changed),
-  [intent write off](kill-runs.md#with-the-intent-write-switched-off).
+  [stored signature changed](kill-runs.md#with-the-stored-signature-changed) (entry `thinking-signature-changed`),
+  [intent write off](kill-runs.md#with-the-intent-write-switched-off) (entry `intent-write-off-kills-claude`).
 - One model, and each job once. A real model does not give the same answer
   twice.
 - No refusal by the model and no rate limit was met.

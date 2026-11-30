@@ -54,6 +54,9 @@ With the mechanism off:
 | The runtime's networks left out of the worker's deny list, at `185c89b`. Entry `deny-list-without-networks`. | The scoped command connected to Postgres. Docker's network isolation did not stop it: the deny list is the only barrier. |
 | `ESCAPE_NO_RULES=1`: a guard with no rules | All 7 scope tests failed, the other 16 passed |
 
+The two `ESCAPE_` switches are environment variables of `make escape`, with
+no list entry.
+
 Which attempts have a failing run:
 
 | Attempt | Got through under the defaults switch |
@@ -80,3 +83,8 @@ Among them:
 no measurement during a call, none before it, no cap on files, no deadline
 on the walk, and a watcher that leaves the run going on a cancel (a
 container was left).
+
+Entries `workspace-watcher-off`, `workspace-precheck-off`, `workspace-entry-cap-off`,
+`workspace-walk-deadline-off` and `halt-leaves-the-call-running`, in that order.
+The other five: `workspace-run-bound-off`, `workspace-timeout-off`,
+`workspace-stop-signal-off`, `workspace-walk-stop-off` and `walk-skip-off`.

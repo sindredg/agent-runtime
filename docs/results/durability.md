@@ -31,8 +31,9 @@ Tested. `tests/chaos/test_kills.py`, 200 runs.
 With the mechanism off: with resume switched off, so that the log is not
 replayed, 13 of 20 short runs failed. In 7 the provider was asked turns 0, 1, 0,
 1, 2. In 6 it was asked 0, 1, 2, 0, 1, 2, and one operation id opened two issues.
+Entry `resume-off-random-kills`.
 
-The failpoint runs with resume off, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808424822)):
+The failpoint runs with resume off, entry `resume-off`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808424822)):
 
 | Failpoint | Outcome |
 |---|---|
@@ -65,11 +66,11 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The intent write | The two failpoint tests around the tool call fail. Stopped after the tool ran: two issues for one operation id. |
-| The tools' own idempotency flags: every tool idempotent | Stopped after the tool ran: two issues for one operation id |
-| The Gitea check, forced to "not done" | Stopped after the call ran: two issues in Gitea |
-| The marker line in the issue body | Two issues in Gitea in one case, an issue without its marker in the other |
-| A check that cannot tell, treated as not done, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808435953)) | The job succeeded without waiting for a person. The test fails on `needs_approval`. |
+| The intent write. Entry `intent-write-off-chaos`. | The two failpoint tests around the tool call fail. Stopped after the tool ran: two issues for one operation id. |
+| The tools' own idempotency flags: every tool idempotent. Entry `every-tool-idempotent`. | Stopped after the tool ran: two issues for one operation id |
+| The Gitea check, forced to "not done". Entry `gitea-check-not-done`. | Stopped after the call ran: two issues in Gitea |
+| The marker line in the issue body. Entry `issue-marker-off`. | Two issues in Gitea in one case, an issue without its marker in the other |
+| A check that cannot tell, treated as not done, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808435953)). Entry `unknown-check-reruns`. | The job succeeded without waiting for a person. The test fails on `needs_approval`. |
 
 ## A stale worker cannot corrupt a job
 
@@ -84,6 +85,7 @@ Tested. `tests/chaos/test_stale_worker.py`.
 
 With the mechanism off: with the epoch check removed from the fence, the
 woken worker wrote an `error` step with its old epoch after the takeover.
+Entry `epoch-check-off`.
 
 ## A job that crashes its worker does not loop forever
 
@@ -115,8 +117,8 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The refusal triggers | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail on their assertion. |
-| The hash comparison in verify | 15 tests fail. The 3 changes in place went unfound, and 4 more cases were flagged only by the order or head check. |
+| The refusal triggers. Entry `refusal-triggers-off`. | The owner's UPDATE, DELETE and TRUNCATE went through: 3 tests fail on their assertion. |
+| The hash comparison in verify. Entry `chain-check-off`. | 15 tests fail. The 3 changes in place went unfound, and 4 more cases were flagged only by the order or head check. |
 
 ## Also tested
 
@@ -132,5 +134,5 @@ With the mechanism off, at `11b6792`:
 
 | Removed | Outcome |
 |---|---|
-| The hand-back on a stop ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808467134)) | The job stayed `running`, with no other claim within 10 s. The test fails. |
-| The removal and the wait after a takeover ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808477135)) | The killed worker's container was still running after the takeover. The test fails. |
+| The hand-back on a stop ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808467134)). Entry `stop-release-off`. | The job stayed `running`, with no other claim within 10 s. The test fails. |
+| The removal and the wait after a takeover ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808477135)). Entry `takeover-outlast-off`. | The killed worker's container was still running after the takeover. The test fails. |
