@@ -29,20 +29,37 @@ for the run's model and its jobs fit it.
                                                   result. On the long stack: the control
                                                   job only, with no edit
 
-`run` and `rehearse` change files in the checkout. Run them on a clean
-checkout and restore it with `git checkout -- .` afterwards.
+`run` and `rehearse` change files in the checkout: run them on a clean
+checkout. At its end, also after an error or Ctrl-C, a run puts the files
+back, takes the stack down and removes `agent-runtime:dev`, the image built
+from the edited code; a rehearsal ends the same way, and a run with no stack
+only puts the files back. After Ctrl-C the tests end first: their process
+group gets SIGINT, and SIGKILL after a minute. While they run, SIGTERM and
+SIGHUP to the script, a kill or a closed terminal, do the same.
+
+A run killed otherwise, as by SIGKILL, does none of it, and its tests, in a
+session of their own, may still run. Once no `pytest` of it is left:
+`git checkout -- .`, `docker compose -f docker-compose.yml down --remove-orphans`,
+`docker image rm agent-runtime:dev`, and `make clean` after an entry that
+edits a migration. Started without make, a run and that `down` need
+DOCKER_GID, set as the Makefile sets it: the compose file reads it.
 
 `run` starts an entry of the Claude API only with SWITCHED_OFF_PROVIDER=claude.
 Every job then costs money. SWITCHED_OFF_MODEL names the model of that run:
 the entry's own, or one the entry also runs on. Unset, it is the entry's own.
+Such a run is refused while the kept database holds a job that is not final:
+its workers would take it. `make clean` deletes it with the database.
 """
 
+import contextlib
 import importlib.util
 import json
 import os
 import re
+import signal
 import subprocess
 import sys
+import time
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
@@ -2046,18 +2063,30 @@ def _count(record: Mapping[str, Any], key: str) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+# The kill, chaos, long and long-job harnesses add this to the short id of the
+# commit in a record when `git status --porcelain` shows a change, an untracked
+# file too. It shows that the checkout changed, not that the edit reached a worker.
+EDITED_MARK = " (uncommitted changes)"
+
+
 def not_this_run(
-    record: Mapping[str, Any], *, runs: int, provider: str, model: str, head: str
+    record: Mapping[str, Any], *, runs: int, provider: str, model: str, head: str, edited: bool
 ) -> list[str]:
-    """Why a record is not the record of this run of the entry. Empty when it is."""
+    """Why a record is not the record of this run of the entry. Empty when it is.
+
+    With `edited` the run wrote its edits before the stack started, so the
+    record's commit is the short id with EDITED_MARK.
+    """
     wrong = []
     for key, wanted in (("runs", runs), ("provider", provider), ("model", model)):
         if record.get(key) != wanted or isinstance(record.get(key), bool):
             wrong.append(f"the record's {key} is {record.get(key)!r}, not {wanted!r}")
-    # The runner records the short id, and that the checkout is edited.
-    short = str(record.get("commit", "")).split(" ")[0]
+    commit = str(record.get("commit", ""))
+    short = commit.split(" ")[0]
     if len(short) < 7 or not head.startswith(short):
         wrong.append(f"the record's commit is {record.get('commit')!r}, not {head[:12]}")
+    elif edited and commit != short + EDITED_MARK:
+        wrong.append(f"the record's commit is {commit!r}: no mark of the edited checkout")
     return wrong
 
 
@@ -2083,7 +2112,7 @@ def judge_record(
         return "INCONCLUSIVE", [f"no record to judge: {problem}" for problem in trouble]
     record = records[0]
     wrong = not_this_run(
-        record, runs=entry.runs, provider="Claude API", model=entry.model, head=head
+        record, runs=entry.runs, provider="Claude API", model=entry.model, head=head, edited=True
     )
     counts = {key: _count(record, key) for key in JUDGED}
     wrong += [f"the record has no count {key}" for key, count in counts.items() if count is None]
@@ -2147,8 +2176,14 @@ def judge_rehearsal(
             wrong.append(f"{expect.node}: {result}, expected passed")
     if not trouble:
         record = records[0]
+        # A rehearsal writes the edits too.
         wrong += not_this_run(
-            record, runs=entry.runs, provider="fake provider", model=rules.FAKE_MODEL, head=head
+            record,
+            runs=entry.runs,
+            provider="fake provider",
+            model=rules.FAKE_MODEL,
+            head=head,
+            edited=True,
         )
         if record.get("verdict") != "passed":
             void = f" ({record['void']})" if "void" in record else ""
@@ -2303,7 +2338,10 @@ def judge_verdicts(
             missing += [f"{name}: no record to judge: {problem}" for problem in phase.trouble]
             continue
         record = phase.records[0]
-        wrong = not_this_run(record, runs=1, provider=label, model=model, head=head)
+        # The control runs before the edit is written.
+        wrong = not_this_run(
+            record, runs=1, provider=label, model=model, head=head, edited=name == "edited"
+        )
         for key, wanted in (("mode", "must-fail"), ("phase", name)):
             if record.get(key) != wanted:
                 wrong.append(f"the record's {key} is {record.get(key)!r}, not {wanted!r}")
@@ -2460,6 +2498,23 @@ def without_seed(env: Mapping[str, str]) -> dict[str, str]:
     return {name: value for name, value in env.items() if name not in SEED_VARIABLES}
 
 
+# The inherited names a run passes on to its stack and its tests. The script sets the rest.
+PASSED_ON = (
+    "PATH",
+    "HOME",
+    "DOCKER_GID",
+    "DOCKER_HOST",
+    "DOCKER_CONFIG",
+    "DOCKER_CONTEXT",
+    "CI",
+    "GITHUB_ACTIONS",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+)
+PASSED_ON_PREFIX = "UV_"
+
+
 def child_environment(
     entry: SwitchedOff,
     provider: str,
@@ -2470,29 +2525,28 @@ def child_environment(
 ) -> dict[str, str]:
     """The environment of the stack and the tests of a run, made from the entry.
 
-    No inherited `KILLS_*` or `LONG_JOB_*` variable and no failpoint reaches
-    them: the entry alone names the provider, the model and the number of
-    jobs. The key is passed on only to a run on the Claude API. `model` is
-    the model the run was started with, one of the entry's: the entry's own
-    when none is given.
+    Of the inherited names only those of PASSED_ON and the `UV_*` ones
+    reach them. The entry alone names the provider, the model and the
+    number of jobs. The key is passed on only to a run on the Claude API.
+    `model` is the model the run was started with, one of the entry's: the
+    entry's own when none is given. The script's own git commands, and the
+    long-job entry's diff, get the inherited environment without the keys
+    and the seed instead.
 
-    No inherited setting of the long stack reaches them either. A run on the
-    long stack gets each as the empty string, and the failpoint too. A value
-    in `.env` cannot replace a variable that is set: the stack starts on its
-    defaults, and each test sets its own.
+    A run on the long stack gets each of its settings as the empty string,
+    and the failpoint too. A value in `.env` cannot replace a variable that
+    is set: the stack starts on its defaults, and each test sets its own.
 
     An entry of the long-job harness gets the harness's provider, mode
     `must-fail` and `phase`, and no budget: the harness takes the short cap.
     On the Claude API it also gets the run's model as LONG_JOB_MODEL and
-    the seed, LONG_JOB_SEED, and neither on the fake provider. No
-    `ANTHROPIC_*` variable reaches it.
+    the seed, LONG_JOB_SEED, and neither on the fake provider.
     """
     model = model or entry.model
-    dropped = ("FAILPOINT", PROVIDER_VARIABLE, MODEL_VARIABLE, *LONG_VARIABLES)
     kept = {
         name: value
-        for name, value in without_keys(env).items()
-        if not name.startswith(("KILLS_", "LONG_JOB_")) and name not in dropped
+        for name, value in env.items()
+        if name in PASSED_ON or name.startswith(PASSED_ON_PREFIX)
     }
     if provider == "claude" and "CLAUDE_API_KEY" in env:
         kept["CLAUDE_API_KEY"] = env["CLAUDE_API_KEY"]
@@ -2510,7 +2564,6 @@ def child_environment(
         for name in ("FAILPOINT", *LONG_VARIABLES):
             kept[name] = ""
     if isinstance(entry.record, Verdicts):
-        kept = {name: value for name, value in kept.items() if not name.startswith("ANTHROPIC_")}
         kept["LONG_JOB_PROVIDER"] = provider
         kept["LONG_JOB_MODE"] = "must-fail"
         kept["LONG_JOB_PHASE"] = phase
@@ -2522,7 +2575,9 @@ def child_environment(
 
 
 def _sh(*args: str, env: Mapping[str, str]) -> None:
-    print("+", " ".join(args), flush=True)
+    # After SIGHUP from a closed terminal, a write to it fails: the command runs all the same.
+    with contextlib.suppress(OSError):
+        print("+", " ".join(args), flush=True)
     subprocess.run(args, cwd=ROOT, check=True, env=dict(env))  # noqa: S603 - fixed commands
 
 
@@ -2541,6 +2596,183 @@ def _git(*args: str) -> str:
         env=without_keys(os.environ),
     )
     return done.stdout
+
+
+# The base compose file alone. Every file of the stack names the same project.
+BASE_FILE = ("docker", "compose", "-f", "docker-compose.yml")
+# Postgres of the stack alone: no worker runs to claim a job while the jobs are
+# counted, and the container holds no key.
+START_POSTGRES = (*BASE_FILE, "up", "--wait", "postgres")
+# psql in that container as the owner: no psqlrc, one bare value per line, stop on an error.
+PSQL = (
+    *BASE_FILE,
+    *("exec", "-T", "postgres", "psql", "--no-psqlrc", "--username", "runtime"),
+    *("--dbname", "runtime", "--tuples-only", "--no-align", "--set", "ON_ERROR_STOP=1"),
+    "--command",
+)
+HAS_JOBS = "SELECT to_regclass('jobs') IS NOT NULL"
+# The jobs that are not in a final status. A unit test keeps the three equal to the store's.
+UNFINISHED = "SELECT count(*) FROM jobs WHERE status NOT IN ('succeeded', 'failed', 'cancelled')"
+
+
+def _output(args: tuple[str, ...], env: Mapping[str, str]) -> str | None:
+    """A command's standard output, stripped, or None when it failed or did not start.
+
+    Its errors are shown.
+    """
+    print("+", " ".join(args), flush=True)
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed commands
+            args, cwd=ROOT, stdout=subprocess.PIPE, text=True, check=False, env=dict(env)
+        )
+    except OSError:
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def unfinished_jobs(env: Mapping[str, str]) -> int | None:
+    """How many jobs of the kept database are not final. None when they cannot be counted.
+
+    Postgres is started alone for it, and left running. A database with no
+    `jobs` table, as on a new volume, holds none.
+    """
+    if _output(START_POSTGRES, env) is None:
+        return None
+    table = _output((*PSQL, HAS_JOBS), env)
+    if table == "f":
+        return 0
+    if table != "t":
+        return None
+    count = _output((*PSQL, UNFINISHED), env)
+    return int(count) if count is not None and count.isdigit() else None
+
+
+def unfinished_problem(provider: str, env: Mapping[str, str]) -> str | None:
+    """Why a run on the Claude API may not start its stack on the kept database. Else None.
+
+    The stack's workers would hold the key and claim a job an earlier run
+    left unfinished before any test looks. On the fake provider no job is
+    counted and nothing is started for it.
+    """
+    if provider != "claude":
+        return None
+    left = unfinished_jobs(env)
+    if left is None:
+        return "the jobs of the kept database could not be counted"
+    if left > 0:
+        return (
+            f"{left} jobs of an earlier run are not final, and a worker with the key would"
+            " take them. `make clean` deletes them with the database"
+        )
+    return None
+
+
+IMAGE = "agent-runtime:dev"  # the image of every service built from the Dockerfile
+# Every container of the project, and never a volume: the orphans are the services
+# only an overlay names, the lab's Gitea. The base file alone, which reads no key.
+# Down, not stop: a stopped container starts again from the removed image, and
+# after a keyed run it holds the key.
+STOP_STACK = (*BASE_FILE, "down", "--remove-orphans")
+
+
+def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str]) -> None:
+    """Put each edited file back, then take a started stack down and remove its image.
+
+    Each step runs even when one before it raised. After an edited migration
+    a line says that the database keeps its schema; no volume is deleted.
+    """
+    try:
+        for path, text in originals.items():
+            (ROOT / path).write_text(text)
+    finally:
+        try:
+            if started:
+                try:
+                    _sh(*STOP_STACK, env=env)
+                finally:
+                    _sh("docker", "image", "rm", "--force", IMAGE, env=env)
+        finally:
+            if any(_inside(path, ("migrations/",)) for path in originals):
+                _say(
+                    "The database keeps the schema of the edited migration. `make clean`"
+                    " deletes it with every job; this run deleted no volume."
+                )
+
+
+# pytest as a run starts it. `.env` is the stack's: through a UV_ENV_FILE that the
+# shell passes on, `uv run` would load its names into the tests.
+UV_PYTEST = ("uv", "run", "--frozen", "--no-env-file", "pytest")
+STOP_WAIT = 60.0  # seconds the tests get to end after SIGINT
+KILL_WAIT = 10.0  # seconds their processes get to go after SIGKILL
+# A kill or a closed terminal: while the tests run, each stops the run as Ctrl-C does.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def run_tests(args: list[str], env: Mapping[str, str]) -> int:
+    """Run the tests in a process group of their own and return pytest's exit status.
+
+    On Ctrl-C or any other exception the group gets SIGINT, and SIGKILL when
+    it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
+    exception is raised again only once every process of the group has gone,
+    so no teardown of the tests starts a container while the run takes its
+    stack down. Meanwhile SIGTERM and SIGHUP raise SystemExit, unless the
+    script ignores them, as under `nohup`; their handlers are put back after.
+    """
+    before = {signum: signal.getsignal(signum) for signum in STOP_SIGNALS}
+    for signum, handler in before.items():
+        if handler is not signal.SIG_IGN:
+            signal.signal(signum, _exit_on_signal)
+    try:
+        return _run_tests(args, env)
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def _exit_on_signal(signum: int, frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
+def _run_tests(args: list[str], env: Mapping[str, str]) -> int:
+    # A fixed command; the node ids come from the list.
+    tests = subprocess.Popen(args, cwd=ROOT, env=dict(env), start_new_session=True)  # noqa: S603
+    try:
+        return tests.wait()
+    except BaseException:
+        ended = False
+        try:
+            _signal_group(tests.pid, signal.SIGINT)
+            ended = _group_ended(tests, STOP_WAIT)
+        finally:
+            if not ended:
+                _signal_group(tests.pid, signal.SIGKILL)
+                _group_ended(tests, KILL_WAIT)
+        raise
+
+
+def _signal_group(group: int, signum: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(group, signum)
+
+
+def _group_ended(tests: subprocess.Popen[bytes], seconds: float) -> bool:
+    """Whether the tests' process and every other process of its group end within `seconds`.
+
+    Its group id is its pid: it leads the group it was started in.
+    """
+    deadline = time.monotonic() + seconds
+    try:
+        tests.wait(timeout=seconds)
+    except subprocess.TimeoutExpired:
+        return False
+    while True:
+        try:
+            os.killpg(tests.pid, 0)
+        except ProcessLookupError:
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
 
 
 def run(name: str, *, rehearsal: bool = False) -> int:
@@ -2578,42 +2810,54 @@ def run(name: str, *, rehearsal: bool = False) -> int:
     _say(f"commit {head}")
     env = child_environment(entry, provider, os.environ, model=model)
     quiet = without_keys(env)
+    # Before any edit and any stack with the key.
+    problem = unfinished_problem(provider, quiet)
+    if problem is not None:
+        print(f"not started: {problem}", file=sys.stderr)
+        return 2
     starts = stack_commands(entry.stack, provider)
-    texts = edited_files(entry.edits)
-    for path, text in texts.items():
-        (ROOT / path).write_text(text)
-    _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
-    if entry.stack == "chaos":
-        (ROOT / ".chaos").mkdir(exist_ok=True)
-        # The chaos workers write their records here, as with `make chaos`.
-        (ROOT / ".chaos").chmod(0o777)
-    for command in starts:
-        _sh(*command, env=without_seed(env))
-    (ROOT / JUNIT).parent.mkdir(exist_ok=True)
-    (ROOT / JUNIT).unlink(missing_ok=True)
-    kept = ROOT / KILL_RECORDS
-    before = {found.name for found in kept.glob("*")}
-    nodes = [expect.node for expect in entry.expect]
-    pytest = ["uv", "run", "--frozen", "pytest", "-v", "-s", "-p", "no:cacheprovider"]
-    command = [*pytest, f"--junitxml={JUNIT}", *nodes]
-    # A fixed command; the node ids come from the list above.
-    tests = subprocess.run(command, cwd=ROOT, check=False, env=env)  # noqa: S603
-    _say(f"pytest exit {tests.returncode}")
-    found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
-    lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
-    if entry.record is None:
-        _say("\n".join(lines))
-        return 1 if any(line.startswith("WRONG") for line in lines) else 0
-    records, trouble = new_records(kept, before, entry.record.test)
-    rules = kill_rules()
-    if rehearsal:
-        verdict, reasons = judge_rehearsal(entry, found, records, trouble, head=head, rules=rules)
-    else:
-        _say("\n".join(lines))
-        verdict, reasons = judge_record(entry, lines, records, trouble, head=head, rules=rules)
-    _say("\n".join(reasons))
-    _say(f"{verdict}: {name}")
-    return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
+    texts = edited_files(entry.edits, ROOT)
+    originals = {path: (ROOT / path).read_text() for path in texts}
+    # Set before the first stack command: a start that fails part way leaves containers.
+    started = False
+    try:
+        for path, text in texts.items():
+            (ROOT / path).write_text(text)
+        _sh("git", "--no-pager", "diff", "--", *texts, env=quiet)
+        if entry.stack == "chaos":
+            (ROOT / ".chaos").mkdir(exist_ok=True)
+            # The chaos workers write their records here, as with `make chaos`.
+            (ROOT / ".chaos").chmod(0o777)
+        for command in starts:
+            started = True
+            _sh(*command, env=without_seed(env))
+        (ROOT / JUNIT).parent.mkdir(exist_ok=True)
+        (ROOT / JUNIT).unlink(missing_ok=True)
+        kept = ROOT / KILL_RECORDS
+        before = {found.name for found in kept.glob("*")}
+        nodes = [expect.node for expect in entry.expect]
+        pytest = [*UV_PYTEST, "-v", "-s", "-p", "no:cacheprovider"]
+        exit_status = run_tests([*pytest, f"--junitxml={JUNIT}", *nodes], env=env)
+        _say(f"pytest exit {exit_status}")
+        found = outcomes(ROOT / JUNIT) if (ROOT / JUNIT).is_file() else {}
+        lines = judge(entry, found) if found else ["WRONG: pytest wrote no results"]
+        if entry.record is None:
+            _say("\n".join(lines))
+            return 1 if any(line.startswith("WRONG") for line in lines) else 0
+        records, trouble = new_records(kept, before, entry.record.test)
+        rules = kill_rules()
+        if rehearsal:
+            verdict, reasons = judge_rehearsal(
+                entry, found, records, trouble, head=head, rules=rules
+            )
+        else:
+            _say("\n".join(lines))
+            verdict, reasons = judge_record(entry, lines, records, trouble, head=head, rules=rules)
+        _say("\n".join(reasons))
+        _say(f"{verdict}: {name}")
+        return 0 if verdict in ("PASS", "REHEARSAL OK") else 1
+    finally:
+        end_run(originals, started, quiet)
 
 
 def run_verdicts(
@@ -2625,8 +2869,9 @@ def run_verdicts(
     the Claude API: the entry's own when none is given.
 
     On the Claude API the harness's own refusals of the run are asked
-    first, and the edit is matched, before any stack starts. A rehearsal runs the control on the
-    fake provider with no edit, no key and no seed, and stops there.
+    first, the edit is matched and the unfinished jobs are counted, before
+    any stack starts. A rehearsal runs the control on the fake provider with
+    no edit, no key and no seed, and stops there.
     """
     provider = "fake" if rehearsal else entry.provider
     model = model or entry.model
@@ -2655,26 +2900,38 @@ def run_verdicts(
         except ValueError as error:
             print(f"not started: {error}", file=sys.stderr)
             return 2
-    phases = {"control": run_phase(entry, provider, "control", model)}
-    verdict, reasons = judge_verdicts(
-        entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
-    )
-    if rehearsal:
-        _say("\n".join([*reasons, f"control: {verdict}"]))
-        verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
-        _say(f"{verdict}: {name}")
-        return 0 if verdict == "REHEARSAL OK" else 1
-    if verdict == "PASS":
-        for path, text in texts.items():
-            (ROOT / path).write_text(text)
-        _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
-        phases["edited"] = run_phase(entry, provider, "edited", model)
+    quiet = without_keys(child_environment(entry, provider, os.environ, model=model))
+    # Before the control's stack. The edited job follows a control that passed, whose
+    # job is final, and the harness counts the jobs again once its stack is up.
+    problem = unfinished_problem(provider, quiet)
+    if problem is not None:
+        print(f"not started: {problem}", file=sys.stderr)
+        return 2
+    originals = {path: (ROOT / path).read_text() for path in texts}
+    # A rehearsal ends the same way: its stack down and the image removed.
+    try:
+        phases = {"control": run_phase(entry, provider, "control", model)}
         verdict, reasons = judge_verdicts(
-            entry, phases, head=head, provider=provider, rules=rules, model=model
+            entry, phases, head=head, provider=provider, rules=rules, control_only=True, model=model
         )
-    _say("\n".join(reasons))
-    _say(f"{verdict}: {name}")
-    return 0 if verdict == "PASS" else 1
+        if rehearsal:
+            _say("\n".join([*reasons, f"control: {verdict}"]))
+            verdict = "REHEARSAL OK" if verdict == "PASS" else "REHEARSAL WRONG"
+            _say(f"{verdict}: {name}")
+            return 0 if verdict == "REHEARSAL OK" else 1
+        if verdict == "PASS":
+            for path, text in texts.items():
+                (ROOT / path).write_text(text)
+            _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
+            phases["edited"] = run_phase(entry, provider, "edited", model)
+            verdict, reasons = judge_verdicts(
+                entry, phases, head=head, provider=provider, rules=rules, model=model
+            )
+        _say("\n".join(reasons))
+        _say(f"{verdict}: {name}")
+        return 0 if verdict == "PASS" else 1
+    finally:
+        end_run(originals, True, quiet)
 
 
 def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None = None) -> Phase:
@@ -2692,12 +2949,9 @@ def run_phase(entry: SwitchedOff, provider: str, phase: str, model: str | None =
     before = {found.name for found in kept.glob("*")}
     checked = phase_entry(entry, phase)
     nodes = [expect.node for expect in checked.expect]
-    pytest = ["uv", "run", "--frozen", "pytest", *LONG_JOB_PYTEST, "-p", "no:cacheprovider"]
-    # A fixed command; the node ids come from the list above.
-    tests = subprocess.run(  # noqa: S603
-        [*pytest, f"--junitxml={junit}", *nodes], cwd=ROOT, check=False, env=env
-    )
-    _say(f"{phase}: pytest exit {tests.returncode}")
+    pytest = [*UV_PYTEST, *LONG_JOB_PYTEST, "-p", "no:cacheprovider"]
+    exit_status = run_tests([*pytest, f"--junitxml={junit}", *nodes], env=env)
+    _say(f"{phase}: pytest exit {exit_status}")
     found = outcomes(ROOT / junit) if (ROOT / junit).is_file() else {}
     lines = judge(checked, found) if found else ["WRONG: pytest wrote no results"]
     _say("\n".join(f"{phase}: {line}" for line in lines))
