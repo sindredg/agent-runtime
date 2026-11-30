@@ -89,7 +89,8 @@ def test_a_database_it_cannot_reach_is_not_a_pass_and_the_password_is_not_printe
     status, out, err = run(url, "--all")
 
     assert (status, out) == (2, "")
-    assert "password authentication failed" in err
+    # The class and SQLSTATE only: the server's text names the user.
+    assert err == "runtime: cannot check the database: InvalidPasswordError (28P01)\n"
     assert WRONG not in err
 
 

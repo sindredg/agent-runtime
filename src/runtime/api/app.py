@@ -96,7 +96,10 @@ def create_app(
         finally:
             await app.state.engine.dispose()
 
-    app = FastAPI(title="agent-runtime", lifespan=lifespan)
+    # No Swagger UI or ReDoc page: each loads a script from a CDN, and a
+    # script at the API's origin passes the Origin check. The status page is
+    # the only HTML. `/openapi.json` stays.
+    app = FastAPI(title="agent-runtime", lifespan=lifespan, docs_url=None, redoc_url=None)
     app.add_middleware(
         AllowedHosts,
         hosts=config.allowed_hosts if config is not None else allowed_hosts(os.environ),
