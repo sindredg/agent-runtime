@@ -94,8 +94,9 @@ was local, during the build, and is not recorded here. Its entry is
 
 ## What these results do not show
 
-- One run of each test per commit, 20 jobs, one kill seed. Three commits
-  passed; more runs take other paths.
+- One run of each test per commit, 20 jobs, one kill seed. Four commits
+  passed, the last with the 45 s receiver-down test. More runs take other
+  paths.
 - The receiver-down test refuses POSTs; it does not cut the receiver off.
   A POST that cannot connect is a failure in an integration test
   (`tests/integration/test_notify_delivery.py`), not in a chaos run.
