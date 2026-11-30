@@ -85,7 +85,8 @@ The same commit with the intent write removed, as branch
 The list holds this edit now, as `intent-write-off-kills` on the fake
 provider and `intent-write-off-kills-claude` on Haiku
 ([how they are judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)).
-Neither has a run from `main` yet.
+The fake-provider entry ran from `main` at `f712da4`, as listed
+([switched-off runs](switched-off.md#the-entries)); the Haiku entry has no run yet.
 
 ## What a pass does not show
 
