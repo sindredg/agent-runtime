@@ -1685,16 +1685,21 @@ time.sleep(600)
 """
 
 
+def reached_the_test(signum: int, frame: object) -> None:
+    raise AssertionError(f"{signal.Signals(signum).name} reached the test, not run_tests")
+
+
 @pytest.fixture
 def real_tests(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> Iterator[Callable[[str], list[subprocess.Popen[bytes]]]]:
-    """Make `run_tests` start UV with a grandchild in place of pytest; Ctrl-C once it is ready.
+) -> Iterator[Callable[..., list[subprocess.Popen[bytes]]]]:
+    """Make `run_tests` start UV with a grandchild in place of pytest; signal once it is ready.
 
-    The SIGINT is sent to this process only, as a terminal's Ctrl-C reaches
-    the script and not the tests' own session. It raises KeyboardInterrupt
-    here even when pytest was started with SIGINT ignored. The grandchild
-    writes its marks to `tmp_path / "marks"`.
+    The signal, SIGINT unless named, is sent to this process only, as a
+    terminal's Ctrl-C reaches the script and not the tests' own session.
+    SIGINT raises KeyboardInterrupt here even when pytest was started with
+    it ignored. SIGTERM and SIGHUP fail the test unless `run_tests` handles
+    them. The grandchild writes its marks to `tmp_path / "marks"`.
     """
     marks = tmp_path / "marks"
     marks.mkdir()
@@ -1702,23 +1707,26 @@ def real_tests(
     started: list[subprocess.Popen[bytes]] = []
     over = threading.Event()
 
-    def start(grandchild: str) -> list[subprocess.Popen[bytes]]:
+    def start(grandchild: str, signum: int = signal.SIGINT) -> list[subprocess.Popen[bytes]]:
         def popen(args: list[str], **more: Any) -> subprocess.Popen[bytes]:
             started.append(real([sys.executable, "-c", UV, grandchild, str(marks)], **more))
             return started[-1]
 
-        def ctrl_c() -> None:
+        def send() -> None:
             deadline = time.monotonic() + 60
             while not (marks / "ready").exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             if not over.is_set():
-                os.kill(os.getpid(), signal.SIGINT)
+                os.kill(os.getpid(), signum)
 
         monkeypatch.setattr(switched_off.subprocess, "Popen", popen)
-        threading.Thread(target=ctrl_c, daemon=True).start()
+        threading.Thread(target=send, daemon=True).start()
         return started
 
-    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    before = {
+        signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
+        **{signum: signal.signal(signum, reached_the_test) for signum in STOPS},
+    }
     try:
         yield start
     finally:
@@ -1731,15 +1739,17 @@ def real_tests(
         if (marks / "ready").exists():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(int((marks / "ready").read_text()), signal.SIGKILL)
-        signal.signal(signal.SIGINT, before)
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
 
 
-def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_stack_goes_down(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    real_tests: Callable[[str], list[subprocess.Popen[bytes]]],
-) -> None:
-    """Real processes: the tests' own child outlives their first process, and is waited for."""
+# A kill and a closed terminal.
+STOPS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def down_after_the_teardown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """`run` of an entry with a stack, stubbed but for its tests: whether TRAPS had ended at
+    the `down`."""
     seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
     ended_at_the_down: list[bool] = []
 
@@ -1752,16 +1762,70 @@ def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_
     monkeypatch.setattr(switched_off, "_sh", sh)
     monkeypatch.setattr(switched_off, "STOP_WAIT", 20.0)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    return ended_at_the_down
+
+
+def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_stack_goes_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
+) -> None:
+    """Real processes: the tests' own child outlives their first process, and is waited for."""
+    ended_at_the_down = down_after_the_teardown(tmp_path, monkeypatch)
     real_tests(TRAPS)
     with pytest.raises(KeyboardInterrupt):
         switched_off.run("tool-timeout-off")
     assert ended_at_the_down == [True]
 
 
+@pytest.mark.parametrize("signum", STOPS, ids=[signum.name for signum in STOPS])
+def test_a_kill_or_a_closed_terminal_ends_the_tests_as_ctrl_c_does_before_the_stack_goes_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
+    signum: signal.Signals,
+) -> None:
+    """SIGTERM or SIGHUP to the script while the tests run; it then exits 128 + the signal."""
+    ended_at_the_down = down_after_the_teardown(tmp_path, monkeypatch)
+    real_tests(TRAPS, signum)
+    with pytest.raises(SystemExit) as stopped:
+        switched_off.run("tool-timeout-off")
+    assert stopped.value.code == 128 + signum
+    assert ended_at_the_down == [True]
+    # Its handler is put back.
+    assert signal.getsignal(signum) is reached_the_test
+
+
+def test_a_signal_the_script_ignores_stays_ignored_while_the_tests_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As under `nohup`: a closed terminal does not stop such a run."""
+    seen: list[Any] = []
+
+    class Tests:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            pass
+
+        def wait(self, timeout: float | None = None) -> int:
+            seen.append(signal.getsignal(signal.SIGHUP))
+            return 0
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        assert switched_off.run_tests(PYTEST, env={}) == 0
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    assert seen == [signal.SIG_IGN]
+
+
 def test_tests_that_ignore_sigint_are_killed_after_the_wait(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    real_tests: Callable[[str], list[subprocess.Popen[bytes]]],
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
 ) -> None:
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "STOP_WAIT", 0.5)

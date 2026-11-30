@@ -34,11 +34,12 @@ checkout. At its end, also after an error or Ctrl-C, a run puts the files
 back, takes the stack down and removes `agent-runtime:dev`, the image built
 from the edited code; a rehearsal ends the same way, and a run with no stack
 only puts the files back. After Ctrl-C the tests end first: their process
-group gets SIGINT, and SIGKILL after a minute.
+group gets SIGINT, and SIGKILL after a minute. While they run, SIGTERM and
+SIGHUP to the script, a kill or a closed terminal, do the same.
 
-A killed run does none of it, and its tests, in a session of their own,
-may still run. Once no `pytest` of it is left: `git checkout -- .`,
-`docker compose -f docker-compose.yml down --remove-orphans`,
+A run killed otherwise, as by SIGKILL, does none of it, and its tests, in a
+session of their own, may still run. Once no `pytest` of it is left:
+`git checkout -- .`, `docker compose -f docker-compose.yml down --remove-orphans`,
 `docker image rm agent-runtime:dev`, and `make clean` after an entry that
 edits a migration. Started without make, a run and that `down` need
 DOCKER_GID, set as the Makefile sets it: the compose file reads it.
@@ -2701,6 +2702,8 @@ def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str])
 UV_PYTEST = ("uv", "run", "--frozen", "--no-env-file", "pytest")
 STOP_WAIT = 60.0  # seconds the tests get to end after SIGINT
 KILL_WAIT = 10.0  # seconds their processes get to go after SIGKILL
+# A kill or a closed terminal: while the tests run, each stops the run as Ctrl-C does.
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGHUP)
 
 
 def run_tests(args: list[str], env: Mapping[str, str]) -> int:
@@ -2710,8 +2713,25 @@ def run_tests(args: list[str], env: Mapping[str, str]) -> int:
     it has not ended STOP_WAIT seconds later or on a second Ctrl-C. The
     exception is raised again only once every process of the group has gone,
     so no teardown of the tests starts a container while the run takes its
-    stack down.
+    stack down. Meanwhile SIGTERM and SIGHUP raise SystemExit, unless the
+    script ignores them, as under `nohup`; their handlers are put back after.
     """
+    before = {signum: signal.getsignal(signum) for signum in STOP_SIGNALS}
+    for signum, handler in before.items():
+        if handler is not signal.SIG_IGN:
+            signal.signal(signum, _exit_on_signal)
+    try:
+        return _run_tests(args, env)
+    finally:
+        for signum, handler in before.items():
+            signal.signal(signum, signal.SIG_DFL if handler is None else handler)
+
+
+def _exit_on_signal(signum: int, frame: object) -> None:
+    raise SystemExit(128 + signum)
+
+
+def _run_tests(args: list[str], env: Mapping[str, str]) -> int:
     # A fixed command; the node ids come from the list.
     tests = subprocess.Popen(args, cwd=ROOT, env=dict(env), start_new_session=True)  # noqa: S603
     try:
