@@ -1971,6 +1971,32 @@ def test_a_file_that_cannot_be_put_back_still_takes_the_stack_down_and_removes_t
     assert commands == ENDED
 
 
+def test_a_file_that_cannot_be_put_back_still_lets_the_next_one_back_and_every_error_is_raised(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first file's folder is missing and the stop fails: both are named, at the end."""
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        if list(args) == ENDED[0]:
+            raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/y.py").write_text("edited\n")
+    with pytest.raises(ExceptionGroup) as raised:
+        switched_off.end_run({"gone/x.py": "original\n", "src/y.py": "original\n"}, True, {})
+    assert (tmp_path / "src/y.py").read_text() == "original\n"
+    assert commands == ENDED
+    first, second = raised.value.exceptions
+    assert isinstance(first, FileNotFoundError)
+    assert first.filename == str(tmp_path / "gone/x.py")
+    assert isinstance(second, subprocess.CalledProcessError)
+    assert second.cmd == ENDED[0]
+
+
 def test_a_stop_that_fails_after_an_edited_migration_still_says_make_clean_is_needed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

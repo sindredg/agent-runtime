@@ -3089,25 +3089,34 @@ STOP_STACK = (*BASE_FILE, "down", "--remove-orphans")
 def end_run(originals: Mapping[str, str], started: bool, env: Mapping[str, str]) -> None:
     """Put each edited file back, then take a started stack down and remove its image.
 
-    Each step runs even when one before it raised. After an edited migration
-    a line says that the database keeps its schema; no volume is deleted.
+    Each step runs, and each file is written, even when one before it
+    failed. The errors are raised at the end: one as it is, several in one
+    group. After an edited migration a line says that the database keeps
+    its schema; no volume is deleted.
     """
-    try:
-        for path, text in originals.items():
-            (ROOT / path).write_text(text)
-    finally:
+    errors: list[BaseException] = []
+    for path, text in originals.items():
         try:
-            if started:
-                try:
-                    _sh(*STOP_STACK, env=env)
-                finally:
-                    _sh("docker", "image", "rm", "--force", IMAGE, env=env)
-        finally:
-            if any(_inside(path, ("migrations/",)) for path in originals):
-                _say(
-                    "The database keeps the schema of the edited migration. `make clean`"
-                    " deletes it with every job; this run deleted no volume."
-                )
+            (ROOT / path).write_text(text)
+        except BaseException as error:  # raised below, after every other step
+            errors.append(error)
+    if started:
+        for command in (STOP_STACK, ("docker", "image", "rm", "--force", IMAGE)):
+            try:
+                _sh(*command, env=env)
+            except BaseException as error:  # raised below, after every other step
+                errors.append(error)
+    try:
+        if any(_inside(path, ("migrations/",)) for path in originals):
+            _say(
+                "The database keeps the schema of the edited migration. `make clean`"
+                " deletes it with every job; this run deleted no volume."
+            )
+    finally:
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise BaseExceptionGroup(f"the run's end failed {len(errors)} times", errors)
 
 
 # pytest as a run starts it. `.env` is the stack's: through a UV_ENV_FILE that the
