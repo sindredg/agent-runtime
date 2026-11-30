@@ -1500,6 +1500,25 @@ def test_a_run_that_edited_a_migration_says_make_clean_is_needed_and_deletes_no_
     assert [c for c in commands if {"--volumes", "-v"} & set(c) or "volume" in " ".join(c)] == []
 
 
+def test_the_stack_goes_down_also_when_its_command_cannot_be_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After SIGHUP from a closed terminal, a write to it fails with EIO."""
+    ran: list[list[str]] = []
+
+    class Gone:
+        def write(self, text: str) -> int:
+            raise OSError(5, "Input/output error")
+
+        def flush(self) -> None:
+            raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(switched_off.subprocess, "run", lambda args, **more: ran.append(list(args)))
+    monkeypatch.setattr(sys, "stdout", Gone())
+    switched_off._sh(*ENDED[0], env={})
+    assert ran == [ENDED[0]]
+
+
 def test_a_stop_that_fails_still_removes_the_image(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

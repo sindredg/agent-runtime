@@ -2575,7 +2575,9 @@ def child_environment(
 
 
 def _sh(*args: str, env: Mapping[str, str]) -> None:
-    print("+", " ".join(args), flush=True)
+    # After SIGHUP from a closed terminal, a write to it fails: the command runs all the same.
+    with contextlib.suppress(OSError):
+        print("+", " ".join(args), flush=True)
     subprocess.run(args, cwd=ROOT, check=True, env=dict(env))  # noqa: S603 - fixed commands
 
 
