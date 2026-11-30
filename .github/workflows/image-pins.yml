@@ -1,0 +1,39 @@
+# Every week, compares each image digest pinned in the Dockerfiles and
+# compose files with the digest its tag points to now (scripts/image_pins.py).
+# It fails when a tag has moved past its pin: a rebuilt image, often with
+# fixed packages, is waiting, and the pin moves by hand. Nothing is scanned.
+#
+# Never on a push or a pull request: a moved tag is not a fault of the
+# change, and must not block it. tests/unit/test_ci_jobs.py checks that.
+# GitHub tells whoever last changed the schedule when a scheduled run fails,
+# and turns the schedule off after 60 days without activity in the repository.
+name: Image pins
+
+on:
+  schedule:
+    # Mondays at 06:17 UTC, off the hour, when fewer schedules start.
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    name: Pinned digests against their tags
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      # Asks each registry for a tag's digest with `docker buildx imagetools`,
+      # which pulls nothing. A registry's error text is printed, so workflow
+      # commands are stopped while it runs.
+      - name: Compare the pins with their tags
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          python3 -I scripts/image_pins.py
+          echo "::$token::"
