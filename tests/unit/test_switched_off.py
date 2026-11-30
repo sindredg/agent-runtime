@@ -21,6 +21,7 @@ import sys
 import textwrap
 import threading
 import time
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -1684,87 +1685,93 @@ time.sleep(600)
 """
 
 
+@pytest.fixture
 def real_tests(
-    monkeypatch: pytest.MonkeyPatch, grandchild: str, marks: Path
-) -> list[subprocess.Popen[bytes]]:
-    """`run_tests` starts UV with `grandchild` in place of pytest; Ctrl-C once it is ready.
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[[str], list[subprocess.Popen[bytes]]]]:
+    """Make `run_tests` start UV with a grandchild in place of pytest; Ctrl-C once it is ready.
 
     The SIGINT is sent to this process only, as a terminal's Ctrl-C reaches
-    the script and not the tests' own session.
+    the script and not the tests' own session. It raises KeyboardInterrupt
+    here even when pytest was started with SIGINT ignored. The grandchild
+    writes its marks to `tmp_path / "marks"`.
     """
+    marks = tmp_path / "marks"
+    marks.mkdir()
     real = subprocess.Popen
     started: list[subprocess.Popen[bytes]] = []
+    over = threading.Event()
 
-    def popen(args: list[str], **more: Any) -> subprocess.Popen[bytes]:
-        started.append(real([sys.executable, "-c", UV, grandchild, str(marks)], **more))
-        return started[-1]
+    def start(grandchild: str) -> list[subprocess.Popen[bytes]]:
+        def popen(args: list[str], **more: Any) -> subprocess.Popen[bytes]:
+            started.append(real([sys.executable, "-c", UV, grandchild, str(marks)], **more))
+            return started[-1]
 
-    def ctrl_c() -> None:
-        deadline = time.monotonic() + 60
-        while not (marks / "ready").exists() and time.monotonic() < deadline:
-            time.sleep(0.05)
-        os.kill(os.getpid(), signal.SIGINT)
+        def ctrl_c() -> None:
+            deadline = time.monotonic() + 60
+            while not (marks / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not over.is_set():
+                os.kill(os.getpid(), signal.SIGINT)
 
-    monkeypatch.setattr(switched_off.subprocess, "Popen", popen)
-    threading.Thread(target=ctrl_c, daemon=True).start()
-    return started
+        monkeypatch.setattr(switched_off.subprocess, "Popen", popen)
+        threading.Thread(target=ctrl_c, daemon=True).start()
+        return started
 
-
-def kill_what_is_left(started: list[subprocess.Popen[bytes]], marks: Path) -> None:
-    for tests in started:
-        with contextlib.suppress(ProcessLookupError):
-            os.killpg(tests.pid, signal.SIGKILL)
-        tests.kill()
-        tests.wait()
-    if (marks / "ready").exists():
-        with contextlib.suppress(ProcessLookupError):
-            os.kill(int((marks / "ready").read_text()), signal.SIGKILL)
+    before = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        yield start
+    finally:
+        over.set()
+        for tests in started:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(tests.pid, signal.SIGKILL)
+            tests.kill()
+            tests.wait()
+        if (marks / "ready").exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int((marks / "ready").read_text()), signal.SIGKILL)
+        signal.signal(signal.SIGINT, before)
 
 
 def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_stack_goes_down(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[[str], list[subprocess.Popen[bytes]]],
 ) -> None:
     """Real processes: the tests' own child outlives their first process, and is waited for."""
     seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
-    marks = tmp_path / "marks"
-    marks.mkdir()
     ended_at_the_down: list[bool] = []
 
     def sh(*args: str, env: Any) -> None:
         if list(args) == ENDED[0]:
-            ended_at_the_down.append((marks / "ended").exists())
+            ended_at_the_down.append((tmp_path / "marks" / "ended").exists())
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
     monkeypatch.setattr(switched_off, "STOP_WAIT", 20.0)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
-    started = real_tests(monkeypatch, TRAPS, marks)
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            switched_off.run("tool-timeout-off")
-    finally:
-        kill_what_is_left(started, marks)
+    real_tests(TRAPS)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run("tool-timeout-off")
     assert ended_at_the_down == [True]
 
 
 def test_tests_that_ignore_sigint_are_killed_after_the_wait(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[[str], list[subprocess.Popen[bytes]]],
 ) -> None:
-    marks = tmp_path / "marks"
-    marks.mkdir()
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "STOP_WAIT", 0.5)
-    started = real_tests(monkeypatch, IGNORES, marks)
-    try:
-        with pytest.raises(KeyboardInterrupt):
-            switched_off.run_tests(["uv", "run"], env=dict(os.environ))
-        # No process of the group is left.
-        (tests,) = started
-        with pytest.raises(ProcessLookupError):
-            os.killpg(tests.pid, 0)
-    finally:
-        kill_what_is_left(started, marks)
+    started = real_tests(IGNORES)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run_tests(["uv", "run"], env=dict(os.environ))
+    # No process of the group is left.
+    (tests,) = started
+    with pytest.raises(ProcessLookupError):
+        os.killpg(tests.pid, 0)
 
 
 def test_the_workflow_reads_the_repository_only_and_keeps_no_credentials() -> None:
