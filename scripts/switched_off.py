@@ -37,8 +37,8 @@ from the edited code; a rehearsal ends the same way, and a run with no stack
 only puts the files back. From the first edit on, each command of a run,
 its tests and its stack's start alike, runs in a session of its own, which
 a terminal's Ctrl-C does not reach. On Ctrl-C the script stops the command
-before the run's end starts: its process group gets SIGINT, and SIGKILL after a minute. During
-the end, Ctrl-C is held until the end is done.
+before the run's end starts: its process group gets SIGINT, and SIGKILL
+after a minute. During the end, Ctrl-C is held until the end is done.
 
 SIGTERM and SIGHUP to the script, a kill or a closed terminal, do as Ctrl-C
 does from a run's first edit, or the first start of a long-job run's stack,
