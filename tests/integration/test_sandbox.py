@@ -9,6 +9,7 @@ directory of it by subpath, as it does with the stack's workspace volume.
 import asyncio
 import dataclasses
 import ipaddress
+import json
 import os
 import re
 import subprocess
@@ -519,6 +520,29 @@ def test_the_next_worker_removes_a_dead_workers_container_and_waits_out_the_call
     assert (question.created_at - intent.created_at).total_seconds() >= bound
 
 
+def has_started(container: str) -> bool:
+    """Whether Docker has started the container, running or ended since."""
+    return docker_cli("inspect", "--format", "{{.State.Status}}", container).strip() != "created"
+
+
+def docker_spans(container: str) -> dict[str, float | None]:
+    """Seconds by Docker's own clock, from create to start and from start to end.
+
+    None for a time Docker has not set.
+    """
+    found = json.loads(docker_cli("inspect", "--format", "{{json .}}", container))
+    created, start, end = (
+        datetime.fromisoformat(stamp)
+        for stamp in (found["Created"], found["State"]["StartedAt"], found["State"]["FinishedAt"])
+    )
+
+    def span(first: datetime, then: datetime) -> float | None:
+        # Docker's zero time, year 1, stands for a time not set.
+        return None if 1 in (first.year, then.year) else round((then - first).total_seconds(), 3)
+
+    return {"created_to_started": span(created, start), "ran": span(start, end)}
+
+
 @pytest.mark.parametrize(
     "script",
     [
@@ -534,26 +558,57 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
     job_id = new_workspace(workspace_volume[0])
     short = dataclasses.replace(settings, timeout=2.0)
 
-    async def abandon() -> str:
+    async def abandon() -> tuple[str, float, float]:
         call = asyncio.ensure_future(
             DyingWorkersSandbox(short).run(job_id, 1, ["/bin/sh", "-c", script])
         )
         async with asyncio.timeout(30):
             while not (found := await asyncio.to_thread(our_containers, workspace_volume[1])):  # noqa: ASYNC110 - Docker has no event to wait on
                 await asyncio.sleep(0.1)
+            seen = time.monotonic()
+            # Listed once it is created. A worker that dies before the start
+            # leaves a container that never runs, and nothing would be checked.
+            while not await asyncio.to_thread(has_started, found[0]):  # noqa: ASYNC110 - Docker has no event to wait on
+                await asyncio.sleep(0.1)
+            seen_to_started = time.monotonic() - seen
         call.cancel()
         await asyncio.gather(call, return_exceptions=True)
-        return found[0]
+        return found[0], seen, seen_to_started
 
-    container = asyncio.run(abandon())
+    container, seen, seen_to_started = asyncio.run(abandon())
     try:
-        started = time.monotonic()
-        while running(container) and time.monotonic() - started < 30:
+        polls, slowest = 0, 0.0
+        while True:
+            asked = time.monotonic()
+            still = running(container)
+            polls, slowest = polls + 1, max(slowest, time.monotonic() - asked)
+            if not still or time.monotonic() - seen >= 30:
+                break
             time.sleep(0.2)
+        took = time.monotonic() - seen
+        spans = docker_spans(container)
+        ran = spans["ran"]
+        # Where the time went: Docker's own start and end of the container,
+        # and the test's polls. Printed on every run, and named on a failure.
+        # `took` is `seen_to_started` plus `ran` plus `rest`: the test's lag in
+        # seeing the end, less its lag in seeing the start. It can be below 0.
+        timing = {
+            "script": script,
+            "took": round(took, 3),
+            "bound": short.timeout + 5,
+            **spans,
+            "seen_to_started": round(seen_to_started, 3),
+            "rest": None if ran is None else round(took - seen_to_started - ran, 3),
+            "polls": polls,
+            "slowest_poll": round(slowest, 3),
+        }
+        # A text, not the dict: pytest cuts the repr of a long object short.
+        said = json.dumps(timing)
+        print(f"\nsandbox timing {said}")
 
-        assert not running(container)
-        # The worker's timeout plus the margin, counted from the start.
-        assert time.monotonic() - started < short.timeout + 5
+        assert not still, said
+        # The worker's timeout plus the margin, from when the container was first seen.
+        assert took < short.timeout + 5, said
     finally:
         docker_cli("rm", "--force", container)
 
