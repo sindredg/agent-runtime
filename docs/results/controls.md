@@ -143,7 +143,7 @@ With the mechanism off:
 
 | Removed | Outcome |
 |---|---|
-| The cut of the stream. Entry `stream-cut-off`. | The worker kept all 100 MB, and the runner's test fails. The job's test passes: the result is still cut. |
+| The cut of the stream. Entry `stream-cut-off`, for the runner's test. | The worker kept all 100 MB, and the runner's test fails. The job's test passes: the result is still cut. |
 | The cut of the result. Entry `result-cut-off`. | The stored result was 65,612 bytes. The job's test fails. |
 | The tool timeout. Entry `tool-timeout-off`. | Both timeout tests fail. The command was not stopped. |
 | Both cuts, for the `list_dir` test, at `81750b6`. Entry `list-dir-cuts-off`. | The test fails: the whole listing went to the model, the next call's bound passed the budget, and the job failed. |
