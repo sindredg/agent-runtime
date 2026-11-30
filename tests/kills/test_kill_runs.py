@@ -23,6 +23,7 @@ from .rules import (
     UNINTERRUPTED,
     Run,
     failpoint_problems,
+    failpoint_record,
     kill_time,
     problems,
     too_few_kills,
@@ -134,14 +135,16 @@ def test_jobs_survive_their_worker_stopping_inside_the_call(stack: Stack, failpo
     chosen = stack.settings
     stack.workers_up(failpoint)
     runs: list[Run] = []
+    # How often the failpoint fired in each job, in the order of `runs`.
+    fired_in_each: list[int] = []
     failures: list[str] = []
-    failed_runs = fired_in_all = 0
+    failed_runs = 0
     try:
         for index in range(chosen.failpoint_runs):
             started, submitted = datetime.now(UTC), time.monotonic()
             run = stack.finish(stack.submit(), submitted=submitted, note=f"failpoint {failpoint}")
             fired = stack.worker_logs(started).count(FIRED)
-            fired_in_all += fired
+            fired_in_each.append(fired)
             runs.append(run)
             wrong = failpoint_problems(run, failpoint, fired)
             show(f"{index:>3} {'FAIL' if wrong else 'ok  '} {run.summary()} fired={fired}")
@@ -157,7 +160,7 @@ def test_jobs_survive_their_worker_stopping_inside_the_call(stack: Stack, failpo
         f"failpoint {failpoint}",
         {
             "runs": chosen.failpoint_runs,
-            "failpoint_fired": fired_in_all,
+            **failpoint_record(runs, fired_in_each),
             "failed_runs": failed_runs,
             "problems": len(failures),
             **totals(runs),

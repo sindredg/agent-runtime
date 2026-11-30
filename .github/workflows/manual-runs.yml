@@ -41,7 +41,8 @@ on:
       switched_off:
         description: >-
           For the switched-off suites. From main only. Provider and model have to be
-          the entry's: thinking-signature-changed is claude, claude-fable-5-2.
+          the entry's: thinking-signature-changed is claude, claude-fable-5-2, and
+          intent-write-off-kills-claude is claude, claude-haiku-5-5.
           long-notices-dropped runs as suite long-job, mode must-fail
         type: choice
         # The names in scripts/switched_off.py; a unit test keeps the two equal.
@@ -56,8 +57,11 @@ on:
           - thinking-signature-changed
           - resume-off-random-kills
           - intent-write-off-chaos
+          - intent-write-off-kills
+          - intent-write-off-kills-claude
           - every-tool-idempotent
           - epoch-check-off
+          - takeover-cap-off
           - gitea-check-not-done
           - issue-marker-off
           - refusal-triggers-off
@@ -65,6 +69,8 @@ on:
           - budget-check-off
           - repeat-stop-off
           - claim-deadline-off
+          - cancel-check-off
+          - deadline-timer-off
           - approval-gate-off
           - approval-gate-off-chaos
           - busy-answer-fails
@@ -74,6 +80,7 @@ on:
           - provider-error-cap-off
           - stream-cut-off
           - result-cut-off
+          - list-dir-cuts-off
           - tool-timeout-off
           - halt-leaves-the-call-running
           - workspace-watcher-off
@@ -84,12 +91,15 @@ on:
           - workspace-timeout-off
           - workspace-stop-signal-off
           - workspace-walk-stop-off
+          - walk-skip-off
           - takeover-wait-for-a-request-off
           - create-deadline-off
           - abortive-close-off
           - notify-loop-off
           - notify-row-off
+          - notify-row-not-closed
           - tool-env-passed-on
+          - deny-list-without-networks
           - long-trigger-off
           - long-replay-skips-summary
           - long-summary-cut

@@ -9,12 +9,19 @@ what its run may spend, what its edit does and how its record is judged are
 all checked here, on made-up records, before any such run.
 """
 
+import contextlib
 import copy
 import importlib.util
 import json
+import os
+import re
+import signal
 import subprocess
 import sys
 import textwrap
+import threading
+import time
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -24,6 +31,7 @@ from uuid import UUID
 
 import pytest
 
+from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind
 from runtime.worker.replay import replay
 
@@ -142,17 +150,33 @@ def test_a_name_outside_the_list_is_refused_before_anything_changes() -> None:
 
 NAME = "thinking-signature-changed"
 KEYED = switched_off.ENTRIES[NAME]
+# The entries of the intent write in the kill runs, on the Claude API and the fake provider.
+DUPLICATES = "intent-write-off-kills-claude"
+KILLS_KEYED = switched_off.ENTRIES[DUPLICATES]
+KILLS_FAKE = switched_off.ENTRIES["intent-write-off-kills"]
 SENT, ANSWERED, REFUSED = switched_off.SENT, switched_off.ANSWERED, switched_off.REFUSED
 
 
 def test_each_entry_on_the_claude_api_is_bounded() -> None:
     """Each by its own bound: the kill runs' here, the long-job harness's in its rules."""
     keyed = {name: e for name, e in switched_off.ENTRIES.items() if e.provider == "claude"}
-    assert list(keyed) == [NAME, "long-notices-dropped"]
+    assert list(keyed) == [NAME, DUPLICATES, "long-notices-dropped"]
     assert (KEYED.model, KEYED.stack, KEYED.runs) == ("claude-fable-5-2", "kills", 5)
     assert KEYED.runs * switched_off.kill_rules().TOKEN_BUDGET == switched_off.KEYED_TOKEN_BOUND
     assert KEYED.record == switched_off.Refusals(test="failpoint after_tool_ran", at_least=3)
     assert switched_off.bound_problem(KEYED, KEYED.model) is None
+    # The recorded run of the intent write: 5 jobs on Haiku (ADR 0039).
+    assert (KILLS_KEYED.model, KILLS_KEYED.stack, KILLS_KEYED.runs) == (
+        "claude-haiku-5-5",
+        "kills",
+        5,
+    )
+    assert (
+        KILLS_KEYED.runs * switched_off.kill_rules().TOKEN_BUDGET == switched_off.KEYED_TOKEN_BOUND
+    )
+    assert KILLS_KEYED.record == switched_off.Duplicates(
+        test="failpoint after_tool_ran", at_least=3
+    )
     long = keyed["long-notices-dropped"]
     rules = switched_off.long_job_rules()
     assert (long.model, long.stack, long.runs) == ("claude-haiku-5-5", "long", 2)
@@ -207,7 +231,8 @@ RANDOM_KILLS = replace(
         ),
         (
             replace(switched_off.ENTRIES["budget-off"], runs=5),
-            "`runs` and `record` are for an entry on the Claude API",
+            "`runs` and `record` are for an entry of the kills stack, or of the long-job"
+            " harness on the Claude API",
         ),
     ],
 )
@@ -224,6 +249,73 @@ def test_the_check_needs_the_counts_the_judge_reads(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(rules, "thinking_record", lambda runs: {SENT: 0, ANSWERED: 0})
     monkeypatch.setattr(switched_off, "kill_rules", lambda root=ROOT: rules)
     assert any(REFUSED in found for found in switched_off.run_problems(KEYED))
+
+
+STOPPED = "failpoint after_tool_ran"
+
+
+@pytest.mark.parametrize(
+    ("changed", "problem"),
+    [
+        (replace(KILLS_KEYED, runs=6), "6 jobs may spend 300000 tokens, over 250000"),
+        (replace(KILLS_KEYED, runs=0), "`runs` is 0, not 1 to 40"),
+        (replace(KILLS_KEYED, runs=41), "`runs` is 41, not 1 to 40"),
+        (replace(KILLS_KEYED, record=None), "is judged by its record"),
+        (replace(KILLS_KEYED, record=switched_off.Verdicts()), "judged by `Refusals` or"),
+        (replace(KILLS_KEYED, model="claude-haiku-5-5-x"), "the workflow offers no model"),
+        (
+            replace(
+                KILLS_KEYED, expect=(replace(IN_THE_CALL, node="tests/chaos/test_kills.py::x"),)
+            ),
+            "the kills stack runs tests/kills only",
+        ),
+        (replace(KILLS_KEYED, expect=(RANDOM_KILLS,)), "is not the one test's"),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates("failpoint after_tool_intent", 3)),
+            "is not the one test's",
+        ),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates(STOPPED, 6)),
+            "`at_least` is 6, not 1 to 5",
+        ),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates(STOPPED, 0)),
+            "`at_least` is 0, not 1 to 5",
+        ),
+        # On the fake provider every job shows the duplicate, and no other record judges it.
+        (
+            replace(KILLS_FAKE, record=switched_off.Duplicates(STOPPED, 3)),
+            "on the fake provider every job shows the duplicate: `at_least` is 3, not 5",
+        ),
+        (
+            replace(KILLS_FAKE, record=switched_off.Refusals(STOPPED, 3)),
+            "the kills stack is judged by `Duplicates`, or by its tests alone",
+        ),
+        # The kill runner refuses a run of no jobs, with or without a record.
+        (replace(KILLS_FAKE, runs=0, record=None), "`runs` is 0, not 1 to 40"),
+        (
+            replace(
+                switched_off.ENTRIES["intent-write-off-chaos"], runs=5, record=KILLS_FAKE.record
+            ),
+            "`runs` and `record` are for an entry of the kills stack",
+        ),
+    ],
+)
+def test_an_entry_judged_by_its_duplicates_that_does_not_fit_is_refused_by_the_check(
+    changed: Any, problem: str
+) -> None:
+    assert switched_off.run_problems(KILLS_KEYED) == []
+    assert switched_off.run_problems(KILLS_FAKE) == []
+    assert any(problem in found for found in switched_off.run_problems(changed))
+
+
+def test_the_check_needs_the_counts_the_duplicates_judge_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = switched_off.kill_rules()
+    monkeypatch.setattr(rules, "failpoint_record", lambda runs, fired: {"failpoint_fired": 0})
+    monkeypatch.setattr(switched_off, "kill_rules", lambda root=ROOT: rules)
+    assert any(switched_off.DUPLICATED in found for found in switched_off.run_problems(KILLS_FAKE))
 
 
 # The edit of the entry
@@ -381,6 +473,138 @@ def test_an_entry_over_its_bound_is_refused_at_the_start_too(
     assert switched_off.run(NAME, rehearsal=True) == 2
 
 
+# Jobs an earlier run left unfinished, before a start with the key
+
+
+def keyed_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, left: int | None
+) -> tuple[list[list[str]], list[dict[str, str]]]:
+    """`run(NAME)` on the Claude API with the count stubbed; anything past the count fails."""
+    commands: list[list[str]] = []
+    counted: list[dict[str, str]] = []
+
+    def reached(*args: Any, **more: Any) -> Any:
+        raise AssertionError(f"the run went on: {args}")
+
+    def unfinished_jobs(env: Any) -> int | None:
+        counted.append(dict(env))
+        return left
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    monkeypatch.setattr(switched_off.subprocess, "run", reached)
+    monkeypatch.setattr(switched_off, "run_tests", reached)
+    monkeypatch.setattr(switched_off, "edited_files", reached)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    assert switched_off.run(NAME) == 2
+    return commands, counted
+
+
+def test_a_keyed_start_on_a_database_with_unfinished_jobs_is_refused_before_any_edit_or_stack(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands, counted = keyed_start(tmp_path, monkeypatch, 2)
+    assert commands == []
+    assert list(tmp_path.iterdir()) == []
+    assert "not started: 2 jobs of an earlier run are not final" in capsys.readouterr().err
+    # The count runs with no key.
+    assert len(counted) == 1
+    assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & counted[0].keys()
+
+
+def test_a_keyed_start_whose_jobs_cannot_be_counted_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    commands, _ = keyed_start(tmp_path, monkeypatch, None)
+    assert commands == []
+    assert list(tmp_path.iterdir()) == []
+    assert "not started: the jobs of the kept database could not be counted" in (
+        capsys.readouterr().err
+    )
+
+
+def counting(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[int, str]]
+) -> list[list[str]]:
+    """`subprocess.run` answering the count's commands by a word each holds; records them."""
+    calls: list[list[str]] = []
+
+    def answer(args: Any, **more: Any) -> Any:
+        calls.append(list(args))
+        word = next(word for word in answers if word in " ".join(args))
+        returncode, stdout = answers[word]
+        return SimpleNamespace(returncode=returncode, stdout=stdout)
+
+    monkeypatch.setattr(switched_off.subprocess, "run", answer)
+    return calls
+
+
+def test_the_jobs_that_are_not_final_are_counted_with_postgres_alone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = counting(
+        monkeypatch, {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (0, "3\n")}
+    )
+    assert switched_off.unfinished_jobs({"PATH": "/usr/bin"}) == 3
+    start, table, count = calls
+    assert start == ["docker", "compose", "-f", "docker-compose.yml", "up", "--wait", "postgres"]
+    for psql in (table, count):
+        assert psql[:8] == [*start[:4], "exec", "-T", "postgres", "psql"]
+        assert psql[psql.index("--username") + 1] == "runtime"
+    assert count[-1] == switched_off.UNFINISHED
+    # The statuses the count leaves out are the store's final ones.
+    assert set(re.findall(r"'(\w+)'", switched_off.UNFINISHED)) == {
+        status.value for status in FINAL_STATUSES
+    }
+
+
+def test_a_database_without_a_jobs_table_holds_no_unfinished_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls = counting(monkeypatch, {"--wait": (0, ""), "to_regclass": (0, "f\n")})
+    assert switched_off.unfinished_jobs({}) == 0
+    assert len(calls) == 2
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        {"--wait": (1, "")},
+        {"--wait": (0, ""), "to_regclass": (2, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (1, "")},
+        {"--wait": (0, ""), "to_regclass": (0, "t\n"), "count(": (0, "count\n")},
+    ],
+    ids=["no-postgres", "no-psql", "no-answer", "count-failed", "not-a-number"],
+)
+def test_a_count_whose_command_failed_is_none(
+    monkeypatch: pytest.MonkeyPatch, answers: dict[str, tuple[int, str]]
+) -> None:
+    counting(monkeypatch, answers)
+    assert switched_off.unfinished_jobs({}) is None
+
+
+def test_a_count_without_docker_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    def no_docker(args: Any, **more: Any) -> Any:
+        raise FileNotFoundError(args[0])
+
+    monkeypatch.setattr(switched_off.subprocess, "run", no_docker)
+    assert switched_off.unfinished_jobs({}) is None
+
+
+def test_no_job_is_counted_on_the_fake_provider(monkeypatch: pytest.MonkeyPatch) -> None:
+    def counted(env: Any) -> int:
+        raise AssertionError("counted")
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", counted)
+    assert switched_off.unfinished_problem("fake", {}) is None
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
+    assert switched_off.unfinished_problem("claude", {}) is None
+
+
 # The environment of a run
 
 INHERITED = {
@@ -474,12 +698,131 @@ def test_the_scripts_own_git_commands_never_get_the_key() -> None:
     }
 
 
+# Names a shell or `.env` may hold that change where the tests look, what compose reads,
+# or what the workers call. None of them is passed on.
+UNLISTED = {
+    "PYTEST_ADDOPTS": "-k nothing",
+    "RUNTIME_API_URL": "http://127.0.0.1:9",
+    "FAKE_TRACKER_URL": "http://127.0.0.1:9",
+    "COMPOSE_FILE": "docker-compose.yml:docker-compose.claude.yml",
+    "CLAUDE_MODEL": "claude-opus-5-5",
+    "POSTGRES_PASSWORD": "not-the-volumes-password",
+    "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
+    "UNLISTED": "x",
+}
+LISTED = {
+    "PATH": "/usr/bin",
+    "HOME": "/home/runner",
+    "DOCKER_GID": "999",
+    "DOCKER_HOST": "unix:///run/docker.sock",
+    "DOCKER_CONFIG": "/home/runner/.docker",
+    "DOCKER_CONTEXT": "default",
+    "CI": "true",
+    "GITHUB_ACTIONS": "true",
+    "TMPDIR": "/home/runner/work/_temp",
+    "LANG": "C.UTF-8",
+    "LC_ALL": "C.UTF-8",
+    "UV_CACHE_DIR": "/home/runner/.cache/uv",
+}
+
+
+def set_by_the_run(entry: Any, provider: str) -> set[str]:
+    """The names a run of the entry sets itself, written out here from the entry's fields."""
+    names = {"CLAUDE_API_KEY"} if provider == "claude" else set()
+    if entry.stack == "kills":
+        names |= {"KILLS_PROVIDER", "KILLS_RUNS", "KILLS_FAILPOINT_RUNS", "KILLS_JOB_LIMIT"}
+        names |= {"KILLS_MODEL"} if provider == "claude" else set()
+    if entry.stack == "long":
+        names |= {"FAILPOINT", *LONG_SETTINGS}
+    if isinstance(entry.record, switched_off.Verdicts):
+        names |= {"LONG_JOB_PROVIDER", "LONG_JOB_MODE", "LONG_JOB_PHASE"}
+        names |= {"LONG_JOB_MODEL", "LONG_JOB_SEED"} if provider == "claude" else set()
+    return names
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_a_name_nobody_listed_reaches_neither_the_stack_nor_the_tests(provider: str) -> None:
+    given = {**INHERITED, **UNLISTED, "LONG_JOB_SEED": "00112233"}
+    for name, entry in switched_off.ENTRIES.items():
+        env = switched_off.child_environment(entry, provider, given)
+        assert not UNLISTED.keys() & env.keys(), name
+        passed = {key for key in env if key in LISTED or key.startswith("UV_")}
+        assert env.keys() - passed <= set_by_the_run(entry, provider), name
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_the_listed_names_pass_on_with_their_values(provider: str) -> None:
+    assert len(switched_off.PASSED_ON) == 11
+    assert set(switched_off.PASSED_ON) | {"UV_CACHE_DIR"} == LISTED.keys()
+    for name, entry in switched_off.ENTRIES.items():
+        env = switched_off.child_environment(entry, provider, {**UNLISTED, **LISTED})
+        assert LISTED.items() <= env.items(), name
+
+
+def test_a_run_passes_no_compose_file_to_its_stack_or_its_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A COMPOSE_FILE in the shell would add the Claude overlay to a stack on the fake."""
+    entry = switched_off.ENTRIES["tool-timeout-off"]
+    for edit in entry.edits:
+        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / edit.path).write_text((ROOT / edit.path).read_text())
+    envs: list[tuple[list[str], dict[str, str]]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        envs.append((list(args), dict(env)))
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        envs.append((list(args), dict(more["env"])))
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    monkeypatch.setenv("COMPOSE_FILE", UNLISTED["COMPOSE_FILE"])
+
+    assert switched_off.run("tool-timeout-off") == 1
+    commands = [args for args, _ in envs]
+    assert ["make", "up"] in commands
+    assert PYTEST in [args[:5] for args in commands]
+    assert [args for args, env in envs if "COMPOSE_FILE" in env] == []
+
+
+# How a run starts its tests. `--no-env-file`: a UV_ENV_FILE passed on with the other
+# `UV_*` names would load a file's names, PYTEST_ADDOPTS or COMPOSE_FILE too, into them.
+PYTEST = ["uv", "run", "--frozen", "--no-env-file", "pytest"]
+
+
+def test_neither_a_run_nor_a_phase_of_the_long_job_entry_loads_an_env_file_into_its_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    started: list[list[str]] = []
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        started.append(list(args))
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: None)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    switched_off.run("tool-timeout-off")
+    switched_off.run_phase(switched_off.ENTRIES["long-notices-dropped"], "fake", "control")
+    assert [args[:5] for args in started] == [PYTEST, PYTEST]
+
+
 # The record of a run
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
+# As run 44901355863 recorded it, with another request id.
 REFUSAL = (
-    "model call failed: provider answered 400: messages.3.content.0:"
-    " Invalid `signature` in `thinking` block."
+    "model call failed: provider answered 400: Error code: 400 - {'type': 'error', 'error':"
+    " {'type': 'invalid_request_error', 'message': 'messages.3.content.0: Invalid `signature`"
+    " in `thinking` block'}, 'request_id': 'req_test'}"
 )
 AS_LISTED = [f"ok: {IN_THE_CALL.node}: failed, expected failed on 'assert not failures'"]
 
@@ -562,6 +905,7 @@ def few(refused: int) -> dict[str, Any]:
         (record(runs=20), "INCONCLUSIVE", "the record's runs is 20, not 5"),
         (record(commit="fedcba9 (uncommitted changes)"), "INCONCLUSIVE", "the record's commit"),
         (record(commit=""), "INCONCLUSIVE", "the record's commit"),
+        (record(commit="0123456"), "INCONCLUSIVE", "no mark of the edited checkout"),
         (record(**{REFUSED: None}), "INCONCLUSIVE", f"no count {REFUSED}"),
         (record(**{ANSWERED: False}), "INCONCLUSIVE", f"no count {ANSWERED}"),
         (record(**{SENT: "4"}), "INCONCLUSIVE", f"no count {SENT}"),
@@ -598,6 +942,151 @@ def test_a_run_without_its_one_record_is_inconclusive() -> None:
 def test_the_api_s_words_are_printed_with_every_verdict() -> None:
     assert f"a failed job's error: {REFUSAL}" in judged(record())[1]
     assert f"a failed job's error: {REFUSAL}" in judged(record(failed_runs=5))[1]
+
+
+# The record of a run judged by its duplicates
+
+FIRED, DUPLICATED = switched_off.FIRED, switched_off.DUPLICATED
+DUPLICATES_LISTED = [
+    f"ok: {switched_off.AFTER_TOOL_RAN}: failed, expected failed on 'assert not failures'"
+]
+
+
+def stopped(fired: Any = 5, duplicated: Any = 5, **changes: Any) -> dict[str, Any]:
+    """A record of a run on Haiku: the failpoint stopped each job once, each left two issues."""
+    return {
+        "test": STOPPED,
+        "commit": "0123456 (uncommitted changes)",
+        "provider": "Claude API",
+        "model": "claude-haiku-5-5",
+        "runs": 5,
+        FIRED: fired,
+        DUPLICATED: duplicated,
+        "failed_runs": 5,
+        "problems": 10,
+        "verdict": "failed",
+        **changes,
+    }
+
+
+def on_the_fake(fired: Any = 5, duplicated: Any = 5, **changes: Any) -> dict[str, Any]:
+    fake = {"provider": "fake provider", "model": "ci-triage-slow"}
+    return stopped(fired, duplicated, **{**fake, **changes})
+
+
+def duplicates_judged(
+    found: dict[str, Any],
+    entry: Any = KILLS_KEYED,
+    tests: list[str] | None = None,
+    trouble: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    verdict, reasons = switched_off.judge_duplicates(
+        entry,
+        DUPLICATES_LISTED if tests is None else tests,
+        [] if trouble else [found],
+        trouble or [],
+        head=HEAD,
+        provider=entry.provider,
+        rules=switched_off.kill_rules(),
+    )
+    return verdict, reasons
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict", "reason"),
+    [
+        (stopped(), "PASS", "every stop left two issues for one call"),
+        # Two jobs never reached the failpoint: on a real model, 3 of 5 still pass.
+        (stopped(3, 3), "PASS", "the failpoint stopped a worker 3 times; 3 jobs"),
+        (stopped(2, 2), "INCONCLUSIVE", "2 jobs show two issues, fewer than 3"),
+        (stopped(0, 0), "INCONCLUSIVE", "0 jobs show two issues, fewer than 3"),
+        # A stop that left one issue is a finding, before the floor is asked.
+        (stopped(5, 4), "FINDING", "left no job stopped once with two issues for one call: 1;"),
+        (stopped(2, 1), "FINDING", "left no job stopped once with two issues for one call: 1;"),
+        # A job stopped twice: its stops are not all in the count.
+        (stopped(6, 5), "FINDING", "or a job stopped twice"),
+        # A void comes first.
+        (stopped(5, 0, verdict="void", void="the wall clock moved +9.0 s"), "INCONCLUSIVE", "void"),
+        # Enough duplicates and a test that passed: it does not see them.
+        (stopped(verdict="passed"), "FINDING", "the test did not end as the list says"),
+        # Too few comes first.
+        (stopped(2, 2, verdict="passed"), "INCONCLUSIVE", "fewer than 3"),
+        (stopped(model="claude-opus-5-5"), "INCONCLUSIVE", "the record's model"),
+        (stopped(provider="fake provider"), "INCONCLUSIVE", "the record's provider"),
+        (stopped(runs=20), "INCONCLUSIVE", "the record's runs is 20, not 5"),
+        (stopped(commit="0123456"), "INCONCLUSIVE", "no mark of the edited checkout"),
+        (stopped(duplicated=None), "INCONCLUSIVE", f"no count {DUPLICATED}"),
+        (stopped(fired=True), "INCONCLUSIVE", f"no count {FIRED}"),
+    ],
+)
+def test_a_run_judged_by_its_duplicates_takes_the_first_verdict_that_holds(
+    found: dict[str, Any], verdict: str, reason: str
+) -> None:
+    got, reasons = duplicates_judged(found)
+    assert got == verdict, reasons
+    assert any(reason in line for line in reasons), reasons
+
+
+def test_a_run_without_its_record_or_its_listed_test_does_not_pass_on_duplicates() -> None:
+    """A job not final in time raises before the record is written: no record, INCONCLUSIVE.
+
+    A record of enough duplicates beside a test that ended otherwise is a finding.
+    """
+    no_record = ["the run left 0 new directories in .kills, not one"]
+    assert duplicates_judged(stopped(), trouble=no_record) == (
+        "INCONCLUSIVE",
+        [f"no record to judge: {no_record[0]}"],
+    )
+    wrong = [
+        f"WRONG: {switched_off.AFTER_TOOL_RAN}: error, expected failed on 'assert not failures'"
+    ]
+    assert duplicates_judged(stopped(), tests=wrong)[0] == "FINDING"
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict"),
+    [
+        (on_the_fake(), "PASS"),
+        # The fake provider answers every job alike: one job short is not a pass.
+        (on_the_fake(4, 4), "INCONCLUSIVE"),
+        (on_the_fake(5, 4), "FINDING"),
+        (stopped(), "INCONCLUSIVE"),
+    ],
+)
+def test_the_entry_of_the_fake_provider_passes_only_when_every_job_shows_the_duplicate(
+    found: dict[str, Any], verdict: str
+) -> None:
+    assert duplicates_judged(found, entry=KILLS_FAKE)[0] == verdict
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict", "reason"),
+    [
+        (on_the_fake(), "REHEARSAL OK", "On the fake provider. Not a result."),
+        (on_the_fake(4, 4), "REHEARSAL WRONG", "4 jobs show two issues, fewer than 5"),
+        (on_the_fake(5, 4), "REHEARSAL WRONG", "judged as on the fake provider: FINDING"),
+        (stopped(), "REHEARSAL WRONG", "the record's provider"),
+    ],
+)
+def test_a_rehearsal_of_the_entry_on_haiku_wants_every_job_to_show_the_duplicate(
+    found: dict[str, Any], verdict: str, reason: str
+) -> None:
+    """The edit acts on the fake provider too, so the rehearsal is held to the fake's floor."""
+    got, reasons = switched_off.rehearse_duplicates(
+        KILLS_KEYED, DUPLICATES_LISTED, [found], [], head=HEAD, rules=switched_off.kill_rules()
+    )
+    assert got == verdict, reasons
+    assert any(reason in line for line in reasons), reasons
+
+
+def test_each_judge_of_the_kill_runs_takes_its_own_record_only() -> None:
+    rules = switched_off.kill_rules()
+    with pytest.raises(ValueError, match="`Refusals`"):
+        switched_off.judge_record(KILLS_KEYED, [], [stopped()], [], head=HEAD, rules=rules)
+    with pytest.raises(ValueError, match="`Duplicates`"):
+        switched_off.judge_duplicates(
+            KEYED, [], [record()], [], head=HEAD, provider="claude", rules=rules
+        )
 
 
 def results(directory: Path, name: str, *lines: Any) -> None:
@@ -728,6 +1217,7 @@ def test_a_rehearsal_is_right_only_when_nothing_was_sent_and_nothing_failed() ->
         (rehearsed_record(model="claude-fable-5-2"), "passed", "the record's model"),
         (rehearsed_record(runs=4), "passed", "the record's runs is 4, not 5"),
         (rehearsed_record(commit="fedcba9"), "passed", "the record's commit"),
+        (rehearsed_record(commit="0123456"), "passed", "no mark of the edited checkout"),
     ],
 )
 def test_a_rehearsal_that_went_any_other_way_is_wrong(
@@ -873,6 +1363,173 @@ def test_the_check_reads_an_entrys_edits_of_one_file_together(
     ]
     monkeypatch.setattr(switched_off, "ENTRIES", {"once": replace(entry, edits=edits[:1])})
     assert switched_off.check(tmp_path) == []
+
+
+TWO_TESTS = """\
+LIMIT = 5
+
+
+def test_y():
+    total = 9
+    assert total <= LIMIT
+
+
+def test_z():
+    assert total <= BUDGET
+"""
+
+
+def test_an_assertion_only_in_another_test_of_the_file_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(TWO_TESTS)
+    elsewhere = replace(ENTRY, stack="none")
+    monkeypatch.setattr(switched_off, "ENTRIES", {"elsewhere": elsewhere})
+    assert switched_off.check(tmp_path) == [
+        f"elsewhere: {NODE} has no 'total <= BUDGET': not in the test, a function of its"
+        " file it calls, or a constant of its file either names"
+    ]
+    own = replace(elsewhere, expect=(switched_off.Expect(NODE, "assert total <= LIMIT"),))
+    monkeypatch.setattr(switched_off, "ENTRIES", {"own": own})
+    assert switched_off.check(tmp_path) == []
+
+
+HELPERS = """\
+import pytest
+
+from .helpers import imported
+
+PARTS = ("the job " "did not end", "unread")
+MESSAGE = "a stuck job"
+
+
+def helper(done):
+    assert done, PARTS
+
+
+def nested(gone):
+    assert gone
+
+
+def uncalled():
+    assert never
+
+
+def calls_nested():
+    nested(False)
+
+
+@pytest.mark.parametrize("case", ["a"])
+def test_y(case):
+    helper(case)
+    calls_nested()
+    imported()
+    assert case, MESSAGE
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("assert case, MESSAGE", True),
+        # A function of the file the test calls, and a constant that one names.
+        ("assert done, PARTS", True),
+        # Its value: a message split over lines is found.
+        ("the job did not end", True),
+        ("a stuck job", True),
+        # Only what the test calls itself, not what a helper calls.
+        ("assert gone", False),
+        ("assert never", False),
+        # A helper from another file is not read.
+        ("assert imported_done", False),
+    ],
+)
+def test_an_assertion_counts_in_the_test_what_it_calls_and_the_constants_either_names(
+    tmp_path: Path, text: str, found: bool
+) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(HELPERS)
+    (tmp_path / "tests" / "unit" / "helpers.py").write_text(
+        "def imported():\n    assert imported_done\n"
+    )
+    problem = switched_off.expect_problem(switched_off.Expect(f"{NODE}[a]", text), tmp_path)
+    assert (problem is None) is found, problem
+
+
+COMMENTED = '''\
+def helper(done):
+    """assert helper_doc"""
+    assert done  # assert helper_comment
+
+
+def test_y():
+    """Ünïcode first. assert doc_only"""
+    # assert comment_only
+    helper(True)
+    assert x == "éééé"  # éé assert trailing_comment
+    assert real_one
+'''
+
+
+@pytest.mark.parametrize(
+    ("text", "found"),
+    [
+        ("assert real_one", True),
+        ("assert done", True),
+        # Code before a comment on a line of wide characters is kept whole: tokenize
+        # counts characters, the tree counts bytes.
+        ('assert x == "éééé"', True),
+        # No assertion prints a docstring or a comment.
+        ("assert doc_only", False),
+        ("assert comment_only", False),
+        ("assert trailing_comment", False),
+        ("assert helper_doc", False),
+        ("assert helper_comment", False),
+    ],
+)
+def test_a_docstring_or_a_comment_is_no_assertion(tmp_path: Path, text: str, found: bool) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(COMMENTED)
+    problem = switched_off.expect_problem(switched_off.Expect(NODE, text), tmp_path)
+    assert (problem is None) is found, problem
+
+
+# A line break of str.splitlines that Python's own parser does not count, in a string
+# and a comment above the test; and a line that ends at a lone \r, which tokenize only
+# sees when it reads with newline="".
+@pytest.mark.parametrize(
+    "source",
+    [
+        f'X = "a{sep}b"  # {sep}\n\n\ndef test_y():\n    """assert doc_only"""\n'
+        "    # assert comment_only\n    assert real_one\n"
+        for sep in ("\x0c", "\x0b", "\x1c", "\x85", "\u2028")
+    ]
+    + [
+        'X = 1\r# note\r\r\rdef test_y():\r    """assert doc_only"""\r'
+        "    # assert comment_only\r    assert real_one\r"
+    ],
+)
+def test_a_blank_lands_on_the_line_the_tree_counts(source: str) -> None:
+    texts = switched_off.searched(source, "test_y")
+    assert texts is not None
+    assert any("assert real_one" in text for text in texts)
+    assert not any("doc_only" in text or "comment_only" in text for text in texts), texts
+
+
+def test_a_test_file_that_is_not_python_or_lacks_the_test_is_a_problem(tmp_path: Path) -> None:
+    (tmp_path / "tests" / "unit").mkdir(parents=True)
+    expect = switched_off.Expect(NODE, "assert")
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text("def test_y(:\n")
+    assert switched_off.expect_problem(expect, tmp_path) == (
+        "tests/unit/test_x.py cannot be read as Python: invalid syntax, line 1"
+    )
+    # A function of that name inside a class or another function is not the test.
+    (tmp_path / "tests" / "unit" / "test_x.py").write_text(
+        "class T:\n    def test_y(self):\n        assert x\n"
+    )
+    assert switched_off.expect_problem(expect, tmp_path) == f"no test {NODE}"
+    assert switched_off.expect_problem(expect, tmp_path / "missing") == f"no test {NODE}"
 
 
 def test_pytest_collects_every_listed_test() -> None:
@@ -1122,6 +1779,22 @@ def test_each_entry_is_refused_off_main_and_checked_before_it_runs() -> None:
     assert entry < index(each, "\n          make switched-off\n")
 
 
+def seeded(tmp_path: Path, entry: Any) -> dict[str, str]:
+    """Each file the entry edits, copied from the checkout to `tmp_path`: the originals."""
+    originals = {edit.path: (ROOT / edit.path).read_text() for edit in entry.edits}
+    for path, text in originals.items():
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    return originals
+
+
+# What a run that started a stack ends with.
+ENDED = [
+    ["docker", "compose", "-f", "docker-compose.yml", "down", "--remove-orphans"],
+    ["docker", "image", "rm", "--force", "agent-runtime:dev"],
+]
+
+
 @pytest.mark.parametrize(
     ("name", "started"),
     [("tool-timeout-off", [["make", "up"]]), ("workspace-walk-stop-off", [])],
@@ -1129,30 +1802,511 @@ def test_each_entry_is_refused_off_main_and_checked_before_it_runs() -> None:
 def test_a_run_makes_every_edit_and_starts_only_its_stack(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, started: list[list[str]]
 ) -> None:
-    """The edits are read from the checkout and written to `tmp_path`; nothing starts."""
+    """The edits are read from `tmp_path` and written there; nothing starts."""
     entry = switched_off.ENTRIES[name]
-    for edit in entry.edits:
-        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+    originals = seeded(tmp_path, entry)
     commands: list[list[str]] = []
+    while_tested: list[dict[str, str]] = []
 
     def sh(*args: str, env: Any) -> None:
         commands.append(list(args))
 
+    def pytest_run(*args: Any, **more: Any) -> int:
+        while_tested.append({path: (tmp_path / path).read_text() for path in originals})
+        return 1
+
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(
-        switched_off.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1)
-    )
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     # No junit file: the run is wrong, and has edited the files and started its stack.
     assert switched_off.run(name) == 1
     assert commands[0][:3] == ["git", "--no-pager", "diff"]
-    assert commands[1:] == started
+    # A run that started a stack takes it down and removes its image; one with none does not.
+    assert commands[1:] == started + (ENDED if started else [])
     expected = switched_off.edited_files(entry.edits, ROOT)
-    assert {path: (tmp_path / path).read_text() for path in expected} == expected
+    assert while_tested == [expected]
     for edit in entry.edits:
         assert edit.new in expected[edit.path]
+    # And the files are back.
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+
+
+@pytest.mark.parametrize("fails", ["stack", "pytest"])
+def test_a_run_that_raises_puts_the_files_back_before_it_stops_the_stack_and_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """The start of the stack fails, or Ctrl-C stops pytest: the run raises, and still ends."""
+    entry = switched_off.ENTRIES["refusal-triggers-off"]
+    originals = seeded(tmp_path, entry)
+    # Each command, and whether every edited file was back to its original then.
+    happened: list[tuple[list[str], bool]] = []
+
+    def back() -> bool:
+        return all((tmp_path / path).read_text() == text for path, text in originals.items())
+
+    def sh(*args: str, env: Any) -> None:
+        happened.append((list(args), back()))
+        if fails == "stack" and list(args) == ["make", "up"]:
+            raise subprocess.CalledProcessError(2, list(args))
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        happened.append((list(args[:5]), back()))
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    raised = subprocess.CalledProcessError if fails == "stack" else KeyboardInterrupt
+    with pytest.raises(raised):
+        switched_off.run("refusal-triggers-off")
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+    failed = ["make", "up"] if fails == "stack" else PYTEST
+    at = [command for command, _ in happened].index(failed)
+    # The edits were in place when it failed, and back before the stack was stopped.
+    assert happened[at] == (failed, False)
+    assert happened[at + 1 :] == [(ENDED[0], True), (ENDED[1], True)]
+
+
+def test_a_run_that_fails_before_its_stack_starts_takes_no_stack_down(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The diff of the edits fails: no stack command ran, so a stack already up stays up."""
+    entry = switched_off.ENTRIES["tool-timeout-off"]
+    originals = seeded(tmp_path, entry)
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        if args[:2] == ("git", "--no-pager"):
+            raise subprocess.CalledProcessError(128, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", lambda *a, **k: pytest.fail("tests ran"))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.run("tool-timeout-off")
+    assert [command[:3] for command in commands] == [["git", "--no-pager", "diff"]]
+    assert {path: (tmp_path / path).read_text() for path in originals} == originals
+
+
+@pytest.mark.parametrize(("name", "said"), [("refusal-triggers-off", True), ("budget-off", False)])
+def test_a_run_that_edited_a_migration_says_make_clean_is_needed_and_deletes_no_volume(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    said: bool,
+) -> None:
+    """The database keeps the schema the edited migration made. Only `make clean` deletes it."""
+    seeded(tmp_path, switched_off.ENTRIES[name])
+    commands: list[list[str]] = []
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    monkeypatch.setattr(switched_off, "run_tests", lambda *a, **k: 1)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    assert switched_off.run(name) == 1
+    out = capsys.readouterr().out
+    assert ("`make clean` deletes it with every job; this run deleted no volume." in out) is said
+    assert commands[-2:] == ENDED
+    assert [c for c in commands if {"--volumes", "-v"} & set(c) or "volume" in " ".join(c)] == []
+
+
+def test_the_stack_goes_down_also_when_its_command_cannot_be_printed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """After SIGHUP from a closed terminal, a write to it fails with EIO."""
+    ran: list[list[str]] = []
+
+    class Gone:
+        def write(self, text: str) -> int:
+            raise OSError(5, "Input/output error")
+
+        def flush(self) -> None:
+            raise OSError(5, "Input/output error")
+
+    monkeypatch.setattr(switched_off.subprocess, "run", lambda args, **more: ran.append(list(args)))
+    monkeypatch.setattr(sys, "stdout", Gone())
+    switched_off._sh(*ENDED[0], env={})
+    assert ran == [ENDED[0]]
+
+
+def test_a_stop_that_fails_still_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        commands.append(list(args))
+        if list(args) == ENDED[0]:
+            raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    (tmp_path / "src").mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.end_run({"src/x.py": "original\n"}, True, {})
+    assert commands == ENDED
+    assert (tmp_path / "src/x.py").read_text() == "original\n"
+
+
+def test_a_file_that_cannot_be_put_back_still_takes_the_stack_down_and_removes_the_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    commands: list[list[str]] = []
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: commands.append(list(args)))
+    # Its folder is missing: the write raises.
+    with pytest.raises(FileNotFoundError):
+        switched_off.end_run({"src/x.py": "original\n"}, True, {})
+    assert commands == ENDED
+
+
+def test_a_stop_that_fails_after_an_edited_migration_still_says_make_clean_is_needed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            raise subprocess.CalledProcessError(1, list(args))
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    (tmp_path / "migrations").mkdir()
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.end_run({"migrations/x.py": "original\n"}, True, {})
+    assert "`make clean` deletes it with every job" in capsys.readouterr().out
+
+
+def test_a_keyed_run_counts_and_ends_without_the_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stack's start gets the key, for the Claude overlay. The count and the end do not."""
+    seeded(tmp_path, KEYED)
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def unfinished_jobs(env: Any) -> int:
+        calls.append((["count"], dict(env)))
+        return 0
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: calls.append((list(args), env)))
+    monkeypatch.setattr(switched_off, "run_tests", lambda *args, **more: 1)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-key-either")
+    monkeypatch.setenv("LONG_JOB_SEED", "00112233")
+
+    assert switched_off.run(NAME) == 1
+    commands = [args for args, _ in calls]
+    assert commands[0] == ["count"]
+    assert commands[-2:] == ENDED
+    assert "CLAUDE_API_KEY" in calls[2][1]  # the stack's start
+    for _, env in [calls[0], *calls[-2:]]:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & env.keys()
+
+
+# Ctrl-C during the tests: they end before the run does
+
+
+def interrupted_tests(
+    monkeypatch: pytest.MonkeyPatch, events: list[tuple[Any, ...]], cuts: int = 1
+) -> None:
+    """The tests' process as `run_tests` starts it, with its first `cuts` waits cut by Ctrl-C.
+
+    Each start, wait and signal to its group lands in `events`. Asked with
+    signal 0, the group answers that every process of it has gone.
+    """
+
+    class Tests:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            events.append(("tests started", more["start_new_session"]))
+
+        def wait(self, timeout: float | None = None) -> int:
+            nonlocal cuts
+            if cuts:
+                cuts -= 1
+                events.append(("Ctrl-C",))
+                raise KeyboardInterrupt
+            events.append(("waited",))
+            return -2
+
+    def killpg(group: int, signum: int) -> None:
+        assert group == Tests.pid
+        if signum == 0:
+            raise ProcessLookupError
+        events.append(("signal", signal.Signals(signum).name))
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+    monkeypatch.setattr(switched_off.os, "killpg", killpg)
+
+
+@pytest.mark.parametrize("name", ["tool-timeout-off", "long-notices-dropped"])
+def test_after_ctrl_c_the_tests_have_ended_before_the_run_ends(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """A run, and the long-job entry's phase: SIGINT to the tests' group, a wait, the end."""
+    entry = switched_off.ENTRIES[name]
+    seeded(tmp_path, entry)
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events)
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: events.append(("sh", list(args))))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run(name, rehearsal=entry.provider == "claude")
+    at = [event[0] for event in events].index("tests started")
+    assert events[at:] == [
+        # In a session of their own: a Ctrl-C at the terminal reaches the script alone.
+        ("tests started", True),
+        ("Ctrl-C",),
+        ("signal", "SIGINT"),
+        ("waited",),
+        *[("sh", command) for command in ENDED],
+    ]
+
+
+def test_a_second_ctrl_c_kills_the_tests_and_still_waits_for_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events, cuts=2)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run_tests(PYTEST, env={})
+    assert [event[0] for event in events] == [
+        "tests started",
+        "Ctrl-C",
+        "signal",
+        "Ctrl-C",
+        "signal",
+        "waited",
+    ]
+    assert [event[1] for event in events if event[0] == "signal"] == ["SIGINT", "SIGKILL"]
+
+
+def test_tests_that_ended_just_as_ctrl_c_came_still_end_the_run_as_ctrl_c_does(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No group is left to signal: the run still raises Ctrl-C, after its stack went down."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    events: list[tuple[Any, ...]] = []
+    interrupted_tests(monkeypatch, events)
+
+    def gone(group: int, signum: int) -> None:
+        events.append(("no group", signum))
+        raise ProcessLookupError
+
+    monkeypatch.setattr(switched_off.os, "killpg", gone)
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", lambda *args, env: events.append(("sh", list(args))))
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run("tool-timeout-off")
+    at = [event[0] for event in events].index("tests started")
+    assert events[at:] == [
+        ("tests started", True),
+        ("Ctrl-C",),
+        ("no group", signal.SIGINT),
+        ("waited",),
+        ("no group", 0),
+        *[("sh", command) for command in ENDED],
+    ]
+
+
+# Stands for `uv run pytest`: starts its child, the tests, and ends at once on SIGINT.
+UV = """
+import os, signal, subprocess, sys, time
+signal.signal(signal.SIGINT, lambda *_: os._exit(130))
+subprocess.Popen([sys.executable, "-c", sys.argv[1], *sys.argv[2:]])
+time.sleep(600)
+"""
+# A teardown that traps SIGINT and keeps working for a second, as a `docker compose up` does.
+TRAPS = """
+import os, pathlib, signal, sys, time
+marks, stop = pathlib.Path(sys.argv[1]), []
+signal.signal(signal.SIGINT, lambda *_: stop.append(True))
+(marks / "ready").write_text(str(os.getpid()))
+while not stop:
+    time.sleep(0.05)
+time.sleep(1)
+(marks / "ended").write_text("")
+"""
+# One that ignores SIGINT.
+IGNORES = """
+import os, pathlib, signal, sys, time
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+(pathlib.Path(sys.argv[1]) / "ready").write_text(str(os.getpid()))
+time.sleep(600)
+"""
+
+
+def reached_the_test(signum: int, frame: object) -> None:
+    raise AssertionError(f"{signal.Signals(signum).name} reached the test, not run_tests")
+
+
+@pytest.fixture
+def real_tests(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[Callable[..., list[subprocess.Popen[bytes]]]]:
+    """Make `run_tests` start UV with a grandchild in place of pytest; signal once it is ready.
+
+    The signal, SIGINT unless named, is sent to this process only, as a
+    terminal's Ctrl-C reaches the script and not the tests' own session.
+    SIGINT raises KeyboardInterrupt here even when pytest was started with
+    it ignored. SIGTERM and SIGHUP fail the test unless `run_tests` handles
+    them. The grandchild writes its marks to `tmp_path / "marks"`.
+    """
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    real = subprocess.Popen
+    started: list[subprocess.Popen[bytes]] = []
+    over = threading.Event()
+
+    def start(grandchild: str, signum: int = signal.SIGINT) -> list[subprocess.Popen[bytes]]:
+        def popen(args: list[str], **more: Any) -> subprocess.Popen[bytes]:
+            started.append(real([sys.executable, "-c", UV, grandchild, str(marks)], **more))
+            return started[-1]
+
+        def send() -> None:
+            deadline = time.monotonic() + 60
+            while not (marks / "ready").exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            if not over.is_set():
+                os.kill(os.getpid(), signum)
+
+        monkeypatch.setattr(switched_off.subprocess, "Popen", popen)
+        threading.Thread(target=send, daemon=True).start()
+        return started
+
+    before = {
+        signal.SIGINT: signal.signal(signal.SIGINT, signal.default_int_handler),
+        **{signum: signal.signal(signum, reached_the_test) for signum in STOPS},
+    }
+    try:
+        yield start
+    finally:
+        over.set()
+        for tests in started:
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(tests.pid, signal.SIGKILL)
+            tests.kill()
+            tests.wait()
+        if (marks / "ready").exists():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int((marks / "ready").read_text()), signal.SIGKILL)
+        for signum, handler in before.items():
+            signal.signal(signum, handler)
+
+
+# A kill and a closed terminal.
+STOPS = (signal.SIGTERM, signal.SIGHUP)
+
+
+def down_after_the_teardown(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """`run` of an entry with a stack, stubbed but for its tests: whether TRAPS had ended at
+    the `down`."""
+    seeded(tmp_path, switched_off.ENTRIES["tool-timeout-off"])
+    ended_at_the_down: list[bool] = []
+
+    def sh(*args: str, env: Any) -> None:
+        if list(args) == ENDED[0]:
+            ended_at_the_down.append((tmp_path / "marks" / "ended").exists())
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "STOP_WAIT", 20.0)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    return ended_at_the_down
+
+
+def test_after_ctrl_c_a_process_of_the_tests_that_traps_it_has_ended_before_the_stack_goes_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
+) -> None:
+    """Real processes: the tests' own child outlives their first process, and is waited for."""
+    ended_at_the_down = down_after_the_teardown(tmp_path, monkeypatch)
+    real_tests(TRAPS)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run("tool-timeout-off")
+    assert ended_at_the_down == [True]
+
+
+@pytest.mark.parametrize("signum", STOPS, ids=[signum.name for signum in STOPS])
+def test_a_kill_or_a_closed_terminal_ends_the_tests_as_ctrl_c_does_before_the_stack_goes_down(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
+    signum: signal.Signals,
+) -> None:
+    """SIGTERM or SIGHUP to the script while the tests run; it then exits 128 + the signal."""
+    ended_at_the_down = down_after_the_teardown(tmp_path, monkeypatch)
+    real_tests(TRAPS, signum)
+    with pytest.raises(SystemExit) as stopped:
+        switched_off.run("tool-timeout-off")
+    assert stopped.value.code == 128 + signum
+    assert ended_at_the_down == [True]
+    # Its handler is put back.
+    assert signal.getsignal(signum) is reached_the_test
+
+
+def test_a_signal_the_script_ignores_stays_ignored_while_the_tests_run(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """As under `nohup`: a closed terminal does not stop such a run."""
+    seen: list[Any] = []
+
+    class Tests:
+        pid = 4242
+
+        def __init__(self, args: list[str], **more: Any) -> None:
+            pass
+
+        def wait(self, timeout: float | None = None) -> int:
+            seen.append(signal.getsignal(signal.SIGHUP))
+            return 0
+
+    monkeypatch.setattr(switched_off.subprocess, "Popen", Tests)
+    before = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        assert switched_off.run_tests(PYTEST, env={}) == 0
+        assert signal.getsignal(signal.SIGHUP) is signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, before)
+    assert seen == [signal.SIG_IGN]
+
+
+def test_tests_that_ignore_sigint_are_killed_after_the_wait(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    real_tests: Callable[..., list[subprocess.Popen[bytes]]],
+) -> None:
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "STOP_WAIT", 0.5)
+    started = real_tests(IGNORES)
+    with pytest.raises(KeyboardInterrupt):
+        switched_off.run_tests(["uv", "run"], env=dict(os.environ))
+    # No process of the group is left.
+    (tests,) = started
+    with pytest.raises(ProcessLookupError):
+        os.killpg(tests.pid, 0)
 
 
 def test_the_workflow_reads_the_repository_only_and_keeps_no_credentials() -> None:
@@ -1194,7 +2348,7 @@ def test_an_edit_outside_the_code_and_its_migrations_is_refused(
 
 
 def test_every_entry_edits_the_code_or_its_migrations_only() -> None:
-    assert len(switched_off.ENTRIES) == 56
+    assert len(switched_off.ENTRIES) == 65
     for entry in switched_off.ENTRIES.values():
         assert switched_off.edit_path_problems(entry) == []
     paths = {edit.path for e in switched_off.ENTRIES.values() for edit in e.edits}
@@ -1225,21 +2379,20 @@ def test_an_entry_name_outside_the_pattern_is_refused(
 def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_key(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    for edit in KEYED.edits:
-        (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+    seeded(tmp_path, KEYED)
     calls: list[tuple[list[str], dict[str, str]]] = []
 
     def sh(*args: str, env: Any) -> None:
         calls.append((list(args), dict(env)))
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         calls.append((list(args), dict(more["env"])))
-        return SimpleNamespace(returncode=0)
+        return 0
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", sh)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-not-a-key-either")
@@ -1247,8 +2400,75 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     assert switched_off.run(NAME, rehearsal=True) == 1
     commands = [args for args, _ in calls]
     assert commands[1][:3] == ["docker", "compose", "-f"]
-    assert commands[2][:4] == ["uv", "run", "--frozen", "pytest"]
+    assert commands[2][:5] == PYTEST
+    # It ends as a run does: the stack down and the image removed.
+    assert commands[3:] == ENDED
     assert not [args for args in commands if "docker-compose.claude.yml" in args]
     for _, env in calls:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
-    assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake", "fake"]
+    assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake"] * 4
+
+
+def test_a_rehearsal_counts_no_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """It runs on the fake provider: no worker holds a key, and no docker call counts."""
+
+    def counted(env: Any) -> int:
+        raise AssertionError("a rehearsal counted the jobs")
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", counted)
+    test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_key(
+        tmp_path, monkeypatch
+    )
+
+
+FAILED_AS_LISTED = (
+    '<testsuites><testsuite name="pytest"><testcase classname="tests.kills.test_kill_runs"'
+    ' name="test_jobs_survive_their_worker_stopping_inside_the_call[after_tool_ran]">'
+    '<failure message="AssertionError">&gt;   assert not failures</failure>'
+    "</testcase></testsuite></testsuites>"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "rehearsal", "verdict"),
+    [("intent-write-off-kills", False, "PASS"), (DUPLICATES, True, "REHEARSAL OK")],
+)
+def test_a_run_by_duplicates_runs_the_kill_runs_on_the_fake_provider_and_reads_its_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    rehearsal: bool,
+    verdict: str,
+) -> None:
+    """The entry of the fake provider, and a rehearsal of the one on Haiku: the same steps."""
+    seeded(tmp_path, switched_off.ENTRIES[name])
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        calls.append((list(args), dict(env)))
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        calls.append((list(args), dict(more["env"])))
+        directory = tmp_path / ".kills" / "2026-11-30T000000Z"
+        directory.mkdir(parents=True)
+        (directory / "results.jsonl").write_text(json.dumps(on_the_fake()) + "\n")
+        (tmp_path / switched_off.JUNIT).write_text(FAILED_AS_LISTED)
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    assert switched_off.run(name, rehearsal=rehearsal) == 0
+    out = capsys.readouterr().out
+    assert f"ok: {switched_off.AFTER_TOOL_RAN}: failed" in out
+    assert f"\n{verdict}: {name}\n" in out
+    commands = [args for args, _ in calls]
+    assert commands[1][-4:] == ["docker-compose.kills.yml", "up", "--build", "--wait"]
+    assert commands[-2:] == ENDED
+    for _, env in calls:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
+    assert {(env["KILLS_PROVIDER"], env["KILLS_RUNS"]) for _, env in calls[1:]} == {("fake", "5")}

@@ -51,7 +51,7 @@ With the mechanism off:
 | Switch | Outcome |
 |---|---|
 | `ESCAPE_DOCKER_DEFAULTS=1`: Docker's default settings, the command as root, and a scoped command on the network directly | 16 of 23 failed: 9 of 12 attempts, the uid test and 6 of 7 scope tests. The control passed. |
-| The runtime's networks left out of the worker's deny list, at `185c89b` | The scoped command connected to Postgres. Docker's network isolation did not stop it: the deny list is the only barrier. |
+| The runtime's networks left out of the worker's deny list, at `185c89b`. Entry `deny-list-without-networks`. | The scoped command connected to Postgres. Docker's network isolation did not stop it: the deny list is the only barrier. |
 | `ESCAPE_NO_RULES=1`: a guard with no rules | All 7 scope tests failed, the other 16 passed |
 
 Which attempts have a failing run:

@@ -1,8 +1,29 @@
 # agent-runtime
 
-A worker runs an AI agent job by calling a model, running tools and recording
-each step in Postgres. If the worker stops, another worker can claim the
-same job when its lease expires and continue from the step log.
+A Python runtime for long-running AI agent jobs. Workers record model calls
+and tool actions in Postgres. If a worker stops, another can take over when
+the lease expires and continue from the step log.
+
+## What if a worker stops after opening an issue?
+
+Gitea creates the issue, but the worker stops before it can record the
+result. The next worker sees an unfinished tool call. Retrying it could
+open a second issue.
+
+Run the [recovery demo](docs/lab-demo.md) with `make lab`. It stops the
+worker at two points and checks Gitea's own issue list after each takeover.
+
+| When the first worker stops | What the next worker does |
+|---|---|
+| Before it sends the request | Checks Gitea for the operation ID, finds no issue, and opens one. |
+| After Gitea creates the issue, before the worker saves the result | Finds the issue by its operation ID and records the result. |
+
+Each case ends with one new issue. When a tool cannot tell whether an
+interrupted action happened, the runtime can pause for human approval.
+
+A [separate Claude API test](docs/results/kill-runs.md#with-the-intent-write-switched-off) disabled the step
+that records the worker's intent before the tool runs. All five interrupted
+jobs created duplicate issues.
 
 ![Worker A records a step and stops. After its lease expires, worker B claims the job and resumes from the step log.](docs/diagrams/worker-handoff.svg)
 
@@ -34,59 +55,62 @@ step, and the outcome:
 succeeded  tokens_used=1079
 ```
 
-The fake provider scripts the model responses. The worker reads
-`hello.txt` from the job workspace and records its contents in `tool_result`.
-
 Next: [the other examples, job files and the CLI](docs/usage.md). `make
 clean` stops the stack and deletes its database.
 
-## What is built
+## On the Claude API
 
-Jobs can wait for approval and post the question to an operator's URL,
-run shell commands in a sandbox and enforce token budgets and deadlines.
-See [Architecture](docs/architecture.md) for how the pieces fit together
-and [Known limits](docs/limits.md) for the boundaries of each guarantee.
+- **Kill runs**, 2026-11-19, at `adc388d`: 33 jobs on each of `claude-haiku-5-5`,
+  `claude-opus-5-5` and `claude-fable-5-2`, workers killed at random times and at
+  two failpoints. Every job succeeded and no operation id has two issues.
+  `claude-fable-5-2` again at `88e652a` ([results](docs/results/kill-runs.md#runs)).
+- **Long job**, 2026-11-29, at `e2e5e97`: on `claude-sonnet-5-5` the control passed
+  through 15 summaries and 3 takeovers. Its copy whose first summary lost the notices
+  failed, as it must. On `claude-haiku-5-5`, 2026-11-28, the control missed 2 of 12 violations ([results](docs/results/long-job-real-model.md)).
+- **Contract test**, 2026-11-29, at `e2e5e97`: the fake provider compared with `claude-sonnet-5-5`, 9 of 9 ([runs](docs/contract-test.md#runs)).
+- **Eight single jobs**, 2026-11-17, at `a27b0f8`, on `claude-haiku-5-5`: tools, approval, budgets, one takeover ([runs](docs/results/api.md)).
+
+The kill test prints one line per job. Four lines of [run 44623481715](https://github.com/sindredg/agent-runtime/actions/runs/44623481715)
+on `claude-fable-5-2`, as the log has them, lines cut:
+
+```text
+2026-11-19T21:56:15.1224560Z Claude API, model claude-fable-5-2, 3 workers, lease 6 s, seed 20261119. Records: /home/runner/work/agent-runtime/agent-runtime/.kills/2026-11-19T215549Z
+2026-11-19T21:56:15.1225569Z   0 ok   01a1f5cf-1751-7fe9-89ce-9305ba4f7d58 succeeded  takeovers=0 claims=1 tokens=4276 7.7s approvals=0 responses at epochs [1, 1, 1] thinking at [1] waited or parked at [] issues: toolu_017qHmymmjGyGfRbC6BnbsGH=[1] not interrupted
+2026-11-19T22:01:01.7203391Z   3 ok   01a1f5d0-1a52-7a06-9aba-e95937423add succeeded  takeovers=1 claims=2 tokens=4339 12.6s approvals=0 responses at epochs [1, 2, 2] thinking at [2] waited or parked at [] issues: toolu_018pDhmgxaxbJ4B2VaXjmwr8=[7] kill at 1.44s
+2026-11-19T22:03:37.1675962Z   1 ok   01a1f5d5-4cb8-78b3-beeb-077a66ecdd63 succeeded  takeovers=1 claims=2 tokens=4168 11.8s approvals=0 responses at epochs [1, 1, 2] thinking at [1] waited or parked at [] issues: toolu_01JYnLkdYL6eBnpM57CPYzF7=[30] failpoint after_tool_ran fired=1
+```
+
+`takeovers=1 claims=2`: the job was claimed again after its worker stopped.
+`responses at epochs`: the claim each model answer came under. `issues`: the
+issues of each tool call, one each.
 
 ## Results
 
+Status and evidence are from one run at `e2e5e97` of the suites named on
+[Results](docs/results/README.md#the-run), on one machine, against the fake
+provider. CI runs the suites on each pull request that changes more than
+`docs/`, with 20 kills. A check that no switched-off run reached is named with its result.
+
 Each tested guarantee has a test with a pass line fixed before the run, and
-a run with the mechanism switched off to show that the test can fail. A check
-that such a run did not reach is named with its result.
+a run with the mechanism switched off that the test catches. Main limits: one
+host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
 
-| Guarantee | Status | Evidence |
-|---|---|---|
-| A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) |
-| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) |
-| A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) |
-| A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) |
-| Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel) |
-| A tool can reach only its job's scope, and nothing else of the host | Tested, with [accepted exceptions](docs/limits.md#sandbox-and-scope) | [23 of 23 escape tests](docs/results/sandbox.md) |
-| A tool call that needs approval does not run before a person approved it | Tested | [134 issues for 134 approvals](docs/results/controls.md#approval-before-a-tool-call) |
-| Bad tool output does not break a job | Tested | [100 MB cut to 64 KiB, the job goes on](docs/results/controls.md#bad-tool-output) |
-| A job that repeats one call with the same result is stopped | Tested, with [stated limits](docs/limits.md#halt-and-budget) | [Stopped at the fifth repeat, also across a takeover](docs/results/controls.md#a-job-that-repeats-itself) |
-| A provider's rate limit (429) slows a job, it does not fail it | Tested for one job. No limit shared by workers. | [One job waits out 60 s of 429s](docs/results/controls.md#a-busy-provider-slows-a-job) |
-| The step log cannot be changed without detection | Tested, with [stated limits](docs/step-log-chain.md#what-it-does-not-catch) | [Changes refused or found; 484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) |
-| A job goes on past its context window, and a takeover sends the same requests | Tested on the fake provider. On `claude-sonnet-5-5` the control job passed and its edited copy failed as it must; `claude-haiku-5-5` did not pass. | [Three summaries; the same requests after 12 kills](docs/results/long-job.md) |
-| A job that waits for a person tells the operator, at least once | Tested. In the kill run the receiver holds each POST 1.5 s. | [Every question arrived, in three runs of 20 jobs](docs/results/notify.md) |
-| Throughput scales with workers | Not measured | |
-
-The table's results are from one run at `e2e5e97` of the suites named on
-[Results](docs/results/README.md#the-run), which also names runs at other
-commits. It ran on one machine, against the fake provider. CI runs the
-suites on each pull request that changes more than `docs/`, with 20 kills.
-
-The fake provider is compared with the Claude API by a contract test that is
-started by hand: [The contract test](docs/contract-test.md). Eight single
-jobs ran against the API first: [Runs against the Claude API](docs/results/api.md).
-
-The kill runs also passed on the Claude API, 33 jobs on each of three
-models: every job succeeded and no issue was opened twice
-([Kill run results](docs/results/kill-runs.md#runs)).
-
-Long jobs were also graded on the Claude API. On `claude-sonnet-5-5` the
-control passed, and a copy whose first summary lost the notices failed the
-three checks it must fail. On `claude-haiku-5-5` the control missed 2 of 12
-violations ([Long jobs on a real model](docs/results/long-job-real-model.md)).
+| Guarantee | Status | Evidence | Real model |
+|---|---|---|---|
+| A job survives a worker stopping | Tested | [200 of 200 jobs, 169 kills](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs](docs/results/kill-runs.md#runs) on three models: every killed job was taken over and succeeded |
+| An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. |
+| A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
+| A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
+| Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel) | Budget only, in [two single jobs](docs/results/api.md#the-runs). No deadline or cancel run. |
+| A tool can reach only its job's scope, and nothing else of the host | Tested, with [accepted exceptions](docs/limits.md#sandbox-and-scope) | [23 of 23 escape tests](docs/results/sandbox.md) | None |
+| A tool call that needs approval does not run before a person approved it | Tested | [134 issues for 134 approvals](docs/results/controls.md#approval-before-a-tool-call) | [One single job](docs/results/api.md#the-runs): the approved call ran, the denied one did not |
+| Bad tool output does not break a job | Tested | [100 MB cut to 64 KiB, the job goes on](docs/results/controls.md#bad-tool-output) | None |
+| A job that repeats one call with the same result is stopped | Tested, with [stated limits](docs/limits.md#halt-and-budget) | [Stopped at the fifth repeat, also across a takeover](docs/results/controls.md#a-job-that-repeats-itself) | None |
+| A provider's rate limit (429) slows a job, it does not fail it | Tested for one job. No limit shared by workers. | [One job waits out 60 s of 429s](docs/results/controls.md#a-busy-provider-slows-a-job) | None |
+| The step log cannot be changed without detection | Tested, with [stated limits](docs/step-log-chain.md#what-it-does-not-catch) | [Changes refused or found; 484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) | None |
+| A job goes on past its context window, and a takeover sends the same requests | Tested on the fake provider | [Three summaries; the same requests after 12 kills](docs/results/long-job.md) | [`claude-sonnet-5-5`](docs/results/long-job-real-model.md): the control passed and its edited copy failed as it must. `claude-haiku-5-5` did not pass. |
+| A job that waits for a person tells the operator, at least once | Tested. In the kill run the receiver holds each POST 1.5 s. | [Every question arrived, in three runs of 20 jobs](docs/results/notify.md) | None |
+| Throughput scales with workers | Not measured | | None |
 
 ## Documentation
 
@@ -95,7 +119,6 @@ violations ([Long jobs on a real model](docs/results/long-job-real-model.md)).
 | [Running jobs](docs/usage.md) | The examples, job files, the CLI |
 | [Architecture](docs/architecture.md) | Components, how a job runs, and a map of the other pages |
 | [Results](docs/results/README.md) | The evidence behind each guarantee |
-| [Runs against the Claude API](docs/results/api.md) | Eight jobs with a real model, and what they do not show |
 | [Known limits](docs/limits.md) | What is accepted and what is not built |
 | [OWASP APTS](docs/apts.md) | The security standard's requirements for the runtime's layer: status and gaps |
 | [Decision records](docs/adr/README.md) | Why it is built this way |
@@ -112,17 +135,10 @@ uv installs the pinned Python and tools into `.venv`.
 | `make down` | Stop the services, keep the database volume |
 | `make clean` | Stop the services, delete the database volume and the lab's Gitea data |
 | `make test` | Unit tests |
-| `make integration` | Integration tests. Needs the stack from `make up`. |
-| `make escape` | Escape tests: tries to get out of the sandbox. Needs no stack. |
-| `make chaos` | Chaos tests: kills, pauses and crashes workers. Run `make up` afterwards. |
-| `make lab` | [Lab demo](docs/lab-demo.md): a worker stopped in a call to Gitea. Puts the normal stack back. |
-| `make kills` | [Kill runs](docs/kill-runs.md): killed workers, judged without a reference run. Run `make up` afterwards. |
 
-Suites, failure switches and the lint commands are in
-[Testing](docs/testing.md). Ports and environment variables are in
-[Settings](docs/settings.md).
-
-The API has no authentication. Do not publish its port on another interface.
+The other suites and their `make` targets, the failure switches and the lint
+commands are in [Testing](docs/testing.md). Ports and environment variables
+are in [Settings](docs/settings.md). Keep the API's port on localhost ([Known limits](docs/limits.md#api)).
 
 ## License
 

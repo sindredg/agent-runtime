@@ -17,7 +17,7 @@ import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -149,9 +149,10 @@ def test_a_switched_off_run_prints_no_marker_of_its_record(
     entry = switched_off.ENTRIES[KEYED]
     for edit in entry.edits:
         (tmp_path / edit.path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / edit.path).write_text((ROOT / edit.path).read_text())
     record = {
         "test": entry.record.test,
-        "commit": HEAD[:7],
+        "commit": HEAD[:7] + " (uncommitted changes)",
         "provider": "fake provider" if rehearsal else "Claude API",
         "model": "ci-triage-slow" if rehearsal else entry.model,
         "runs": entry.runs,
@@ -160,22 +161,23 @@ def test_a_switched_off_run_prints_no_marker_of_its_record(
         **changes,
     }
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         # The run's own record, left where the kill runs leave theirs.
         directory = tmp_path / ".kills" / "2026-11-24T000000Z"
         directory.mkdir(parents=True)
         (directory / "results.jsonl").write_text(json.dumps(record) + "\n")
-        return SimpleNamespace(returncode=1)
+        return 1
 
     monkeypatch.setattr(switched_off, "ROOT", tmp_path)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
     monkeypatch.setattr(switched_off, "_sh", lambda *args, env: None)
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.delenv("CLAUDE_API_KEY", raising=False)
     if rehearsal:
         monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     else:
         monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
+        monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
 
     assert switched_off.run(KEYED, rehearsal=rehearsal) == 1
     out = capsys.readouterr().out

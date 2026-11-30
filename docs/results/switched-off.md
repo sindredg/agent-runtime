@@ -95,34 +95,44 @@ edited job failed on R7, R8 and R9
 
 ## Earlier runs and outcomes
 
-A run of `long-own-trigger` at `20a2582` did not count. The test stopped
-before the takeover: a killed worker was still listed as running
-([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
-harness now waits up to 10 s for killed workers to stop.
+- A run of `long-own-trigger` at `20a2582` did not count. The test stopped
+  before the takeover: a killed worker was still listed as running
+  ([issue 255](https://github.com/sindredg/agent-runtime/issues/255)). The
+  harness now waits up to 10 s for killed workers to stop.
+- At `a4022e9`, on `claude-haiku-5-5`, `long-notices-dropped` ended as a
+  finding: the control job failed R7, so the edited job did not run
+  ([run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
+- With the bound off, at `fbb293f`, two workers and a stalled tracker ended
+  with two issues for one call.
+- With the environment passed on, at `7096a5c`, the secret test found the
+  provider key and the tracker token in a tool result and in two answers of the API.
+- `thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
 
-At `a4022e9`, on `claude-haiku-5-5`, `long-notices-dropped` ended as a
-finding: the control job failed R7, so the edited job did not run
-([run 46132784497](https://github.com/sindredg/agent-runtime/actions/runs/46132784497), [issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
+## Entries with no run from `main` yet
 
-Two outcomes read at earlier commits. With the bound off, at `fbb293f`, two
-workers and a stalled tracker ended with two issues for one call. With the
-environment passed on, at `7096a5c`, the secret test found the provider key
-and the tracker token in a tool result and in two answers of the API.
+Added after the run at `e2e5e97`. None has a recorded run yet.
 
-`thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
+| Entry | Mechanism switched off | Stack | Tests |
+|---|---|---|---|
+| `takeover-cap-off` | The cap on takeovers | Normal | 1 |
+| `cancel-check-off` | The check that halts a running job once its cancel is requested | Normal | 2 |
+| `deadline-timer-off` | The timer that halts a running job at its deadline | Normal | 2 |
+| `walk-skip-off` | The skip of a directory removed or replaced during the walk | None | 3 |
+| `list-dir-cuts-off` | Both cuts of a command's output, for `list_dir` | Normal | 1 |
+| `notify-row-not-closed` | The close of a notification row once its question was delivered | Chaos | 1 |
+| `deny-list-without-networks` | The runtime's own networks in the worker's deny list | Normal | 1 |
+| `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
+
+`intent-write-off-kills-claude` is the same entry on `claude-haiku-5-5`, with
+no run either.
 
 ## What this run does not show
 
 - One run per entry. The entries on the chaos stack kill workers at random
   times, so a second run takes other paths.
-- Four switches have no entry: the takeover cap, the cancel check, the
-  deadline timer, and the skip in the workspace walk. Each failed its tests
-  at `e2e5e97`, on the full run's machine. Their tests end in a timeout or an
-  error, except the cancel check's command test, which can end on its
-  status assertion
-  ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)).
-- Others have no entry, among them the escape suite's two switches and
-  the deny list without the runtime's networks ([sandbox](sandbox.md)),
-  and both cuts for `list_dir` ([controls](controls.md#bad-tool-output)).
+- The takeover cap's chaos test ends in its wait for a final job, not on
+  an assertion. Its entry runs the store test of the cap instead.
+- The escape suite's two switches are environment variables of the suite,
+  not entries ([sandbox](sandbox.md)).
 - An entry shows that its tests can fail. It does not show that they catch
   every way the mechanism can break.

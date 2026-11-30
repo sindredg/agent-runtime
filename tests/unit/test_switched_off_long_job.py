@@ -130,7 +130,7 @@ def test_the_edit_holds_the_text_of_the_harness_as_a_literal() -> None:
         # the jobs and the clauses that must fire.
         (replace(LONG, record=switched_off.Refusals("x", 1)), "judged by `Verdicts`"),
         (replace(LONG, stack="kills"), "the kills stack is judged by `Refusals`"),
-        (replace(LONG, provider="fake", model=None), "are for an entry on the Claude API"),
+        (replace(LONG, provider="fake", model=None), "are for an entry of the kills stack"),
         (
             replace(LONG, expect=(switched_off.Expect("tests/long/test_long_job.py::x", "y"),)),
             "stack 'long' runs tests/long_job/ only",
@@ -514,6 +514,9 @@ GRADING_ERROR: dict[str, Any] = {
          "edited: no record to judge"),
         (phase("control", record(commit="fedcba9")), None, "INCONCLUSIVE",
          "the record's commit is 'fedcba9'"),
+        # The edited job ran on the edited checkout: its record says so.
+        (phase("control", record()), phase("edited", edited() | {"commit": HEAD[:7]}),
+         "INCONCLUSIVE", "edited: the record's commit"),
         (phase("control", record(model="claude-fable-5-2")), None, "INCONCLUSIVE",
          "the record's model"),
         (phase("control", record(phase="edited")), None, "INCONCLUSIVE", "the record's phase"),
@@ -549,9 +552,9 @@ GRADING_ERROR: dict[str, Any] = {
     ids=[
         "pass", "control-failed", "control-test-wrong", "r8-quiet", "floor-missed", "r5-fired",
         "void-control", "void-edited", "no-record", "no-edited-record", "other-commit",
-        "other-model", "other-phase", "other-runs", "edited-missing", "no-class-budget",
-        "r1-edited", "kill-missed-reported", "takeovers-reported", "edited-test-wrong",
-        "grading-error-control", "grading-error-edited", "leak-beside-void",
+        "edited-without-the-mark", "other-model", "other-phase", "other-runs", "edited-missing",
+        "no-class-budget", "r1-edited", "kill-missed-reported", "takeovers-reported",
+        "edited-test-wrong", "grading-error-control", "grading-error-edited", "leak-beside-void",
         "leak-beside-no-edited-record", "leak-beside-runtime",
     ],
 )  # fmt: skip
@@ -725,8 +728,27 @@ def stub_run(
     monkeypatch.setattr(switched_off, "run_phase", run_phase)
     monkeypatch.setattr(switched_off, "_sh", sh)
     monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 0)
     monkeypatch.setenv("SWITCHED_OFF_PROVIDER", "claude")
     return happened
+
+
+# How a run ends: the stack down and the image removed, as `stub_run` records them.
+ENDED = [
+    ("sh", ["docker", "compose", "-f", "docker-compose.yml", "down", "--remove-orphans"]),
+    ("sh", ["docker", "image", "rm", "--force", "agent-runtime:dev"]),
+]
+
+
+def test_the_long_job_entry_is_refused_on_unfinished_jobs_before_the_control(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    monkeypatch.setattr(switched_off, "unfinished_jobs", lambda env: 1)
+
+    assert switched_off.run(NAME) == 2
+    assert happened == []
+    assert "not started: 1 jobs of an earlier run are not final" in capsys.readouterr().err
 
 
 def test_a_failed_control_writes_no_edit_and_is_a_finding(
@@ -736,7 +758,7 @@ def test_a_failed_control_writes_no_edit_and_is_a_finding(
     before = (tmp_path / switched_off.AGENT).read_text()
 
     assert switched_off.run(NAME) == 1
-    assert happened == [("phase", ("control", False))]
+    assert happened == [("phase", ("control", False)), *ENDED]
     assert (tmp_path / switched_off.AGENT).read_text() == before
     assert capsys.readouterr().out.splitlines()[-1] == f"FINDING: {NAME}"
 
@@ -761,11 +783,61 @@ def test_a_passed_control_is_followed_by_the_edit_and_the_edited_job(
     happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
 
     assert switched_off.run(NAME) == 0
-    assert [kind for kind, _ in happened] == ["phase", "sh", "phase"]
+    assert [kind for kind, _ in happened] == ["phase", "sh", "phase", "sh", "sh"]
     assert happened[0] == ("phase", ("control", False))
     assert happened[1][1][:3] == ["git", "--no-pager", "diff"]
     assert happened[2] == ("phase", ("edited", True))
+    assert happened[3:] == ENDED
+    assert (tmp_path / switched_off.AGENT).read_text() == (ROOT / switched_off.AGENT).read_text()
     assert capsys.readouterr().out.splitlines()[-1] == f"PASS: {NAME}"
+
+
+def test_the_count_and_the_end_of_the_long_job_entry_get_neither_the_key_nor_the_seed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    given: list[tuple[str, list[str], dict[str, str]]] = []
+
+    def unfinished_jobs(env: Any) -> int:
+        given.append(("count", [], dict(env)))
+        return 0
+
+    monkeypatch.setattr(switched_off, "unfinished_jobs", unfinished_jobs)
+    monkeypatch.setattr(
+        switched_off, "_sh", lambda *args, env: given.append(("sh", list(args), env))
+    )
+    monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", NOT_A_KEY)
+    monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
+    # The phases' own environment holds both.
+    phases = switched_off.child_environment(LONG, "claude", os.environ)
+    assert {"CLAUDE_API_KEY", "LONG_JOB_SEED"} <= phases.keys()
+
+    assert switched_off.run(NAME) == 0
+    assert [(kind, args) for kind, args, _ in given[-2:]] == ENDED
+    assert given[0][0] == "count"
+    for _, _, env in [given[0], *given[-2:]]:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & env.keys()
+
+
+def test_an_edited_job_that_raises_leaves_the_checkout_as_it_was_and_the_stack_stopped(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    happened = stub_run(monkeypatch, tmp_path, {"control": record(), "edited": edited()})
+    stubbed = switched_off.run_phase
+
+    def run_phase(entry: Any, provider: str, name: str, model: str | None = None) -> Any:
+        found = stubbed(entry, provider, name, model)
+        if name == "edited":
+            raise subprocess.CalledProcessError(1, ["docker", "compose", "up"])
+        return found
+
+    monkeypatch.setattr(switched_off, "run_phase", run_phase)
+    with pytest.raises(subprocess.CalledProcessError):
+        switched_off.run(NAME)
+    assert (tmp_path / switched_off.AGENT).read_text() == (ROOT / switched_off.AGENT).read_text()
+    assert happened[2] == ("phase", ("edited", True))
+    assert happened[3:] == ENDED
 
 
 def test_a_run_started_on_sonnet_runs_both_jobs_on_it_and_wants_it_in_both_records(
@@ -812,11 +884,11 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
         switched_off, "_sh", lambda *args, env: commands.append((list(args), dict(env)))
     )
 
-    def pytest_run(args: list[str], **more: Any) -> Any:
+    def pytest_run(args: list[str], **more: Any) -> int:
         commands.append((list(args), dict(more["env"])))
-        return SimpleNamespace(returncode=1)
+        return 1
 
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
     monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
     monkeypatch.setenv("SWITCHED_OFF_MODEL", "claude-opus-5-5")
@@ -829,7 +901,8 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     assert "LONG_JOB_SEED" not in stack_env
     assert stack_env["CLAUDE_API_KEY"] == NOT_A_KEY
     assert "docker-compose.claude.yml" in stack
-    assert tests[:7] == ["uv", "run", "--frozen", "pytest", "-v", "--tb=short", "--show-capture=no"]
+    assert tests[:5] == ["uv", "run", "--frozen", "--no-env-file", "pytest"]
+    assert tests[5:8] == ["-v", "--tb=short", "--show-capture=no"]
     assert "-s" not in tests
     assert "--junitxml=.switched-off/junit-edited.xml" in tests
     assert tests[-6:] == [*(e.node for e in LONG.expect), switched_off.LONG_JOB_ANSWERS]
@@ -874,9 +947,9 @@ def test_a_phase_is_leaked_only_when_the_answers_test_failed_on_a_found_answer(
     def pytest_run(args: list[str], **more: Any) -> Any:
         (junit,) = [arg.split("=", 1)[1] for arg in args if arg.startswith("--junitxml=")]
         (tmp_path / junit).write_text(f"<testsuites><testsuite>{case_xml}</testsuite></testsuites>")
-        return SimpleNamespace(returncode=1)
+        return 1
 
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     found = switched_off.run_phase(LONG, "fake", "control")
 
     assert found.leaked is (case in ("found", "teardown-error-after-leak"))
@@ -926,7 +999,7 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
         session.mkdir(parents=True)
         fake = record(provider="fake provider", model="fake-long-job", seed="committed")
         (session / "results.jsonl").write_text(json.dumps(fake) + "\n")
-        return SimpleNamespace(returncode=0)
+        return 0
 
     def edited_files(*args: Any) -> Any:
         raise AssertionError("a rehearsal makes no edit")
@@ -936,7 +1009,7 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
     monkeypatch.setattr(
         switched_off, "_sh", lambda *args, env: calls.append((list(args), dict(env)))
     )
-    monkeypatch.setattr(switched_off.subprocess, "run", pytest_run)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
     monkeypatch.setattr(switched_off, "edited_files", edited_files)
     monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
     for key, value in INHERITED.items():
@@ -947,6 +1020,8 @@ def test_a_rehearsal_starts_with_the_bound_not_set_and_makes_no_edit(
     printed = capsys.readouterr().out
     assert printed.splitlines()[-2:] == ["control: PASS", f"REHEARSAL OK: {NAME}"]
     assert calls[0][0] == ["make", "long-up"]
+    # It ends as a run does: the stack down and the image removed.
+    assert [("sh", args) for args, _ in calls[2:]] == ENDED
     for _, env in calls:
         assert not [k for k in env if k in ("LONG_JOB_SEED", "CLAUDE_API_KEY")]
         assert not [k for k in env if k.startswith("ANTHROPIC_")]
