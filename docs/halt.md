@@ -112,4 +112,4 @@ The check comes before each model call, so the call after the fifth is not sent.
   result 5 times in a row".
 - A call a person refused five times in a row counts too: each refusal is
   the same result.
-- What it does not see is in [Known limits](limits.md#halt-and-budget).
+- What it does not see is in [ADR 0031](adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md#consequences).
