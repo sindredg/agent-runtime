@@ -41,7 +41,8 @@ on:
       switched_off:
         description: >-
           For the switched-off suites. From main only. Provider and model have to be
-          the entry's: thinking-signature-changed is claude, claude-fable-5-2.
+          the entry's: thinking-signature-changed is claude, claude-fable-5-2, and
+          intent-write-off-kills-claude is claude, claude-haiku-5-5.
           long-notices-dropped runs as suite long-job, mode must-fail
         type: choice
         # The names in scripts/switched_off.py; a unit test keeps the two equal.
@@ -56,6 +57,8 @@ on:
           - thinking-signature-changed
           - resume-off-random-kills
           - intent-write-off-chaos
+          - intent-write-off-kills
+          - intent-write-off-kills-claude
           - every-tool-idempotent
           - epoch-check-off
           - takeover-cap-off

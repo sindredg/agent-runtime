@@ -42,10 +42,7 @@ Recorded runs start from the Manual runs workflow on GitHub Actions
 gh workflow run manual-runs.yml -f suite=kills -f provider=claude -f model=claude-haiku-5-5
 ```
 
-A must-fail run on the fake provider is a branch `must-fail/<name>` with the
-mechanism switched off, started with `--ref must-fail/<name> -f
-suite=kills-after-tool-ran`, and deleted afterwards. On the Claude API it is
-an entry of the reviewed list, [below](#a-switched-off-run-on-the-claude-api).
+A switched-off run is an entry of the reviewed list, [below](#a-switched-off-run-on-the-claude-api).
 
 ## What a job is judged by
 
@@ -69,9 +66,8 @@ Each kind of run adds its own rules:
 | `after_tool_intent` | The failpoint fired once, one takeover, no approval. The call has intents at lease epochs 1 and 2, and its result is not recovered. |
 | `after_tool_ran` | The failpoint fired once, one takeover, no approval. The call has one intent, and its result is recovered. |
 
-A random kill rarely lands in the milliseconds between a call's intent and
-its result. The two failpoints aim there
-([Interrupted calls](interrupted-calls.md)). The rules are in
+The failpoints aim between a call's intent and its result, where a random kill
+rarely lands ([Interrupted calls](interrupted-calls.md)). The rules are in
 `tests/kills/rules.py`, and `tests/unit/test_kill_rules.py` breaks each one.
 
 ### Recorded, not judged
@@ -117,9 +113,13 @@ flowchart LR
 - INCONCLUSIVE: fewer than 3 jobs sent a changed block, the run is void, or
   it left no one record that is its own.
 
-Refused means: failed on a 400 with the API's "Invalid `signature` in `thinking`
-block", with no model response after that claim. `make switched-off-rehearsal`
-runs the same steps on the fake provider first, and is not a result.
+`intent-write-off-kills-claude` removes the intent write: 5 jobs of the same
+test on `claude-haiku-5-5`. It passes when at least 3 jobs the failpoint
+stopped once have two issues for one call. A stop that left one is a FINDING
+([ADR 0039](adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)). `intent-write-off-kills` runs it on the fake provider, at 5 of 5.
+
+`make switched-off-rehearsal` runs each keyed entry on the fake provider
+first, and is not a result.
 
 ## The stack
 

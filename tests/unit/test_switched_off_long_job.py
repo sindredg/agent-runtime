@@ -130,7 +130,7 @@ def test_the_edit_holds_the_text_of_the_harness_as_a_literal() -> None:
         # the jobs and the clauses that must fire.
         (replace(LONG, record=switched_off.Refusals("x", 1)), "judged by `Verdicts`"),
         (replace(LONG, stack="kills"), "the kills stack is judged by `Refusals`"),
-        (replace(LONG, provider="fake", model=None), "are for an entry on the Claude API"),
+        (replace(LONG, provider="fake", model=None), "are for an entry of the kills stack"),
         (
             replace(LONG, expect=(switched_off.Expect("tests/long/test_long_job.py::x", "y"),)),
             "stack 'long' runs tests/long_job/ only",

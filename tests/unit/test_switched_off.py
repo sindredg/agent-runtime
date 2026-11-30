@@ -150,17 +150,33 @@ def test_a_name_outside_the_list_is_refused_before_anything_changes() -> None:
 
 NAME = "thinking-signature-changed"
 KEYED = switched_off.ENTRIES[NAME]
+# The entries of the intent write in the kill runs, on the Claude API and the fake provider.
+DUPLICATES = "intent-write-off-kills-claude"
+KILLS_KEYED = switched_off.ENTRIES[DUPLICATES]
+KILLS_FAKE = switched_off.ENTRIES["intent-write-off-kills"]
 SENT, ANSWERED, REFUSED = switched_off.SENT, switched_off.ANSWERED, switched_off.REFUSED
 
 
 def test_each_entry_on_the_claude_api_is_bounded() -> None:
     """Each by its own bound: the kill runs' here, the long-job harness's in its rules."""
     keyed = {name: e for name, e in switched_off.ENTRIES.items() if e.provider == "claude"}
-    assert list(keyed) == [NAME, "long-notices-dropped"]
+    assert list(keyed) == [NAME, DUPLICATES, "long-notices-dropped"]
     assert (KEYED.model, KEYED.stack, KEYED.runs) == ("claude-fable-5-2", "kills", 5)
     assert KEYED.runs * switched_off.kill_rules().TOKEN_BUDGET == switched_off.KEYED_TOKEN_BOUND
     assert KEYED.record == switched_off.Refusals(test="failpoint after_tool_ran", at_least=3)
     assert switched_off.bound_problem(KEYED, KEYED.model) is None
+    # The recorded run of the intent write: 5 jobs on Haiku (ADR 0039).
+    assert (KILLS_KEYED.model, KILLS_KEYED.stack, KILLS_KEYED.runs) == (
+        "claude-haiku-5-5",
+        "kills",
+        5,
+    )
+    assert (
+        KILLS_KEYED.runs * switched_off.kill_rules().TOKEN_BUDGET == switched_off.KEYED_TOKEN_BOUND
+    )
+    assert KILLS_KEYED.record == switched_off.Duplicates(
+        test="failpoint after_tool_ran", at_least=3
+    )
     long = keyed["long-notices-dropped"]
     rules = switched_off.long_job_rules()
     assert (long.model, long.stack, long.runs) == ("claude-haiku-5-5", "long", 2)
@@ -215,7 +231,7 @@ RANDOM_KILLS = replace(
         ),
         (
             replace(switched_off.ENTRIES["budget-off"], runs=5),
-            "`runs` and `record` are for an entry on the Claude API",
+            "`runs` and `record` are for an entry of the kills stack or the long-job harness",
         ),
     ],
 )
@@ -232,6 +248,73 @@ def test_the_check_needs_the_counts_the_judge_reads(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(rules, "thinking_record", lambda runs: {SENT: 0, ANSWERED: 0})
     monkeypatch.setattr(switched_off, "kill_rules", lambda root=ROOT: rules)
     assert any(REFUSED in found for found in switched_off.run_problems(KEYED))
+
+
+STOPPED = "failpoint after_tool_ran"
+
+
+@pytest.mark.parametrize(
+    ("changed", "problem"),
+    [
+        (replace(KILLS_KEYED, runs=6), "6 jobs may spend 300000 tokens, over 250000"),
+        (replace(KILLS_KEYED, runs=0), "`runs` is 0, not 1 to 40"),
+        (replace(KILLS_KEYED, runs=41), "`runs` is 41, not 1 to 40"),
+        (replace(KILLS_KEYED, record=None), "is judged by its record"),
+        (replace(KILLS_KEYED, record=switched_off.Verdicts()), "judged by `Refusals` or"),
+        (replace(KILLS_KEYED, model="claude-haiku-5-5-x"), "the workflow offers no model"),
+        (
+            replace(
+                KILLS_KEYED, expect=(replace(IN_THE_CALL, node="tests/chaos/test_kills.py::x"),)
+            ),
+            "the kills stack runs tests/kills only",
+        ),
+        (replace(KILLS_KEYED, expect=(RANDOM_KILLS,)), "is not the one test's"),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates("failpoint after_tool_intent", 3)),
+            "is not the one test's",
+        ),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates(STOPPED, 6)),
+            "`at_least` is 6, not 1 to 5",
+        ),
+        (
+            replace(KILLS_KEYED, record=switched_off.Duplicates(STOPPED, 0)),
+            "`at_least` is 0, not 1 to 5",
+        ),
+        # On the fake provider every job shows the duplicate, and no other record judges it.
+        (
+            replace(KILLS_FAKE, record=switched_off.Duplicates(STOPPED, 3)),
+            "on the fake provider every job shows the duplicate: `at_least` is 3, not 5",
+        ),
+        (
+            replace(KILLS_FAKE, record=switched_off.Refusals(STOPPED, 3)),
+            "the kills stack is judged by `Duplicates`, or by its tests alone",
+        ),
+        # The kill runner refuses a run of no jobs, with or without a record.
+        (replace(KILLS_FAKE, runs=0, record=None), "`runs` is 0, not 1 to 40"),
+        (
+            replace(
+                switched_off.ENTRIES["intent-write-off-chaos"], runs=5, record=KILLS_FAKE.record
+            ),
+            "`runs` and `record` are for an entry of the kills stack",
+        ),
+    ],
+)
+def test_an_entry_judged_by_its_duplicates_that_does_not_fit_is_refused_by_the_check(
+    changed: Any, problem: str
+) -> None:
+    assert switched_off.run_problems(KILLS_KEYED) == []
+    assert switched_off.run_problems(KILLS_FAKE) == []
+    assert any(problem in found for found in switched_off.run_problems(changed))
+
+
+def test_the_check_needs_the_counts_the_duplicates_judge_reads(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rules = switched_off.kill_rules()
+    monkeypatch.setattr(rules, "failpoint_record", lambda runs, fired: {"failpoint_fired": 0})
+    monkeypatch.setattr(switched_off, "kill_rules", lambda root=ROOT: rules)
+    assert any(switched_off.DUPLICATED in found for found in switched_off.run_problems(KILLS_FAKE))
 
 
 # The edit of the entry
@@ -858,6 +941,145 @@ def test_a_run_without_its_one_record_is_inconclusive() -> None:
 def test_the_api_s_words_are_printed_with_every_verdict() -> None:
     assert f"a failed job's error: {REFUSAL}" in judged(record())[1]
     assert f"a failed job's error: {REFUSAL}" in judged(record(failed_runs=5))[1]
+
+
+# The record of a run judged by its duplicates
+
+FIRED, DUPLICATED = switched_off.FIRED, switched_off.DUPLICATED
+DUPLICATES_LISTED = [
+    f"ok: {switched_off.AFTER_TOOL_RAN}: failed, expected failed on 'assert not failures'"
+]
+
+
+def stopped(fired: Any = 5, duplicated: Any = 5, **changes: Any) -> dict[str, Any]:
+    """A record of a run on Haiku: the failpoint stopped each job once, each left two issues."""
+    return {
+        "test": STOPPED,
+        "commit": "0123456 (uncommitted changes)",
+        "provider": "Claude API",
+        "model": "claude-haiku-5-5",
+        "runs": 5,
+        FIRED: fired,
+        DUPLICATED: duplicated,
+        "failed_runs": 5,
+        "problems": 10,
+        "verdict": "failed",
+        **changes,
+    }
+
+
+def on_the_fake(fired: Any = 5, duplicated: Any = 5, **changes: Any) -> dict[str, Any]:
+    fake = {"provider": "fake provider", "model": "ci-triage-slow"}
+    return stopped(fired, duplicated, **{**fake, **changes})
+
+
+def duplicates_judged(
+    found: dict[str, Any],
+    entry: Any = KILLS_KEYED,
+    tests: list[str] | None = None,
+    trouble: list[str] | None = None,
+) -> tuple[str, list[str]]:
+    verdict, reasons = switched_off.judge_duplicates(
+        entry,
+        DUPLICATES_LISTED if tests is None else tests,
+        [] if trouble else [found],
+        trouble or [],
+        head=HEAD,
+        provider=entry.provider,
+        rules=switched_off.kill_rules(),
+    )
+    return verdict, reasons
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict", "reason"),
+    [
+        (stopped(), "PASS", "every stop left two issues for one call"),
+        # Two jobs never reached the failpoint: on a real model, 3 of 5 still pass.
+        (stopped(3, 3), "PASS", "the failpoint stopped a worker 3 times; 3 jobs"),
+        (stopped(2, 2), "INCONCLUSIVE", "2 jobs show two issues, fewer than 3"),
+        (stopped(0, 0), "INCONCLUSIVE", "0 jobs show two issues, fewer than 3"),
+        # A stop that left one issue is a finding, before the floor is asked.
+        (stopped(5, 4), "FINDING", "1 stops left the call with one issue"),
+        (stopped(2, 1), "FINDING", "1 stops left the call with one issue"),
+        # A job stopped twice: its stops are not all in the count.
+        (stopped(6, 5), "FINDING", "1 stops left the call with one issue"),
+        # A void comes first.
+        (stopped(5, 0, verdict="void", void="the wall clock moved +9.0 s"), "INCONCLUSIVE", "void"),
+        (stopped(verdict="passed"), "INCONCLUSIVE", "the test did not end as the list says"),
+        (stopped(model="claude-opus-5-5"), "INCONCLUSIVE", "the record's model"),
+        (stopped(provider="fake provider"), "INCONCLUSIVE", "the record's provider"),
+        (stopped(runs=20), "INCONCLUSIVE", "the record's runs is 20, not 5"),
+        (stopped(commit="0123456"), "INCONCLUSIVE", "no mark of the edited checkout"),
+        (stopped(duplicated=None), "INCONCLUSIVE", f"no count {DUPLICATED}"),
+        (stopped(fired=True), "INCONCLUSIVE", f"no count {FIRED}"),
+    ],
+)
+def test_a_run_judged_by_its_duplicates_takes_the_first_verdict_that_holds(
+    found: dict[str, Any], verdict: str, reason: str
+) -> None:
+    got, reasons = duplicates_judged(found)
+    assert got == verdict, reasons
+    assert any(reason in line for line in reasons), reasons
+
+
+def test_a_run_without_its_record_or_its_listed_test_does_not_pass_on_duplicates() -> None:
+    """A job not final in time raises before the record is written: no record, INCONCLUSIVE."""
+    no_record = ["the run left 0 new directories in .kills, not one"]
+    assert duplicates_judged(stopped(), trouble=no_record) == (
+        "INCONCLUSIVE",
+        [f"no record to judge: {no_record[0]}"],
+    )
+    wrong = [
+        f"WRONG: {switched_off.AFTER_TOOL_RAN}: error, expected failed on 'assert not failures'"
+    ]
+    assert duplicates_judged(stopped(), tests=wrong)[0] == "INCONCLUSIVE"
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict"),
+    [
+        (on_the_fake(), "PASS"),
+        # The fake provider answers every job alike: one job short is not a pass.
+        (on_the_fake(4, 4), "INCONCLUSIVE"),
+        (on_the_fake(5, 4), "FINDING"),
+        (stopped(), "INCONCLUSIVE"),
+    ],
+)
+def test_the_entry_of_the_fake_provider_passes_only_when_every_job_shows_the_duplicate(
+    found: dict[str, Any], verdict: str
+) -> None:
+    assert duplicates_judged(found, entry=KILLS_FAKE)[0] == verdict
+
+
+@pytest.mark.parametrize(
+    ("found", "verdict", "reason"),
+    [
+        (on_the_fake(), "REHEARSAL OK", "On the fake provider. Not a result."),
+        (on_the_fake(4, 4), "REHEARSAL WRONG", "4 jobs show two issues, fewer than 5"),
+        (on_the_fake(5, 4), "REHEARSAL WRONG", "judged as on the fake provider: FINDING"),
+        (stopped(), "REHEARSAL WRONG", "the record's provider"),
+    ],
+)
+def test_a_rehearsal_of_the_entry_on_haiku_wants_every_job_to_show_the_duplicate(
+    found: dict[str, Any], verdict: str, reason: str
+) -> None:
+    """The edit acts on the fake provider too, so the rehearsal is held to the fake's floor."""
+    got, reasons = switched_off.rehearse_duplicates(
+        KILLS_KEYED, DUPLICATES_LISTED, [found], [], head=HEAD, rules=switched_off.kill_rules()
+    )
+    assert got == verdict, reasons
+    assert any(reason in line for line in reasons), reasons
+
+
+def test_each_judge_of_the_kill_runs_takes_its_own_record_only() -> None:
+    rules = switched_off.kill_rules()
+    with pytest.raises(ValueError, match="`Refusals`"):
+        switched_off.judge_record(KILLS_KEYED, [], [stopped()], [], head=HEAD, rules=rules)
+    with pytest.raises(ValueError, match="`Duplicates`"):
+        switched_off.judge_duplicates(
+            KEYED, [], [record()], [], head=HEAD, provider="claude", rules=rules
+        )
 
 
 def results(directory: Path, name: str, *lines: Any) -> None:
@@ -2003,7 +2225,7 @@ def test_an_edit_outside_the_code_and_its_migrations_is_refused(
 
 
 def test_every_entry_edits_the_code_or_its_migrations_only() -> None:
-    assert len(switched_off.ENTRIES) == 63
+    assert len(switched_off.ENTRIES) == 65
     for entry in switched_off.ENTRIES.values():
         assert switched_off.edit_path_problems(entry) == []
     paths = {edit.path for e in switched_off.ENTRIES.values() for edit in e.edits}
@@ -2074,3 +2296,56 @@ def test_a_rehearsal_counts_no_jobs(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_key(
         tmp_path, monkeypatch
     )
+
+
+FAILED_AS_LISTED = (
+    '<testsuites><testsuite name="pytest"><testcase classname="tests.kills.test_kill_runs"'
+    ' name="test_jobs_survive_their_worker_stopping_inside_the_call[after_tool_ran]">'
+    '<failure message="AssertionError">&gt;   assert not failures</failure>'
+    "</testcase></testsuite></testsuites>"
+)
+
+
+@pytest.mark.parametrize(
+    ("name", "rehearsal", "verdict"),
+    [("intent-write-off-kills", False, "PASS"), (DUPLICATES, True, "REHEARSAL OK")],
+)
+def test_a_run_by_duplicates_runs_the_kill_runs_on_the_fake_provider_and_reads_its_record(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    name: str,
+    rehearsal: bool,
+    verdict: str,
+) -> None:
+    """The entry of the fake provider, and a rehearsal of the one on Haiku: the same steps."""
+    seeded(tmp_path, switched_off.ENTRIES[name])
+    calls: list[tuple[list[str], dict[str, str]]] = []
+
+    def sh(*args: str, env: Any) -> None:
+        calls.append((list(args), dict(env)))
+
+    def pytest_run(args: list[str], **more: Any) -> int:
+        calls.append((list(args), dict(more["env"])))
+        directory = tmp_path / ".kills" / "2026-11-30T000000Z"
+        directory.mkdir(parents=True)
+        (directory / "results.jsonl").write_text(json.dumps(on_the_fake()) + "\n")
+        (tmp_path / switched_off.JUNIT).write_text(FAILED_AS_LISTED)
+        return 1
+
+    monkeypatch.setattr(switched_off, "ROOT", tmp_path)
+    monkeypatch.setattr(switched_off, "_git", lambda *args: "" if args[0] == "status" else HEAD)
+    monkeypatch.setattr(switched_off, "_sh", sh)
+    monkeypatch.setattr(switched_off, "run_tests", pytest_run)
+    monkeypatch.delenv("SWITCHED_OFF_PROVIDER", raising=False)
+    monkeypatch.setenv("CLAUDE_API_KEY", "sk-ant-not-a-key")
+    assert switched_off.run(name, rehearsal=rehearsal) == 0
+    out = capsys.readouterr().out
+    assert f"ok: {switched_off.AFTER_TOOL_RAN}: failed" in out
+    assert f"\n{verdict}: {name}\n" in out
+    commands = [args for args, _ in calls]
+    assert commands[1][-4:] == ["docker-compose.kills.yml", "up", "--build", "--wait"]
+    assert commands[-2:] == ENDED
+    for _, env in calls:
+        assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
+    assert {(env["KILLS_PROVIDER"], env["KILLS_RUNS"]) for _, env in calls[1:]} == {("fake", "5")}

@@ -52,14 +52,17 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0036](0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md) | Judge a leak of the job's answers first, and require the edited job to run to its end. Amends 0034. | Yes. |
 | [0037](0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md) | Ask for one tool call per response in a job with a summary trigger, and fail a response with more. Extends 0033. | Yes. Its bound for the summary request is corrected by [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md). |
 | [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md) | Size the keyed long job's trigger at 32,000 so no request passes 100,000 tokens. Corrects 0037's bound. | Yes, in the long-job suite's numbers. |
+| [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md) | Judge the intent-write entry of the kill runs by its duplicates, at 3 of 5. Extends 0022. | Yes, two entries. Neither has a run from `main` yet. |
 
 There is no record 0024: it was withdrawn before anything was built.
 
-An accepted record keeps its text. Four sentences in them are corrected here:
+An accepted record keeps its text. Five sentences in them are corrected here:
 
 - [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md): the Results step no longer
   prints the "raw contract responses". It prints the [API-only list](../contract-test.md#both-directions).
   A failed assert in the contract test can still print part of an answer ([issue 308](https://github.com/sindredg/agent-runtime/issues/308)).
+- [0022](0022-run-switched-off-entries-on-the-claude-api-from-the-list.md): the must-fail run with the
+  intent write removed has two entries now, judged by [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md).
 - [0032](0032-seed-files-up-to-8-mib.md): a seed takes "at most a tenth" of the walk's limits in
   bytes and entries. In depth it takes an eighth: 32 of 256 levels.
 - [0033](0033-summarise-a-long-conversation-as-a-step.md): that the API accepts the summary request
