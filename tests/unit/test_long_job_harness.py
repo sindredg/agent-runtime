@@ -879,7 +879,7 @@ def test_every_error_class_is_a_fixed_name(rules: ModuleType) -> None:
     texts = [None, "", "MARKER", 7, {"error": "MARKER"}, DEADLINE_ERROR + " MARKER"]
 
     assert rules.error_class(None) == "none"
-    assert len(set(rules.ERROR_CLASSES)) == len(rules.ERROR_CLASSES) == 18
+    assert len(set(rules.ERROR_CLASSES)) == len(rules.ERROR_CLASSES) == 19
     assert {rules.error_class(text) for text in texts} <= {"none", "other"}
 
 
@@ -1064,6 +1064,12 @@ def test_the_other_ways_the_worker_loop_fails_a_job_each_have_a_class(
         "summary_problem": after_summary({"problem": "it has no text"}),
         "repeat": agent._repeat_error("read_file", ToolRegistry([READ_FILE])),
     }
+    # The first call's input bound, from the budget's own words. A budget 500
+    # tokens over it lowers that call's cap from 1,000 to 500.
+    bound = int(made["budget"].rpartition(" ")[2])
+    lowered = failure(lambda r: streamed(stop_reason="max_tokens"), tmp_path, budget=bound + 500)
+    assert lowered.endswith(", which the token budget had lowered to 500")
+    made["budget_max_tokens"] = lowered
     opened = replay("go", [])
     opened.opening_input = 9
     oversize = opened.oversize(5)
