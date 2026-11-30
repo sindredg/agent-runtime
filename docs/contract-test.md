@@ -58,7 +58,10 @@ Status: tested once, in the same run as the summary request.
   test until it is modelled in the fake or added here with a reason.
 
 Each run writes both raw exchanges and the API-only list to
-`.contract/<time>/`, which git ignores.
+`.contract/<time>/`, which git ignores. The Results step of the Manual runs
+workflow prints `api-only.txt` only. The raw exchanges stay on the runner and
+are not kept. A failed assert can still print part of an answer
+([issue 308](https://github.com/sindredg/agent-runtime/issues/308)).
 
 That each comparison finds a difference is shown on made-up responses in
 `tests/unit/test_contract_comparison.py`. A unit test also checks that the

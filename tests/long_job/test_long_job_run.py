@@ -7,7 +7,8 @@ the message and nothing of the job. They run in modes `must-fail` and
 
 The next test holds the fake provider's run to its pass line, and the one
 after it a `graded` run to PASS: any other verdict, VOID included, is red.
-The test of mode `counts` asks only that every job ended and was recorded.
+The test of mode `counts` asks only that every job ended and was recorded
+with its counts.
 
 The last looks for the job's answers in what the session printed, recorded
 and kept, in every mode and on both providers.
@@ -77,14 +78,18 @@ def test_a_graded_run_is_green_only_on_pass(record: dict[str, Any], stack: Stack
 def test_every_job_of_a_counts_run_ends_and_is_recorded(
     records: list[dict[str, Any]], stack: Stack
 ) -> None:
-    """Mode `counts`: a line for each job, each job at a final status, and the line of their sum."""
+    """Mode `counts`: a line for each job, each job at a final status, and the line of their sum.
+
+    A line that keeps an error inside the counts is red too: its counts are missing.
+    """
     if stack.mode != rules.COUNTS:
         pytest.skip(f"a test of mode {rules.COUNTS}")
     jobs = [line for line in records if line.get("job") != "total"]
     ended = sum(line.get("status") in grader.FINAL for line in jobs)
     summed = sum(line.get("job") == "total" for line in records)
-    unfinished = counts_jobs(stack.provider) - ended + int(summed != 1)
-    assert unfinished == 0, "a job of the counts run did not end, or its line is missing"
+    raised = sum(line.get("grading_error") is not None for line in records)
+    unfinished = counts_jobs(stack.provider) - ended + int(summed != 1) + raised
+    assert unfinished == 0, "a job of the counts run did not end, or its line or counts are missing"
 
 
 def test_no_answer_is_in_the_record_the_output_or_the_saved_logs(
