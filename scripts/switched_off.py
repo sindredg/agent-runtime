@@ -29,6 +29,10 @@ for the run's model and its jobs fit it.
                                                   provider: every step of `run`, and no
                                                   result. On the long stack: the control
                                                   job only, with no edit
+    python scripts/switched_off.py unfinished     refuse while the kept database holds a
+                                                  job that is not final: the count that
+                                                  `make up-claude`, `kills-claude` and
+                                                  `long-job-claude` run before their stack
 
 `run` and `rehearse` change files in the checkout: run them on a clean
 checkout. At its end, also after an error or Ctrl-C, a run puts the files
@@ -3135,6 +3139,19 @@ def unfinished_problem(provider: str, env: Mapping[str, str]) -> str | None:
     return None
 
 
+def unfinished() -> int:
+    """The `unfinished` command: 2 with a reason while a keyed stack may not start, else 0.
+
+    The count gets neither a key nor the seed.
+    """
+    problem = unfinished_problem("claude", without_keys(os.environ))
+    if problem is not None:
+        print(f"not started: {problem}", file=sys.stderr)
+        return 2
+    print("no job of the kept database is unfinished")
+    return 0
+
+
 IMAGE = "agent-runtime:dev"  # the image of every service built from the Dockerfile
 # Every container of the project, and never a volume: the orphans are the services
 # only an overlay names, the lab's Gitea. The base file alone, which reads no key.
@@ -3540,6 +3557,8 @@ def main(argv: list[str]) -> int:
             return run(name)
         case ["rehearse", name] if name in ENTRIES:
             return run(name, rehearsal=True)
+        case ["unfinished"]:
+            return unfinished()
         case ["run" | "rehearse" | "dispatch", _, *_]:
             print(f"not a switched-off run; one of: {', '.join(ENTRIES)}", file=sys.stderr)
             return 2

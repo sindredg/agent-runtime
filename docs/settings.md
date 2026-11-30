@@ -41,13 +41,13 @@ flowchart LR
 
 - The stack reads `CLAUDE_API_KEY` through `docker-compose.claude.yml` only, so it can stay in `.env`.
   The long-job harness in mode `graded` also counts tokens with it, so that run needs it in the environment.
-- Recorded runs get the key, and the long-job harness its private
-  `LONG_JOB_SEED`, from the `claude-api` environment of the Manual runs
-  workflow, from `main` only, after a reviewer approves
-  ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
-- `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and
-  `make long-job-claude` have no default: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
+- Recorded runs get the key, and the long-job harness its private `LONG_JOB_SEED`, from the
+  `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer
+  approves ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
+- `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and `make long-job-claude` have none: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
 - `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
+- `make up-claude`, `make kills-claude` and `make long-job-claude` first start Postgres alone, without the key,
+  and start no worker while it holds a job that is not final: a worker with the key would take it. `make clean` deletes it.
 
 ## Worker: job and provider
 
