@@ -28,7 +28,7 @@ flowchart LR
     S3 --> S4[make lab,<br/>make up]
     S4 --> S4b[make long]
     S4b --> S5[make up]
-    S5 --> S6[the four switches<br/>with no list entry]
+    S5 --> S6[four switches that<br/>had no list entry]
 ```
 
 | | |
@@ -63,7 +63,7 @@ flowchart LR
 Each switch is a change to the source, made for one run and then restored.
 At `e2e5e97`, all 54 fake-provider entries of `scripts/switched_off.py` ended
 as listed, 171 of 171 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46255815491)), on GitHub from 11:09 to 11:23 UTC.
-The four switches with no entry ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)) failed their tests before it, locally.
+Four switches with no entry then failed their tests before it, locally ([entries since](switched-off.md#entries-with-no-run-from-main-yet)).
 
 The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran

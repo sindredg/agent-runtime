@@ -108,18 +108,31 @@ edited job failed on R7, R8 and R9
   provider key and the tracker token in a tool result and in two answers of the API.
 - `thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
 
+## Entries with no run from `main` yet
+
+Added after the run at `e2e5e97`. None has a recorded run yet.
+
+| Entry | Mechanism switched off | Stack | Tests |
+|---|---|---|---|
+| `takeover-cap-off` | The cap on takeovers | Normal | 1 |
+| `cancel-check-off` | The check that halts a running job once its cancel is requested | Normal | 2 |
+| `deadline-timer-off` | The timer that halts a running job at its deadline | Normal | 2 |
+| `walk-skip-off` | The skip of a directory removed or replaced during the walk | None | 3 |
+| `list-dir-cuts-off` | Both cuts of a command's output, for `list_dir` | Normal | 1 |
+| `notify-row-not-closed` | The close of a notification row once its question was delivered | Chaos | 1 |
+| `deny-list-without-networks` | The runtime's own networks in the worker's deny list | Normal | 1 |
+| `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
+
+`intent-write-off-kills-claude` is the same entry on `claude-haiku-5-5`, with
+no run either.
+
 ## What this run does not show
 
 - One run per entry. The entries on the chaos stack kill workers at random
   times, so a second run takes other paths.
-- Four switches have no entry: the takeover cap, the cancel check, the
-  deadline timer, and the skip in the workspace walk. Each failed its tests
-  at `e2e5e97`, on the full run's machine. Their tests end in a timeout or an
-  error, except the cancel check's command test, which can end on its
-  status assertion
-  ([issue 163](https://github.com/sindredg/agent-runtime/issues/163)).
-- Others have no entry, among them the escape suite's two switches and
-  the deny list without the runtime's networks ([sandbox](sandbox.md)),
-  and both cuts for `list_dir` ([controls](controls.md#bad-tool-output)).
+- The takeover cap's chaos test ends in its wait for a final job, not on
+  an assertion. Its entry runs the store test of the cap instead.
+- The escape suite's two switches are environment variables of the suite,
+  not entries ([sandbox](sandbox.md)).
 - An entry shows that its tests can fail. It does not show that they catch
   every way the mechanism can break.

@@ -145,10 +145,11 @@ switched-off:
 	uv run --frozen python scripts/switched_off.py run "$$SWITCHED_OFF"
 
 # An entry of the Claude API on the fake provider: every step of the run, no
-# key, no cost, and no result. An entry of the kill runs passes only if the
-# test passes and the run's one record says that no job sent a rebuilt
-# thinking block. The entry of the long-job harness runs its control job
-# only, with no edit and no seed, and passes only if the control passes.
+# key, no cost, and no result. An entry of the kill runs judged by refusals
+# passes only if the test passes and the run's one record says that no job
+# sent a rebuilt thinking block; one judged by duplicates only if every job
+# shows two issues for one call. The entry of the long-job harness runs its
+# control job only, with no edit and no seed, and passes only if the control passes.
 switched-off-rehearsal:
 	uv run --frozen python scripts/switched_off.py rehearse "$$SWITCHED_OFF"
 
