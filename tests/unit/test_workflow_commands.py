@@ -695,21 +695,28 @@ def unwrapped(steps: list[tuple[str, Step]]) -> list[tuple[str, str, str]]:
 # A variable assignment, and a rule: its targets, then what follows the colon.
 ASSIGNMENT = re.compile(r"^(?:(?:override|export|private)\s+)*[^\s:#=]+\s*(?:\?|:{1,3}|\+|!)?=")
 RULE = re.compile(r"^([^\s:#=][^:#=]*?)\s*:(.*)$")
+CONDITIONAL = re.compile(r"^\s*(ifdef|ifndef|ifeq|ifneq|else|endif)(\s|$)")
 
 
 def makefile_rules(text: str) -> dict[str, list[tuple[tuple[str, ...], tuple[str, ...]]]]:
     """Each target's rules in the order they come: prerequisites, then recipe lines.
 
     A target named in two rules, alone or beside others, gets two entries. A
-    second colon or a target-specific variable stays in the prerequisites.
+    second colon or a target-specific variable stays in the prerequisites. make
+    goes on with a recipe past a conditional, so the conditional's lines are
+    kept in it. A recipe line outside a rule is refused.
     """
     found: list[tuple[list[str], tuple[str, ...], list[str]]] = []
     recipe: list[str] | None = None
     for line in text.replace("\\\n", " ").splitlines():
-        if line.startswith("\t") and recipe is not None:
+        if line.startswith("\t"):
+            assert recipe is not None, f"a recipe line outside a rule: {line!r}"
             recipe.append(line[1:])
         elif not line.strip() or line.lstrip().startswith("#"):
             continue
+        elif CONDITIONAL.match(line):
+            if recipe is not None:
+                recipe.append(line.strip())
         elif (rule := RULE.match(line)) and not ASSIGNMENT.match(line):
             recipe = []
             found.append((rule[1].split(), tuple(rule[2].split()), recipe))
@@ -864,8 +871,17 @@ def test_a_quiet_steps_make_target_whose_recipe_gained_a_command_is_no_longer_qu
         # A double-colon rule, and a variable set for the target.
         ("clean:\n", "clean::\n"),
         ("clean:\n", "clean: SHELL = /bin/x\nclean:\n"),
+        # make goes on with the recipe inside a conditional, and CI sets CI.
+        (CLEAN, CLEAN + "ifdef CI\n\tcat .kills/*/results.jsonl\nendif\n"),
     ],
-    ids=["prerequisite", "second-rule", "shared-rule", "double-colon", "target-variable"],
+    ids=[
+        "prerequisite",
+        "second-rule",
+        "shared-rule",
+        "double-colon",
+        "target-variable",
+        "conditional",
+    ],
 )
 def test_a_quiet_steps_make_target_with_another_rule_is_no_longer_quiet(
     changed: tuple[str, str],
