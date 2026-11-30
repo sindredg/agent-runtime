@@ -71,7 +71,8 @@ the [run at `e2e5e97`](https://github.com/sindredg/agent-runtime/actions/runs/46
 | `notify-loop-off` | The loop in every worker that posts a parked job's question | [45032321971](https://github.com/sindredg/agent-runtime/actions/runs/45032321971) |
 | `notify-row-off` | The notification row the park writes with the job's move | [45032324614](https://github.com/sindredg/agent-runtime/actions/runs/45032324614) |
 
-The no-kill test also fails when a delivered row is not closed: the entry
+The no-kill test also fails when a delivered row is not closed. That run
+was local, during the build, and is not recorded here. Its entry is
 `notify-row-not-closed`, with [no run from `main` yet](switched-off.md#entries-with-no-run-from-main-yet).
 
 ## What these results do not show
