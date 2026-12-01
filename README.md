@@ -18,7 +18,7 @@ worker checks Gitea first:
 If a tool cannot tell whether the request went through, the job waits
 for a person.
 
-In the tests that kill workers, no job opened a duplicate issue: [206 jobs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) on
+In tests that stop workers mid-job, no duplicate issue appeared: [206 jobs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) on
 the fake provider, [137](docs/results/kill-runs.md#runs) on the Claude API, and the [Gitea demo](docs/lab-demo.md) (`make lab`).
 With the safeguard removed, [5 of 5](docs/results/kill-runs.md#with-the-intent-write-switched-off) interrupted jobs opened a duplicate issue.
 
