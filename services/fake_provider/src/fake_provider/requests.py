@@ -1,6 +1,10 @@
 """Checks on an incoming Messages request, and the turn it asks for."""
 
+import re
 from typing import Any
+
+# The roles a message may have. A `system` message is left out of the order checks.
+ROLES = ("user", "assistant", "system")
 
 
 class RequestError(Exception):
@@ -34,14 +38,25 @@ def _text_id(block: dict[str, Any], key: str) -> str:
     return value
 
 
+def _check_system(position: int, message: dict[str, Any]) -> None:
+    """A system message holds text only: a string or a list of `text` blocks."""
+    if any(block.get("type") != "text" for block in _blocks(message)):
+        raise _invalid(f"messages.{position}: a system message holds text blocks only")
+
+
 def check_request(body: Any) -> list[dict[str, Any]]:
-    """Refuse what the real API refuses outright. Returns the messages.
+    """Refuse what the real API refuses outright. Returns the messages without system ones.
 
     Checked: the required fields, and that tool calls and results pair up.
     Every assistant `tool_use` is answered by exactly one `tool_result` in
     the next user message, and no `tool_result` is without its `tool_use`.
     A worker that loses or repeats a tool result fails here as it would
     against the real API.
+
+    A message with the role `system` may stand anywhere in `messages`, as
+    Claude Code sends one, and holds text only. The order and pairing checks
+    run on the list without system messages. An error still names a
+    message by its position in the request as sent.
     """
     if not isinstance(body, dict):
         raise _invalid("the request body must be a JSON object")
@@ -54,16 +69,23 @@ def check_request(body: Any) -> list[dict[str, Any]]:
     if not isinstance(messages, list) or not messages:
         raise _invalid("messages: at least one message is required")
     for message in messages:
-        if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
-            raise _invalid("messages: each message needs a role of user or assistant")
+        if not isinstance(message, dict) or message.get("role") not in ROLES:
+            raise _invalid("messages: each message needs a role of user, assistant or system")
         _blocks(message)
-    if messages[0]["role"] != "user":
+    # (position as sent, message), without the system messages.
+    turns: list[tuple[int, dict[str, Any]]] = []
+    for position, message in enumerate(messages):
+        if message["role"] == "system":
+            _check_system(position, message)
+        else:
+            turns.append((position, message))
+    if not turns or turns[0][1]["role"] != "user":
         raise _invalid("messages: first message must use the user role")
-    if messages[-1]["role"] != "user":
+    if turns[-1][1]["role"] != "user":
         raise _invalid("messages: the conversation must end with a user message")
 
     previous_calls: set[str] = set()
-    for position, message in enumerate(messages):
+    for position, message in turns:
         blocks = _blocks(message)
         if message["role"] == "assistant":
             calls = [_text_id(b, "id") for b in blocks if b.get("type") == "tool_use"]
@@ -95,9 +117,30 @@ def check_request(body: Any) -> list[dict[str, Any]]:
                 f" blocks immediately after: {', '.join(missing)}"
             )
         previous_calls = set()
-    return messages
+    return [message for _, message in turns]
 
 
 def turn_index(messages: list[dict[str, Any]]) -> int:
     """Which turn the request asks for: the number of assistant messages it holds."""
     return sum(1 for message in messages if message["role"] == "assistant")
+
+
+def turn_after_last_call(name: str, messages: list[dict[str, Any]]) -> int:
+    """The turn after the last one whose tool call the fake issued for scenario `name`.
+
+    The turn is read from the ids `messages.build_message` gives
+    (`toolu_fake_<name>_<turn>_<block>`), as one more than the highest turn
+    named. 0 when no such id is in an assistant message. Ids of another
+    scenario and any other assistant content move nothing.
+    """
+    issued = re.compile(rf"toolu_fake_{re.escape(name)}_(\d{{2,}})_(\d{{2,}})")
+    turns = [
+        int(match[1])
+        for message in messages
+        if message["role"] == "assistant"
+        for block in _blocks(message)
+        if block.get("type") == "tool_use"
+        and isinstance(block.get("id"), str)
+        and (match := issued.fullmatch(block["id"]))
+    ]
+    return max(turns) + 1 if turns else 0

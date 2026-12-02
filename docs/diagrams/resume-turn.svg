@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="776" height="372" viewBox="0 0 776 372" role="img" aria-labelledby="resume-turn-title resume-turn-desc">
+  <title id="resume-turn-title">The turn a resumed request gets</title>
+  <desc id="resume-turn-desc">A Claude Code session is killed during its second tool call and resumed. The resumed request holds a system message, two calls the fake issued, a result that says the outcome is unknown, an assistant message the client adds itself, and the prompt again. Counting assistant messages gives turn 3 and skips the Write turn. Reading the last call the fake issued gives turn 2, the next scripted one. The system message is left out of every order and pairing check.</desc>
+  <defs>
+    <marker id="resume-turn-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="776" height="372" rx="8" fill="#0d1117"/>
+  <path d="M424 40h8v284h-8" fill="none" stroke="#788798" stroke-width="1.5"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#resume-turn-arrow)">
+    <path d="M432 92h46"/>
+    <path d="M432 276h46"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="16" y="40" width="400" height="32" rx="5"/>
+    <rect x="16" y="112" width="400" height="32" rx="5"/>
+    <rect x="16" y="148" width="400" height="32" rx="5"/>
+    <rect x="16" y="184" width="400" height="32" rx="5"/>
+    <rect x="16" y="220" width="400" height="32" rx="5"/>
+    <rect x="16" y="292" width="400" height="32" rx="5"/>
+    <rect x="480" y="228" width="280" height="96" rx="5"/>
+  </g>
+  <rect x="16" y="76" width="400" height="32" rx="5" fill="#1b2531" stroke="#788798" stroke-dasharray="6 4"/>
+  <rect x="16" y="256" width="400" height="32" rx="5" fill="#3b2b25" stroke="#ffb991"/>
+  <rect x="480" y="44" width="280" height="96" rx="5" fill="#3b2b25" stroke="#ffb991"/>
+  <g font-family="system-ui, sans-serif" font-size="14">
+    <g fill="#d6dfe9">
+      <text x="16" y="28">Resumed request</text>
+      <text x="480" y="28">Script: 0 Bash, 1 slow Bash, 2 Write, 3 end</text>
+      <text x="28" y="61">user</text>
+      <text x="28" y="97" fill="#9aa7b6">system</text>
+      <text x="28" y="133">assistant</text>
+      <text x="28" y="169">user</text>
+      <text x="28" y="205">assistant</text>
+      <text x="28" y="241">user</text>
+      <text x="28" y="277" fill="#ffb991">assistant</text>
+      <text x="28" y="313">user</text>
+    </g>
+    <g fill="#eef2f6">
+      <text x="112" y="61">the prompt</text>
+      <text x="112" y="97" fill="#9aa7b6">context, left out of every check</text>
+      <text x="112" y="133">call toolu_fake_build_00_00</text>
+      <text x="112" y="169">its result</text>
+      <text x="112" y="205">call toolu_fake_build_01_00</text>
+      <text x="112" y="241">result: outcome unknown</text>
+      <text x="112" y="277" fill="#ffb991">its own "No response requested."</text>
+      <text x="112" y="313">the prompt again</text>
+    </g>
+    <g text-anchor="middle">
+      <g font-size="16" font-weight="600">
+        <text x="620" y="74" fill="#ffb991">Assistant count</text>
+        <text x="620" y="258" fill="#eef2f6">Last issued call</text>
+      </g>
+      <g fill="#d6dfe9">
+        <text x="620" y="98">3 assistant messages: turn 3</text>
+        <text x="620" y="122" fill="#ffb991">the Write turn is skipped</text>
+        <text x="620" y="282">highest turn in a fake id: 1</text>
+        <text x="620" y="306">turn 2, the next scripted one</text>
+      </g>
+    </g>
+    <text x="16" y="356" fill="#d6dfe9">Only an id the fake issued for this scenario moves the turn. A request sent again gets the same turn.</text>
+  </g>
+</svg>

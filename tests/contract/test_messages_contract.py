@@ -1,6 +1,6 @@
 """The fake provider and the Claude API answer the same requests the same way.
 
-Started by hand, never in CI: it calls the Claude API (eight small requests,
+Started by hand, never in CI: it calls the Claude API (nine small requests,
 one of them refused on purpose) and needs a key. A recorded run starts from
 the Manual runs workflow (docs/contract-test.md). On a local machine:
 
@@ -297,6 +297,54 @@ def test_a_one_call_request_is_answered_with_one_tool_call_at_most(name: str) ->
     assert len([block for block in answer.content if block["type"] == "tool_use"]) <= 1, (
         "the answer calls one tool at most"
     )
+
+
+# Claude Code sends its own context as a message with the role `system`
+# inside `messages`: between the turns, and as the last message of a request.
+SYSTEM = {"role": "system", "content": [{"type": "text", "text": "The workspace holds hello.txt."}]}
+
+
+def with_system_messages(name: str) -> tuple[int, dict[str, Any]]:
+    """The exchange's second request, with a system message between the turns and one at the end.
+
+    The tool call is written here, not taken from a first answer, so it is one request.
+    """
+    base_url, secret, model = target(name)
+    call = {
+        "type": "tool_use",
+        "id": "toolu_contract_01",
+        "name": "read_file",
+        "input": {"path": "hello.txt"},
+    }
+    result = {"type": "tool_result", "tool_use_id": call["id"], "content": "Hello from the file."}
+    response = httpx2.post(
+        f"{base_url}/v1/messages",
+        headers={"x-api-key": secret, "anthropic-version": "2026-10-21"},
+        json={
+            "model": model,
+            "max_tokens": 2048,
+            "tools": [TOOL],
+            "messages": [
+                PROMPT,
+                SYSTEM,
+                {"role": "assistant", "content": [call]},
+                {"role": "user", "content": [result]},
+                {**SYSTEM, "content": "Answer in one sentence."},
+            ],
+        },
+        timeout=120,
+    )
+    return response.status_code, response.json()
+
+
+@pytest.mark.parametrize("name", ["fake", "claude"])
+def test_a_system_message_inside_messages_is_accepted(name: str) -> None:
+    """A system message as a list of text blocks between the turns, and as a string at the end."""
+    status, answer = with_system_messages(name)
+
+    assert status == 200, "the provider accepts system messages inside messages"
+    assert answer["type"] == "message", "the answer is a message"
+    assert answer["role"] == "assistant", "the answer is from the assistant"
 
 
 def raw_message(name: str, messages: list[dict[str, Any]]) -> dict[str, Any]:
