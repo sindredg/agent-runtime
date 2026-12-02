@@ -2,7 +2,8 @@
 
 Status: accepted, 2026-12-03. Planned, nothing built yet. Widens
 [0007](0007-security-agents-and-owasp-apts-as-the-yardstick.md): the runtime
-is for long agent jobs in general, and 0007's controls stay as they are.
+is for long agent jobs in general. 0007's controls stay as they are, for
+the tools the runtime runs.
 
 ![A worker starts one container per job. In it, Claude Code works on the job's workspace with its own tools. Its model calls go through the runtime's model proxy, and its outside actions through the runtime's tools. After a stop, another worker starts a fresh container on the same workspace and resumes the session.](../diagrams/claude-code-job.svg)
 
@@ -20,7 +21,7 @@ shell commands and tests, which a coding agent already does well.
 
 | Option | For | Against |
 |---|---|---|
-| Grow the runtime's own agent loop into a coding agent | Every step in the step log. | Competes with mature coding agents, and loses. |
+| Grow the runtime's own agent loop into a coding agent | Every step in the step log. | Rebuilds what mature coding agents already do. |
 | Run Claude Code in Docker, outside the runtime | Little to build. | A stop loses the build, and an outside action can repeat. |
 | Claude Code as a job kind: the runtime holds the lease, the model calls and the outside actions | Takeover and the step log cover what matters outside the sandbox. | Claude Code's own actions in its sandbox are not separate steps. |
 
@@ -41,7 +42,11 @@ shell commands and tests, which a coding agent already does well.
 ## Consequences
 
 - Each mechanism gets its own record before its code: the container per
-  job, the proxy, the runtime tools, the turn rule of the fake.
+  job, the proxy, the runtime tools, and how the fake provider serves
+  Claude Code's requests.
+- Claude Code's own tools run inside the container, outside the approval
+  gate and the per-call scope of 0007. The container's network and the
+  runtime tools are where the runtime's controls apply.
 - The step log holds model calls and runtime tool calls. Edits and shell
   commands inside the container show only in the model calls and the
   workspace.
