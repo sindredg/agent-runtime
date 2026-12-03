@@ -80,3 +80,27 @@ def test_containers_without_a_job_id_stay_and_are_counted(
     assert docker.removed == []
     (logged,) = [r for r in caplog.records if r.getMessage() == "containers without a job id left"]
     assert logged.__dict__["count"] == 3
+
+
+def test_keep_sweeping_hands_its_runner_to_each_pass(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without it a worker of the kind would never remove a container."""
+    seen: list[object] = []
+    stop = asyncio.Event()
+
+    async def one_pass(engine: object, root: Path, claude_code: object = None) -> int:
+        seen.append(claude_code)
+        stop.set()
+        return 0
+
+    monkeypatch.setattr(sweep, "sweep_workspaces", one_pass)
+    runner = object()
+
+    async def scenario() -> None:
+        async with asyncio.timeout(5):
+            await sweep.keep_sweeping(None, tmp_path, stop, 60.0, runner)  # type: ignore[arg-type]
+
+    asyncio.run(scenario())
+
+    assert seen == [runner]
