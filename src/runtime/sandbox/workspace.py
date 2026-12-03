@@ -28,7 +28,8 @@ from pathlib import Path
 # st_blocks counts 512-byte units, whatever the file system's block size.
 _BLOCK = 512
 _MIB = 1024 * 1024
-_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+# Opens a directory, never a link to one.
+OPEN_DIRECTORY = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
 # Directories below the workspace the walk descends into. Each level holds
 # two descriptors while the walk is below it.
 MAX_DEPTH = 256
@@ -36,7 +37,7 @@ MAX_DEPTH = 256
 _CHECK_EVERY = 1024
 # Opening a directory listed a moment ago: deleted, or replaced by a file or
 # by a link (O_NOFOLLOW) since the listing.
-_CHANGED = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
+CHANGED = frozenset({errno.ENOENT, errno.ENOTDIR, errno.ELOOP})
 
 
 class Unmeasurable(Exception):
@@ -96,9 +97,9 @@ class _Walk:
                 if depth >= MAX_DEPTH:
                     raise Unmeasurable(f"directories are nested deeper than {MAX_DEPTH}")
                 try:
-                    child = os.open(entry.name, _DIRECTORY, dir_fd=fd)
+                    child = os.open(entry.name, OPEN_DIRECTORY, dir_fd=fd)
                 except OSError as error:
-                    if error.errno in _CHANGED:
+                    if error.errno in CHANGED:
                         continue
                     raise
                 try:
@@ -119,7 +120,7 @@ def workspace_size(root: Path, bounds: Bounds) -> int:
     """
     walk = _Walk(bounds)
     try:
-        fd = os.open(root, _DIRECTORY)
+        fd = os.open(root, OPEN_DIRECTORY)
     except OSError as error:
         raise Unmeasurable(f"{root.name}: {error.strerror}") from error
     try:
