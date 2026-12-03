@@ -126,8 +126,8 @@ Only a tool call with an intent and no result needs more: see
 | [Durability](durability.md) | Claim, lease, fencing, takeover, graceful stop |
 | [Interrupted tool calls](interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](sandbox.md) | The container of a tool call and its time bounds |
-| [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its session, its ends and its cleanup |
-| [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the worker's writes into it, its removal |
+| [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its ends and its cleanup |
+| [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |

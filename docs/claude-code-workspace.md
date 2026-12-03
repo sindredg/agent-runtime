@@ -2,9 +2,9 @@
 
 A [`claude_code` job's](claude-code-jobs.md) workspace is its directory under
 `WORKSPACE_ROOT`, mounted at `/workspace` in its container. The coding agent
-writes there as the worker's uid. The worker makes it, writes the prompt
-into it, measures it, and removes it once the job is final and its
-containers are gone.
+writes there as the worker's uid and keeps its session there. The worker
+makes it, writes the prompt, measures it, and removes it once the job is
+final and its containers are gone.
 
 ![The worker measures the workspace before the start: not within fails the job with no container. While the container runs it measures again every poll interval: not within removes the container, appends container_ended with workspace and fails the job.](diagrams/claude-code-workspace.svg)
 
@@ -28,6 +28,19 @@ in [Settings](settings.md#worker-claude_code-jobs).
   interval plus one walk ([ADR 0014](adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 - The interval defaults to 10 s, not the sandbox's 1 s: one walk may take
   up to `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS`, 10 s.
+
+## The session
+
+| Session file | Flag | Prompt |
+|---|---|---|
+| Absent | `--session-id <id>` | The job's prompt |
+| Present | `--resume <id>` | "The session was interrupted. Continue the task." |
+
+- The id is the one in the last `container_started`, or a new UUID.
+- The file is `.home/.claude/projects/-workspace/<id>.jsonl` in the
+  workspace. `HOME` is `/workspace/.home`.
+- The flag never comes from the agent's error text. A kill before the
+  session file is written sends the task again.
 
 ## Writes into the workspace
 

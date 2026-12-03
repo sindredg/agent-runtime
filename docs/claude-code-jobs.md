@@ -9,8 +9,8 @@ A sweep removes what no claim does
 
 ![A claim removes older containers, writes the prompt, appends container_started, then creates, attaches and starts one container. The worker removes it by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-container.svg)
 
-The code is `worker/claude_code.py`. The workspace, its limits and the
-worker's writes into it: [a claude_code job's workspace](claude-code-workspace.md).
+The code is `worker/claude_code.py`. The workspace, its limits, the session
+and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
 ## A worker that runs them
 
@@ -25,7 +25,7 @@ worker's writes into it: [a claude_code job's workspace](claude-code-workspace.m
 
 1. Make the workspace from the spec's files, at the first claim.
 2. Remove the job's containers of a lower epoch, in any state.
-3. Look for the session file, then write the prompt file.
+3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. Over a limit, the job fails here.
 5. Append `container_started`.
 6. Create the container, attach to it, then start it. Attached first, no
@@ -39,19 +39,6 @@ worker's writes into it: [a claude_code job's workspace](claude-code-workspace.m
   `-`, or a file under `.home` or `.runtime` fails before step 1. The API
   refuses such a spec too.
 - The fields of both steps are in [Jobs and steps](data-model.md#step-kinds).
-
-## The session
-
-| Session file | Flag | Prompt |
-|---|---|---|
-| Absent | `--session-id <id>` | The job's prompt |
-| Present | `--resume <id>` | "The session was interrupted. Continue the task." |
-
-- The id is the one in the last `container_started`, or a new UUID.
-- The file is `.home/.claude/projects/-workspace/<id>.jsonl` in the
-  workspace. `HOME` is `/workspace/.home`.
-- The flag never comes from the agent's error text. A kill before the
-  session file is written sends the task again.
 
 ## The command
 
