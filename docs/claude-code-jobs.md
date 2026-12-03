@@ -105,8 +105,8 @@ goes into a step cut to 1000 characters.
 
 ## A Docker daemon that fails
 
-Docker unreachable, a timeout or a 5xx drops the job: nothing is written,
-and the lease runs out. The next claim is a takeover, and the sixth fails
+Docker unreachable, a timeout or a 5xx drops the job: no `container_ended`
+and no outcome is written, and the lease runs out. The next claim is a takeover, and the sixth fails
 the job with the [takeover limit](durability.md#takeover-limit). Older
 containers that cannot be removed drop the job the same way.
 
@@ -116,8 +116,9 @@ containers that cannot be removed drop the job the same way.
   the local daemon.
 - No container sweep and no workspace watcher run for this kind yet. The
   workspace limits in Settings are read and not applied.
-- A container whose worker died runs until the next claim removes it, or
-  until its `timeout`. The coding agent can stop that `timeout`.
+- A container whose worker died runs until the next claim removes it. With
+  no next claim, such as after a cancel, it runs until its `timeout`, which
+  the coding agent can stop.
 - A paused worker can start a container after the next claim's removal:
   see [ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences).
 - Not yet run with the real coding agent: the prompt on stdin, the session

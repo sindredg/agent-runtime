@@ -40,8 +40,9 @@ session lives in files in the workspace, so a new container can resume it.
 - A container whose worker is gone ends at its `timeout`, 2 s past the job's
   deadline. Unlike in a tool call's container, `timeout` is not the first
   process there, and the coding agent can stop it.
-- So what bounds such a container is the next claim's removal. No container
-  sweep and no workspace watcher run for this kind yet.
+- So what bounds such a container is the next claim's removal. A job with
+  no next claim, such as one cancelled meanwhile, leaves it to the `timeout`,
+  or longer. No container sweep and no workspace watcher run for this kind yet.
 - A worker paused past its lease can create or start a container after the
   next claim removed the older ones. It removes it when its next renewal is
   refused. If it dies first, the container runs until a later claim removes

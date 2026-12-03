@@ -220,7 +220,8 @@ def test_a_locked_runtime_directory_is_made_again(job: tuple[Path, uuid.UUID]) -
 def test_a_workspace_that_is_a_link_is_refused(job: tuple[Path, uuid.UUID], tmp_path: Path) -> None:
     root, _ = job
     elsewhere = tmp_path / "elsewhere"
-    elsewhere.mkdir()
+    elsewhere.mkdir(mode=0o750)
+    elsewhere.chmod(0o750)
     linked = uuid.uuid4()
     (root / str(linked)).symlink_to(elsewhere)
 
@@ -228,7 +229,8 @@ def test_a_workspace_that_is_a_link_is_refused(job: tuple[Path, uuid.UUID], tmp_
         open_workspace(root, linked)
 
     assert refused.value.errno == errno.ELOOP
-    assert stat.S_IMODE(elsewhere.stat().st_mode) != 0 and list(elsewhere.iterdir()) == []
+    # Its mode is not changed through the link.
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o750
 
 
 # The session file

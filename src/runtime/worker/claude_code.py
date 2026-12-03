@@ -20,7 +20,7 @@ import math
 import os
 from collections.abc import Awaitable, Callable
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -193,7 +193,7 @@ def refused_fields(spec: JobSpec) -> list[str]:
         if getattr(spec, name) is not None
     ]
     reserved = RESERVED_PATHS[kind]
-    taken = sorted({path.split("/", 1)[0] for path in spec.files} & set(reserved))
+    taken = sorted({PurePosixPath(path).parts[0] for path in spec.files} & set(reserved))
     problems += [f"files may not hold {name} or a path under it" for name in taken]
     return problems
 
