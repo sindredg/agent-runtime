@@ -218,19 +218,6 @@ jobs:
           echo "::stop-commands::$token"
           make up
           echo "::$token::"
-      # Temporary: how late Docker sets the out-of-memory flag on this runner.
-      - name: Out-of-memory flag probe
-        run: |
-          exec 2>&1
-          token=$(openssl rand -hex 16)
-          echo "::stop-commands::$token"
-          docker version --format 'server {{.Server.Version}}'
-          docker info --format 'cgroup {{.CgroupVersion}} {{.CgroupDriver}}'
-          docker info --format 'kernel {{.KernelVersion}}; runtime {{.DefaultRuntime}}'
-          docker info --format '{{json .ContainerdCommit}} {{json .RuncCommit}}'
-          docker build -q -t agent-runtime-claude-stub:test tests/claude_stub
-          uv run --frozen python -I tests/integration/oom_probe.py 300
-          echo "::$token::"
       - name: Integration tests
         run: |
           exec 2>&1
