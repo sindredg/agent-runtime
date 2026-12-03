@@ -52,6 +52,10 @@ SETTINGS = AgentSettings(
 )
 
 
+# Stands for the runner of `claude_code` jobs; the tests replace what it would run.
+RUNNER: Any = object()
+
+
 def run_work(
     stop_after: float | None = None,
     until: Callable[[], bool] | None = None,
@@ -87,6 +91,7 @@ def run_work(
                     poll_interval=0.01,
                     stop=stop,
                     kinds=kinds,
+                    claude_code=RUNNER if JobKind.CLAUDE_CODE in kinds else None,
                 )
         finally:
             if watcher is not None:
@@ -115,6 +120,7 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
     class FakeJob:
         lease_epoch = 1
         takeovers = 0
+        kind = JobKind.CLAUDE_CODE
 
         def __init__(self, job_id: str) -> None:
             self.id = job_id
@@ -148,7 +154,7 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
         raise RuntimeError("database went away")
 
     monkeypatch.setattr(loop, "claim_job", claim)
-    monkeypatch.setattr(loop, "run_job", crash)
+    monkeypatch.setattr(loop, "run_claude_code_job", crash)
     monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
     run_work(stop_after=0.2, kinds=(JobKind.CLAUDE_CODE,))
 
@@ -166,6 +172,7 @@ def test_a_cleanup_that_fails_after_the_claim_does_not_lose_the_claimed_job(
     class FakeJob:
         lease_epoch = 1
         takeovers = 0
+        kind = JobKind.AGENT
 
         def __init__(self, job_id: str) -> None:
             self.id = job_id
@@ -206,3 +213,67 @@ def test_a_cleanup_that_fails_after_the_claim_does_not_lose_the_claimed_job(
 
     assert ran == ["claimed"]
     assert any("workspace" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize("kind", list(JobKind))
+def test_each_job_goes_to_the_runner_of_its_kind(
+    monkeypatch: pytest.MonkeyPatch, kind: JobKind
+) -> None:
+    ran: list[tuple[str, object]] = []
+
+    class FakeJob:
+        lease_epoch = 1
+        takeovers = 0
+        id = "job-1"
+
+        def __init__(self) -> None:
+            self.kind = kind
+
+    class NoConnection:
+        async def __aenter__(self) -> None:
+            return None
+
+        async def __aexit__(self, *error: object) -> None:
+            return None
+
+    async def claim(conn: object, **named: Any) -> FakeJob | None:
+        return None if ran else FakeJob()
+
+    async def agent(
+        engine: object, provider: object, tools: object, job: Any, *a: Any, **k: Any
+    ) -> None:
+        ran.append(("agent loop", job.kind))
+
+    async def container(engine: object, runner: object, job: Any, *a: Any, **k: Any) -> None:
+        assert runner is RUNNER
+        ran.append(("container", job.kind))
+
+    monkeypatch.setattr(loop, "claim_job", claim)
+    monkeypatch.setattr(loop, "run_job", agent)
+    monkeypatch.setattr(loop, "run_claude_code_job", container)
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
+    run_work(until=lambda: bool(ran), kinds=tuple(JobKind))
+
+    runner = "agent loop" if kind is JobKind.AGENT else "container"
+    assert ran == [(runner, kind)]
+
+
+def test_a_worker_that_claims_claude_code_jobs_needs_their_runner() -> None:
+    async def scenario() -> None:
+        engine = create_engine("postgresql://u:p@127.0.0.1:9/none")
+        try:
+            await work(
+                engine,
+                provider=None,  # type: ignore[arg-type]
+                tools=ToolRegistry(),
+                settings=SETTINGS,
+                worker_id="w",
+                poll_interval=0.01,
+                stop=asyncio.Event(),
+                kinds=(JobKind.CLAUDE_CODE,),
+            )
+        finally:
+            await engine.dispose()
+
+    with pytest.raises(ValueError, match="needs their runner"):
+        asyncio.run(scenario())

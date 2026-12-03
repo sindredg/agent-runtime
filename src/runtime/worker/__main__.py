@@ -21,6 +21,7 @@ from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
 from runtime.tools.trackers import tracker_for
 from runtime.worker.agent import AgentSettings
+from runtime.worker.claude_code import ClaudeCode, check_same_user
 from runtime.worker.loop import keep_alive, keep_failing_overdue, work
 from runtime.worker.notify import keep_notifying
 from runtime.worker.sweep import keep_sweeping
@@ -67,6 +68,9 @@ async def run(config: WorkerConfig) -> None:
         check_host()
         # And a worker that offers sandboxed tools has to reach Docker.
         check_socket(config.sandbox.docker_socket)
+        if JobKind.CLAUDE_CODE in config.kinds:
+            # It replaces what a coding agent leaves in its workspace, as their owner.
+            check_same_user(config.sandbox.settings.user)
     engine = worker_engine(config.database_url)
     # Before the first claim: a worker connected as the owner could change
     # or delete steps (ADR 0013), and one that summarises or runs
@@ -110,6 +114,20 @@ async def run(config: WorkerConfig) -> None:
                 extra={"deny": [str(network) for network in sandbox_settings.deny]},
             )
         sandbox = Sandbox(docker, sandbox_settings)
+    claude_code: ClaudeCode | None = None
+    if (
+        JobKind.CLAUDE_CODE in config.kinds
+        and docker is not None
+        and config.sandbox is not None
+        and config.claude_code is not None
+    ):
+        # The same client: one Docker daemon for the tool calls and the jobs' containers.
+        claude_code = ClaudeCode(
+            docker,
+            config.claude_code,
+            volume=config.sandbox.settings.volume,
+            user=config.sandbox.settings.user,
+        )
     if config.failpoint or config.chaos_log_dir:
         log.warning(
             "chaos settings are on; this worker is for failure tests",
@@ -138,6 +156,7 @@ async def run(config: WorkerConfig) -> None:
                     poll_interval=config.poll_interval,
                     stop=stop,
                     kinds=config.kinds,
+                    claude_code=claude_code,
                 )
             )
     finally:
