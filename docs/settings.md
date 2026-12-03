@@ -91,7 +91,7 @@ checks these settings at start all the same.
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs |
-| `CLAUDE_CODE_MEMORY_MIB` | 256 | Memory limit of the container |
+| `CLAUDE_CODE_MEMORY_MIB` | 256 | Memory limit of the container. At least 6. |
 | `CLAUDE_CODE_PIDS` | 64 | Processes the container may hold |
 | `CLAUDE_CODE_CPUS` | 1 | CPUs the container may use. At least 0.01. |
 | `CLAUDE_CODE_WORKSPACE_LIMIT_MIB` | 2048 | Soft size limit of the job's workspace |

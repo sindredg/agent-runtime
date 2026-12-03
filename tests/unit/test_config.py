@@ -495,6 +495,7 @@ def test_the_claude_code_settings_are_read() -> None:
     [
         ("CLAUDE_CODE_MEMORY_MIB", "0"),
         ("CLAUDE_CODE_MEMORY_MIB", "1.5"),
+        ("CLAUDE_CODE_MEMORY_MIB", "5"),
         ("CLAUDE_CODE_PIDS", "0"),
         ("CLAUDE_CODE_PIDS", "-1"),
         ("CLAUDE_CODE_CPUS", "0"),
@@ -512,3 +513,12 @@ def test_a_claude_code_setting_out_of_range_is_refused(name: str, value: str, im
     """Also without the image: a value that is wrong never passes unseen."""
     with pytest.raises(ConfigError, match=name):
         WorkerConfig.from_env({**WORKER_ENV, "CLAUDE_CODE_IMAGE": image, name: value})
+
+
+def test_the_smallest_memory_limit_docker_takes_is_accepted() -> None:
+    env = {**WORKER_ENV, "CLAUDE_CODE_IMAGE": "i", "CLAUDE_CODE_MEMORY_MIB": "6"}
+    config = WorkerConfig.from_env(env).claude_code
+    assert config is not None
+    assert config.memory == 6 * MIB
+    with pytest.raises(ConfigError, match="CLAUDE_CODE_MEMORY_MIB must be at least 6, got 5"):
+        WorkerConfig.from_env({**env, "CLAUDE_CODE_MEMORY_MIB": "5"})

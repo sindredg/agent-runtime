@@ -292,6 +292,8 @@ class SandboxConfig:
 # Container limits of a `claude_code` job: the sandbox's until the coding
 # agent's own needs are measured.
 CLAUDE_CODE_MEMORY_MIB = 256
+# Docker refuses a memory limit below 6 MiB.
+MIN_MEMORY_MIB = 6
 CLAUDE_CODE_PIDS = 64
 CLAUDE_CODE_CPUS = 1.0
 # Its workspace limits. A coding job's dependencies can pass the sandbox's
@@ -326,9 +328,14 @@ class ClaudeCodeConfig:
         if cpus < 0.01:
             # Docker refuses a CPU limit below 0.01.
             raise ConfigError(f"CLAUDE_CODE_CPUS must be at least 0.01, got {cpus:g}")
+        memory = _positive_int(env, "CLAUDE_CODE_MEMORY_MIB", CLAUDE_CODE_MEMORY_MIB)
+        if memory < MIN_MEMORY_MIB:
+            raise ConfigError(
+                f"CLAUDE_CODE_MEMORY_MIB must be at least {MIN_MEMORY_MIB}, got {memory}"
+            )
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
-            memory=_positive_int(env, "CLAUDE_CODE_MEMORY_MIB", CLAUDE_CODE_MEMORY_MIB) * MIB,
+            memory=memory * MIB,
             pids=_positive_int(env, "CLAUDE_CODE_PIDS", CLAUDE_CODE_PIDS),
             cpus=cpus,
             workspace_limit=(
