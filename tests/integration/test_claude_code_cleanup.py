@@ -6,9 +6,12 @@ the container's own deadline (ADR 0043). Uses the stub and the helpers of
 """
 
 import asyncio
+import json
+import math
 import time
 import uuid
 from collections.abc import Callable, Iterator
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker, SandboxError
-from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KILL_MARGIN, KIND_LABEL, LABEL, MIB
 from runtime.store.jobs import DEADLINE_ERROR, Job, cancel_job, fail_overdue
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
@@ -32,6 +35,7 @@ from .conftest import Stack, expire_lease
 from .test_claude_code_job import (
     STUB,
     Claude,
+    NeverRemoves,
     claim,
     exists,
     labelled,
@@ -44,7 +48,7 @@ from .test_claude_code_job import (
 from .test_claude_code_job import claude as claude
 from .test_claude_code_job import made as made
 from .test_claude_code_job import stub_image as stub_image
-from .test_sandbox import docker_cli, our_containers
+from .test_sandbox import docker_cli, docker_spans, our_containers, running
 from .test_sandbox import workspace_volume as workspace_volume
 
 # The workspace watcher
@@ -411,3 +415,44 @@ def test_a_worker_without_the_kind_keeps_a_final_claude_code_jobs_workspace(
     assert not paths["agent"].exists()
     assert not paths["unknown"].exists()
     assert removed == 2
+
+
+# The container's own deadline
+
+
+def test_a_container_whose_worker_is_gone_ends_at_the_jobs_deadline(claude: Claude) -> None:
+    """Nothing removes it: `timeout` inside it ends it. A coding agent that stops that
+    `timeout` is not covered (ADR 0042): the stub does not try."""
+    left = 3.0
+
+    async def time_left(engine: AsyncEngine, deadline: datetime) -> float:
+        return left
+
+    async def body(engine: AsyncEngine, docker: Docker) -> str:
+        job_id = await submit(engine, spec(sleep=120))
+        job = await claim(engine)
+        runner = claude.runner(docker, kind=NeverRemoves)
+        dying = asyncio.create_task(
+            run_claude_code_job(engine, runner, job, claude.settings(), time_left=time_left)
+        )
+        await until(lambda: bool(claude.session_files(job_id)))
+        # The worker is gone. Its container is not.
+        dying.cancel()
+        await asyncio.gather(dying, return_exceptions=True)
+        return container_name(job.id, job.lease_epoch)
+
+    name = claude.run(body)
+    try:
+        give_up = time.monotonic() + 30
+        while running(name) and time.monotonic() < give_up:
+            time.sleep(0.2)
+        state = json.loads(docker_cli("inspect", "--format", "{{json .State}}", name))
+        ran = docker_spans(name)["ran"]
+
+        assert not state["Running"], state
+        # The time to the deadline plus the margin, in whole seconds, by Docker's clock.
+        bound = math.ceil(left + KILL_MARGIN)
+        assert ran is not None and bound - 1 < ran < bound + 3, (ran, state)
+        assert state["ExitCode"] != 0, state
+    finally:
+        docker_cli("rm", "--force", name)
