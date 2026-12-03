@@ -7,7 +7,7 @@ next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, appends container_started, then creates, attaches and starts one container. The worker removes it by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-container.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then creates, attaches and starts one container. The worker removes it by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-container.svg)
 
 The code is `worker/claude_code.py`. The workspace, its limits, the session
 and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
