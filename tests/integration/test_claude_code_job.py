@@ -573,9 +573,12 @@ def test_a_result_of_100_kib_is_read_and_kept_cut(claude: Claude) -> None:
 def test_a_container_out_of_memory_reads_as_such(claude: Claude) -> None:
     job, steps = one_job(claude, spec(allocate_mib=512), memory_mib=64)
 
+    # Bound first: a failure shows how the container ended.
+    ended = of(steps, StepKind.CONTAINER_ENDED)[0]
+    exit_code, oom_killed = ended["exit_code"], ended["oom_killed"]
+    assert (exit_code, oom_killed) == (137, True)
     assert job.status is JobStatus.FAILED
     assert job.error == "the coding agent's container ran out of memory"
-    assert of(steps, StepKind.CONTAINER_ENDED)[0]["oom_killed"] is True
 
 
 def test_a_docker_daemon_that_fails_leaves_the_job_for_the_next_claim(claude: Claude) -> None:
