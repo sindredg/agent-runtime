@@ -68,10 +68,12 @@ link, a FIFO or a locked directory at any name the worker uses.
 
 - The workspace is opened without following a link, and given back to its
   owner (mode 0700).
-- `.runtime` is opened the same way. Anything else at that name is removed,
-  and the directory is made again.
-- `prompt` is removed and created new (mode 0600), never opened as it is. A
+- `.runtime` is opened the same way. If that fails, what is there is
+  cleared, and the directory is made again.
+- `prompt` is cleared and created new (mode 0600), never opened as it is. A
   FIFO there cannot hold the worker.
+- Clearing unlinks a link or a file. A directory is renamed to
+  `.<name>.<random>.old` beside it, never walked, and goes with the workspace.
 - The look for the session file follows no link. A link, or anything but a
   regular file, counts as absent.
 
@@ -106,9 +108,10 @@ goes into a step cut to 1000 characters.
 ## A Docker daemon that fails
 
 Docker unreachable, a timeout or a 5xx drops the job: no `container_ended`
-and no outcome is written, and the lease runs out. The next claim is a takeover, and the sixth fails
-the job with the [takeover limit](durability.md#takeover-limit). Older
-containers that cannot be removed drop the job the same way.
+and no outcome is written, and the lease runs out. The next claim is a
+takeover, and the sixth takeover fails the job with the
+[takeover limit](durability.md#takeover-limit). Older containers that cannot
+be removed drop the job the same way.
 
 ## Limits
 

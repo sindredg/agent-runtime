@@ -217,7 +217,7 @@ def prepare_start(root: Path, job_id: UUID, session_id: UUID, prompt: str) -> bo
     try:
         present = holds_regular_file(fd, (HOME, *SESSIONS, f"{session_id}.jsonl"))
         text = CONTINUE if present else prompt
-        write_private_file(fd, root / str(job_id), RUNTIME, PROMPT, text.encode("utf-8"))
+        write_private_file(fd, RUNTIME, PROMPT, text.encode("utf-8"))
     finally:
         os.close(fd)
     return present

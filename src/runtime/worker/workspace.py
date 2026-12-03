@@ -7,7 +7,7 @@ import stat
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from runtime.sandbox.workspace import CHANGED, OPEN_DIRECTORY
 from runtime.tools.paths import check_relative
@@ -69,28 +69,21 @@ def _give_owner_access(top: Path) -> None:
                     os.chmod(path, 0o700)
 
 
-def remove_tree(path: Path) -> None:
-    """Delete the directory `path` and everything under it. One that is not there is not an error.
-
-    A link is not followed. Directories a command locked are opened to the
-    owner again first.
-    """
-    shutil.rmtree(path, ignore_errors=True)
-    if path.exists() and not path.is_symlink():
-        _give_owner_access(path)
-        shutil.rmtree(path, ignore_errors=True)
-
-
 def remove_workspace(root: Path, job_id: UUID) -> None:
     """Delete `root/<job_id>` and its staging directory. One that is not there is not an error."""
     for path in (root / str(job_id), _staging(root, job_id)):
-        remove_tree(path)
+        shutil.rmtree(path, ignore_errors=True)
+        if path.exists() and not path.is_symlink():
+            _give_owner_access(path)
+            shutil.rmtree(path, ignore_errors=True)
 
 
 # A workspace whose command runs as the worker's uid: a coding agent's
 # container. Between two of its containers it may have replaced any name in
 # it with a link, a FIFO or a directory it locked. The worker's own reads and
-# writes there go through directory descriptors and follow no link.
+# writes there go through directory descriptors and follow no link. No
+# directory there is removed or walked by path: the job could swap a link in
+# between a check and the call.
 
 
 def open_workspace(root: Path, job_id: UUID) -> int:
@@ -106,24 +99,30 @@ def open_workspace(root: Path, job_id: UUID) -> int:
     return os.open(path, OPEN_DIRECTORY)
 
 
-def _remove_entry(parent_fd: int, parent: Path, name: str) -> None:
-    """Remove whatever `name` is in the open directory `parent`, without following it."""
+def _clear_name(parent_fd: int, name: str) -> None:
+    """Free `name` in the open directory, without following it.
+
+    A directory is renamed beside itself to `.<name>.<random>.old`, which
+    moves the entry and needs no access to it. The workspace's removal at the
+    job's end takes it. Anything else is unlinked.
+    """
     try:
         info = os.stat(name, dir_fd=parent_fd, follow_symlinks=False)
     except FileNotFoundError:
         return
     if stat.S_ISDIR(info.st_mode):
-        remove_tree(parent / name)
+        aside = f".{name}.{uuid4().hex}.old"
+        os.rename(name, aside, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
     else:
         os.unlink(name, dir_fd=parent_fd)
 
 
-def _open_or_make(parent_fd: int, parent: Path, name: str) -> int:
-    """Open the directory `name`, or remove what is there and make it, mode 0700."""
+def _open_or_make(parent_fd: int, name: str) -> int:
+    """Open the directory `name`, or clear the name and make it, mode 0700."""
     try:
         fd = os.open(name, OPEN_DIRECTORY, dir_fd=parent_fd)
     except OSError:
-        _remove_entry(parent_fd, parent, name)
+        _clear_name(parent_fd, name)
         os.mkdir(name, 0o700, dir_fd=parent_fd)
         fd = os.open(name, OPEN_DIRECTORY, dir_fd=parent_fd)
     try:
@@ -134,29 +133,28 @@ def _open_or_make(parent_fd: int, parent: Path, name: str) -> int:
     return fd
 
 
-def _create(parent_fd: int, parent: Path, name: str) -> int:
-    """A new file at `name`, mode 0600, whatever was there removed first."""
-    _remove_entry(parent_fd, parent, name)
+def _create(parent_fd: int, name: str) -> int:
+    """A new file at `name`, mode 0600, whatever was there cleared first."""
+    _clear_name(parent_fd, name)
     try:
         return os.open(name, _NEW_FILE, 0o600, dir_fd=parent_fd)
     except FileExistsError:
-        # Made again between the removal and the open: one more try.
-        _remove_entry(parent_fd, parent, name)
+        # Made again between the clearing and the open: one more try.
+        _clear_name(parent_fd, name)
         return os.open(name, _NEW_FILE, 0o600, dir_fd=parent_fd)
 
 
-def write_private_file(
-    workspace_fd: int, workspace: Path, directory: str, name: str, content: bytes
-) -> None:
+def write_private_file(workspace_fd: int, directory: str, name: str, content: bytes) -> None:
     """Write `content` to `<directory>/<name>` in the open workspace, as a new file.
 
     `directory` is opened, or made again when what is there cannot be
     opened as one, mode 0700. Whatever is at `name` is replaced by a new
-    regular file, mode 0600. No link is followed. Raises OSError.
+    regular file, mode 0600. A directory in the way is moved aside, not
+    removed. No link is followed. Raises OSError.
     """
-    directory_fd = _open_or_make(workspace_fd, workspace, directory)
+    directory_fd = _open_or_make(workspace_fd, directory)
     try:
-        fd = _create(directory_fd, workspace / directory, name)
+        fd = _create(directory_fd, name)
         try:
             if not stat.S_ISREG(os.fstat(fd).st_mode):
                 raise OSError(errno.EINVAL, "not a regular file", name)

@@ -8,6 +8,7 @@ outside the workspace, hang the worker, or make a link count as a file.
 import contextlib
 import errno
 import os
+import shutil
 import stat
 import threading
 import uuid
@@ -21,6 +22,8 @@ from runtime.worker.workspace import holds_regular_file, open_workspace, write_p
 SESSION = (".home", ".claude", "projects", "-workspace", "s.jsonl")
 # Seconds a call may take before the test counts it as hung.
 HUNG = 2.0
+# Taken before any test replaces it.
+WALK = os.walk
 
 
 @pytest.fixture
@@ -35,11 +38,31 @@ def job(tmp_path: Path) -> tuple[Path, uuid.UUID]:
 def _owner_access_back(tmp_path: Path) -> Iterator[None]:
     """Give every directory back to the owner, so pytest can remove the tree."""
     yield
-    for directory, names, _ in os.walk(tmp_path):
+    for directory, names, _ in WALK(tmp_path):
         for name in names:
             path = os.path.join(directory, name)
             if not os.path.islink(path):
                 os.chmod(path, 0o700)
+
+
+@pytest.fixture(autouse=True)
+def _no_removal_by_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail any removal or walk of a tree by its path: a link swapped in would be followed."""
+
+    def refused(*args: object, **kwargs: object) -> None:
+        raise AssertionError(f"a tree was removed or walked by its path: {args}")
+
+    # The module uses both through these modules.
+    monkeypatch.setattr(shutil, "rmtree", refused)
+    monkeypatch.setattr(os, "walk", refused)
+
+
+def aside(directory: Path, name: str) -> Path:
+    """The one entry `name` was moved to in `directory`, given back to its owner."""
+    (moved,) = directory.glob(f".{name}.*.old")
+    for path in (moved, *(p for p in moved.rglob("*") if p.is_dir())):
+        path.chmod(0o700)
+    return moved
 
 
 def within(seconds: float, call: Callable[[], object]) -> object:
@@ -64,7 +87,7 @@ def within(seconds: float, call: Callable[[], object]) -> object:
 def write(root: Path, job_id: uuid.UUID, text: str = "the task") -> None:
     fd = open_workspace(root, job_id)
     try:
-        write_private_file(fd, root / str(job_id), ".runtime", "prompt", text.encode())
+        write_private_file(fd, ".runtime", "prompt", text.encode())
     finally:
         os.close(fd)
 
@@ -170,7 +193,9 @@ def test_a_fifo_at_the_prompt_does_not_hold_the_worker(job: tuple[Path, uuid.UUI
     assert written(root, job_id).read_text() == "the task"
 
 
-def test_a_locked_directory_at_the_prompt_is_replaced(job: tuple[Path, uuid.UUID]) -> None:
+def test_a_directory_at_the_prompt_is_moved_aside_not_removed(
+    job: tuple[Path, uuid.UUID],
+) -> None:
     root, job_id = job
     locked = root / str(job_id) / ".runtime" / "prompt" / "inside"
     locked.mkdir(parents=True)
@@ -178,6 +203,8 @@ def test_a_locked_directory_at_the_prompt_is_replaced(job: tuple[Path, uuid.UUID
     locked.chmod(0)
     write(root, job_id)
     assert written(root, job_id).read_text() == "the task"
+    moved = aside(root / str(job_id) / ".runtime", "prompt")
+    assert (moved / "inside" / "file").read_text() == "x"
 
 
 def test_an_unreadable_file_at_the_prompt_is_replaced(job: tuple[Path, uuid.UUID]) -> None:
@@ -208,13 +235,18 @@ def test_a_runtime_directory_without_write_access_gets_it_back(
     assert written(root, job_id).read_text() == "the task"
 
 
-def test_a_locked_runtime_directory_is_made_again(job: tuple[Path, uuid.UUID]) -> None:
+def test_a_locked_runtime_directory_is_moved_aside_and_made_again(
+    job: tuple[Path, uuid.UUID],
+) -> None:
     root, job_id = job
     runtime = root / str(job_id) / ".runtime"
     (runtime / "deep").mkdir(parents=True)
+    (runtime / "kept").write_text("x")
     runtime.chmod(0)
     write(root, job_id)
     assert written(root, job_id).read_text() == "the task"
+    moved = aside(root / str(job_id), ".runtime")
+    assert (moved / "kept").read_text() == "x" and (moved / "deep").is_dir()
 
 
 def test_a_workspace_that_is_a_link_is_refused(job: tuple[Path, uuid.UUID], tmp_path: Path) -> None:
