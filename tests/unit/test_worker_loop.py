@@ -388,3 +388,53 @@ def test_the_removal_of_an_ended_job_does_not_hold_up_the_claimed_one(
     assert ran == [True]
     # Cancelled with the loop, before its workspace went.
     assert workspace.is_dir()
+
+
+class Overlaps:
+    """A runner whose removals take a while, and that counts how many run at once."""
+
+    def __init__(self) -> None:
+        self.running = 0
+        self.most = 0
+        self.done: list[uuid.UUID] = []
+
+    async def remove_all(self, job_id: uuid.UUID) -> int:
+        self.running += 1
+        self.most = max(self.most, self.running)
+        try:
+            await asyncio.sleep(0.05)
+        finally:
+            self.running -= 1
+        self.done.append(job_id)
+        return 1
+
+
+def test_the_removals_of_ended_jobs_run_one_at_a_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A burst of ended jobs does not crowd the Docker client the claimed job uses."""
+    ended = [EndedJob(JobKind.CLAUDE_CODE), EndedJob(JobKind.CLAUDE_CODE)]
+    for job in ended:
+        (tmp_path / str(job.id)).mkdir()
+    runner = Overlaps()
+    calls = 0
+
+    async def claim(conn: object, *, failed: list[Any], **named: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            failed.extend(ended)
+        return None
+
+    monkeypatch.setattr(loop, "claim_job", claim)
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
+    settings = dataclasses.replace(SETTINGS, workspace_root=tmp_path)
+    run_work(
+        until=lambda: len(runner.done) == 2,
+        kinds=(JobKind.CLAUDE_CODE,),
+        settings=settings,
+        runner=runner,
+    )
+
+    assert runner.done == [job.id for job in ended]
+    assert runner.most == 1

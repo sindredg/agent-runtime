@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -61,8 +62,16 @@ async def work(
     """
     if JobKind.CLAUDE_CODE in kinds and claude_code is None:
         raise ValueError("a worker that claims claude_code jobs needs their runner")
-    # Removals of ended `claude_code` jobs, beside the job in hand.
+    # Removals of ended `claude_code` jobs, beside the job in hand. One at a
+    # time: a burst of ended jobs does not crowd the Docker client and the
+    # threads the job in hand uses.
     cleanups: set[asyncio.Task[None]] = set()
+    cleaning = asyncio.Semaphore(1)
+
+    async def clean(runner: ClaudeCode, job_id: UUID) -> None:
+        async with cleaning:
+            await remove_ended(runner, settings.workspace_root, job_id)
+
     try:
         while not stop.is_set():
             # Taken before the claim is sent: the worker's deadline for the
@@ -89,9 +98,7 @@ async def work(
                     # Its containers first, then its workspace. Docker calls
                     # can be slow: they run beside the claimed job, so they
                     # cannot use up its lease before its first renewal.
-                    cleanup = asyncio.create_task(
-                        remove_ended(claude_code, settings.workspace_root, ended.id)
-                    )
+                    cleanup = asyncio.create_task(clean(claude_code, ended.id))
                     cleanups.add(cleanup)
                     cleanup.add_done_callback(cleanups.discard)
                     continue
