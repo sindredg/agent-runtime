@@ -15,7 +15,12 @@ from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from runtime.store import roles
 from runtime.store.errors import named
-from runtime.store.roles import SchemaError, check_holds_summaries, wait_for_app_role
+from runtime.store.roles import (
+    SchemaError,
+    check_holds_container_steps,
+    check_holds_summaries,
+    wait_for_app_role,
+)
 from runtime.worker.agent import _FailureRefused, _JobFailed, _stored, _StoreUnreachable
 
 MARKER = "payload-marker"
@@ -132,7 +137,7 @@ async def no_role_check(conn: Any) -> None:
     return None
 
 
-def start(definition: Any, *, summaries: bool) -> bool:
+def start(definition: Any, *, summaries: bool = False, container_steps: bool = False) -> bool:
     async def run() -> bool:
         # Without the refusal the check passes or tries again: bounded, so
         # that either is a failure of the test and not a hang.
@@ -142,6 +147,7 @@ def start(definition: Any, *, summaries: bool) -> bool:
                 asyncio.Event(),
                 retry_seconds=0.01,
                 summaries=summaries,
+                container_steps=container_steps,
             ),
             5,
         )
@@ -165,3 +171,42 @@ def test_a_worker_without_a_trigger_starts_on_an_older_schema(
 
     assert start(KINDS_0011, summaries=False) is True
     assert start(KINDS_0012, summaries=True) is True
+
+
+# The start check of a worker that runs `claude_code` jobs
+
+KINDS_0014 = KINDS_0012.replace("])))", ", 'container_started'::text, 'container_ended'::text])))")
+ONE_OF_TWO = KINDS_0012.replace("])))", ", 'container_started'::text])))")
+
+
+def test_a_schema_with_both_container_kinds_passes() -> None:
+    asyncio.run(check_holds_container_steps(Conn(KINDS_0014)))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "definition", [KINDS_0012, ONE_OF_TWO, None, ""], ids=["0013", "one-kind", "no-check", "empty"]
+)
+def test_a_schema_without_the_container_kinds_is_refused(definition: Any) -> None:
+    with pytest.raises(SchemaError) as refusal:
+        asyncio.run(check_holds_container_steps(Conn(definition)))  # type: ignore[arg-type]
+
+    assert "WORKER_KINDS includes claude_code" in str(refusal.value)
+    assert "0014" in str(refusal.value)
+
+
+def test_a_worker_that_runs_claude_code_does_not_start_on_an_older_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(roles, "check_app_role", no_role_check)
+
+    with pytest.raises(SchemaError, match="0014"):
+        start(KINDS_0012, container_steps=True)
+
+
+def test_a_worker_that_runs_only_agent_jobs_starts_on_an_older_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(roles, "check_app_role", no_role_check)
+
+    assert start(KINDS_0012, summaries=True) is True
+    assert start(KINDS_0014, summaries=True, container_steps=True) is True

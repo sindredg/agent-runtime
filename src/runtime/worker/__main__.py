@@ -16,6 +16,7 @@ from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import Sandbox, check_host, check_socket, deny_list
 from runtime.store.engine import create_engine
+from runtime.store.kinds import JobKind
 from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
 from runtime.tools.trackers import tracker_for
@@ -68,10 +69,15 @@ async def run(config: WorkerConfig) -> None:
         check_socket(config.sandbox.docker_socket)
     engine = worker_engine(config.database_url)
     # Before the first claim: a worker connected as the owner could change
-    # or delete steps (ADR 0013), and one that summarises needs a schema
-    # that holds a summary step.
+    # or delete steps (ADR 0013), and one that summarises or runs
+    # `claude_code` jobs needs a schema that holds the steps it writes.
     try:
-        ready = await wait_for_app_role(engine, stop, summaries=config.summary_trigger is not None)
+        ready = await wait_for_app_role(
+            engine,
+            stop,
+            summaries=config.summary_trigger is not None,
+            container_steps=JobKind.CLAUDE_CODE in config.kinds,
+        )
     except BaseException:
         await engine.dispose()
         raise

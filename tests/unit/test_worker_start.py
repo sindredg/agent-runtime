@@ -1,6 +1,7 @@
 """What a worker checks before it connects to the database."""
 
 import asyncio
+import dataclasses
 from pathlib import Path
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 
 from runtime.config import WorkerConfig
 from runtime.sandbox.docker import SandboxError
+from runtime.store.kinds import JobKind
 from runtime.worker import __main__ as worker_main
 
 ENV = {"DATABASE_URL": "postgresql://u:p@127.0.0.1:9/none", "MODEL": "m", "ANTHROPIC_API_KEY": "k"}
@@ -59,13 +61,39 @@ def test_a_worker_asks_for_the_summary_schema_only_with_a_trigger(
 ) -> None:
     seen: list[bool] = []
 
-    async def start_check(engine: Any, stop: Any, *, summaries: bool = False) -> bool:
-        seen.append(summaries)
+    async def start_check(engine: Any, stop: Any, **flags: bool) -> bool:
+        seen.append(flags["summaries"])
         # As when the worker is stopped before the database answers.
         return False
 
     monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
     monkeypatch.setattr(worker_main, "wait_for_app_role", start_check)
     asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, "SUMMARY_TRIGGER": trigger})))
+
+    assert seen == [asked]
+
+
+@pytest.mark.parametrize(
+    ("kinds", "asked"),
+    [
+        ((JobKind.AGENT,), False),
+        ((JobKind.CLAUDE_CODE,), True),
+        ((JobKind.AGENT, JobKind.CLAUDE_CODE), True),
+    ],
+)
+def test_a_worker_asks_for_the_container_steps_only_when_it_runs_claude_code(
+    monkeypatch: pytest.MonkeyPatch, kinds: tuple[JobKind, ...], asked: bool
+) -> None:
+    """Built directly: WORKER_KINDS does not take `claude_code` yet."""
+    seen: list[bool] = []
+
+    async def start_check(engine: Any, stop: Any, **flags: bool) -> bool:
+        seen.append(flags["container_steps"])
+        return False
+
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", start_check)
+    config = dataclasses.replace(WorkerConfig.from_env(ENV), kinds=kinds)
+    asyncio.run(worker_main.run(config))
 
     assert seen == [asked]

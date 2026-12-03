@@ -4,15 +4,9 @@ Two tables hold a job's record: its row in `jobs` and its steps in `steps`.
 A third, `notifications`, holds the questions to send to a person. Its files
 are in the workspace. The migrations in `migrations/` define the tables.
 
-## Job statuses
-
-![Jobs start queued, run under a lease, and can pause for approval or provider backoff. Final states are succeeded, failed and cancelled.](diagrams/job-lifecycle.svg)
-
-New jobs start in `queued`. A takeover changes the lease owner while the
-job stays `running`. Any open job can be cancelled or fail at its deadline.
-See [Approval](approval.md) and [Backoff](backoff.md) for the two ways a run can pause.
-
 ## Who moves a job
+
+The statuses and the diagram of their moves are in [Job statuses](job-statuses.md).
 
 | Who | Moves | How |
 |---|---|---|
@@ -112,6 +106,8 @@ compare the CHECK constraints or the WHERE clauses of the partial indexes.
 | `error` | When the job fails, whoever fails it | `message` |
 | `status_changed` | With a cancel, a park for approval and a wait for the provider, in the same statement or transaction | `from`, `to`, `cause` (`cancel_requested`, `approval_requested`, `provider_busy` or `provider_error`). A wait adds [its details](backoff.md#the-step). |
 | `notification_sent` | When the receiver answered 2xx and the job still waits on that question. Once per question. | `question` |
+| `container_started` | When a worker starts a `claude_code` job's container. No worker writes it yet. | None yet |
+| `container_ended` | When that container ends. No worker writes it yet. | None yet |
 
 A new kind needs a migration: the kinds are a CHECK constraint.
 

@@ -34,6 +34,10 @@ class StepKind(StrEnum):
     # The model's summary of the conversation, and the message that opens
     # the next window (ADR 0033).
     SUMMARY = "summary"
+    # A `claude_code` job's container was started, and it ended (migration
+    # 0014). No worker writes them yet.
+    CONTAINER_STARTED = "container_started"
+    CONTAINER_ENDED = "container_ended"
 
 
 class StatusCause(StrEnum):
