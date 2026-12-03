@@ -5,12 +5,16 @@ from typing import Any, get_args
 import pytest
 from pydantic import ValidationError
 
-from runtime.api.models import UNUSED_FIELDS, JobSubmission
+from runtime.api.models import RESERVED_PATHS, UNUSED_FIELDS, JobSubmission
 from runtime.store.kinds import JobKind
 
 PROMPT = {"prompt": "go"}
 # A value for each field a kind can refuse.
-GIVEN: dict[str, Any] = {"system": "be brief", "needs_approval": ["run_shell"]}
+GIVEN: dict[str, Any] = {
+    "system": "be brief",
+    "needs_approval": ["run_shell"],
+    "scope": [{"host": "example.com", "ports": [443]}],
+}
 
 
 def test_the_kinds_the_api_takes_are_the_kinds_the_store_knows() -> None:
@@ -34,7 +38,7 @@ def test_an_unknown_kind_is_refused(kind: object) -> None:
     assert [error["loc"] for error in refused.value.errors()] == [("kind",)]
 
 
-@pytest.mark.parametrize("field", ["system", "needs_approval"])
+@pytest.mark.parametrize("field", ["system", "needs_approval", "scope"])
 def test_a_field_a_claude_code_job_does_not_use_is_refused_by_name(field: str) -> None:
     with pytest.raises(ValidationError) as refused:
         JobSubmission.model_validate({**PROMPT, "kind": "claude_code", field: GIVEN[field]})
@@ -62,6 +66,7 @@ def test_an_agent_job_takes_every_field() -> None:
         "system": "be brief",
         "files": {},
         "needs_approval": ("run_shell",),
+        "scope": ({"host": "example.com", "ports": (443,)},),
     }
 
 
@@ -72,11 +77,53 @@ def test_the_fields_both_kinds_use_are_taken_for_both(kind: str) -> None:
         "kind": kind,
         "model": "some-model",
         "files": {"a.txt": "a"},
-        "scope": [{"host": "example.com", "ports": [443]}],
     }
-    assert set(JobSubmission.model_validate(body).spec()) == {"prompt", "model", "files", "scope"}
+    assert set(JobSubmission.model_validate(body).spec()) == {"prompt", "model", "files"}
 
 
 def test_the_refused_fields_are_spec_fields() -> None:
     for fields in UNUSED_FIELDS.values():
         assert set(fields) <= set(JobSubmission.model_fields)
+
+
+# Paths a kind keeps for itself
+
+
+@pytest.mark.parametrize("path", [".home", ".runtime", ".home/.claude/x.jsonl", ".runtime/prompt"])
+def test_a_reserved_path_is_refused_for_a_claude_code_job(path: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate({**PROMPT, "kind": "claude_code", "files": {path: "x"}})
+    (error,) = refused.value.errors()
+    name = path.split("/")[0]
+    assert f"files may not hold {name} or a path under it for kind claude_code" in error["msg"]
+
+
+@pytest.mark.parametrize("path", [".homework", ".runtime.txt", "a/.home", "a/.runtime/x", "home"])
+def test_a_path_that_only_looks_reserved_is_taken(path: str) -> None:
+    body = {**PROMPT, "kind": "claude_code", "files": {path: "x"}}
+    assert JobSubmission.model_validate(body).spec()["files"] == {path: "x"}
+
+
+def test_an_agent_job_may_write_the_reserved_paths() -> None:
+    files = {".home/a": "x", ".runtime": "y"}
+    assert JobSubmission.model_validate({**PROMPT, "files": files}).spec()["files"] == files
+
+
+def test_every_problem_is_named_when_a_field_and_paths_are_given() -> None:
+    body = {
+        **PROMPT,
+        "kind": "claude_code",
+        "scope": GIVEN["scope"],
+        "files": {".runtime/a": "x", ".home/b": "y", "ok": "z"},
+    }
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate(body)
+    message = refused.value.errors()[0]["msg"]
+    assert "scope is refused" in message
+    assert "files may not hold .home" in message
+    assert "files may not hold .runtime" in message
+
+
+def test_the_reserved_paths_are_single_names() -> None:
+    for names in RESERVED_PATHS.values():
+        assert all("/" not in name and name not in (".", "..") for name in names)

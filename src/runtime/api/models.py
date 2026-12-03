@@ -1,6 +1,7 @@
 """The JSON bodies the API accepts and returns."""
 
 from datetime import datetime
+from pathlib import PurePosixPath
 from typing import Any, Literal, Self
 from uuid import UUID
 
@@ -23,6 +24,15 @@ UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
     JobKind.CLAUDE_CODE: {
         "system": "the coding agent writes its own system prompt",
         "needs_approval": "the runtime does not gate the coding agent's built-in tools",
+        "scope": "the coding agent's container has no network",
+    },
+}
+# Top-level names in the workspace a kind keeps for itself. A `files` path
+# that is one of them, or under one, is refused for that kind.
+RESERVED_PATHS: dict[JobKind, dict[str, str]] = {
+    JobKind.CLAUDE_CODE: {
+        ".home": "the coding agent's home directory",
+        ".runtime": "the files the runtime hands the coding agent",
     },
 }
 
@@ -45,14 +55,23 @@ class JobSubmission(JobSpec):
 
     @model_validator(mode="after")
     def _only_fields_the_kind_uses(self) -> Self:
-        unused = UNUSED_FIELDS.get(JobKind(self.kind), {})
-        given = [name for name in unused if getattr(self, name) is not None]
-        if given:
-            raise ValueError(
-                "; ".join(
-                    f"{name} is refused for kind {self.kind}: {unused[name]}" for name in given
-                )
-            )
+        kind = JobKind(self.kind)
+        unused = UNUSED_FIELDS.get(kind, {})
+        problems = [
+            f"{name} is refused for kind {kind}: {unused[name]}"
+            for name in unused
+            if getattr(self, name) is not None
+        ]
+        reserved = RESERVED_PATHS.get(kind, {})
+        # Each path is already in its plain form: its first part is the name
+        # at the top of the workspace.
+        taken = sorted({PurePosixPath(path).parts[0] for path in self.files} & set(reserved))
+        problems += [
+            f"files may not hold {name} or a path under it for kind {kind}: {reserved[name]}"
+            for name in taken
+        ]
+        if problems:
+            raise ValueError("; ".join(problems))
         return self
 
     def spec(self) -> dict[str, Any]:

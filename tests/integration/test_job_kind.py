@@ -365,6 +365,22 @@ def test_the_api_stores_and_returns_the_kind(database_url: str) -> None:
             {"prompt": "go", "kind": "claude_code", "needs_approval": ["run_shell"]},
             "needs_approval is refused for kind claude_code",
         ),
+        (
+            {
+                "prompt": "go",
+                "kind": "claude_code",
+                "scope": [{"host": "example.com", "ports": [443]}],
+            },
+            "scope is refused for kind claude_code",
+        ),
+        (
+            {"prompt": "go", "kind": "claude_code", "files": {".home": "x"}},
+            "files may not hold .home or a path under it for kind claude_code",
+        ),
+        (
+            {"prompt": "go", "kind": "claude_code", "files": {".runtime/prompt": "x"}},
+            "files may not hold .runtime or a path under it for kind claude_code",
+        ),
     ],
 )
 def test_the_api_refuses_a_kind_or_a_field_with_422_and_stores_nothing(
