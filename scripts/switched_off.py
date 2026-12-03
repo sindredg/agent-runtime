@@ -1194,7 +1194,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Edit(
                 SANDBOXED,
                 "if limit is not None"
-                " and (reason := await _over(call.workspace, settings, limit)):",
+                " and (reason := await _over(call.workspace, settings, limit, within)):",
                 "if limit is not None and (reason := None):  # switched off",
             ),
         ),

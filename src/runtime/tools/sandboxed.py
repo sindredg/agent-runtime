@@ -84,14 +84,16 @@ def describe(run: Run, *, timeout: float, limit: int) -> ToolResult:
     )
 
 
-async def _over(workspace: Path, settings: SandboxSettings, limit: int) -> str | None:
+async def _over(
+    workspace: Path, settings: SandboxSettings, limit: int, within: float
+) -> str | None:
     """Why the workspace is over its limits, or None while it is within them.
 
-    Returns within `measure_within`, the part of the call's bound kept for it,
-    also when the walk's thread waits for the executor or a slow file system.
-    Past it, or when cancelled, the walk is told to stop and ends on its own.
+    Returns within `within` seconds, also when the walk's thread waits for
+    the executor or a slow file system. For a sandboxed call that is
+    `measure_within`, the part of the call's bound kept for it. Past it, or
+    when cancelled, the walk is told to stop and ends on its own.
     """
-    within = measure_within(settings)
     bounds = Bounds(
         size=limit, entries=settings.workspace_entries, deadline=time.monotonic() + within
     )
@@ -127,7 +129,9 @@ async def _watched(
             done, _ = await asyncio.wait({task}, timeout=settings.watch_interval)
             if done:
                 return task.result()
-            measuring = asyncio.ensure_future(_over(workspace, settings, limit))
+            measuring = asyncio.ensure_future(
+                _over(workspace, settings, limit, measure_within(settings))
+            )
             await asyncio.wait({task, measuring}, return_when=asyncio.FIRST_COMPLETED)
             if task.done():
                 return task.result()
@@ -183,7 +187,8 @@ class SandboxTool:
             return ToolResult("the workspace is not a job's workspace", is_error=True)
         settings = self.sandbox.settings
         limit = settings.workspace_limit
-        if limit is not None and (reason := await _over(call.workspace, settings, limit)):
+        within = measure_within(settings)
+        if limit is not None and (reason := await _over(call.workspace, settings, limit, within)):
             return ToolResult(f"{reason}. The command did not start.", is_error=True)
         try:
             scope = call.scope if self.networked else None

@@ -115,7 +115,8 @@ Only a tool call with an intent and no result needs more: see
 |---|---|
 | [Running jobs](usage.md) | The examples, job files, the CLI |
 | [API](api.md) | Routes and the event stream |
-| [Jobs and steps](data-model.md) | Statuses, tables, step kinds |
+| [Job statuses](job-statuses.md) | The statuses a job moves through |
+| [Jobs and steps](data-model.md) | Who moves a job, tables, step kinds |
 | [Database roles](database-roles.md) | The owner, the app role, and the start check |
 | [Hash chain](step-log-chain.md) | How the step log is chained, and what a change runs into |
 | [Durability](durability.md) | Claim, lease, fencing, takeover, graceful stop |
@@ -126,6 +127,7 @@ Only a tool call with an intent and no result needs more: see
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
 | [Approval](approval.md) | Asking a person before a tool call runs |
 | [Settings](settings.md) | Environment variables |
+| [The Claude API](claude-api.md) | The stack and the runs on a real model |
 | [Testing](testing.md) | Suites, failure switches, commands |
 | [The contract test](contract-test.md) | The fake provider against the Claude API, both ways |
 | [Long job](long-job.md) | One job longer than the context window, compared request by request with an uninterrupted run |

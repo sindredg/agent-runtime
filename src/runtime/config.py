@@ -289,6 +289,64 @@ class SandboxConfig:
         )
 
 
+# Container limits of a `claude_code` job: the sandbox's until the coding
+# agent's own needs are measured.
+CLAUDE_CODE_MEMORY_MIB = 256
+CLAUDE_CODE_PIDS = 64
+CLAUDE_CODE_CPUS = 1.0
+# Its workspace limits. A coding job's dependencies can pass the sandbox's
+# 100,000 entries, and a walk over them its 3 s.
+CLAUDE_CODE_WORKSPACE_LIMIT_MIB = 2048
+CLAUDE_CODE_WORKSPACE_ENTRIES = 500_000
+CLAUDE_CODE_MEASURE_SECONDS = 10.0
+
+
+@dataclass(frozen=True, slots=True)
+class ClaudeCodeConfig:
+    """The container a `claude_code` job runs in, and the limits of its workspace.
+
+    CLAUDE_CODE_IMAGE names the image. No worker runs the kind yet.
+    """
+
+    image: str
+    memory: int = CLAUDE_CODE_MEMORY_MIB * MIB
+    pids: int = CLAUDE_CODE_PIDS
+    cpus: float = CLAUDE_CODE_CPUS
+    # The soft size limit of the job's workspace in bytes, its limit on
+    # files and directories, and the seconds one measurement of it may take.
+    workspace_limit: int = CLAUDE_CODE_WORKSPACE_LIMIT_MIB * MIB
+    workspace_entries: int = CLAUDE_CODE_WORKSPACE_ENTRIES
+    measure_within: float = CLAUDE_CODE_MEASURE_SECONDS
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
+        """None when CLAUDE_CODE_IMAGE is not set. The limits are checked either way."""
+        env = os.environ if env is None else env
+        cpus = _positive_float(env, "CLAUDE_CODE_CPUS", CLAUDE_CODE_CPUS)
+        if cpus < 0.01:
+            # Docker refuses a CPU limit below 0.01.
+            raise ConfigError(f"CLAUDE_CODE_CPUS must be at least 0.01, got {cpus:g}")
+        config = cls(
+            image=env.get("CLAUDE_CODE_IMAGE", ""),
+            memory=_positive_int(env, "CLAUDE_CODE_MEMORY_MIB", CLAUDE_CODE_MEMORY_MIB) * MIB,
+            pids=_positive_int(env, "CLAUDE_CODE_PIDS", CLAUDE_CODE_PIDS),
+            cpus=cpus,
+            workspace_limit=(
+                _positive_int(
+                    env, "CLAUDE_CODE_WORKSPACE_LIMIT_MIB", CLAUDE_CODE_WORKSPACE_LIMIT_MIB
+                )
+                * MIB
+            ),
+            workspace_entries=_positive_int(
+                env, "CLAUDE_CODE_WORKSPACE_FILE_LIMIT", CLAUDE_CODE_WORKSPACE_ENTRIES
+            ),
+            measure_within=_positive_float(
+                env, "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", CLAUDE_CODE_MEASURE_SECONDS
+            ),
+        )
+        return config if config.image else None
+
+
 @dataclass(frozen=True, slots=True)
 class WorkerConfig:
     # Holds the app role's password: left out of repr().
@@ -335,6 +393,8 @@ class WorkerConfig:
     # The job kinds this worker claims. A job of another kind is left to
     # a worker that runs it.
     kinds: tuple[JobKind, ...] = DEFAULT_KINDS
+    # Unset when CLAUDE_CODE_IMAGE is not set.
+    claude_code: ClaudeCodeConfig | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> WorkerConfig:
@@ -389,6 +449,7 @@ class WorkerConfig:
             notify_url=_notify_url(env),
             summary_trigger=_optional_positive_int(env, "SUMMARY_TRIGGER"),
             kinds=_worker_kinds(env),
+            claude_code=ClaudeCodeConfig.from_env(env),
         )
 
 
