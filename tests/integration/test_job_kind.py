@@ -4,6 +4,7 @@ A worker claims only the kinds it runs. A job of another kind is left as
 it is, also by the branches of the claim that end a job.
 """
 
+import asyncio
 import os
 import subprocess
 import sys
@@ -148,6 +149,59 @@ def test_the_downgrade_refuses_while_a_job_of_another_kind_exists(
 
     on(empty_database_url, remove)
     alembic(empty_database_url, "downgrade", "0012")
+
+
+def test_the_downgrade_sees_a_job_stored_while_it_waits(empty_database_url: str) -> None:
+    """A job of another kind whose insert ends while the downgrade waits is still counted."""
+    alembic(empty_database_url, "upgrade", "head")
+
+    async def body() -> tuple[int, str]:
+        writer = await asyncpg.connect(empty_database_url, timeout=5)
+        watcher = await asyncpg.connect(empty_database_url, timeout=5)
+        try:
+            insert = writer.transaction()
+            await insert.start()
+            await writer.execute(
+                "INSERT INTO jobs (spec, token_budget, deadline, kind)"
+                " VALUES ('{}', 1000, now() + interval '1 hour', 'claude_code')"
+            )
+            downgrade = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-m",
+                "alembic",
+                "downgrade",
+                "0012",
+                cwd=REPO_ROOT,
+                env={**os.environ, "DATABASE_URL": empty_database_url},
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            # The downgrade waits on the open insert's lock, with or without
+            # its own lock; only then does the insert end.
+            for _ in range(600):
+                waiting = await watcher.fetchval(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " WHERE c.relname = 'jobs' AND NOT l.granted"
+                    " AND l.database = (SELECT oid FROM pg_database"
+                    " WHERE datname = current_database())"
+                )
+                if waiting:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                pytest.fail("the downgrade never waited on the open insert")
+            await insert.commit()
+            _, err = await asyncio.wait_for(downgrade.communicate(), timeout=60)
+            assert downgrade.returncode is not None
+            return downgrade.returncode, err.decode()
+        finally:
+            await writer.close()
+            await watcher.close()
+
+    code, err = asyncio.run(body())
+    assert code != 0
+    assert "cannot downgrade below 0013: 1 jobs are of a kind other than agent" in err
+    assert on(empty_database_url, lambda c: c.fetchval("SELECT kind FROM jobs")) == "claude_code"
 
 
 # The claim

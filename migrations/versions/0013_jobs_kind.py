@@ -30,7 +30,10 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     # Without the column, an older worker would run such a job as `agent`.
-    # Said here by name, before the drop would lose it silently.
+    # Said here by name, before the drop would lose it silently. The lock is
+    # the one the drop takes, taken before the count: no job can be stored
+    # between the two.
+    op.execute("LOCK TABLE jobs IN ACCESS EXCLUSIVE MODE")
     others = op.get_bind().scalar(sa.text("SELECT count(*) FROM jobs WHERE kind <> 'agent'"))
     if others:
         raise RuntimeError(
