@@ -116,6 +116,8 @@ On SIGTERM the worker claims nothing more and hands its job back.
   fenced. The next claim is not a takeover.
 - A model call in flight is cancelled at once.
 - A running tool is waited for and its result stored.
+- A `claude_code` job's container is removed, not waited for. The next claim
+  resumes the session ([claude_code jobs](claude-code-jobs.md)).
 - A worker told to stop while it looks up a scoped call's names starts no
   call. The job goes back with the call open.
 - The stack gives the worker `STOP_GRACE_SECONDS` (75) before Docker kills

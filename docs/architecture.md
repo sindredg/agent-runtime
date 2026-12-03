@@ -21,6 +21,7 @@
 | Provider client | `src/runtime/provider/` | The worker's one way to call a model: the official SDK behind a `Provider` interface. |
 | Tools | `src/runtime/tools/` | `run_shell` and `list_dir` run in a container per call. `read_file` and `create_issue` run in the worker; `trackers.py` holds the two trackers. |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
+| Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code-jobs.md) in one container per claim, and removes it at every end. |
 | CLI | `src/runtime/cli.py`, `src/runtime/verify.py` | `runtime submit`, `list`, `status`, `logs`, `answer`, `approve`, `deny`, `cancel` talk to the API. `runtime verify` reads the database. |
 
 The API has no authentication, so the stack publishes it on localhost only.
@@ -122,6 +123,7 @@ Only a tool call with an intent and no result needs more: see
 | [Durability](durability.md) | Claim, lease, fencing, takeover, graceful stop |
 | [Interrupted tool calls](interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](sandbox.md) | The container of a tool call and its time bounds |
+| [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its session and its ends |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |

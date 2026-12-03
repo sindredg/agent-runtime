@@ -26,7 +26,8 @@ The code is `worker/halt.py`.
   from the database clock, and keeps a timer.
 - On a halt the worker checks once more right before a tool's intent, so no
   new call starts.
-- Killing a sandboxed command removes its containers.
+- Killing a sandboxed command removes its containers. A halt removes a
+  `claude_code` job's container the same way.
 - A summary request is a model call, and a halt gives it up the same way.
 - A tool in the worker process runs on in its thread. Its result is dropped.
 

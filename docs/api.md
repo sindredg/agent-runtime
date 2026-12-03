@@ -92,8 +92,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, and no `files` path `.home` or
-  `.runtime` or under them. No worker runs it yet: it stays `queued` until its
-  deadline fails it.
+  `.runtime` or under them. See [claude_code jobs](claude-code-jobs.md).
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](approval.md#an-answer-names-its-question).
 - The answers of the cancel route are in
