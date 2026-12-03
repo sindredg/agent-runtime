@@ -461,6 +461,9 @@ class ClaudeCode:
                 elif not measuring.cancelled():
                     # Read, so asyncio does not report an error of a run that ended first.
                     measuring.exception()
+            # Waited out through a second cancel too, unlike the sandbox's
+            # `_watched`: this job's workspace can be removed right after this
+            # returns, and must not be walked beside a container still there.
             await _settled(task)
 
     async def run(
