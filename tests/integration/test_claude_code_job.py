@@ -592,6 +592,9 @@ def test_a_docker_daemon_that_fails_leaves_the_job_for_the_next_claim(claude: Cl
     async def body(engine: AsyncEngine, docker: Docker) -> tuple[JobStatus | None, Job, list[Step]]:
         job_id = await submit(engine, spec())
         job = await claim(engine)
+        # Made by an earlier claim. This one fails before it would make it:
+        # older claims' containers are removed first.
+        claude.workspace(job_id).mkdir(parents=True)
         status = await run_claude_code_job(
             engine, claude.runner(ListFails(docker)), job, claude.settings()
         )
