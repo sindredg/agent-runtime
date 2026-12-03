@@ -77,7 +77,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
-  creates it after that, it stays `created`, without running. The sweep removes no tool container.
+  creates it after that, it stays `created`, without running. The sweep removes no sandbox tool container.
 - What a scope does not cover is on [Scope](scope.md#limits).
 - `read_file` checks paths and symlinks, not hard links. Nothing built so far
   can create a hard link out of a workspace. It checks the file it opened,
