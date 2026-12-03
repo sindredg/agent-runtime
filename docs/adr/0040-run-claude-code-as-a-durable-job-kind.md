@@ -45,8 +45,8 @@ shell commands and tests, which a coding agent already does well.
   job, the proxy, the runtime tools, and how the fake provider serves
   Claude Code's requests.
 - Claude Code's own tools run inside the container, outside the approval
-  gate and the per-call scope of 0007. The container's network and the
-  runtime tools are where the runtime's controls apply.
+  gate and the per-call scope of 0007. The model proxy and the runtime
+  tools are where the runtime's controls apply.
 - The step log holds model calls and runtime tool calls. Edits and shell
   commands inside the container show only in the model calls and the
   workspace.
