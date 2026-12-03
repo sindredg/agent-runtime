@@ -14,7 +14,8 @@ same uid.
 
 The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
-measurable in time, the job fails and its container goes.
+measurable in time, the job fails and its container goes. A workspace is
+removed only once the worker saw its container's removal succeed.
 """
 
 import asyncio
@@ -311,6 +312,9 @@ class ClaudeCode:
         self.user = user
         # Removals that go on after the run that started them was cancelled.
         self._removals: set[asyncio.Future[bool]] = set()
+        # Containers this worker started and has not seen removed: their
+        # removal failed, or is still under way.
+        self._unconfirmed: set[str] = set()
 
     def container_config(self, job_id: UUID, lease_epoch: int, cmd: list[str]) -> dict[str, Any]:
         """The body of `POST /containers/create`: a tool call's, with the changes below.
@@ -336,6 +340,16 @@ class ClaudeCode:
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:
         """The job's containers of earlier claims removed, whatever their state."""
         return await remove_older(self.docker, job_id, lease_epoch)
+
+    def left_behind(self, job_id: UUID, lease_epoch: int) -> bool:
+        """Whether that claim's container may still be there: its removal was not seen to succeed.
+
+        Asked once, after the claim. The answer is forgotten then.
+        """
+        name = container_name(job_id, lease_epoch)
+        left = name in self._unconfirmed
+        self._unconfirmed.discard(name)
+        return left
 
     async def measure(self, workspace: Path) -> str | None:
         """Why the workspace is over this kind's limits or not measurable in time, or None."""
@@ -363,7 +377,10 @@ class ClaudeCode:
             log.warning(
                 "job container create failed", extra={"container": name, "error": str(error)}
             )
-        return await self._remove(name)
+        removed = await self._remove(name)
+        if removed:
+            self._unconfirmed.discard(name)
+        return removed
 
     async def _start(self, name: str) -> None:
         """Start the container. The whole request is bounded, not each phase of it."""
@@ -540,6 +557,8 @@ class ClaudeCode:
                 },
             )
 
+        # Until the removal succeeds, the workspace stays for the sweep.
+        self._unconfirmed.add(name)
         try:
             done, ran = await race(
                 self._watched(workspace, self._container(name, body, running, transcript)),
@@ -591,8 +610,10 @@ async def run_claude_code_job(
     """Run a `claude_code` job this worker has claimed. Returns the status it left the job in.
 
     As `runtime.worker.agent.run_job`: None when the worker dropped the job,
-    and the workspace removed once the job is final. `time_left` is read
-    right before the container is made, for its timeout.
+    and the workspace removed once the job is final, unless the claim's
+    container may still be there. The sweep then removes the container, then
+    the workspace. `time_left` is read right before the container is made,
+    for its timeout.
     """
     stopping = stop or asyncio.Event()
 
@@ -608,7 +629,14 @@ async def run_claude_code_job(
     status = await hold(
         engine, job, run, lease=settings.lease, heartbeat=settings.heartbeat, claimed_at=claimed_at
     )
-    if status in FINAL_STATUSES:
+    left = runner.left_behind(job.id, job.lease_epoch)
+    if status in FINAL_STATUSES and left:
+        # Its container may still run: removing the workspace now would walk
+        # it by path while the coding agent can swap a link in.
+        log.warning(
+            "workspace left for the sweep: its container was not removed", extra={"job_id": job.id}
+        )
+    elif status in FINAL_STATUSES:
         try:
             await asyncio.to_thread(remove_workspace, settings.workspace_root, job.id)
         except Exception:

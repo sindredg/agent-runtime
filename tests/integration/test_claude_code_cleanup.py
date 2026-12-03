@@ -11,17 +11,17 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from runtime.sandbox.docker import Docker
+from runtime.sandbox.docker import Docker, SandboxError
 from runtime.sandbox.runner import MIB
 from runtime.store.jobs import Job
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
-from runtime.worker.claude_code import run_claude_code_job
+from runtime.worker.claude_code import container_name, run_claude_code_job
 
-from .test_claude_code_job import Claude, claim, of, read, spec, submit
+from .test_claude_code_job import Claude, claim, exists, of, read, spec, submit
 from .test_claude_code_job import claude as claude
 from .test_claude_code_job import stub_image as stub_image
-from .test_sandbox import our_containers
+from .test_sandbox import docker_cli, our_containers
 from .test_sandbox import workspace_volume as workspace_volume
 
 # The workspace watcher
@@ -63,3 +63,39 @@ def test_a_workspace_over_its_limit_while_the_agent_runs_ends_the_container_and_
     assert ended["ended"] == "workspace"
     assert our_containers(claude.volume) == []
     assert not claude.workspace(job.id).exists()
+
+
+# The worker's own removal
+
+
+class RemoveFails:
+    """A Docker client whose removals fail: the daemon answers, then errs."""
+
+    def __init__(self, docker: Docker) -> None:
+        self.docker = docker
+
+    async def remove(self, container_id: str, *, within: float = 10.0) -> None:
+        raise SandboxError("Docker could not be reached: the removal")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.docker, name)
+
+
+def test_a_container_the_worker_could_not_remove_keeps_the_workspace(claude: Claude) -> None:
+    """The coding agent may still run in it: the workspace would be walked beside it."""
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, str]:
+        job_id = await submit(engine, spec())
+        job = await claim(engine)
+        await run_claude_code_job(
+            engine, claude.runner(RemoveFails(docker)), job, claude.settings()
+        )
+        return (await read(engine, job_id))[0], container_name(job.id, job.lease_epoch)
+
+    job, name = claude.run(body)
+    try:
+        assert job.status is JobStatus.SUCCEEDED, job.error
+        assert exists(name)
+        assert claude.workspace(job.id).is_dir()
+    finally:
+        docker_cli("rm", "--force", name)

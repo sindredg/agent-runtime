@@ -546,6 +546,16 @@ def test_a_removal_that_fails_at_the_end_still_leaves_the_outcome(
 
     assert run.go() == Outcome(JobStatus.SUCCEEDED)
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "finished"
+    # The workspace is left for the sweep, which removes the container first.
+    assert run.runner.left_behind(JOB, 3)
+    assert not run.runner.left_behind(JOB, 3)
+
+
+def test_a_removal_that_succeeds_leaves_nothing_behind(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert not run.runner.left_behind(JOB, 3)
 
 
 # The worker's own kill
@@ -947,3 +957,13 @@ def test_a_final_job_loses_its_workspace(tmp_path: Path, monkeypatch: pytest.Mon
 
     assert status is JobStatus.FAILED
     assert not workspace.exists()
+
+
+def test_a_final_job_whose_container_may_still_be_there_keeps_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    status, workspace = after_hold(tmp_path, monkeypatch, JobStatus.SUCCEEDED, Ended(left=True))
+
+    assert status is JobStatus.SUCCEEDED
+    assert workspace.is_dir()
+    assert any("left for the sweep" in r.getMessage() for r in caplog.records)
