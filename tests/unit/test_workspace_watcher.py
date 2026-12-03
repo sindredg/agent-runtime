@@ -361,7 +361,7 @@ def test_a_measurement_keeps_to_the_budget_it_is_given(
     assert runner.MEASURE_WITHIN == 3.0
 
     started = time.monotonic()
-    reason = asyncio.run(sandboxed._over(workspace, settings, MIB, 0.3))
+    reason = asyncio.run(sandboxed.over_limits(workspace, MIB, settings.workspace_entries, 0.3))
     took = time.monotonic() - started
 
     assert reason == "the job's workspace cannot be measured (the walk took more than 0.3 s)"
