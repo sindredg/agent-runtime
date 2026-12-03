@@ -91,6 +91,7 @@ ROOT = Path(__file__).resolve().parents[1]
 JUNIT = Path(".switched-off/junit.xml")
 WORKFLOW = ".github/workflows/manual-runs.yml"
 AGENT = "src/runtime/worker/agent.py"
+HELD_JOB = "src/runtime/worker/held_job.py"
 SANDBOXED = "src/runtime/tools/sandboxed.py"
 WORKSPACE = "src/runtime/sandbox/workspace.py"
 RUNNER = "src/runtime/sandbox/runner.py"
@@ -482,7 +483,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Edit(
                 AGENT,
                 "            return JobStatus.QUEUED, None\n",
-                "            raise LeaseLost(job.id, lease.epoch)  # switched off\n",
+                "            raise held.LeaseLost(job.id, lease.epoch)  # switched off\n",
             ),
         ),
         stack="chaos",
@@ -812,7 +813,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         what="the timer that halts a running job at its deadline",
         edits=(
             Edit(
-                AGENT,
+                HELD_JOB,
                 "call_later(max(left, 0), halt.set, HaltReason.DEADLINE)\n",
                 "call_later(86400, halt.set, HaltReason.DEADLINE)  # switched off\n",
             ),
@@ -923,7 +924,7 @@ ENTRIES: dict[str, SwitchedOff] = {
                 # A busy answer is retryable too, so it has to fail here, or
                 # the wait on a provider error would take it.
                 "                if error.busy:\n"
-                '                    raise _JobFailed(f"model call failed: {error}") from error\n'
+                '                    raise JobFailed(f"model call failed: {error}") from error\n'
                 "                if False:  # switched off\n",
             ),
         ),
@@ -1589,7 +1590,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 AGENT,
-                "            raise _JobFailed(oversize)\n",
+                "            raise JobFailed(oversize)\n",
                 "            pass  # switched off\n",
             ),
         ),
