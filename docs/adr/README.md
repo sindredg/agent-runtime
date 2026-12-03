@@ -17,7 +17,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 |---|---|---|
 | [0001](0001-build-durability-on-postgres.md) | Build job durability on Postgres instead of adopting a workflow engine | Yes |
 | [0002](0002-postgres-as-the-job-queue.md) | Use Postgres as the job queue | Yes |
-| [0003](0003-official-sdk-and-a-wire-compatible-fake.md) | Call the model through the official SDK, and test against a fake that speaks the same wire format | Yes |
+| [0003](0003-official-sdk-and-a-wire-compatible-fake.md) | Call the model through the official SDK, and test against a fake that speaks the same wire format | Yes. Extended by [0041](0041-let-the-fake-pick-a-turn-by-its-last-call.md). |
 | [0004](0004-fence-writes-with-the-lease-epoch-and-a-row-lock.md) | Fence a worker's writes with the lease epoch and a row lock, and accept one gap | Yes |
 | [0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md) | Rerun an interrupted tool call only when that is known to be safe. Otherwise ask a person. | Yes |
 | [0006](0006-count-takeovers-apart-from-claims.md) | Count takeovers apart from claims, and release the job when a worker is told to stop | Yes |
@@ -53,6 +53,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0037](0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md) | Ask for one tool call per response in a job with a summary trigger, and fail a response with more. Extends 0033. | Yes. Its bound for the summary request is corrected by [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md). |
 | [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md) | Size the keyed long job's trigger at 32,000 so no request passes 100,000 tokens. Corrects 0037's bound. | Yes, in the long-job suite's numbers. |
 | [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md) | Judge the intent-write entry of the kill runs by its duplicates, at 3 of 5. Extends 0022. | Yes, two entries. Neither has a run from `main` yet. |
+| [0041](0041-let-the-fake-pick-a-turn-by-its-last-call.md) | Let a scenario pick its turn after the last tool call the fake issued. Extends 0003. | Yes, opt-in per scenario (`turn_from`). |
 
 There is no record 0024: it was withdrawn before anything was built.
 
