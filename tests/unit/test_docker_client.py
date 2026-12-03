@@ -99,12 +99,19 @@ def test_a_removal_under_way_elsewhere_that_never_ends_is_a_sandbox_error() -> N
 
 
 def test_any_other_conflict_on_removal_is_a_docker_error() -> None:
+    seen: list[str] = []
+
     def handler(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(409, json={"message": "container is paused and must be unpaused"})
+        seen.append(request.method)
+        if request.method == "DELETE":
+            return httpx2.Response(409, json={"message": "container is paused"})
+        return httpx2.Response(200, json={"Id": "abc"})
 
     with pytest.raises(DockerError, match="409: container is paused") as raised:
-        with_docker(handler, lambda docker: docker.remove("abc"))
+        with_docker(handler, lambda docker: docker.remove("abc", within=0.3))
     assert raised.value.status == 409
+    # Not waited for as a removal under way.
+    assert seen == ["DELETE"]
 
 
 def test_wait_returns_the_exit_status() -> None:
