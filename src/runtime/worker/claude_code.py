@@ -183,7 +183,8 @@ def failure(exit_code: int, oom_killed: bool, transcript: Transcript) -> str | N
     if oom_killed:
         return "the coding agent's container ran out of memory"
     if result is None:
-        reason = "the coding agent ended without a result"
+        # Docker can miss an out-of-memory kill: it then shows as exit status 137.
+        reason = f"the coding agent ended without a result (exit status {exit_code})"
         if transcript.skipped:
             reason += f"; {transcript.skipped} lines over {LINE_LIMIT // 1024 // 1024} MiB skipped"
         return reason
