@@ -297,8 +297,8 @@ def test_a_create_that_fails_leaves_the_session_id_in_the_log(claude: Claude) ->
     job, steps = one_job(claude, spec(), image="agent-runtime-claude-stub:not-there")
 
     assert job.status is JobStatus.FAILED
-    assert job.error is not None and "Docker refused the job's container" in job.error
-    assert "404" in job.error
+    # Docker's message, which names the image, goes to the worker's log only.
+    assert job.error == "Docker refused the job's container (status 404)"
     assert [step.kind for step in steps] == [
         StepKind.CONTAINER_STARTED,
         StepKind.CONTAINER_ENDED,

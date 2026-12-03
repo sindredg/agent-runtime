@@ -17,6 +17,9 @@ from runtime.tools.paths import check_relative
 _NEW_FILE = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 # A file opened only to see what it is.
 _LOOK = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+# A directory that cannot be opened for one of these is in the way: gone, a
+# file, a link, or locked. Any other error is the worker's own.
+_IN_THE_WAY = CHANGED | {errno.EACCES}
 
 
 def _staging(root: Path, job_id: UUID) -> Path:
@@ -81,9 +84,10 @@ def remove_workspace(root: Path, job_id: UUID) -> None:
 # A workspace whose command runs as the worker's uid: a coding agent's
 # container. Between two of its containers it may have replaced any name in
 # it with a link, a FIFO or a directory it locked. The worker's own reads and
-# writes there go through directory descriptors and follow no link. No
-# directory there is removed or walked by path: the job could swap a link in
-# between a check and the call.
+# writes there, while it holds the job, go through directory descriptors,
+# follow no link, and remove or walk no directory by path: the job could swap
+# a link in between a check and the call. `remove_workspace` after a final
+# status still walks by path (an accepted limit, docs/limits.md).
 
 
 def open_workspace(root: Path, job_id: UUID) -> int:
@@ -121,7 +125,9 @@ def _open_or_make(parent_fd: int, name: str) -> int:
     """Open the directory `name`, or clear the name and make it, mode 0700."""
     try:
         fd = os.open(name, OPEN_DIRECTORY, dir_fd=parent_fd)
-    except OSError:
+    except OSError as error:
+        if error.errno not in _IN_THE_WAY:
+            raise
         _clear_name(parent_fd, name)
         os.mkdir(name, 0o700, dir_fd=parent_fd)
         fd = os.open(name, OPEN_DIRECTORY, dir_fd=parent_fd)

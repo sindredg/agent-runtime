@@ -14,6 +14,7 @@ import threading
 import uuid
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -247,6 +248,28 @@ def test_a_locked_runtime_directory_is_moved_aside_and_made_again(
     assert written(root, job_id).read_text() == "the task"
     moved = aside(root / str(job_id), ".runtime")
     assert (moved / "kept").read_text() == "x" and (moved / "deep").is_dir()
+
+
+def test_an_error_of_the_worker_itself_leaves_runtime_in_place(
+    job: tuple[Path, uuid.UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, job_id = job
+    runtime = root / str(job_id) / ".runtime"
+    runtime.mkdir()
+    real = os.open
+
+    def no_descriptors_left(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        if path == ".runtime":
+            raise OSError(errno.EMFILE, "Too many open files")
+        return real(path, flags, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", no_descriptors_left)
+    with pytest.raises(OSError) as raised:
+        write(root, job_id)
+
+    assert raised.value.errno == errno.EMFILE
+    # Not moved aside: the workspace holds `.runtime` and nothing else.
+    assert [entry.name for entry in runtime.parent.iterdir()] == [".runtime"]
 
 
 def test_a_workspace_that_is_a_link_is_refused(job: tuple[Path, uuid.UUID], tmp_path: Path) -> None:

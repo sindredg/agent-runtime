@@ -31,8 +31,9 @@ The code is `worker/claude_code.py`.
 7. Remove the container, then append `container_ended`.
 
 - The lease, a stop and a halt are checked between the steps.
-- A spec with `scope`, `system`, `needs_approval`, or a file under `.home` or
-  `.runtime` fails before step 1. The API refuses such a spec too.
+- A spec with `scope`, `system`, `needs_approval`, a `model` that starts with
+  `-`, or a file under `.home` or `.runtime` fails before step 1. The API
+  refuses such a spec too.
 - The fields of both steps are in [Jobs and steps](data-model.md#step-kinds).
 
 ## The session
@@ -64,12 +65,14 @@ timeout --signal=KILL -- <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/p
 ## Writes into the workspace
 
 The coding agent runs as the worker's uid. Between two claims it can leave a
-link, a FIFO or a locked directory at any name the worker uses.
+link, a FIFO or a locked directory at any name the worker uses. What follows
+holds while the worker holds the job.
 
 - The workspace is opened without following a link, and given back to its
   owner (mode 0700).
-- `.runtime` is opened the same way. If that fails, what is there is
-  cleared, and the directory is made again.
+- `.runtime` is opened the same way. If it is gone, not a directory, a link
+  or locked, what is there is cleared and the directory made again. Any
+  other error fails the job.
 - `prompt` is cleared and created new (mode 0600), never opened as it is. A
   FIFO there cannot hold the worker.
 - Clearing unlinks a link or a file. A directory is renamed to
@@ -84,13 +87,16 @@ link, a FIFO or a locked directory at any name the worker uses.
 | Finished | `container_ended` (`finished`) | Succeeded or failed: see below |
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
 | Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed |
-| Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's answer |
+| Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
 | Lost lease | No step | Held by the next worker |
 | Docker fails otherwise | No step | Dropped: see below |
 
 - A stop does not wait for the coding agent.
 - A removal that fails is logged, and the outcome is written anyway. The
   workspace is then removed beside a container that may still run.
+- The workspace's removal after a final status walks it by path. A link
+  swapped in during that walk is followed:
+  [Known limits](limits.md#sandbox-and-scope).
 
 ## The outcome
 
@@ -100,7 +106,8 @@ has `is_error` set to `false`. Otherwise it fails with the first that holds:
 1. The result's text, when `is_error` is `true`.
 2. "the coding agent's container ran out of memory".
 3. "the coding agent ended without a result", with the lines over 1 MiB.
-4. "the coding agent ended with exit status N", with the last 4 KiB of stderr.
+4. "the coding agent's result does not say is_error is false", after exit 0.
+5. "the coding agent ended with exit status N", with the last 4 KiB of stderr.
 
 stdout is read in lines. A line over 1 MiB is skipped and counted. A text
 goes into a step cut to 1000 characters.

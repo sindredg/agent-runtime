@@ -26,7 +26,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from runtime.api.models import RESERVED_PATHS, UNUSED_FIELDS
+from runtime.api.models import RESERVED_PATHS, UNUSED_FIELDS, refused_model
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import REQUEST_TIMEOUT, Docker, DockerError, SandboxError
 from runtime.sandbox.output import Frames
@@ -180,6 +180,9 @@ def failure(exit_code: int, oom_killed: bool, transcript: Transcript) -> str | N
         if transcript.skipped:
             reason += f"; {transcript.skipped} lines over {LINE_LIMIT // 1024 // 1024} MiB skipped"
         return reason
+    if exit_code == 0:
+        # A result line, but one that does not say `is_error: false`.
+        return "the coding agent's result does not say is_error is false"
     reason = f"the coding agent ended with exit status {exit_code}"
     return f"{reason}: {transcript.stderr}" if transcript.stderr else reason
 
@@ -195,6 +198,7 @@ def refused_fields(spec: JobSpec) -> list[str]:
     reserved = RESERVED_PATHS[kind]
     taken = sorted({PurePosixPath(path).parts[0] for path in spec.files} & set(reserved))
     problems += [f"files may not hold {name} or a path under it" for name in taken]
+    problems += refused_model(kind, spec.model)
     return problems
 
 
@@ -315,6 +319,12 @@ class ClaudeCode:
         # A create that was sent can still make the container: its answer
         # comes first, then the removal.
         await asyncio.wait({creating})
+        # Read here: a create that failed after the run was cancelled has no
+        # other reader, and asyncio would report it as never retrieved.
+        if not creating.cancelled() and (error := creating.exception()) is not None:
+            log.warning(
+                "job container create failed", extra={"container": name, "error": str(error)}
+            )
         return await self._remove(name)
 
     async def _start(self, name: str) -> None:
@@ -463,8 +473,15 @@ class ClaudeCode:
             if isinstance(error, DockerError) and error.status < 500:
                 # Docker refused the request, such as for an image that is
                 # not there: another claim would be refused the same way.
+                # Its message names images, volumes and paths: the log only.
+                log.warning(
+                    "Docker refused the job's container",
+                    extra={"job_id": job.id, "container": name, "error": str(error)},
+                )
                 await ended("docker")
-                raise JobFailed(f"Docker refused the job's container: {error}") from error
+                raise JobFailed(
+                    f"Docker refused the job's container (status {error.status})"
+                ) from error
             raise Dropped(f"Docker failed during the job's container: {error}") from error
         if not done or outcome is None:
             await ended("stopped")

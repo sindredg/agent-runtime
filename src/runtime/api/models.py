@@ -37,6 +37,19 @@ RESERVED_PATHS: dict[JobKind, dict[str, str]] = {
 }
 
 
+def refused_model(kind: JobKind, model: str | None) -> list[str]:
+    """A model name the kind cannot pass on as it is.
+
+    The coding agent's command line would read a name that starts with `-`
+    as a flag.
+    """
+    if kind is JobKind.CLAUDE_CODE and model is not None and model.startswith("-"):
+        return [
+            f"model may not start with '-' for kind {kind}: the coding agent reads it as a flag"
+        ]
+    return []
+
+
 class JobSubmission(JobSpec):
     """The body of `POST /jobs`: the job spec plus its kind and limits.
 
@@ -70,6 +83,7 @@ class JobSubmission(JobSpec):
             f"files may not hold {name} or a path under it for kind {kind}: {reserved[name]}"
             for name in taken
         ]
+        problems += refused_model(kind, self.model)
         if problems:
             raise ValueError("; ".join(problems))
         return self

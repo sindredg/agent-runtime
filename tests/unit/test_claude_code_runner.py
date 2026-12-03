@@ -6,7 +6,9 @@ The whole job against the real daemon is in
 """
 
 import asyncio
+import gc
 import json
+import logging
 import struct
 import uuid
 from collections.abc import AsyncIterator
@@ -424,6 +426,7 @@ def test_a_file_for_another_session_does_not_count(tmp_path: Path, events: list[
         {"prompt": "x", "needs_approval": ["run_shell"]},
         {"prompt": "x", "files": {".runtime/prompt": "planted"}},
         {"prompt": "x", "files": {".home/.claude/x": "planted"}},
+        {"prompt": "x", "model": "--help"},
     ],
 )
 def test_a_spec_the_api_refuses_for_the_kind_fails_before_anything_starts(
@@ -462,13 +465,20 @@ def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing
 
 @pytest.mark.parametrize("call", ["created", "attach", "start", "wait", "inspect"])
 def test_a_request_docker_refuses_fails_the_job_after_the_removal(
-    tmp_path: Path, events: list[str], call: str
+    tmp_path: Path, events: list[str], call: str, caplog: pytest.LogCaptureFixture
 ) -> None:
-    run = a_run(tmp_path, events, refuse={call: DockerError(404, "No such image: x")})
+    run = a_run(tmp_path, events, refuse={call: DockerError(404, "No such image: secret-x")})
 
-    with pytest.raises(JobFailed, match=r"Docker refused the job's container: .*404"):
+    with pytest.raises(JobFailed) as failed:
         run.go()
 
+    # Docker's own words name images, volumes and paths: they go to the log only.
+    assert str(failed.value) == "Docker refused the job's container (status 404)"
+    assert "secret-x" not in json.dumps([payload for _, payload in run.writer.steps])
+    (logged,) = [
+        r for r in caplog.records if r.getMessage() == "Docker refused the job's container"
+    ]
+    assert logged.levelno == logging.WARNING and "secret-x" in logged.__dict__["error"]
     assert events[-2:] == [f"remove {NAME}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "docker"
 
@@ -590,6 +600,28 @@ def test_a_create_in_flight_is_answered_before_the_removal(
     assert events[-4:] == ["create", "created", f"remove {NAME}", "step container_ended"]
 
 
+def test_a_create_that_fails_after_a_stop_is_read_and_logged(
+    tmp_path: Path, events: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    refused = DockerError(500, "server error")
+    run = a_run(tmp_path, events, runs=True, create_takes=0.3, refuse={"created": refused})
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while "create" not in run.events:  # noqa: ASYNC110 - the fake has no event for it
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    with caplog.at_level(logging.WARNING):
+        assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+        # A future whose error nobody read is reported when it is collected.
+        gc.collect()
+
+    assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]
+    (logged,) = [r for r in caplog.records if r.getMessage() == "job container create failed"]
+    assert logged.levelno == logging.WARNING
+
+
 def test_a_stop_before_the_container_starts_none(tmp_path: Path, events: list[str]) -> None:
     run = a_run(tmp_path, events)
     run.stop.set()
@@ -615,7 +647,14 @@ def ran_with(tmp_path: Path, events: list[str], **docker: Any) -> tuple[Run, str
     [
         ({"exit_code": 1, "stderr": b"boom"}, "the coding agent ended with exit status 1: boom"),
         ({"stdout": result_line(is_error=True, text="it broke") + b"\n"}, "it broke"),
-        ({"stdout": result_line(is_error="false") + b"\n"}, "ended with exit status 0"),
+        (
+            {"stdout": result_line(is_error="false") + b"\n"},
+            "the coding agent's result does not say is_error is false",
+        ),
+        (
+            {"stdout": json.dumps({"type": "result", "result": "done"}).encode() + b"\n"},
+            "the coding agent's result does not say is_error is false",
+        ),
         ({"stdout": INIT + b"\n"}, "the coding agent ended without a result"),
         ({"exit_code": 137, "oom": True, "stdout": b""}, "ran out of memory"),
     ],
