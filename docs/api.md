@@ -91,7 +91,8 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
-  no `system` and no `needs_approval`, and stays `queued`: no worker runs it yet.
+  no `system` and no `needs_approval`. No worker runs it yet: it stays `queued`
+  until its deadline fails it.
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](approval.md#an-answer-names-its-question).
 - The answers of the cancel route are in

@@ -24,6 +24,7 @@ from runtime.store.jobs import (
     cancel_job,
     claim_job,
     create_job,
+    fail_overdue,
     get_job,
 )
 from runtime.store.kinds import JobKind
@@ -242,6 +243,21 @@ def test_the_claim_does_not_end_a_job_of_a_kind_the_worker_does_not_run(
     assert after == before
     assert ended is not None
     assert ended.status is final
+
+
+def test_the_deadline_check_fails_a_job_of_any_kind(database_url: str) -> None:
+    """A job no worker runs does not stay queued past its deadline: the check ends it."""
+
+    async def body(conn: AsyncConnection) -> tuple[list[UUID], Job | None]:
+        job = await job_of(conn, JobKind.CLAUDE_CODE)
+        await _past_deadline(conn, job)
+        ended = await fail_overdue(conn)
+        return [one.id for one in ended], await get_job(conn, job.id)
+
+    ended, job = in_transaction(database_url, body)
+    assert job is not None
+    assert job.id in ended
+    assert job.status is JobStatus.FAILED
 
 
 # The list

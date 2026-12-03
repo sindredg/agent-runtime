@@ -86,8 +86,7 @@ erDiagram
 - `lease_epoch` counts every claim that handed the job out. `takeovers`
   counts only claims of a `running` job whose lease had expired
   ([ADR 0006](adr/0006-count-takeovers-apart-from-claims.md)).
-- Index `jobs_claim_order` on (`created_at`, `id`) covers `queued`, `waiting`
-  and `running` jobs. The claim reads it.
+- Index `jobs_claim_order` on (`created_at`, `id`), of `queued`, `waiting` and `running` jobs, serves the claim.
 - Index `jobs_open_deadline` on (`deadline`), of jobs not final, serves the deadline check.
 - Index `jobs_status_id` on (`status`, `id`) serves the job list's status filter.
 - The statement that parks a job writes its `notifications` row, for the
@@ -95,7 +94,8 @@ erDiagram
   ([ADR 0029](adr/0029-notify-from-a-row-the-park-writes.md)). Every
   worker with `NOTIFY_URL` set sends them, one row per claim.
 
-`src/runtime/store/schema.py` mirrors the tables. A test fails when they differ.
+`src/runtime/store/schema.py` mirrors the tables. A test fails when they differ. It does not
+compare the CHECK constraints or the WHERE clauses of the partial indexes.
 
 ## Step kinds
 

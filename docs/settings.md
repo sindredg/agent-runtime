@@ -15,8 +15,7 @@ flowchart LR
     C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
 ```
 
-- In `.env`, `API_PORT` is the host port the stack publishes the API on.
-  Inside the container the API listens on `0.0.0.0:8000`.
+- `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
 - The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
   the fake tracker on 8002 and the fake receiver on 8003, all on `127.0.0.1` only.
 
@@ -45,6 +44,7 @@ flowchart LR
   `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer
   approves ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and `make long-job-claude` have none: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
+- `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
 - `make up-claude`, `make kills-claude` and `make long-job-claude` first start Postgres alone, without the key,
   and start no worker while it holds a job that is not final: a worker with the key would take it. `make clean` deletes it.
 
