@@ -16,6 +16,43 @@ class FramingError(SandboxError):
     """The bytes are not Docker's frames."""
 
 
+class Frames:
+    """Splits Docker's stream into the payloads of its frames, with their stream."""
+
+    def __init__(self) -> None:
+        self._header = bytearray()
+        # The stream of the current frame, and its payload bytes still to come.
+        self._stream = 0
+        self._left = 0
+
+    def split(self, chunk: bytes) -> list[tuple[int, memoryview]]:
+        """The payload pieces in `chunk`, as (1 stdout or 2 stderr, bytes).
+
+        A frame split across chunks comes out in pieces. Raises FramingError
+        on a bad header.
+        """
+        pieces: list[tuple[int, memoryview]] = []
+        view = memoryview(chunk)
+        while view:
+            if self._left == 0:
+                needed = HEADER_SIZE - len(self._header)
+                self._header += view[:needed]
+                view = view[needed:]
+                if len(self._header) < HEADER_SIZE:
+                    break
+                if self._header[0] not in _STREAMS or any(self._header[1:4]):
+                    raise FramingError(f"not a frame header: {bytes(self._header)!r}")
+                self._stream = self._header[0]
+                self._left = int.from_bytes(self._header[4:], "big")
+                self._header.clear()
+                continue
+            data = view[: self._left]
+            view = view[len(data) :]
+            self._left -= len(data)
+            pieces.append((self._stream, data))
+        return pieces
+
+
 class Output:
     """The output of one command: stdout and stderr in the order they arrived.
 
@@ -28,9 +65,7 @@ class Output:
         self.kept = bytearray()
         # Payload bytes received, kept or not.
         self.total = 0
-        self._header = bytearray()
-        # Payload bytes of the current frame still to come.
-        self._left = 0
+        self._frames = Frames()
 
     @property
     def truncated(self) -> bool:
@@ -38,22 +73,7 @@ class Output:
 
     def feed(self, chunk: bytes) -> None:
         """Take the next chunk of the stream. Raises FramingError on a bad header."""
-        view = memoryview(chunk)
-        while view:
-            if self._left == 0:
-                needed = HEADER_SIZE - len(self._header)
-                self._header += view[:needed]
-                view = view[needed:]
-                if len(self._header) < HEADER_SIZE:
-                    return
-                if self._header[0] not in _STREAMS or any(self._header[1:4]):
-                    raise FramingError(f"not a frame header: {bytes(self._header)!r}")
-                self._left = int.from_bytes(self._header[4:], "big")
-                self._header.clear()
-                continue
-            data = view[: self._left]
-            view = view[len(data) :]
-            self._left -= len(data)
+        for _, data in self._frames.split(chunk):
             self.total += len(data)
             room = self.limit - len(self.kept)
             if room > 0:

@@ -1,0 +1,779 @@
+"""The runner of `claude_code` jobs against a stand-in for Docker.
+
+The order of one start, what its outcome is, and when its container goes.
+The whole job against the real daemon is in
+`tests/integration/test_claude_code_job.py`.
+"""
+
+import asyncio
+import json
+import struct
+import uuid
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from runtime.config import ClaudeCodeConfig
+from runtime.sandbox.docker import DockerError, SandboxError
+from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.store.held import LeaseLost
+from runtime.store.jobs import Job
+from runtime.store.payload import check_json
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step, StepKind
+from runtime.worker.agent import AgentSettings
+from runtime.worker.claude_code import (
+    CONTINUE,
+    LINE_LIMIT,
+    ClaudeCode,
+    Transcript,
+    command,
+    failure,
+    run_claude_code_job,
+)
+from runtime.worker.halt import Halt, Halted, HaltReason
+from runtime.worker.held_job import Dropped, HeldJob, JobFailed, Outcome, hold, run_held
+from runtime.worker.lease import Lease
+
+JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
+SESSION = uuid.UUID("11111111-2222-4333-8444-555555555555")
+NOW = datetime.now(UTC)
+CONFIG = ClaudeCodeConfig(image="claude-code:test", memory=512 * MIB, pids=128, cpus=1.5)
+NAME = f"agent-runtime-claude-code-{JOB}-3"
+
+
+def frame(stream: int, data: bytes) -> bytes:
+    return struct.pack(">BxxxI", stream, len(data)) + data
+
+
+def result_line(*, is_error: object = False, text: str = "done", **more: object) -> bytes:
+    return json.dumps({"type": "result", "is_error": is_error, "result": text, **more}).encode()
+
+
+INIT = json.dumps({"type": "system", "subtype": "init", "session_id": str(SESSION)}).encode()
+GOOD = INIT + b"\n" + result_line() + b"\n"
+
+
+class FakeDocker:
+    """Answers the runner's calls and logs them in `events`, with the steps written.
+
+    Like Docker, a container's output reaches only the attachments made
+    before its start.
+    """
+
+    def __init__(
+        self,
+        events: list[str],
+        *,
+        stdout: bytes = GOOD,
+        stderr: bytes = b"",
+        exit_code: int = 0,
+        oom: bool = False,
+        refuse: dict[str, SandboxError] | None = None,
+        runs: bool = False,
+        create_takes: float = 0.0,
+        found: list[dict[str, Any]] | None = None,
+    ) -> None:
+        self.events = events
+        self.stdout = stdout
+        self.stderr = stderr
+        self.exit_code = exit_code
+        self.oom = oom
+        self.refuse = refuse or {}
+        # Keeps running until it is removed.
+        self.runs = runs
+        self.create_takes = create_takes
+        self.found = found or []
+        self.body: dict[str, Any] = {}
+        self._attached: list[asyncio.Queue[bytes | None]] = []
+        self._started = False
+        self.removed = asyncio.Event()
+
+    def _answer(self, call: str) -> None:
+        self.events.append(call)
+        if call in self.refuse:
+            raise self.refuse[call]
+
+    async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
+        self._answer("list")
+        return self.found
+
+    async def remove(self, name: str) -> None:
+        self.events.append(f"remove {name}")
+        self.removed.set()
+        for queue in self._attached:
+            queue.put_nowait(None)
+        if "remove" in self.refuse:
+            raise self.refuse["remove"]
+
+    async def create(self, name: str, body: dict[str, Any]) -> None:
+        self.events.append("create")
+        self.body = body
+        await asyncio.sleep(self.create_takes)
+        self._answer("created")
+
+    @asynccontextmanager
+    async def attach(self, name: str) -> AsyncIterator[AsyncIterator[bytes]]:
+        self._answer("attach")
+        queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        self._attached.append(queue)
+        if self._started and not self.runs:
+            # Attached after the end: the output is gone.
+            queue.put_nowait(None)
+
+        async def stream() -> AsyncIterator[bytes]:
+            while (chunk := await queue.get()) is not None:
+                yield chunk
+
+        yield stream()
+
+    async def start(self, name: str) -> None:
+        self._answer("start")
+        self._started = True
+        for queue in self._attached:
+            for stream, data in ((1, self.stdout), (2, self.stderr)):
+                if data:
+                    queue.put_nowait(frame(stream, data))
+            if not self.runs:
+                queue.put_nowait(None)
+
+    async def wait(self, name: str) -> int:
+        self._answer("wait")
+        return self.exit_code
+
+    async def inspect(self, name: str) -> dict[str, Any]:
+        self._answer("inspect")
+        return {"State": {"OOMKilled": self.oom}}
+
+
+class Writer:
+    """Records the steps the worker writes, checked as the store checks them."""
+
+    def __init__(self, events: list[str]) -> None:
+        self.events = events
+        self.steps: list[tuple[StepKind, dict[str, Any]]] = []
+
+    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> None:
+        check_json(payload)
+        self.events.append(f"step {kind}")
+        self.steps.append((kind, payload))
+
+    def payload(self, kind: StepKind) -> dict[str, Any]:
+        (found,) = [payload for step, payload in self.steps if step is kind]
+        return found
+
+
+def job(spec: dict[str, Any] | None = None) -> Job:
+    return Job(
+        id=JOB,
+        status=JobStatus.RUNNING,
+        spec=spec or {"prompt": "Build it."},
+        token_budget=1000,
+        tokens_used=0,
+        deadline=NOW + timedelta(hours=1),
+        not_before=None,
+        lease_owner="w",
+        lease_expires_at=None,
+        lease_epoch=3,
+        takeovers=0,
+        cancel_requested=False,
+        error=None,
+        created_at=NOW,
+    )
+
+
+def started(session: uuid.UUID = SESSION) -> Step:
+    payload = {"container": "c", "epoch": 2, "image": "i", "session_id": str(session)}
+    return Step(JOB, 1, StepKind.CONTAINER_STARTED, {**payload, "resume": False}, 2, NOW)
+
+
+class Run:
+    """One claim of a job by the runner, with the stand-ins it used."""
+
+    def __init__(self, tmp_path: Path, docker: FakeDocker, events: list[str]) -> None:
+        self.root = tmp_path / "workspaces"
+        self.docker = docker
+        self.events = events
+        self.writer = Writer(events)
+        self.stop = asyncio.Event()
+        self.lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+        self.halt = Halt(JOB)
+
+    def go(
+        self,
+        spec: dict[str, Any] | None = None,
+        *,
+        steps: list[Step] | None = None,
+        left: float = 600.0,
+        during: Any = None,
+    ) -> Outcome:
+        """Run the claim. `during`, if given, is awaited beside it."""
+
+        async def time_left(engine: Any, deadline: datetime) -> float:
+            return left
+
+        async def scenario() -> Outcome:
+            runner = ClaudeCode(self.docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+            running = HeldJob(
+                job(spec),
+                self.lease,
+                self.halt,
+                self.stop,
+                self.writer,  # type: ignore[arg-type]
+                steps or [],
+            )
+            settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=self.root)
+            claim = asyncio.ensure_future(runner.run(None, running, settings, time_left))  # type: ignore[arg-type]
+            if during is not None:
+                await during(self)
+            async with asyncio.timeout(10):
+                return await claim
+
+        return asyncio.run(scenario())
+
+    @property
+    def prompt(self) -> str:
+        return (self.root / str(JOB) / ".runtime" / "prompt").read_text()
+
+
+@pytest.fixture
+def events() -> list[str]:
+    return []
+
+
+def a_run(tmp_path: Path, events: list[str], **docker: Any) -> Run:
+    return Run(tmp_path, FakeDocker(events, **docker), events)
+
+
+# One start, in order
+
+
+def test_a_start_attaches_before_it_starts_and_removes_its_container_after_its_end(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    outcome = run.go()
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert events == [
+        "list",
+        "step container_started",
+        "create",
+        "created",
+        "attach",
+        "start",
+        "wait",
+        "inspect",
+        f"remove {NAME}",
+        "step container_ended",
+    ]
+
+
+def test_the_steps_say_what_was_started_and_how_it_ended(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+    run.go()
+
+    started_payload = run.writer.payload(StepKind.CONTAINER_STARTED)
+    session = started_payload.pop("session_id")
+    assert uuid.UUID(session).version == 4
+    assert started_payload == {
+        "container": NAME,
+        "epoch": 3,
+        "image": "claude-code:test",
+        "resume": False,
+    }
+    assert run.writer.payload(StepKind.CONTAINER_ENDED) == {
+        "container": NAME,
+        "ended": "finished",
+        "exit_code": 0,
+        "oom_killed": False,
+        "is_error": False,
+        "result": "done",
+        "lines_skipped": 0,
+    }
+
+
+def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    run.go({"prompt": "--dangerously-do-anything", "model": "opus-ish"})
+
+    body = run.docker.body
+    session = run.writer.payload(StepKind.CONTAINER_STARTED)["session_id"]
+    assert body["Image"] == "claude-code:test"
+    assert body["User"] == "10001:10001"
+    assert body["WorkingDir"] == "/workspace"
+    assert body["Env"] == ["HOME=/workspace/.home"]
+    assert body["Labels"] == {
+        LABEL: "1",
+        JOB_LABEL: str(JOB),
+        EPOCH_LABEL: "3",
+        KIND_LABEL: "claude_code",
+    }
+    host = body["HostConfig"]
+    assert host["Init"] is True
+    assert host["NetworkMode"] == "none"
+    assert body["NetworkDisabled"] is True
+    assert (host["Memory"], host["MemorySwap"], host["PidsLimit"], host["NanoCpus"]) == (
+        512 * MIB,
+        512 * MIB,
+        128,
+        1_500_000_000,
+    )
+    assert host["Mounts"][0]["VolumeOptions"]["Subpath"] == str(JOB)
+    assert host["CapDrop"] == ["ALL"] and host["ReadonlyRootfs"] is True
+    assert body["Cmd"] == [
+        "/usr/bin/timeout",
+        "--signal=KILL",
+        "--",
+        "602",
+        "/bin/sh",
+        "-c",
+        'exec "$@" < /workspace/.runtime/prompt',
+        "sh",
+        "claude",
+        "-p",
+        "--output-format",
+        "stream-json",
+        "--verbose",
+        "--model",
+        "opus-ish",
+        "--session-id",
+        session,
+    ]
+    # The prompt is a file on stdin, never an argument.
+    assert run.prompt == "--dangerously-do-anything"
+
+
+def test_the_timeout_is_whole_seconds_also_for_a_long_job() -> None:
+    cmd = command(999_999.2, "m", SESSION, resume=True)
+    assert cmd[3] == "1000002"
+    assert cmd[-2:] == ["--resume", str(SESSION)]
+
+
+def test_the_model_is_the_workers_when_the_spec_names_none(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    run.go()
+    cmd = run.docker.body["Cmd"]
+    assert cmd[cmd.index("--model") + 1] == "m"
+
+
+# The session
+
+
+def session_file(run: Run, session: uuid.UUID = SESSION) -> Path:
+    path = run.root / str(JOB) / ".home/.claude/projects/-workspace" / f"{session}.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text("{}\n")
+    return path
+
+
+def test_a_later_start_resumes_the_recorded_session_when_its_file_is_there(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    (run.root / str(JOB)).mkdir(parents=True)
+    session_file(run)
+
+    run.go(steps=[started()])
+
+    assert run.docker.body["Cmd"][-2:] == ["--resume", str(SESSION)]
+    assert run.writer.payload(StepKind.CONTAINER_STARTED)["resume"] is True
+    assert run.prompt == CONTINUE
+
+
+def test_a_later_start_without_the_session_file_starts_it_again_with_the_task(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    run.go({"prompt": "Build it."}, steps=[started()])
+
+    assert run.docker.body["Cmd"][-2:] == ["--session-id", str(SESSION)]
+    payload = run.writer.payload(StepKind.CONTAINER_STARTED)
+    assert (payload["session_id"], payload["resume"]) == (str(SESSION), False)
+    assert run.prompt == "Build it."
+
+
+def test_a_file_for_another_session_does_not_count(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+    (run.root / str(JOB)).mkdir(parents=True)
+    session_file(run, uuid.uuid4())
+
+    run.go(steps=[started()])
+
+    assert run.docker.body["Cmd"][-2:] == ["--session-id", str(SESSION)]
+
+
+# What ends a start
+
+
+@pytest.mark.parametrize(
+    "spec",
+    [
+        {"prompt": "x", "scope": [{"host": "lab.example"}]},
+        {"prompt": "x", "system": "be brief"},
+        {"prompt": "x", "needs_approval": ["run_shell"]},
+        {"prompt": "x", "files": {".runtime/prompt": "planted"}},
+        {"prompt": "x", "files": {".home/.claude/x": "planted"}},
+    ],
+)
+def test_a_spec_the_api_refuses_for_the_kind_fails_before_anything_starts(
+    tmp_path: Path, events: list[str], spec: dict[str, Any]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    with pytest.raises(JobFailed, match="does not fit its kind"):
+        run.go(spec)
+
+    assert events == []
+    assert not run.root.exists()
+
+
+def test_a_deadline_already_past_creates_no_container(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+
+    with pytest.raises(Halted) as halted:
+        run.go(left=0.0)
+
+    assert halted.value.reason is HaltReason.DEADLINE
+    assert "create" not in events
+
+
+def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, refuse={"list": SandboxError("Docker could not be reached")})
+
+    with pytest.raises(Dropped, match="earlier containers were not removed"):
+        run.go()
+
+    assert run.writer.steps == []
+    assert "create" not in events
+
+
+@pytest.mark.parametrize("call", ["created", "attach", "start", "wait", "inspect"])
+def test_a_request_docker_refuses_fails_the_job_after_the_removal(
+    tmp_path: Path, events: list[str], call: str
+) -> None:
+    run = a_run(tmp_path, events, refuse={call: DockerError(404, "No such image: x")})
+
+    with pytest.raises(JobFailed, match=r"Docker refused the job's container: .*404"):
+        run.go()
+
+    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "docker"
+
+
+@pytest.mark.parametrize(
+    ("call", "error"),
+    [
+        ("created", DockerError(500, "server error")),
+        ("start", SandboxError("Docker did not answer the start in 10 s")),
+        ("wait", SandboxError("Docker could not be reached")),
+        ("inspect", DockerError(503, "busy")),
+    ],
+)
+def test_a_docker_failure_that_may_pass_drops_the_job_after_the_removal(
+    tmp_path: Path, events: list[str], call: str, error: SandboxError
+) -> None:
+    run = a_run(tmp_path, events, refuse={call: error})
+
+    with pytest.raises(Dropped, match="Docker failed during the job's container"):
+        run.go()
+
+    assert events[-1] == f"remove {NAME}"
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_frame_docker_did_not_send_drops_the_job(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+    run.docker.stdout = b""
+    run.docker.stderr = b""
+    real_start = run.docker.start
+
+    async def start(name: str) -> None:
+        await real_start(name)
+        run.docker._attached[0].put_nowait(b"\x07\x00\x00\x00\x00\x00\x00\x01x")
+
+    run.docker.start = start  # type: ignore[method-assign]
+    run.docker.runs = True
+    with pytest.raises(Dropped, match="not a frame header"):
+        run.go()
+
+
+def test_a_removal_that_fails_at_the_end_still_leaves_the_outcome(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, refuse={"remove": DockerError(500, "busy")})
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "finished"
+
+
+# The worker's own kill
+
+
+async def when_running(run: Run) -> None:
+    async with asyncio.timeout(5):
+        while "start" not in run.events:  # noqa: ASYNC110 - the fake has no event for it
+            await asyncio.sleep(0.01)
+
+
+def test_a_stop_removes_the_container_then_releases_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def stop(run: Run) -> None:
+        await when_running(run)
+        run.stop.set()
+
+    assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "stopped"
+
+
+@pytest.mark.parametrize("reason", list(HaltReason))
+def test_a_halt_removes_the_container_then_says_why_it_ended(
+    tmp_path: Path, events: list[str], reason: HaltReason
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def halt(run: Run) -> None:
+        await when_running(run)
+        run.halt.set(reason)
+
+    with pytest.raises(Halted):
+        run.go(during=halt)
+
+    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == reason.value
+
+
+def test_a_lost_lease_removes_the_container_and_writes_no_end(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def lose(run: Run) -> None:
+        await when_running(run)
+        run.lease.mark_lost()
+
+    with pytest.raises(LeaseLost):
+        run.go(during=lose)
+
+    assert events[-1] == f"remove {NAME}"
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_create_in_flight_is_answered_before_the_removal(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True, create_takes=0.3)
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while "create" not in run.events:  # noqa: ASYNC110 - the fake has no event for it
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+    assert events[-4:] == ["create", "created", f"remove {NAME}", "step container_ended"]
+
+
+def test_a_stop_before_the_container_starts_none(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+    run.stop.set()
+
+    assert run.go() == Outcome(JobStatus.QUEUED)
+    assert events == []
+
+
+# The outcome
+
+
+def ran_with(tmp_path: Path, events: list[str], **docker: Any) -> tuple[Run, str | None]:
+    run = a_run(tmp_path, events, **docker)
+    try:
+        run.go()
+    except JobFailed as failed:
+        return run, str(failed)
+    return run, None
+
+
+@pytest.mark.parametrize(
+    ("docker", "reason"),
+    [
+        ({"exit_code": 1, "stderr": b"boom"}, "the coding agent ended with exit status 1: boom"),
+        ({"stdout": result_line(is_error=True, text="it broke") + b"\n"}, "it broke"),
+        ({"stdout": result_line(is_error="false") + b"\n"}, "ended with exit status 0"),
+        ({"stdout": INIT + b"\n"}, "the coding agent ended without a result"),
+        ({"exit_code": 137, "oom": True, "stdout": b""}, "ran out of memory"),
+    ],
+)
+def test_only_exit_0_with_a_result_that_is_not_an_error_succeeds(
+    tmp_path: Path, events: list[str], docker: dict[str, Any], reason: str
+) -> None:
+    _, failed = ran_with(tmp_path, events, **docker)
+    assert failed is not None and reason in failed
+
+
+def test_a_result_text_that_cannot_be_stored_does_not_fail_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run, failed = ran_with(tmp_path, events, stdout=result_line(text="nul \x00 here") + b"\n")
+
+    assert failed is None
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["result"] == (
+        "the result cannot be stored as text"
+    )
+
+
+def test_an_oom_kill_is_in_the_end_step(tmp_path: Path, events: list[str]) -> None:
+    run, failed = ran_with(tmp_path, events, exit_code=137, oom=True, stdout=b"")
+    assert failed == "the coding agent's container ran out of memory"
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["oom_killed"] is True
+
+
+# Reading the output
+
+
+def transcript(*chunks: bytes) -> Transcript:
+    read = Transcript(line_limit=64, tail_limit=8)
+    for chunk in chunks:
+        read.feed(chunk)
+    read.close()
+    return read
+
+
+def test_the_last_result_line_is_kept() -> None:
+    first = result_line(text="first") + b"\n"
+    last = result_line(text="last")
+    read = transcript(frame(1, b"not json\n" + first), frame(1, last))
+    assert read.result is not None and read.result["result"] == "last"
+
+
+def test_a_line_split_across_frames_is_read_whole() -> None:
+    line = result_line(text="split")
+    read = transcript(frame(1, line[:10]), frame(2, b"err"), frame(1, line[10:] + b"\n"))
+    assert read.result is not None and read.result["result"] == "split"
+
+
+def test_a_line_over_the_limit_is_skipped_and_counted() -> None:
+    big = result_line(text="x" * 64) + b"\n"
+    small = result_line(text="ok") + b"\n"
+    assert len(small) - 1 <= 64 < len(big) - 1
+    read = transcript(frame(1, big[:30]), frame(1, big[30:] + small))
+    assert read.skipped == 1
+    assert read.result is not None and read.result["result"] == "ok"
+
+
+def test_a_line_of_exactly_the_limit_is_read() -> None:
+    line = result_line(text="")
+    line = result_line(text="y" * (64 - len(line)))
+    assert len(line) == 64
+    read = transcript(frame(1, line + b"\n"))
+    assert read.skipped == 0 and read.result is not None
+
+
+def test_the_end_of_stderr_is_kept_and_decoded() -> None:
+    read = transcript(frame(2, b"start..."), frame(2, b"the end\xff"))
+    assert read.stderr == "the end\ufffd"
+
+
+def test_deep_nesting_is_not_a_result() -> None:
+    read = Transcript()
+    read.feed(frame(1, b"[" * 100_000 + b"\n"))
+    read.close()
+    assert read.result is None
+
+
+def test_the_real_limit_is_one_mib() -> None:
+    assert LINE_LIMIT == 1024 * 1024
+    read = Transcript()
+    read.feed(frame(1, result_line(text="z" * (100 * 1024)) + b"\n"))
+    assert read.result is not None and read.skipped == 0
+
+
+def test_a_result_after_skipped_lines_still_counts_them_in_a_failure() -> None:
+    read = Transcript(line_limit=16)
+    read.feed(frame(1, b"x" * 40 + b"\n"))
+    read.close()
+    reason = failure(0, False, read)
+    assert reason == "the coding agent ended without a result; 1 lines over 1 MiB skipped"
+
+
+# A job the worker drops
+
+
+class Unused:
+    """An engine nothing may use: a dropped job writes nothing."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise AssertionError(f"the engine was used: {name}")
+
+
+def test_a_dropped_job_is_left_as_it_is() -> None:
+    async def read(engine: Any, job_id: uuid.UUID) -> list[Step]:
+        return []
+
+    async def left(engine: Any, deadline: datetime) -> float:
+        return 600.0
+
+    async def body(running: HeldJob) -> Outcome:
+        raise Dropped("Docker could not be reached")
+
+    async def scenario() -> JobStatus | None:
+        engine: Any = Unused()
+
+        async def run(lease: Lease, halt: Halt) -> JobStatus:
+            return await run_held(
+                engine, job(), lease, asyncio.Event(), halt, body, read=read, time_left=left
+            )
+
+        return await hold(engine, job(), run, lease=timedelta(seconds=30), heartbeat=10.0)
+
+    assert asyncio.run(scenario()) is None
+
+
+def test_a_dropped_job_keeps_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from runtime.worker import claude_code
+
+    workspace = tmp_path / str(JOB)
+    workspace.mkdir()
+
+    async def dropped(*args: Any, **named: Any) -> None:
+        return None
+
+    monkeypatch.setattr(claude_code, "hold", dropped)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+
+    assert status is None
+    assert workspace.is_dir()
+
+
+def test_a_final_job_loses_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from runtime.worker import claude_code
+
+    workspace = tmp_path / str(JOB)
+    workspace.mkdir()
+
+    async def finished(*args: Any, **named: Any) -> JobStatus:
+        return JobStatus.FAILED
+
+    monkeypatch.setattr(claude_code, "hold", finished)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+
+    assert status is JobStatus.FAILED
+    assert not workspace.exists()

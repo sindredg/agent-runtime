@@ -35,7 +35,7 @@ class StepKind(StrEnum):
     # the next window (ADR 0033).
     SUMMARY = "summary"
     # A `claude_code` job's container was started, and it ended (migration
-    # 0014). No worker writes them yet.
+    # 0014, ADR 0042).
     CONTAINER_STARTED = "container_started"
     CONTAINER_ENDED = "container_ended"
 

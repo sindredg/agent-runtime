@@ -2,8 +2,9 @@
 
 The worker holds the job through a lease. A heartbeat renews it while the
 job runs, and every write is fenced by the lease epoch. A worker that finds
-its lease gone, or cannot reach the database, drops the job: it writes
-nothing more and leaves the status to whoever holds the job next.
+its lease gone, cannot reach the database, or cannot do what the job needs
+for now (Dropped), drops the job: it writes nothing more and leaves the
+status to whoever holds the job next.
 
 `hold` keeps the lease, the heartbeat and the cancel watcher for one run.
 `run_held` reads the step log and the deadline, runs a body, and writes the
@@ -48,6 +49,15 @@ class StoreUnreachable(Exception):
 
 class FailureRefused(StoreUnreachable):
     """The database refused the write that fails the job. The job is dropped."""
+
+
+class Dropped(Exception):
+    """The worker gives the job up and writes nothing: the next claim takes it over.
+
+    For a failure that may pass, such as a Docker daemon that cannot be
+    reached. Each such claim counts as a takeover, so a failure that lasts
+    ends the job at the takeover limit.
+    """
 
 
 # The longest error text a step keeps, for a wait and for a failed job. The
@@ -238,7 +248,7 @@ async def run_held(
     The job is halted at its deadline, by the database clock: the time left
     is read once, here, and a timer kept on the worker's clock.
 
-    Raises LeaseLost or StoreUnreachable when the worker has to drop the job.
+    Raises LeaseLost, StoreUnreachable or Dropped when the worker has to drop the job.
     """
     steps = await stored(read(engine, job.id))
     writer = StepWriter(engine, lease, last_seq=steps[-1].seq if steps else 0)
@@ -261,7 +271,7 @@ async def run_held(
             failure = DEADLINE_ERROR
     except JobFailed as error:
         failure = str(error)
-    except LeaseLost, StoreUnreachable:
+    except LeaseLost, StoreUnreachable, Dropped:
         raise
     except Exception as error:
         log_failure(log, "job crashed", error, job_id=job.id)
@@ -339,8 +349,8 @@ async def hold(
     sent. Left out, the lease is counted from now. A requested cancel is
     seen within a second and sets the halt `run` gets.
 
-    Returns None when the worker dropped the job: `run` raised LeaseLost or
-    StoreUnreachable. Nothing is written then; the job stays as it is.
+    Returns None when the worker dropped the job: `run` raised LeaseLost,
+    StoreUnreachable or Dropped. Nothing is written then; the job stays as it is.
     """
     held_lease = Lease(
         job.id,
@@ -364,6 +374,12 @@ async def hold(
             "job dropped: the database refused its failure"
             if isinstance(error, FailureRefused)
             else "job dropped: the database could not be reached",
+            extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "error": str(error)},
+        )
+        return None
+    except Dropped as error:
+        log.warning(
+            "job dropped: it cannot go on for now",
             extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "error": str(error)},
         )
         return None
