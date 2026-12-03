@@ -5,6 +5,7 @@ the container's own deadline (ADR 0043). Uses the stub and the helpers of
 `test_claude_code_job`.
 """
 
+import asyncio
 import time
 from typing import Any
 
@@ -13,13 +14,29 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.sandbox.docker import Docker, SandboxError
 from runtime.sandbox.runner import MIB
-from runtime.store.jobs import Job
+from runtime.store.jobs import Job, cancel_job
+from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.tools.base import ToolRegistry
 from runtime.worker.claude_code import container_name, run_claude_code_job
+from runtime.worker.loop import work
+from runtime.worker.workspace import prepare_workspace
 
-from .test_claude_code_job import Claude, claim, exists, of, read, spec, submit
+from .conftest import expire_lease
+from .test_claude_code_job import (
+    Claude,
+    claim,
+    exists,
+    labelled,
+    of,
+    read,
+    spec,
+    submit,
+    until,
+)
 from .test_claude_code_job import claude as claude
+from .test_claude_code_job import made as made
 from .test_claude_code_job import stub_image as stub_image
 from .test_sandbox import docker_cli, our_containers
 from .test_sandbox import workspace_volume as workspace_volume
@@ -99,3 +116,49 @@ def test_a_container_the_worker_could_not_remove_keeps_the_workspace(claude: Cla
         assert claude.workspace(job.id).is_dir()
     finally:
         docker_cli("rm", "--force", name)
+
+
+# The claim that ends a job
+
+
+def test_a_claim_that_ends_a_job_removes_its_containers_of_every_epoch_then_its_workspace(
+    claude: Claude, made: list[str]
+) -> None:
+    async def body(engine: AsyncEngine, docker: Docker) -> Job:
+        job_id = await submit(engine, spec())
+        first = await claim(engine)
+        async with engine.begin() as conn:
+            await expire_lease(conn, job_id)
+        second = await claim(engine, "w2")
+        made.extend(labelled(job_id, epoch) for epoch in (first.lease_epoch, second.lease_epoch))
+        workspace = prepare_workspace(claude.root, job_id, {"a.txt": "a"})
+        # Cancelled while held, then its worker is gone: the next claim ends it.
+        async with engine.begin() as conn:
+            await cancel_job(conn, job_id)
+            await expire_lease(conn, job_id)
+        stop = asyncio.Event()
+        loop = asyncio.create_task(
+            work(
+                engine,
+                provider=None,  # type: ignore[arg-type]
+                tools=ToolRegistry(),
+                settings=claude.settings(),
+                worker_id="w3",
+                poll_interval=0.05,
+                stop=stop,
+                kinds=(JobKind.CLAUDE_CODE,),
+                claude_code=claude.runner(docker),
+            )
+        )
+        try:
+            # In the background, beside the loop: waited for with a bound.
+            await until(lambda: not any(map(exists, made)) and not workspace.exists(), seconds=30)
+        finally:
+            stop.set()
+            await loop
+        return (await read(engine, job_id))[0]
+
+    job = claude.run(body)
+
+    assert job.status is JobStatus.CANCELLED
+    assert not any(map(exists, made))

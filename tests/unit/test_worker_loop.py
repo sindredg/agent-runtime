@@ -1,6 +1,8 @@
 """The worker's outer loop: it keeps going through failures and stops when told."""
 
 import asyncio
+import dataclasses
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -8,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from runtime.sandbox.docker import SandboxError
 from runtime.store.engine import create_engine
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
@@ -60,6 +63,8 @@ def run_work(
     stop_after: float | None = None,
     until: Callable[[], bool] | None = None,
     kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
+    settings: AgentSettings = SETTINGS,
+    runner: Any = RUNNER,
 ) -> None:
     """Run the work loop against a database that is not there, then stop it.
 
@@ -86,12 +91,12 @@ def run_work(
                     engine,
                     provider=None,  # type: ignore[arg-type]
                     tools=ToolRegistry(),
-                    settings=SETTINGS,
+                    settings=settings,
                     worker_id="w",
                     poll_interval=0.01,
                     stop=stop,
                     kinds=kinds,
-                    claude_code=RUNNER if JobKind.CLAUDE_CODE in kinds else None,
+                    claude_code=runner if JobKind.CLAUDE_CODE in kinds else None,
                 )
         finally:
             if watcher is not None:
@@ -277,3 +282,109 @@ def test_a_worker_that_claims_claude_code_jobs_needs_their_runner() -> None:
 
     with pytest.raises(ValueError, match="needs their runner"):
         asyncio.run(scenario())
+
+
+# Ended `claude_code` jobs
+
+
+class NoConnection:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *error: object) -> None:
+        return None
+
+
+class EndedJob:
+    lease_epoch = 2
+    takeovers = 0
+
+    def __init__(self, kind: JobKind) -> None:
+        self.id = uuid.uuid4()
+        self.kind = kind
+
+
+class Containers:
+    """The runner of `claude_code` jobs, as far as the removal of an ended job goes."""
+
+    def __init__(self, *, fails: bool = False) -> None:
+        self.fails = fails
+        self.asked: list[uuid.UUID] = []
+        self.release = asyncio.Event()
+
+    async def remove_all(self, job_id: uuid.UUID) -> int:
+        self.asked.append(job_id)
+        if self.fails:
+            raise SandboxError("Docker could not be reached")
+        await self.release.wait()
+        return 1
+
+
+def claims_once(ended: EndedJob, claimed: Any = None) -> Callable[..., Any]:
+    """A claim that ends `ended` and hands out `claimed`, then finds nothing."""
+    calls = 0
+
+    async def claim(conn: object, *, failed: list[Any], **named: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            return None
+        failed.append(ended)
+        return claimed
+
+    return claim
+
+
+def test_a_job_whose_containers_cannot_be_removed_keeps_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    ended = EndedJob(JobKind.CLAUDE_CODE)
+    workspace = tmp_path / str(ended.id)
+    workspace.mkdir()
+    runner = Containers(fails=True)
+    monkeypatch.setattr(loop, "claim_job", claims_once(ended))
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
+
+    def logged() -> bool:
+        return any(
+            r.getMessage() == "containers of an ended job not removed" for r in caplog.records
+        )
+
+    settings = dataclasses.replace(SETTINGS, workspace_root=tmp_path)
+    run_work(until=logged, kinds=(JobKind.CLAUDE_CODE,), settings=settings, runner=runner)
+
+    assert runner.asked == [ended.id]
+    # A container may still run there. The sweep removes it, then the workspace.
+    assert workspace.is_dir()
+
+
+def test_the_removal_of_an_ended_job_does_not_hold_up_the_claimed_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its Docker calls run beside the claimed job, which would otherwise wait without a lease
+    renewal. One still under way when the loop ends is cancelled: the sweep takes it."""
+    ended = EndedJob(JobKind.CLAUDE_CODE)
+    workspace = tmp_path / str(ended.id)
+    workspace.mkdir()
+    runner = Containers()
+    claimed = EndedJob(JobKind.CLAUDE_CODE)
+    ran: list[bool] = []
+
+    async def run(engine: object, runner_: object, job: Any, *a: Any, **k: Any) -> None:
+        async with asyncio.timeout(2):
+            while not runner.asked:  # noqa: ASYNC110 - the stand-in has no event for it
+                await asyncio.sleep(0.01)
+        # The removal has begun and has not ended.
+        ran.append(job is claimed and workspace.is_dir())
+
+    monkeypatch.setattr(loop, "claim_job", claims_once(ended, claimed))
+    monkeypatch.setattr(loop, "run_claude_code_job", run)
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
+    settings = dataclasses.replace(SETTINGS, workspace_root=tmp_path)
+    run_work(
+        until=lambda: bool(ran), kinds=(JobKind.CLAUDE_CODE,), settings=settings, runner=runner
+    )
+
+    assert ran == [True]
+    # Cancelled with the loop, before its workspace went.
+    assert workspace.is_dir()

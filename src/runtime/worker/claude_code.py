@@ -42,6 +42,7 @@ from runtime.sandbox.runner import (
     WORKDIR,
     SandboxSettings,
     container_config,
+    remove_all,
     remove_older,
 )
 from runtime.spec import JobSpec
@@ -341,6 +342,10 @@ class ClaudeCode:
         """The job's containers of earlier claims removed, whatever their state."""
         return await remove_older(self.docker, job_id, lease_epoch)
 
+    async def remove_all(self, job_id: UUID) -> int:
+        """Every container of a final job removed, whatever its epoch and state."""
+        return await remove_all(self.docker, job_id)
+
     def left_behind(self, job_id: UUID, lease_epoch: int) -> bool:
         """Whether that claim's container may still be there: its removal was not seen to succeed.
 
@@ -595,6 +600,25 @@ class ClaudeCode:
         if (reason := failure(exit_code, oom, transcript)) is not None:
             raise JobFailed(reason)
         return Outcome(JobStatus.SUCCEEDED)
+
+
+async def remove_ended(runner: ClaudeCode, root: Path, job_id: UUID) -> None:
+    """Remove what is left of a job a claim ended: its containers, then its workspace.
+
+    A workspace whose containers could not all be removed stays: one may
+    still run. The sweep removes both later. Failures are logged.
+    """
+    try:
+        removed = await runner.remove_all(job_id)
+    except Exception:
+        log.exception("containers of an ended job not removed", extra={"job_id": job_id})
+        return
+    try:
+        await asyncio.to_thread(remove_workspace, root, job_id)
+    except Exception:
+        log.exception("workspace could not be removed", extra={"job_id": job_id})
+        return
+    log.info("ended job removed", extra={"job_id": job_id, "containers": removed})
 
 
 async def run_claude_code_job(

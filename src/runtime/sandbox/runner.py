@@ -419,20 +419,13 @@ def _epoch(container: dict[str, Any]) -> int | None:
         return None
 
 
-async def remove_older(docker: Docker, job_id: UUID, lease_epoch: int) -> int:
-    """Remove the job's containers that a worker with an earlier lease epoch started.
+async def _remove_each(docker: Docker, containers: list[dict[str, Any]]) -> int:
+    """Remove each container, killing a running one. One that fails does not stop the others.
 
-    Running ones are killed. Returns how many were removed. A container
-    whose epoch cannot be read is removed too: it is not this worker's.
-    One that cannot be removed does not stop the others. Raises
-    SandboxError when the list cannot be read or any removal failed.
+    Returns how many were removed. Raises SandboxError after the last when any failed.
     """
-    found = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
     removed, failed = 0, []
-    for container in found:
-        epoch = _epoch(container)
-        if epoch is not None and epoch >= lease_epoch:
-            continue
+    for container in containers:
         try:
             await docker.remove(str(container["Id"]))
         except SandboxError as error:
@@ -442,6 +435,30 @@ async def remove_older(docker: Docker, job_id: UUID, lease_epoch: int) -> int:
     if failed:
         raise SandboxError(f"{len(failed)} container(s) not removed: {'; '.join(failed)}")
     return removed
+
+
+async def remove_older(docker: Docker, job_id: UUID, lease_epoch: int) -> int:
+    """Remove the job's containers that a worker with an earlier lease epoch started.
+
+    Running ones are killed. Returns how many were removed. A container
+    whose epoch cannot be read is removed too: it is not this worker's.
+    One that cannot be removed does not stop the others. Raises
+    SandboxError when the list cannot be read or any removal failed.
+    """
+    found = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
+    older = [c for c in found if (epoch := _epoch(c)) is None or epoch < lease_epoch]
+    return await _remove_each(docker, older)
+
+
+async def remove_all(docker: Docker, job_id: UUID) -> int:
+    """Remove every container of the job, of any epoch and in any state.
+
+    For a job that is final: no claim starts another. As `remove_older`
+    otherwise: returns how many were removed, tries them all, and raises
+    SandboxError when the list cannot be read or any removal failed.
+    """
+    found = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
+    return await _remove_each(docker, found)
 
 
 class Sandbox:
