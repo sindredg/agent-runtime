@@ -56,6 +56,9 @@ jobs = Table(
     # Written only by the insert trigger on steps (ADR 0013).
     Column("head_seq", Integer, nullable=False, server_default=text("0")),
     Column("head_hash", LargeBinary),
+    # Which runner the job needs (`runtime.store.kinds`). A worker claims
+    # only the kinds it runs.
+    Column("kind", Text, nullable=False, server_default="agent"),
     Index(
         "jobs_claim_order",
         "created_at",

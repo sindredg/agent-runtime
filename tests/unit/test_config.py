@@ -6,6 +6,7 @@ import pytest
 
 from runtime.config import ApiConfig, ConfigError, ProviderConfig, TrackerConfig, WorkerConfig
 from runtime.sandbox.runner import MIB, SandboxSettings
+from runtime.store.kinds import JobKind
 
 ENV = {"ANTHROPIC_API_KEY": "k", "MODEL": "some-model"}
 
@@ -71,6 +72,32 @@ def test_the_summary_trigger_is_read() -> None:
 def test_the_summary_trigger_must_be_a_positive_integer(value: str) -> None:
     with pytest.raises(ConfigError, match="SUMMARY_TRIGGER"):
         WorkerConfig.from_env({**WORKER_ENV, "SUMMARY_TRIGGER": value})
+
+
+def test_a_worker_claims_agent_jobs_by_default() -> None:
+    assert WorkerConfig.from_env(WORKER_ENV).kinds == (JobKind.AGENT,)
+    assert WorkerConfig.from_env({**WORKER_ENV, "WORKER_KINDS": ""}).kinds == (JobKind.AGENT,)
+
+
+@pytest.mark.parametrize("value", ["agent", " agent ", "agent,agent"])
+def test_the_worker_kinds_are_read(value: str) -> None:
+    assert WorkerConfig.from_env({**WORKER_ENV, "WORKER_KINDS": value}).kinds == (JobKind.AGENT,)
+
+
+@pytest.mark.parametrize(
+    ("value", "message"),
+    [
+        ("robot", "unknown kind 'robot'"),
+        ("agent,Agent", "unknown kind 'Agent'"),
+        ("agent,", "kind names separated by commas"),
+        (",", "kind names separated by commas"),
+        ("claude_code", "claude_code, which is not supported by this worker yet"),
+        ("agent,claude_code", "claude_code, which is not supported by this worker yet"),
+    ],
+)
+def test_a_kind_the_worker_cannot_run_is_refused_at_start(value: str, message: str) -> None:
+    with pytest.raises(ConfigError, match=f"WORKER_KINDS .*{message}"):
+        WorkerConfig.from_env({**WORKER_ENV, "WORKER_KINDS": value})
 
 
 def test_worker_settings_are_read() -> None:

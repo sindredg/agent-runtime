@@ -18,6 +18,7 @@ from runtime.sandbox.runner import (
     SandboxSettings,
     call_within,
 )
+from runtime.store.kinds import DEFAULT_KINDS, JobKind
 
 # Seconds a stop needs besides a sandboxed call: the scope's lookup ends at a
 # stop, but the intent before the call, the result after it and the release
@@ -122,6 +123,35 @@ def _notify_url(env: Mapping[str, str]) -> str | None:
     except httpx2.InvalidURL:
         raise ConfigError("NOTIFY_URL is not a URL the HTTP client takes") from None
     return value
+
+
+# The job kinds this worker can run. A kind the store knows but no runner
+# serves yet is refused at start, never claimed and left unrun.
+RUNNABLE_KINDS = frozenset({JobKind.AGENT})
+
+
+def _worker_kinds(env: Mapping[str, str]) -> tuple[JobKind, ...]:
+    """WORKER_KINDS: the job kinds this worker claims, comma-separated. Default `agent`."""
+    value = env.get("WORKER_KINDS", "")
+    if not value:
+        return DEFAULT_KINDS
+    names = [name.strip() for name in value.split(",")]
+    if not all(names):
+        raise ConfigError(f"WORKER_KINDS must be kind names separated by commas, got {value!r}")
+    kinds: list[JobKind] = []
+    for name in names:
+        if name not in JobKind:
+            raise ConfigError(
+                f"WORKER_KINDS names an unknown kind {name!r}; the kinds are {', '.join(JobKind)}"
+            )
+        kind = JobKind(name)
+        if kind not in RUNNABLE_KINDS:
+            raise ConfigError(
+                f"WORKER_KINDS names {name}, which is not supported by this worker yet"
+            )
+        if kind not in kinds:
+            kinds.append(kind)
+    return tuple(kinds)
 
 
 TRACKER_KINDS = ("fake", "gitea")
@@ -302,6 +332,9 @@ class WorkerConfig:
     # The tokens of a response at which the job's conversation is summarised
     # (ADR 0033). Unset, a job this worker starts never summarises.
     summary_trigger: int | None = None
+    # The job kinds this worker claims. A job of another kind is left to
+    # a worker that runs it.
+    kinds: tuple[JobKind, ...] = DEFAULT_KINDS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> WorkerConfig:
@@ -355,6 +388,7 @@ class WorkerConfig:
             stop_grace_seconds=stop_grace_seconds,
             notify_url=_notify_url(env),
             summary_trigger=_optional_positive_int(env, "SUMMARY_TRIGGER"),
+            kinds=_worker_kinds(env),
         )
 
 

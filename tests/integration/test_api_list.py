@@ -15,6 +15,7 @@ from .test_api import Api, api_test, parked_for_approval
 SUMMARY_FIELDS = {
     "id",
     "status",
+    "kind",
     "token_budget",
     "tokens_used",
     "deadline",

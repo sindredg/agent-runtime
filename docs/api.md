@@ -88,8 +88,11 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
-| 422 | A job id that is not a UUID, a parameter out of range, an unknown status, an unknown field, a missing question number |
+| 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 
+- `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
+  no `system` and no `needs_approval`. No worker runs it yet: it stays `queued`
+  until its deadline fails it.
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](approval.md#an-answer-names-its-question).
 - The answers of the cancel route are in

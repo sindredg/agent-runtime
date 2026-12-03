@@ -15,8 +15,7 @@ flowchart LR
     C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
 ```
 
-- In `.env`, `API_PORT` is the host port the stack publishes the API on.
-  Inside the container the API listens on `0.0.0.0:8000`.
+- `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
 - The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
   the fake tracker on 8002 and the fake receiver on 8003, all on `127.0.0.1` only.
 
@@ -63,6 +62,7 @@ flowchart LR
 | `POLL_INTERVAL_SECONDS` | 1 | Wait between two looks for a job when none was found |
 | `STOP_GRACE_SECONDS` | 75 | Time the worker gets after SIGTERM. Also the stack's `stop_grace_period`. |
 | `WORKER_ID` | host name and process id | Stored as `lease_owner` |
+| `WORKER_KINDS` | `agent` | Comma-separated job kinds this worker claims. Only `agent` runs yet: any other name stops the worker at start. |
 | `WORKER_ALIVE_FILE` | `/tmp/worker.alive` | Touched every 5 seconds. The compose health check reads its age. |
 | `SUMMARY_TRIGGER` | unset | Input plus output tokens of a response at which the job's conversation is summarised. Unset, a job this worker starts never is. |
 

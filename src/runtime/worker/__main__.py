@@ -57,6 +57,7 @@ async def run(config: WorkerConfig) -> None:
             # Whether NOTIFY_URL is set. The address itself is not logged.
             "notifies": config.notify_url is not None,
             "summary_trigger": config.summary_trigger,
+            "kinds": [kind.value for kind in config.kinds],
         },
     )
     if config.sandbox is not None:
@@ -130,6 +131,7 @@ async def run(config: WorkerConfig) -> None:
                     worker_id=config.worker_id,
                     poll_interval=config.poll_interval,
                     stop=stop,
+                    kinds=config.kinds,
                 )
             )
     finally:

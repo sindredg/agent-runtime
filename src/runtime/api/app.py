@@ -45,6 +45,7 @@ from runtime.store.jobs import (
     deny_job,
     get_job,
 )
+from runtime.store.kinds import JobKind
 from runtime.store.listing import list_jobs
 from runtime.store.payload import InvalidPayload
 from runtime.store.roles import check_app_role
@@ -148,6 +149,7 @@ def create_app(
                 spec=submission.spec(),
                 token_budget=submission.token_budget or settings.default_token_budget,
                 deadline=datetime.now(UTC) + timedelta(seconds=timeout),
+                kind=JobKind(submission.kind),
             )
         return JobView.model_validate(job)
 

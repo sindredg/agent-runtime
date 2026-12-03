@@ -1,8 +1,9 @@
 """A worker that summarises, on a database below migration 0012.
 
-Real Postgres and the stack's fake provider. The database is taken back to
-0011, where the check on a step's kind refuses a `summary` step. The start
-check refuses such a worker. A worker that runs all the same is refused the
+Real Postgres and the stack's fake provider. The check on a step's kind is
+put back as 0011 left it, so it refuses a `summary` step. The rest of the
+schema stays at head, where the store's statements fit. The start check
+refuses such a worker. A worker that runs all the same is refused the
 step once and fails the job: it does not drop it for the next worker to pay
 for the same summary again.
 """
@@ -22,13 +23,38 @@ from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
 from runtime.worker.agent import run_job
 
-from .conftest import FIXED, HELLO, Stack, alembic, as_owner, on
+from .conftest import FIXED, HELLO, Stack, as_owner, on
 from .test_refusal import log_records, logged
 from .test_summary import TRIGGER, of_kind, run_whole, summary_requests
 
 # Postgres's text for a refused row, which holds the start of its values.
 SERVER_TEXT = ["Failing row", "DETAIL", "violates check constraint", "steps_kind_valid"]
 REFUSED = "the database refused a write: IntegrityError (CheckViolationError), SQLSTATE 23514"
+
+
+# The check on a step's kind as migration 0011 left it: no `summary`.
+KINDS_AT_0011 = (
+    "kind IN ('model_request', 'model_response', 'tool_intent', 'tool_result',"
+    " 'error', 'approval_requested', 'approval_given', 'approval_denied', 'status_changed',"
+    " 'notification_sent')"
+)
+
+
+def check_kinds_as_at_0011(database_url: str) -> None:
+    """Put back 0011's check on a step's kind, as the owner, as 0012's downgrade does.
+
+    Not the downgrade itself: it would also drop the columns of later
+    migrations, which the store's statements name.
+    """
+
+    async def swap(conn: asyncpg.Connection[asyncpg.Record]) -> None:
+        async with conn.transaction():
+            await conn.execute("ALTER TABLE steps DROP CONSTRAINT steps_kind_valid")
+            await conn.execute(
+                f"ALTER TABLE steps ADD CONSTRAINT steps_kind_valid CHECK ({KINDS_AT_0011})"
+            )
+
+    on(as_owner(database_url), swap)
 
 
 def start_check(database_url: str, *, summaries: bool) -> bool:
@@ -51,7 +77,7 @@ def test_the_start_check_passes_on_the_current_schema(database_url: str) -> None
 
 
 def test_a_worker_that_summarises_does_not_start_below_0012(database_url: str) -> None:
-    alembic(as_owner(database_url), "downgrade", "0011")
+    check_kinds_as_at_0011(database_url)
 
     with pytest.raises(SchemaError) as refusal:
         start_check(database_url, summaries=True)
@@ -62,7 +88,7 @@ def test_a_worker_that_summarises_does_not_start_below_0012(database_url: str) -
 
 
 def test_a_refused_summary_step_fails_the_job_once(stack: Stack) -> None:
-    alembic(as_owner(stack.database_url), "downgrade", "0011")
+    check_kinds_as_at_0011(stack.database_url)
 
     with log_records() as records:
         job, steps = run_whole(stack, TRIGGER)

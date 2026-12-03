@@ -8,6 +8,7 @@ so several calls can share one transaction:
 """
 
 import logging
+from collections.abc import Iterable
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any
@@ -31,6 +32,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import CTE
 
+from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.store.payload import check_json
 from runtime.store.schema import job_columns, jobs, steps
 from runtime.store.status import FINAL_STATUSES, JobStatus, sources_of
@@ -68,6 +70,9 @@ class Job:
     cancel_requested: bool
     error: str | None
     created_at: datetime
+    # Last, with a default, so a job built in a test may leave it out. A
+    # job read from the database always has the column's value.
+    kind: JobKind = JobKind.AGENT
 
 
 class InvalidTransition(Exception):
@@ -102,6 +107,7 @@ def job_from_row(row: Row[Any]) -> Job:
     mapping = row._mapping
     values = {name: mapping[name] for name in _JOB_FIELDS}
     values["status"] = JobStatus(values["status"])
+    values["kind"] = JobKind(values["kind"])
     return Job(**values)
 
 
@@ -111,13 +117,18 @@ def status_change(previous: str, job: Job, cause: StatusCause) -> dict[str, str]
 
 
 async def create_job(
-    conn: AsyncConnection, *, spec: dict[str, Any], token_budget: int, deadline: datetime
+    conn: AsyncConnection,
+    *,
+    spec: dict[str, Any],
+    token_budget: int,
+    deadline: datetime,
+    kind: JobKind = JobKind.AGENT,
 ) -> Job:
     """Insert a job in status `queued`. Raises InvalidPayload for a spec jsonb rejects."""
     check_json(spec)
     result = await conn.execute(
         insert(jobs)
-        .values(spec=spec, token_budget=token_budget, deadline=deadline)
+        .values(spec=spec, token_budget=token_budget, deadline=deadline, kind=kind.value)
         .returning(*job_columns)
     )
     return job_from_row(result.one())
@@ -152,12 +163,15 @@ def _one_reading() -> tuple[CTE, ColumnElement[datetime]]:
     return clock, select(clock.c.now).scalar_subquery()
 
 
-def claim_statement(worker_id: str, lease: timedelta) -> Update:
+def claim_statement(
+    worker_id: str, lease: timedelta, kinds: Iterable[JobKind] = DEFAULT_KINDS
+) -> Update:
     """The one statement that is a claim. Separate so a test can inspect its plan.
 
-    It picks the oldest job that is `queued`, `waiting` with its
-    `not_before` passed, or `running` under a lease that has expired. The
-    last kind is a takeover. The same statement ends
+    It picks the oldest job of one of `kinds` that is `queued`, `waiting`
+    with its `not_before` passed, or `running` under a lease that has
+    expired. The last is a takeover. A job of another kind is never
+    picked, so none of the branches below touches it. The same statement ends
     a job instead of handing it out, in this order: one whose cancel was
     requested is `cancelled`; one past its deadline is `failed`; a takeover
     of a job that has already been taken over TAKEOVER_LIMIT times is
@@ -172,9 +186,14 @@ def claim_statement(worker_id: str, lease: timedelta) -> Update:
     queued = _literal(JobStatus.QUEUED.value)
     waiting = _literal(JobStatus.WAITING.value)
     running = _literal(JobStatus.RUNNING.value)
+    # Constants in the SQL, as the statuses are.
+    claimable_kinds = [_literal(JobKind(kind).value) for kind in kinds]
+    if not claimable_kinds:
+        raise ValueError("a claim needs at least one kind")
     oldest_claimable = (
         select(jobs.c.id)
         .where(
+            jobs.c.kind.in_(claimable_kinds),
             or_(
                 jobs.c.status == queued,
                 # The database clock decides when a wait is over (ADR 0018).
@@ -185,7 +204,7 @@ def claim_statement(worker_id: str, lease: timedelta) -> Update:
                 # `running` job without a lease does not match: NULL is not
                 # earlier than anything.
                 and_(jobs.c.status == running, jobs.c.lease_expires_at < now),
-            )
+            ),
         )
         .order_by(jobs.c.created_at, jobs.c.id)
         .limit(1)
@@ -280,12 +299,13 @@ async def claim_job(
     worker_id: str,
     lease: timedelta = DEFAULT_LEASE,
     failed: list[Job] | None = None,
+    kinds: Iterable[JobKind] = DEFAULT_KINDS,
 ) -> Job | None:
     """Claim the oldest claimable job for `worker_id`, or return None if there is none.
 
-    Claimable is a `queued` job, a `waiting` job whose `not_before` has
-    passed (by the database clock), or a `running` job whose lease has
-    expired.
+    Claimable is a job of one of `kinds` that is `queued`, `waiting` with
+    its `not_before` passed (by the database clock), or `running` with its
+    lease expired.
     The claim moves the job to `running`, sets the lease, and increments
     `lease_epoch`, all in one statement. Taking a `running` job also
     increments `takeovers`. The claim is final when the caller's transaction
@@ -299,8 +319,9 @@ async def claim_job(
     """
     if lease <= timedelta(0):
         raise ValueError("lease must be positive")
+    kinds = tuple(kinds)
     while True:
-        result = await conn.execute(claim_statement(worker_id, lease))
+        result = await conn.execute(claim_statement(worker_id, lease, kinds))
         row = result.one_or_none()
         if row is None:
             return None
@@ -523,6 +544,9 @@ async def fail_overdue(conn: AsyncConnection) -> list[Job]:
     or a `running` one whose lease is over. A job under a live lease is its
     worker's to fail. The rows stay locked until the caller's transaction
     ends, so the steps cannot race a worker. Returns the jobs.
+
+    It fails jobs of every kind, also of kinds this worker does not run:
+    it only ends a job, and runs nothing.
     """
     result = await conn.execute(
         update(jobs)

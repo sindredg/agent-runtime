@@ -1,12 +1,13 @@
 """The JSON bodies the API accepts and returns."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from runtime.spec import JobSpec
+from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
 
@@ -16,12 +17,24 @@ MAX_TIMEOUT_SECONDS = 7 * 24 * 3600
 # is refused up front; the database would refuse it with an error.
 MAX_SEQ = 2**31 - 1
 
+# Spec fields a kind does not use, and why. A submission that gives one is
+# refused, so a job never looks as if a field took effect.
+UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
+    JobKind.CLAUDE_CODE: {
+        "system": "the coding agent writes its own system prompt",
+        "needs_approval": "the runtime does not gate the coding agent's built-in tools",
+    },
+}
+
 
 class JobSubmission(JobSpec):
-    """The body of `POST /jobs`: the job spec plus its limits.
+    """The body of `POST /jobs`: the job spec plus its kind and limits.
 
-    The limits are stored with the job, and the workers keep both.
+    The kind and the limits are stored with the job, not in its spec.
     """
+
+    # Which runner the job needs.
+    kind: Literal["agent", "claude_code"] = "agent"
 
     # Left out, the API's configured default is used.
     # strict: JSON `true` or "500" is not a number here. The upper bound is
@@ -30,9 +43,23 @@ class JobSubmission(JobSpec):
     # The job's deadline is this many seconds after submission.
     timeout_seconds: int | None = Field(default=None, ge=1, le=MAX_TIMEOUT_SECONDS, strict=True)
 
+    @model_validator(mode="after")
+    def _only_fields_the_kind_uses(self) -> Self:
+        unused = UNUSED_FIELDS.get(JobKind(self.kind), {})
+        given = [name for name in unused if getattr(self, name) is not None]
+        if given:
+            raise ValueError(
+                "; ".join(
+                    f"{name} is refused for kind {self.kind}: {unused[name]}" for name in given
+                )
+            )
+        return self
+
     def spec(self) -> dict[str, Any]:
         """The part that is stored as the job's spec."""
-        return self.model_dump(exclude={"token_budget", "timeout_seconds"}, exclude_none=True)
+        return self.model_dump(
+            exclude={"kind", "token_budget", "timeout_seconds"}, exclude_none=True
+        )
 
 
 class Answer(BaseModel):
@@ -50,6 +77,7 @@ class JobView(BaseModel):
 
     id: UUID
     status: JobStatus
+    kind: JobKind
     spec: dict[str, Any]
     token_budget: int
     tokens_used: int
@@ -96,6 +124,7 @@ class JobSummaryView(BaseModel):
 
     id: UUID
     status: JobStatus
+    kind: JobKind
     token_budget: int
     tokens_used: int
     deadline: datetime
