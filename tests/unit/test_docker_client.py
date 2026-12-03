@@ -83,6 +83,38 @@ def test_wait_without_an_exit_status_is_a_sandbox_error(body: object) -> None:
         with_docker(handler, lambda docker: docker.wait("abc"))
 
 
+def test_inspect_returns_what_docker_knows_of_the_container() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"Id": "abc", "State": {"OOMKilled": True}})
+
+    found = with_docker(handler, lambda docker: docker.inspect("job-1"))
+
+    assert found == {"Id": "abc", "State": {"OOMKilled": True}}
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/v1.45/containers/job-1/json"
+
+
+@pytest.mark.parametrize("body", [b"not json", b"[]", b'"abc"'])
+def test_an_inspect_answer_that_is_not_an_object_is_a_sandbox_error(body: bytes) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=body)
+
+    with pytest.raises(SandboxError, match="answer about a container"):
+        with_docker(handler, lambda docker: docker.inspect("abc"))
+
+
+def test_inspect_of_a_container_that_is_gone_is_a_docker_error() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(404, json={"message": "No such container: abc"})
+
+    with pytest.raises(DockerError, match="404: No such container") as raised:
+        with_docker(handler, lambda docker: docker.inspect("abc"))
+    assert raised.value.status == 404
+
+
 async def frames() -> AsyncIterator[bytes]:
     # A stream in two chunks, as a socket may deliver it.
     yield b"\x01\x00\x00\x00"
