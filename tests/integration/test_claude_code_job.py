@@ -546,10 +546,10 @@ def test_a_start_with_no_time_left_makes_no_container(claude: Claude) -> None:
     [
         ({"exit": 1}, "the coding agent ended with exit status 1"),
         ({"is_error": True}, "the stub reports an error"),
-        ({"no_result": True}, "the coding agent ended without a result"),
+        ({"no_result": True}, "the coding agent ended without a result (exit status 0)"),
         (
             {"result_size": 1_100_000},
-            "the coding agent ended without a result; 1 lines over 1 MiB skipped",
+            "the coding agent ended without a result (exit status 0); 1 lines over 1 MiB skipped",
         ),
     ],
 )
@@ -576,9 +576,15 @@ def test_a_container_out_of_memory_reads_as_such(claude: Claude) -> None:
     # Bound first: a failure shows how the container ended.
     ended = of(steps, StepKind.CONTAINER_ENDED)[0]
     exit_code, oom_killed = ended["exit_code"], ended["oom_killed"]
-    assert (exit_code, oom_killed) == (137, True)
+    # Docker can miss the kill: the reason then names the exit status.
+    reason = (
+        "the coding agent's container ran out of memory"
+        if oom_killed
+        else "the coding agent ended without a result (exit status 137)"
+    )
+    assert exit_code == 137, (exit_code, oom_killed)
     assert job.status is JobStatus.FAILED
-    assert job.error == "the coding agent's container ran out of memory"
+    assert job.error == reason, (exit_code, oom_killed)
 
 
 def test_a_docker_daemon_that_fails_leaves_the_job_for_the_next_claim(claude: Claude) -> None:
