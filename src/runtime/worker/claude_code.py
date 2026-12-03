@@ -651,10 +651,18 @@ async def run_claude_code_job(
             engine, job, lease, stopping, halt, body, read=read_log, time_left=seconds_until
         )
 
-    status = await hold(
-        engine, job, run, lease=settings.lease, heartbeat=settings.heartbeat, claimed_at=claimed_at
-    )
-    left = runner.left_behind(job.id, job.lease_epoch)
+    try:
+        status = await hold(
+            engine,
+            job,
+            run,
+            lease=settings.lease,
+            heartbeat=settings.heartbeat,
+            claimed_at=claimed_at,
+        )
+    finally:
+        # Asked even when the hold raises: the runner forgets the claim's container.
+        left = runner.left_behind(job.id, job.lease_epoch)
     if status in FINAL_STATUSES and left:
         # Its container may still run: removing the workspace now would walk
         # it by path while the coding agent can swap a link in.

@@ -976,6 +976,40 @@ def test_a_final_job_loses_its_workspace(tmp_path: Path, monkeypatch: pytest.Mon
     assert not workspace.exists()
 
 
+class Asked(Ended):
+    """An `Ended` that records whether it was asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = False
+
+    def left_behind(self, job_id: uuid.UUID, lease_epoch: int) -> bool:
+        self.asked = True
+        return super().left_behind(job_id, lease_epoch)
+
+
+def test_a_hold_that_raises_still_asks_whether_the_container_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else the runner keeps the claim's container name for the worker's life."""
+    from runtime.worker import claude_code
+
+    workspace = tmp_path / str(JOB)
+    workspace.mkdir()
+
+    async def held(*args: Any, **named: Any) -> JobStatus | None:
+        raise RuntimeError("the hold broke")
+
+    monkeypatch.setattr(claude_code, "hold", held)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+    runner = Asked()
+    with pytest.raises(RuntimeError, match="the hold broke"):
+        asyncio.run(run_claude_code_job(None, runner, job(), settings))  # type: ignore[arg-type]
+
+    assert runner.asked
+    assert workspace.is_dir()
+
+
 def test_a_final_job_whose_container_may_still_be_there_keeps_its_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
