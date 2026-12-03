@@ -655,7 +655,7 @@ def ran_with(tmp_path: Path, events: list[str], **docker: Any) -> tuple[Run, str
             {"stdout": json.dumps({"type": "result", "result": "done"}).encode() + b"\n"},
             "the coding agent's result does not say is_error is false",
         ),
-        ({"stdout": INIT + b"\n"}, "the coding agent ended without a result"),
+        ({"stdout": INIT + b"\n"}, "the coding agent ended without a result (exit status 0)"),
         ({"exit_code": 137, "oom": True, "stdout": b""}, "ran out of memory"),
     ],
 )
@@ -748,7 +748,24 @@ def test_a_result_after_skipped_lines_still_counts_them_in_a_failure() -> None:
     read.feed(frame(1, b"x" * 40 + b"\n"))
     read.close()
     reason = failure(0, False, read)
-    assert reason == "the coding agent ended without a result; 1 lines over 1 MiB skipped"
+    assert reason == (
+        "the coding agent ended without a result (exit status 0); 1 lines over 1 MiB skipped"
+    )
+
+
+def test_an_end_without_a_result_names_its_exit_status() -> None:
+    # Docker can miss an out-of-memory kill: the exit status still shows it.
+    assert failure(137, False, transcript()) == (
+        "the coding agent ended without a result (exit status 137)"
+    )
+    skipped = transcript(frame(1, b"x" * 80 + b"\n"))
+    assert failure(137, False, skipped) == (
+        "the coding agent ended without a result (exit status 137); 1 lines over 1 MiB skipped"
+    )
+
+
+def test_an_oom_kill_docker_reports_comes_before_the_missing_result() -> None:
+    assert failure(137, True, transcript()) == "the coding agent's container ran out of memory"
 
 
 # A job the worker drops
