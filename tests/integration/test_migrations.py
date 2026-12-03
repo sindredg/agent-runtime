@@ -30,6 +30,7 @@ JOB_COLUMNS = {
     "created_at",
     "head_seq",
     "head_hash",
+    "kind",
 }
 STEP_COLUMNS = {"job_id", "seq", "kind", "payload", "lease_epoch", "created_at", "hash"}
 

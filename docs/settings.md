@@ -45,7 +45,6 @@ flowchart LR
   `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer
   approves ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and `make long-job-claude` have none: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
-- `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
 - `make up-claude`, `make kills-claude` and `make long-job-claude` first start Postgres alone, without the key,
   and start no worker while it holds a job that is not final: a worker with the key would take it. `make clean` deletes it.
 
@@ -63,6 +62,7 @@ flowchart LR
 | `POLL_INTERVAL_SECONDS` | 1 | Wait between two looks for a job when none was found |
 | `STOP_GRACE_SECONDS` | 75 | Time the worker gets after SIGTERM. Also the stack's `stop_grace_period`. |
 | `WORKER_ID` | host name and process id | Stored as `lease_owner` |
+| `WORKER_KINDS` | `agent` | Comma-separated job kinds this worker claims. Only `agent` runs yet: any other name stops the worker at start. |
 | `WORKER_ALIVE_FILE` | `/tmp/worker.alive` | Touched every 5 seconds. The compose health check reads its age. |
 | `SUMMARY_TRIGGER` | unset | Input plus output tokens of a response at which the job's conversation is summarised. Unset, a job this worker starts never is. |
 

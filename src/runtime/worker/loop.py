@@ -10,6 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from runtime.provider.base import Provider
 from runtime.store.errors import log_failure
 from runtime.store.jobs import Job, claim_job, fail_overdue
+from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings, run_job
 from runtime.worker.workspace import remove_workspace
@@ -46,8 +47,9 @@ async def work(
     worker_id: str,
     poll_interval: float,
     stop: asyncio.Event,
+    kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
 ) -> None:
-    """Claim and run jobs one at a time until `stop` is set.
+    """Claim and run jobs of `kinds` one at a time until `stop` is set.
 
     Once `stop` is set, no further job is claimed. The job in hand is
     released at its next step boundary.
@@ -60,7 +62,7 @@ async def work(
         try:
             async with engine.begin() as conn:
                 job = await claim_job(
-                    conn, worker_id=worker_id, lease=settings.lease, failed=failed
+                    conn, worker_id=worker_id, lease=settings.lease, failed=failed, kinds=kinds
                 )
         except Exception as error:
             # The database may be restarting. Keep the worker up and try again.

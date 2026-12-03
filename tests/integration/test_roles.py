@@ -110,10 +110,11 @@ def test_the_app_role_is_refused(database_url: str, statement: str) -> None:
 
 
 # Columns the app role may not write. The head of the step log's chain is
-# written only by the insert trigger; the id ties a job to its steps.
+# written only by the insert trigger; the id ties a job to its steps; the
+# kind picks the runner, and a job keeps the one it was stored with.
 NOT_WRITABLE = {
     "INSERT": ["head_hash", "head_seq"],
-    "UPDATE": ["head_hash", "head_seq", "id"],
+    "UPDATE": ["head_hash", "head_seq", "id", "kind"],
 }
 
 

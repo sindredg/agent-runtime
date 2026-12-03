@@ -120,7 +120,7 @@ def build_parser() -> argparse.ArgumentParser:
         "list",
         help="list jobs, newest first",
         description=(
-            "One line per job: id, status, creation time, tokens used of the budget. A job"
+            "One line per job: id, status, creation time, tokens used of the budget, kind. A job"
             " that waits for approval shows its question under it. When the page is full,"
             " the id to continue from is printed on stderr."
         ),
@@ -466,9 +466,9 @@ def _list(client: httpx2.Client, args: argparse.Namespace, out: TextIO, err: Tex
         params["before"] = args.before
     found: list[dict[str, Any]] = _check(client.get("/jobs", params=params)).json()["jobs"]
     for job in found:
-        fields = [one_line(str(job[name])) for name in ("id", "status", "created_at")]
+        fields = [one_line(str(job[name])) for name in ("id", "status", "created_at", "kind")]
         tokens = f"tokens {int(job['tokens_used'])}/{int(job['token_budget'])}"
-        print(f"{fields[0]}  {fields[1]:<14}  {fields[2]}  {tokens}", file=out)
+        print(f"{fields[0]}  {fields[1]:<14}  {fields[2]}  {tokens}  {fields[3]}", file=out)
         asked = job.get("question")
         if asked is not None:
             # A glance: the reason is cut. `runtime status` and `logs` read the job.
@@ -489,7 +489,16 @@ def _status(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int
     if args.json:
         print(json.dumps(job, indent=2), file=out)
         return 0
-    for field in ("id", "status", "tokens_used", "token_budget", "deadline", "created_at", "error"):
+    for field in (
+        "id",
+        "status",
+        "kind",
+        "tokens_used",
+        "token_budget",
+        "deadline",
+        "created_at",
+        "error",
+    ):
         if job[field] is not None:
             # The error is not cut: this is where it is read in full.
             print(f"{field + ':':<14}{one_line(str(job[field]))}", file=out)

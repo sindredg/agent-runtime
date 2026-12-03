@@ -87,6 +87,7 @@ listed here is refused.
 
 | Field | Meaning |
 |---|---|
+| `kind` | `agent`, the default, or `claude_code`. See [API](api.md#refusals). |
 | `prompt` | The first user message. Not empty. |
 | `system` | System prompt. Not empty if given. |
 | `model` | Model id, by default the worker's `MODEL`. With the fake provider it names a scenario. |

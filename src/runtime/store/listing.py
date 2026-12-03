@@ -13,6 +13,7 @@ from uuid import UUID
 from sqlalchemy import Select, select, true
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from runtime.store.kinds import JobKind
 from runtime.store.schema import jobs, steps
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
@@ -44,6 +45,8 @@ class JobSummary:
     error: str | None
     created_at: datetime
     question: Question | None
+    # Last, with a default, as in `Job`.
+    kind: JobKind = JobKind.AGENT
 
 
 def list_statement(*, status: JobStatus | None, before: UUID | None, limit: int) -> Select[tuple]:  # type: ignore[type-arg]
@@ -69,6 +72,7 @@ def list_statement(*, status: JobStatus | None, before: UUID | None, limit: int)
         select(
             jobs.c.id,
             jobs.c.status,
+            jobs.c.kind,
             jobs.c.token_budget,
             jobs.c.tokens_used,
             jobs.c.deadline,
@@ -115,6 +119,7 @@ async def list_jobs(
             question=None
             if row.question_seq is None
             else Question(row.question_seq, row.question_tool, row.question_reason),
+            kind=JobKind(row.kind),
         )
         for row in rows
     ]

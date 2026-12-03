@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 from runtime.store.engine import create_engine
+from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
 from runtime.worker import loop
 from runtime.worker.agent import AgentSettings
@@ -51,7 +52,11 @@ SETTINGS = AgentSettings(
 )
 
 
-def run_work(stop_after: float | None = None, until: Callable[[], bool] | None = None) -> None:
+def run_work(
+    stop_after: float | None = None,
+    until: Callable[[], bool] | None = None,
+    kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
+) -> None:
     """Run the work loop against a database that is not there, then stop it.
 
     It is stopped after `stop_after` seconds, or once `until` is true.
@@ -81,6 +86,7 @@ def run_work(stop_after: float | None = None, until: Callable[[], bool] | None =
                     worker_id="w",
                     poll_interval=0.01,
                     stop=stop,
+                    kinds=kinds,
                 )
         finally:
             if watcher is not None:
@@ -121,10 +127,16 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
             return None
 
     async def claim(
-        conn: object, *, worker_id: str, lease: timedelta, failed: list[Any]
+        conn: object,
+        *,
+        worker_id: str,
+        lease: timedelta,
+        failed: list[Any],
+        kinds: tuple[JobKind, ...],
     ) -> FakeJob | None:
-        # The configured lease reaches the claim.
+        # The configured lease and kinds reach the claim.
         assert lease == timedelta(seconds=7)
+        assert kinds == (JobKind.CLAUDE_CODE,)
         if len(claimed) == 3:
             return None
         claimed.append(f"job-{len(claimed)}")
@@ -138,7 +150,7 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
     monkeypatch.setattr(loop, "claim_job", claim)
     monkeypatch.setattr(loop, "run_job", crash)
     monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
-    run_work(stop_after=0.2)
+    run_work(stop_after=0.2, kinds=(JobKind.CLAUDE_CODE,))
 
     assert claimed == ["job-0", "job-1", "job-2"]
     stuck = [r for r in caplog.records if r.getMessage() == "job could not be finished"]
@@ -166,7 +178,12 @@ def test_a_cleanup_that_fails_after_the_claim_does_not_lose_the_claimed_job(
             return None
 
     async def claim(
-        conn: object, *, worker_id: str, lease: timedelta, failed: list[Any]
+        conn: object,
+        *,
+        worker_id: str,
+        lease: timedelta,
+        failed: list[Any],
+        kinds: tuple[JobKind, ...],
     ) -> FakeJob | None:
         if ran:
             return None

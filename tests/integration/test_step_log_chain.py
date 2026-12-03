@@ -12,6 +12,7 @@ The owner switches the triggers off for one transaction with
 `session_replication_role = replica`, which a superuser may set.
 """
 
+import json
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -436,7 +437,24 @@ def test_the_migration_hashes_the_steps_that_exist(empty_database_url: str) -> N
 def test_the_downgrade_takes_the_chain_away(empty_database_url: str) -> None:
     url = empty_database_url
     alembic(url, "upgrade", "0007")
-    job_id = make_job(as_app(url))
+
+    # In SQL, not through the store: the store writes columns that 0007 lacks.
+    async def job_at_0007(conn: Connection) -> UUID:
+        job_id: UUID = await conn.fetchval(
+            "INSERT INTO jobs (spec, token_budget, deadline)"
+            " VALUES ('{}', 1000, clock_timestamp() + interval '1 hour') RETURNING id"
+        )
+        for seq, payload in enumerate(PAYLOADS, start=1):
+            await conn.execute(
+                "INSERT INTO steps (job_id, seq, kind, payload, lease_epoch)"
+                " VALUES ($1, $2, 'model_request', $3, 1)",
+                job_id,
+                seq,
+                json.dumps(payload),
+            )
+        return job_id
+
+    job_id = on(as_app(url), job_at_0007)
     alembic(url, "downgrade", "0006")
 
     async def after(conn: Connection) -> tuple[bool, bool, bool]:

@@ -20,6 +20,7 @@ def job(status: str = "queued", error: str | None = None, tokens_used: int = 0) 
     return {
         "id": JOB_ID,
         "status": status,
+        "kind": "agent",
         "spec": {"prompt": "go", "files": {}},
         "token_budget": 1000,
         "tokens_used": tokens_used,
@@ -263,6 +264,7 @@ def test_status_prints_the_fields_that_are_set() -> None:
     assert out.splitlines() == [
         f"id:           {JOB_ID}",
         "status:       failed",
+        "kind:         agent",
         "tokens_used:  0",
         "token_budget: 1000",
         "deadline:     2026-11-13T20:00:00Z",
@@ -1065,6 +1067,7 @@ def summary(
     return {
         "id": job_id,
         "status": status,
+        "kind": "agent",
         "token_budget": 1000,
         "tokens_used": 19,
         "deadline": "2026-11-13T20:00:00Z",
@@ -1081,8 +1084,8 @@ def test_list_prints_one_line_per_job_in_the_order_the_api_gave() -> None:
     code, out, err = run("list", api=api)
     assert (code, err) == (0, "")
     assert out.splitlines() == [
-        f"{JOB_ID}  succeeded       2026-11-13T19:00:00Z  tokens 19/1000",
-        f"{OTHER_ID}  failed          2026-11-13T19:00:00Z  tokens 0/1000",
+        f"{JOB_ID}  succeeded       2026-11-13T19:00:00Z  tokens 19/1000  agent",
+        f"{OTHER_ID}  failed          2026-11-13T19:00:00Z  tokens 0/1000  agent",
     ]
     (request,) = api.requests
     # The page size is always sent: a full page is how the command knows to say more.
@@ -1091,6 +1094,16 @@ def test_list_prints_one_line_per_job_in_the_order_the_api_gave() -> None:
         "/jobs",
         {"limit": "50"},
     )
+
+
+def test_list_shows_each_job_s_kind() -> None:
+    api = StubApi()
+    api.jobs = [summary(kind="claude_code", status="queued")]
+    code, out, _ = run("list", api=api)
+    assert code == 0
+    assert out.splitlines() == [
+        f"{JOB_ID}  queued          2026-11-13T19:00:00Z  tokens 19/1000  claude_code"
+    ]
 
 
 def test_list_sends_status_limit_and_before() -> None:
@@ -1114,7 +1127,7 @@ def test_a_waiting_job_is_listed_with_its_question_under_it() -> None:
     code, out, _ = run("list", "--status", "needs_approval", api=api)
     assert code == 0
     assert out.splitlines() == [
-        f"{JOB_ID}  needs_approval  2026-11-13T19:00:00Z  tokens 19/1000",
+        f"{JOB_ID}  needs_approval  2026-11-13T19:00:00Z  tokens 19/1000  agent",
         "    question 5: run_shell: the spec asks before this tool runs",
     ]
 
@@ -1133,6 +1146,7 @@ def test_text_from_the_api_cannot_reach_the_terminal_as_control_codes() -> None:
         summary(
             job_id=hostile,
             status=hostile,
+            kind=hostile,
             created_at=hostile,
             error=hostile,
             question={"seq": 5, "tool": hostile, "reason": hostile},

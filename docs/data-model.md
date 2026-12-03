@@ -16,7 +16,7 @@ See [Approval](approval.md) and [Backoff](backoff.md) for the two ways a run can
 
 | Who | Moves | How |
 |---|---|---|
-| A claim | `queued`, or `waiting` past its `not_before`, to `running`. A `running` job whose lease is over stays `running` under the new worker. | One `UPDATE` in `store/jobs.py` |
+| A claim, of a kind the worker runs | `queued`, or `waiting` past its `not_before`, to `running`. A `running` job whose lease is over stays `running` under the new worker. | One `UPDATE` in `store/jobs.py` |
 | The worker that holds the job | `running` to anything else | A fenced write in `store/held.py` |
 | A claim, instead of handing the job out | To `cancelled` if a cancel was requested. To `failed` past the deadline or at the takeover limit. | The same `UPDATE` |
 | A cancel | A job no worker holds, to `cancelled` | `cancel_job` |
@@ -39,6 +39,7 @@ erDiagram
     jobs {
         uuid id PK "uuidv7"
         text status
+        text kind "agent or claude_code"
         jsonb spec
         bigint token_budget
         bigint tokens_used
@@ -76,6 +77,9 @@ erDiagram
 
 - Lease owner and expiry are set together or not at all. Counters are not
   negative.
+- `kind` picks the runner: `agent`, the default and every job stored before
+  the column, or `claude_code`. A worker claims only its `WORKER_KINDS`, and
+  its claim ends no job of another kind. The app role cannot change a kind.
 - A job that has steps cannot be deleted.
 - Steps are append-only and chained by a hash. `seq` has no gaps. See
   [The step log's hash chain](step-log-chain.md).
@@ -84,18 +88,14 @@ erDiagram
   ([ADR 0006](adr/0006-count-takeovers-apart-from-claims.md)).
 - Index `jobs_claim_order` on (`created_at`, `id`) covers `queued`, `waiting`
   and `running` jobs. The claim reads it.
-- Index `jobs_open_deadline` on (`deadline`) covers jobs that are not final.
-  The deadline check reads it.
-- Index `jobs_status_id` on (`status`, `id`) serves the job list with a
-  status filter. Without a filter the list reads the primary key.
+- Index `jobs_open_deadline` on (`deadline`), of jobs not final, serves the deadline check.
+- Index `jobs_status_id` on (`status`, `id`) serves the job list's status filter.
 - The statement that parks a job writes its `notifications` row, for the
   job's last question. A park that turns into a cancel writes none
   ([ADR 0029](adr/0029-notify-from-a-row-the-park-writes.md)). Every
   worker with `NOTIFY_URL` set sends them, one row per claim.
 
-`src/runtime/store/schema.py` mirrors the tables for building statements. A
-test fails when the two differ. It does not compare the CHECK constraints or
-the WHERE clauses of the partial indexes.
+`src/runtime/store/schema.py` mirrors the tables. A test fails when they differ.
 
 ## Step kinds
 
