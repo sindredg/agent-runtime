@@ -4,11 +4,9 @@ Each pass reads the step log back as a conversation (replay), does the one
 thing that comes next, and writes it down as a step: a model call, or the
 tool calls the model asked for.
 
-The worker holds the job through a lease. A heartbeat renews it while the
-job runs, and every write is fenced by the lease epoch. A worker that finds
-its lease gone, or cannot reach the database, drops the job: it writes
-nothing more and leaves the status and the workspace to whoever holds the
-job next.
+The worker holds the job through a lease, and writes its outcome when the
+loop ends (`runtime.worker.held_job`). A worker that drops the job leaves
+the workspace to whoever holds the job next.
 
 The token budget is kept with an upper bound of each call's input
 (`runtime.worker.budget`). A cancel and the deadline halt the job
@@ -21,7 +19,6 @@ window starts from it (`runtime.worker.summary`, ADR 0033).
 
 import asyncio
 import dataclasses
-import inspect
 import logging
 import math
 import random
@@ -33,7 +30,6 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.failpoints import Failpoints
@@ -44,19 +40,35 @@ from runtime.scope import ScopeRefused, Target, resolve
 from runtime.spec import JobSpec
 from runtime.store import held
 from runtime.store.clock import seconds_until
-from runtime.store.errors import database_error, described, log_failure, named
-from runtime.store.held import LeaseLost, Wait
-from runtime.store.jobs import DEADLINE_ERROR, Job
+from runtime.store.held import Wait
+from runtime.store.jobs import Job
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.status import FINAL_STATUSES, JobStatus
-from runtime.store.steps import StatusCause, Step, StepKind, read_steps
+from runtime.store.steps import StatusCause, Step, StepKind
 from runtime.tools.base import AnyTool, Tool, ToolCall, ToolRegistry, ToolResult, operation_id
 from runtime.tools.sandboxed import SandboxTool
 from runtime.worker import backoff
 from runtime.worker.approval import DENIED, DENIED_RERUN, gate_reason, not_offered
 from runtime.worker.budget import input_bound, max_tokens_within
-from runtime.worker.halt import Halt, Halted, HaltReason, watch_cancel
-from runtime.worker.lease import Lease, keep_renewing
+from runtime.worker.halt import Halt
+from runtime.worker.held_job import (
+    CUT,
+    FailureRefused,
+    HeldJob,
+    JobFailed,
+    Outcome,
+    StepWriter,
+    StoreUnreachable,
+    cut,
+    hold,
+    race,
+    read_log,
+    run_held,
+    storable,
+    stored,
+)
+from runtime.worker.held_job import ERROR_TEXT_LENGTH as ERROR_TEXT_LENGTH
+from runtime.worker.lease import Lease
 from runtime.worker.recovery import Ask, Recovered, decide
 from runtime.worker.replay import MAX_REPEATS, Replay, replay
 from runtime.worker.summary import (
@@ -70,6 +82,15 @@ from runtime.worker.summary import (
 from runtime.worker.workspace import prepare_workspace, remove_workspace
 
 log = logging.getLogger("runtime.worker")
+
+# Names kept from before the move to `held_job`, for code that imports them from here.
+_JobFailed = JobFailed
+_StoreUnreachable = StoreUnreachable
+_FailureRefused = FailureRefused
+_CUT = CUT
+_stored = stored
+_race = race
+_read_log = read_log
 
 # Stop reasons that end a job well. Any other reason without tool calls
 # to run is a failure.
@@ -95,18 +116,6 @@ class AgentSettings:
     # SUMMARY_TRIGGER: for a job with no model call yet, the response tokens
     # at which its conversation is summarised (ADR 0033). None: never.
     summary_trigger: int | None = None
-
-
-class _JobFailed(Exception):
-    """The job cannot go on. The message becomes the job's error."""
-
-
-class _StoreUnreachable(Exception):
-    """A read or write of the job could not be sent to the database."""
-
-
-class _FailureRefused(_StoreUnreachable):
-    """The database refused the write that fails the job. The job is dropped."""
 
 
 class _ProviderWait(Exception):
@@ -137,91 +146,16 @@ class _ProviderFault(_ProviderWait):
     instead = "the provider failed"
 
 
-# The longest error text a step keeps, for a wait and for a failed job. The
-# step log is append-only and the text can be a proxy's whole error page.
-ERROR_TEXT_LENGTH = 1000
-_CUT = " [cut]"
-
-
-def _cut(text: str) -> str:
-    """`text`, cut to the length a step keeps."""
-    if len(text) <= ERROR_TEXT_LENGTH:
-        return text
-    return text[: ERROR_TEXT_LENGTH - len(_CUT)] + _CUT
-
-
 def _wait(waiting: _ProviderWait, rng: random.Random) -> Wait:
     """The wait for the provider, with its error text cut to length."""
-    text = _cut(str(waiting.error))
+    text = cut(str(waiting.error))
     return Wait(
         seconds=backoff.delay(waiting.attempt, waiting.error.retry_after, rng),
         attempt=waiting.attempt,
         retry_after=waiting.error.retry_after,
-        error=_storable(text, waiting.instead),
+        error=storable(text, waiting.instead),
         cause=waiting.cause,
     )
-
-
-async def _stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
-    """Await a call to the store. A database or network error becomes _StoreUnreachable.
-
-    A write the database refuses for what it holds (a check or a foreign
-    key) fails the job: another worker would be refused the same row, after
-    paying for the same model call. `failing` marks the write that fails
-    the job, which has nothing left to fail into and drops it.
-
-    LeaseLost, StepConflict and errors raised before anything is sent pass
-    through unchanged: they are answers, not a failure to ask.
-    """
-    try:
-        return await call
-    except IntegrityError as error:
-        if failing:
-            raise _FailureRefused(named(error)) from error
-        raise _JobFailed(f"the database refused a write: {named(error)}") from error
-    except (SQLAlchemyError, OSError, TimeoutError) as error:
-        raise _StoreUnreachable(named(error)) from error
-
-
-class _StepWriter:
-    """Appends steps for one job with rising `seq`. Every step is one fenced statement."""
-
-    def __init__(self, engine: AsyncEngine, lease: Lease, last_seq: int) -> None:
-        self.engine = engine
-        self._lease = lease
-        self.last_seq = last_seq
-        # Tokens this worker added to the job's count.
-        self.tokens_added = 0
-        # Set once the conversation is known. Each step written is folded
-        # into it, so the log is replayed once and not after every step.
-        self.state: Replay | None = None
-
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
-        seq = self.last_seq + 1
-        # One statement for the step and its tokens: the count and the log
-        # cannot disagree.
-        step = await _stored(
-            held.append_step(
-                self.engine,
-                job_id=self._lease.job_id,
-                lease_epoch=self._lease.epoch,
-                seq=seq,
-                kind=kind,
-                payload=payload,
-                tokens=tokens,
-            )
-        )
-        self.last_seq = seq
-        self.tokens_added += tokens
-        if self.state is not None:
-            self.state.apply(step)
-        log.info("step", extra={"job_id": self._lease.job_id, "seq": seq, "kind": kind.value})
-        return step
-
-
-async def _read_log(engine: AsyncEngine, job_id: UUID) -> list[Step]:
-    async with engine.connect() as conn:
-        return await read_steps(conn, job_id)
 
 
 def _usable(result: object) -> ToolResult:
@@ -233,52 +167,6 @@ def _usable(result: object) -> ToolResult:
     except InvalidPayload as error:
         return ToolResult(f"the tool's output cannot be stored: {error}", is_error=True)
     return result
-
-
-async def _race[T](
-    work: Awaitable[T], *, lease: Lease, halt: Halt, stop: asyncio.Event | None = None
-) -> tuple[bool, T | None]:
-    """Await `work` unless the job is halted, the lease is lost, or `stop` is set first.
-
-    Returns (True, its result) when `work` completed, also if something
-    else happened at the same moment: a complete answer is never thrown
-    away. Returns (False, None) when `stop` came first. Raises LeaseLost or
-    Halted when one of those came first. Unless it completed, `work` is
-    cancelled and waited for: a sandboxed call removes its containers then.
-    """
-    if lease.lost or halt.reason is not None:
-        # Nothing is started for a job that is already halted or dropped.
-        if inspect.iscoroutine(work):
-            work.close()
-        if lease.lost:
-            raise LeaseLost(lease.job_id, lease.epoch)
-        halt.check()
-    task = asyncio.ensure_future(work)
-    watchers: list[asyncio.Future[Any]] = [
-        asyncio.ensure_future(lease.wait_lost()),
-        asyncio.ensure_future(halt.wait()),
-    ]
-    if stop is not None:
-        watchers.append(asyncio.ensure_future(stop.wait()))
-    try:
-        await asyncio.wait({task, *watchers}, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for watcher in watchers:
-            watcher.cancel()
-        if not task.done():
-            task.cancel()
-        await asyncio.gather(task, *watchers, return_exceptions=True)
-    for watcher in watchers:
-        # A watcher that failed says nothing about a stop, the lease or a
-        # halt. Read as one of them, the work would be given up for nothing.
-        if not watcher.cancelled() and (broken := watcher.exception()) is not None:
-            raise broken
-    if task.done() and not task.cancelled():
-        return True, task.result()
-    if lease.lost:
-        raise LeaseLost(lease.job_id, lease.epoch)
-    halt.check()
-    return False, None
 
 
 async def _run_tool(
@@ -307,7 +195,7 @@ async def _run_tool(
             log.exception("tool raised", extra={"tool": name})
             return ToolResult(f"the tool failed: {error}", is_error=True)
 
-    _, result = await _race(attempt(), lease=lease, halt=halt)
+    _, result = await race(attempt(), lease=lease, halt=halt)
     return _usable(result)
 
 
@@ -315,7 +203,7 @@ async def _wait_unless_stopped(
     seconds: float, stop: asyncio.Event, lease: Lease, halt: Halt
 ) -> bool:
     """Wait `seconds`. False if `stop` was set first. Raises LeaseLost or Halted."""
-    done, _ = await _race(asyncio.sleep(seconds), lease=lease, halt=halt, stop=stop)
+    done, _ = await race(asyncio.sleep(seconds), lease=lease, halt=halt, stop=stop)
     return done
 
 
@@ -335,10 +223,10 @@ async def _wait_out(
     """
     waited = False
     while True:
-        asked, left = await _race(left_now(), lease=lease, halt=halt, stop=stop)
+        asked, left = await race(left_now(), lease=lease, halt=halt, stop=stop)
         if not asked:
             return False
-        assert left is not None  # noqa: S101 - _race returns the result when it completed
+        assert left is not None  # noqa: S101 - race returns the result when it completed
         if left <= 0:
             return True
         if not waited:
@@ -376,7 +264,7 @@ def _bound(tool: AnyTool | None, intent: dict[str, Any]) -> float | None:
 
 
 async def _outlast_container(
-    writer: _StepWriter,
+    writer: StepWriter,
     tool: AnyTool | None,
     job: Job,
     lease: Lease,
@@ -416,13 +304,13 @@ async def _outlast_container(
     ends = written + timedelta(seconds=bound)
 
     async def left_now() -> float:
-        return await _stored(seconds_until(writer.engine, ends))
+        return await stored(seconds_until(writer.engine, ends))
 
     return await _wait_out(left_now, stop, lease, halt, job.id)
 
 
 async def _next_tool_call(
-    writer: _StepWriter,
+    writer: StepWriter,
     tools: ToolRegistry,
     job: Job,
     workspace: Path,
@@ -511,12 +399,12 @@ async def _next_tool_call(
             return None
         # Raced: a halt does not wait for a slow check. The check runs on in
         # its thread; it only asks, it changes nothing.
-        _, found = await _race(
+        _, found = await race(
             asyncio.to_thread(decide, tool, call, approved=answer == "given", gated=needs_person),
             lease=lease,
             halt=halt,
         )
-        assert found is not None  # noqa: S101 - _race returns the result when it completed
+        assert found is not None  # noqa: S101 - race returns the result when it completed
         decision = found
         log.info(
             "interrupted tool call",
@@ -586,14 +474,14 @@ async def _next_tool_call(
             try:
                 if tool.sandbox.settings.guard_image is None:
                     raise ScopeRefused("this worker has no guard image, so it cannot enforce one")
-                done, looked_up = await _race(
+                done, looked_up = await race(
                     resolve(scope, tool.sandbox.settings.deny), lease=lease, halt=halt, stop=stop
                 )
                 if not done:
                     # Told to stop during the lookup. Nothing of the call has
                     # happened, so the job is handed back without it.
                     return None
-                assert looked_up is not None  # noqa: S101 - _race returns the result
+                assert looked_up is not None  # noqa: S101 - race returns the result
                 resolved = looked_up
             except ScopeRefused as refused:
                 # Before the intent: the call does not start.
@@ -687,12 +575,12 @@ async def _complete_unless_stopped(
     if stop.is_set():
         # The stop arrived while the request step was written. Nothing is sent.
         return None
-    done, response = await _race(provider.complete(request), lease=lease, halt=halt, stop=stop)
+    done, response = await race(provider.complete(request), lease=lease, halt=halt, stop=stop)
     return response if done else None
 
 
 async def _loop(
-    writer: _StepWriter,
+    writer: StepWriter,
     provider: Provider,
     tools: ToolRegistry,
     job: Job,
@@ -709,7 +597,7 @@ async def _loop(
     Returns the status to leave the job in: `succeeded`, `needs_approval`,
     or `queued` when `stop` was set and the job is to be given back. With
     `needs_approval` comes the question the job waits on, else None. Raises
-    _JobFailed if the job cannot finish, _ProviderWait when it has to wait,
+    JobFailed if the job cannot finish, _ProviderWait when it has to wait,
     LeaseLost as soon as the worker can no longer rely on its lease, and
     Halted when the job is halted.
     """
@@ -720,7 +608,7 @@ async def _loop(
         # Before anything runs. Such a name gates nothing: if it is a
         # misspelt one, the tool it was meant for would run without a question.
         more = f" and {len(unknown) - 5} more" if len(unknown) > 5 else ""
-        raise _JobFailed(
+        raise JobFailed(
             "the spec asks for approval before tools this worker does not offer: "
             + ", ".join(repr(name) for name in unknown[:5])
             + more
@@ -738,12 +626,12 @@ async def _loop(
         halt.check()
         if state.problem:
             what = "summary" if state.problem_in_summary else "model's response"
-            raise _JobFailed(f"the {what} is not usable: {state.problem}")
+            raise JobFailed(f"the {what} is not usable: {state.problem}")
         # From the log once a request is in it, so a worker with another
         # setting sends what the first worker would have sent (ADR 0033).
         trigger = state.trigger(settings.summary_trigger)
         if (oversize := state.oversize(trigger)) is not None:
-            raise _JobFailed(oversize)
+            raise JobFailed(oversize)
 
         calls_open = state.stop_reason == "tool_use" and bool(state.pending)
         # A step boundary: everything started so far has its step. A worker
@@ -756,7 +644,7 @@ async def _loop(
             # Before the request step, like the budget: the call is not made.
             # The count comes from the log, so any worker continues it (ADR 0031).
             if (stuck := state.stuck_on) is not None:
-                raise _JobFailed(_repeat_error(stuck, tools))
+                raise JobFailed(_repeat_error(stuck, tools))
             definitions = tools.definitions()
             summarising = state.summary_due(trigger)
             # A summary request carries the instruction after the last tool
@@ -773,7 +661,7 @@ async def _loop(
             max_tokens = max_tokens_within(job.token_budget, used, bound, settings.max_tokens)
             if max_tokens is None:
                 # Before the request step: a call that is not made leaves none.
-                raise _JobFailed(
+                raise JobFailed(
                     f"the token budget does not cover the next model call: {used} of"
                     f" {job.token_budget} tokens used, and its input can take up to {bound}"
                 )
@@ -831,9 +719,9 @@ async def _loop(
                     # from the log, so any worker continues them.
                     cap = backoff.error_cap(state.errors_in_a_row, state.errors_in_job)
                     if cap is not None:
-                        raise _JobFailed(f"model call failed: {cap}: {error}") from error
+                        raise JobFailed(f"model call failed: {cap}: {error}") from error
                     raise _ProviderFault(error, state.waits_in_a_row + 1) from error
-                raise _JobFailed(f"model call failed: {error}") from error
+                raise JobFailed(f"model call failed: {error}") from error
             if response is None:
                 continue
             payload: dict[str, Any] = {
@@ -853,7 +741,7 @@ async def _loop(
                 payload["refusal"] = {
                     "category": response.refusal.category,
                     "explanation": (
-                        None if explanation is None else _storable(_cut(explanation), None)
+                        None if explanation is None else storable(cut(explanation), None)
                     ),
                 }
             problem = _response_problem(
@@ -923,7 +811,7 @@ async def _loop(
             failure += f", which the token budget had lowered to {lowered}"
         if state.stop_reason == "refusal" and state.refusal_category is not None:
             failure += f" (category: {state.refusal_category})"
-        raise _JobFailed(failure)
+        raise JobFailed(failure)
 
 
 def _repeat_error(tool: str, offered: Container[str]) -> str:
@@ -937,15 +825,6 @@ def _repeat_error(tool: str, offered: Container[str]) -> str:
         f"the job repeated the same call to {shown} with the same result"
         f" {MAX_REPEATS} times in a row"
     )
-
-
-def _storable[T](text: str, instead: T) -> str | T:
-    """`text`, or `instead` if a JSON column cannot hold it."""
-    try:
-        check_json(text)
-    except InvalidPayload:
-        return instead
-    return text
 
 
 async def _run(
@@ -963,24 +842,13 @@ async def _run(
     to decide about a tool call, `waiting` when the provider has to be waited for, or
     `queued` when the worker was stopped and released the job.
 
-    The job is halted at its deadline, by the database clock: the time left
-    is read once, here, and a timer kept on the worker's clock.
+    The job is halted at its deadline (`runtime.worker.held_job.run_held`).
 
-    Raises LeaseLost or _StoreUnreachable when the worker has to drop the job.
+    Raises LeaseLost or StoreUnreachable when the worker has to drop the job.
     """
     settings.failpoints.hit("after_claim", takeovers=job.takeovers)
-    steps = await _stored(_read_log(engine, job.id))
-    writer = _StepWriter(engine, lease, last_seq=steps[-1].seq if steps else 0)
-    status = JobStatus.FAILED
-    failure: str | None = None
-    wait: Wait | None = None
-    # The question a parked job waits on.
-    question: held.Question | None = None
-    left = await _stored(seconds_until(engine, job.deadline))
-    if left <= 0:
-        halt.set(HaltReason.DEADLINE)
-    deadline = asyncio.get_running_loop().call_later(max(left, 0), halt.set, HaltReason.DEADLINE)
-    try:
+
+    async def body(running: HeldJob) -> Outcome:
         spec = JobSpec.model_validate(job.spec)
         # A worker that was paused past its lease right after the claim must
         # not write to the workspace: the job may be finished and its
@@ -991,79 +859,28 @@ async def _run(
         workspace = await asyncio.to_thread(
             prepare_workspace, settings.workspace_root, job.id, spec.files
         )
-        status, question = await _loop(
-            writer, provider, tools, job, spec, settings, workspace, lease, steps, stop, halt
-        )
-    except Halted as halted:
-        if halted.reason is HaltReason.CANCELLED:
-            status = JobStatus.CANCELLED
-        else:
-            failure = DEADLINE_ERROR
-    except _JobFailed as error:
-        failure = str(error)
-    except _ProviderWait as waiting:
-        status = JobStatus.WAITING
-        wait = _wait(waiting, settings.rng)
-    except LeaseLost, _StoreUnreachable:
-        raise
-    except Exception as error:
-        log_failure(log, "job crashed", error, job_id=job.id)
-        if database_error(error) is None:
-            failure = f"{type(error).__name__}: {error}"
-        else:
-            # The job's error is shown to whoever reads the job.
-            failure = described(error)
-    finally:
-        deadline.cancel()
-
-    if failure is None:
         try:
-            left_as = await _stored(
-                held.leave_running(
-                    engine,
-                    job_id=job.id,
-                    lease_epoch=lease.epoch,
-                    new_status=status,
-                    wait=wait,
-                    question=question,
-                )
+            status, question = await _loop(
+                running.writer,
+                provider,
+                tools,
+                job,
+                spec,
+                settings,
+                workspace,
+                lease,
+                running.steps,
+                stop,
+                halt,
             )
-        except _JobFailed as error:
-            # The database refused the park, the wait or the finish.
-            status = JobStatus.FAILED
-            failure = str(error)
-        else:
-            # A job that would wait for a person or the provider is
-            # cancelled instead if its cancel was requested meanwhile.
-            status = left_as.status
-            if status is JobStatus.WAITING:
-                log.info(
-                    "job waits for the provider",
-                    extra={
-                        "job_id": job.id,
-                        "not_before": left_as.not_before,
-                        "attempt": wait.attempt if wait else None,
-                        "cause": wait.cause.value if wait else None,
-                    },
-                )
-    if failure is not None:
-        failure = _storable(
-            _cut(failure), "the job failed with an error that cannot be stored as text"
-        )
-        # One statement for the `error` step and the status: a worker that
-        # stops here leaves the job failed, or not failed at all. The step
-        # takes the next free seq by itself, also when the failure was a
-        # step that did not go in at the seq the writer expected.
-        step = await _stored(
-            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure),
-            failing=True,
-        )
-        log.info("step", extra={"job_id": job.id, "seq": step.seq, "kind": step.kind.value})
-    log.info(
-        "job finished" if status in FINAL_STATUSES else "job handed back",
-        extra={"job_id": job.id, "status": status.value, "error": failure},
+        except _ProviderWait as waiting:
+            return Outcome(JobStatus.WAITING, wait=_wait(waiting, settings.rng))
+        return Outcome(status, question)
+
+    # Named here, so a test that replaces them in this module replaces them in the run.
+    return await run_held(
+        engine, job, lease, stop, halt, body, read=_read_log, time_left=seconds_until
     )
-    return status
 
 
 async def run_job(
@@ -1100,37 +917,15 @@ async def run_job(
     as it is, and the workspace stays for the worker that holds the job next.
     The workspace is removed only by the worker that made the job final.
     """
-    lease = Lease(
-        job.id,
-        job.lease_epoch,
-        settings.lease,
-        claimed_at=time.monotonic() if claimed_at is None else claimed_at,
-    )
-    heartbeat = asyncio.create_task(keep_renewing(engine, lease, settings.heartbeat))
-    halt = Halt(job.id)
-    watcher = asyncio.create_task(watch_cancel(engine, job.id, halt))
-    try:
-        status = await _run(
+
+    async def run(lease: Lease, halt: Halt) -> JobStatus:
+        return await _run(
             engine, provider, tools, job, settings, lease, stop or asyncio.Event(), halt
         )
-    except LeaseLost:
-        log.warning(
-            "job dropped: the lease is gone",
-            extra={"job_id": job.id, "lease_epoch": job.lease_epoch},
-        )
-        return None
-    except _StoreUnreachable as error:
-        log.warning(
-            "job dropped: the database refused its failure"
-            if isinstance(error, _FailureRefused)
-            else "job dropped: the database could not be reached",
-            extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "error": str(error)},
-        )
-        return None
-    finally:
-        heartbeat.cancel()
-        watcher.cancel()
-        await asyncio.gather(heartbeat, watcher, return_exceptions=True)
+
+    status = await hold(
+        engine, job, run, lease=settings.lease, heartbeat=settings.heartbeat, claimed_at=claimed_at
+    )
     if status in FINAL_STATUSES:
         try:
             await asyncio.to_thread(remove_workspace, settings.workspace_root, job.id)

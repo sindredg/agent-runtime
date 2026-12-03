@@ -1,0 +1,373 @@
+"""A job while a worker holds it: the lease, the halt, the step log and the outcome.
+
+The worker holds the job through a lease. A heartbeat renews it while the
+job runs, and every write is fenced by the lease epoch. A worker that finds
+its lease gone, or cannot reach the database, drops the job: it writes
+nothing more and leaves the status to whoever holds the job next.
+
+`hold` keeps the lease, the heartbeat and the cancel watcher for one run.
+`run_held` reads the step log and the deadline, runs a body, and writes the
+outcome the body ends with: finished, parked, waiting, handed back or failed.
+"""
+
+import asyncio
+import inspect
+import logging
+import time
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from runtime.store import held
+from runtime.store.clock import seconds_until
+from runtime.store.errors import database_error, described, log_failure, named
+from runtime.store.held import LeaseLost, Wait
+from runtime.store.jobs import DEADLINE_ERROR, Job
+from runtime.store.payload import InvalidPayload, check_json
+from runtime.store.status import FINAL_STATUSES, JobStatus
+from runtime.store.steps import Step, StepKind, read_steps
+from runtime.worker.halt import Halt, Halted, HaltReason, watch_cancel
+from runtime.worker.lease import Lease, keep_renewing
+from runtime.worker.replay import Replay
+
+log = logging.getLogger("runtime.worker")
+
+
+class JobFailed(Exception):
+    """The job cannot go on. The message becomes the job's error."""
+
+
+class StoreUnreachable(Exception):
+    """A read or write of the job could not be sent to the database."""
+
+
+class FailureRefused(StoreUnreachable):
+    """The database refused the write that fails the job. The job is dropped."""
+
+
+# The longest error text a step keeps, for a wait and for a failed job. The
+# step log is append-only and the text can be a proxy's whole error page.
+ERROR_TEXT_LENGTH = 1000
+CUT = " [cut]"
+
+
+def cut(text: str) -> str:
+    """`text`, cut to the length a step keeps."""
+    if len(text) <= ERROR_TEXT_LENGTH:
+        return text
+    return text[: ERROR_TEXT_LENGTH - len(CUT)] + CUT
+
+
+def storable[T](text: str, instead: T) -> str | T:
+    """`text`, or `instead` if a JSON column cannot hold it."""
+    try:
+        check_json(text)
+    except InvalidPayload:
+        return instead
+    return text
+
+
+async def stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
+    """Await a call to the store. A database or network error becomes StoreUnreachable.
+
+    A write the database refuses for what it holds (a check or a foreign
+    key) fails the job: another worker would be refused the same row, after
+    paying for the same model call. `failing` marks the write that fails
+    the job, which has nothing left to fail into and drops it.
+
+    LeaseLost, StepConflict and errors raised before anything is sent pass
+    through unchanged: they are answers, not a failure to ask.
+    """
+    try:
+        return await call
+    except IntegrityError as error:
+        if failing:
+            raise FailureRefused(named(error)) from error
+        raise JobFailed(f"the database refused a write: {named(error)}") from error
+    except (SQLAlchemyError, OSError, TimeoutError) as error:
+        raise StoreUnreachable(named(error)) from error
+
+
+class StepWriter:
+    """Appends steps for one job with rising `seq`. Every step is one fenced statement.
+
+    Appends run one at a time: callers that append at once get consecutive
+    `seq` values in the order they got the lock.
+    """
+
+    def __init__(self, engine: AsyncEngine, lease: Lease, last_seq: int) -> None:
+        self.engine = engine
+        self._lease = lease
+        self.last_seq = last_seq
+        # Tokens this worker added to the job's count.
+        self.tokens_added = 0
+        # Set once the conversation is known. Each step written is folded
+        # into it, so the log is replayed once and not after every step.
+        self.state: Replay | None = None
+        # Held from reading `last_seq` until it is moved on.
+        self._lock = asyncio.Lock()
+
+    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+        async with self._lock:
+            seq = self.last_seq + 1
+            # One statement for the step and its tokens: the count and the log
+            # cannot disagree.
+            step = await stored(
+                held.append_step(
+                    self.engine,
+                    job_id=self._lease.job_id,
+                    lease_epoch=self._lease.epoch,
+                    seq=seq,
+                    kind=kind,
+                    payload=payload,
+                    tokens=tokens,
+                )
+            )
+            self.last_seq = seq
+            self.tokens_added += tokens
+            if self.state is not None:
+                self.state.apply(step)
+            log.info("step", extra={"job_id": self._lease.job_id, "seq": seq, "kind": kind.value})
+            return step
+
+
+async def read_log(engine: AsyncEngine, job_id: UUID) -> list[Step]:
+    """The job's step log, in `seq` order."""
+    async with engine.connect() as conn:
+        return await read_steps(conn, job_id)
+
+
+async def race[T](
+    work: Awaitable[T], *, lease: Lease, halt: Halt, stop: asyncio.Event | None = None
+) -> tuple[bool, T | None]:
+    """Await `work` unless the job is halted, the lease is lost, or `stop` is set first.
+
+    Returns (True, its result) when `work` completed, also if something
+    else happened at the same moment: a complete answer is never thrown
+    away. Returns (False, None) when `stop` came first. Raises LeaseLost or
+    Halted when one of those came first. Unless it completed, `work` is
+    cancelled and waited for: a sandboxed call removes its containers then.
+    """
+    if lease.lost or halt.reason is not None:
+        # Nothing is started for a job that is already halted or dropped.
+        if inspect.iscoroutine(work):
+            work.close()
+        if lease.lost:
+            raise LeaseLost(lease.job_id, lease.epoch)
+        halt.check()
+    task = asyncio.ensure_future(work)
+    watchers: list[asyncio.Future[Any]] = [
+        asyncio.ensure_future(lease.wait_lost()),
+        asyncio.ensure_future(halt.wait()),
+    ]
+    if stop is not None:
+        watchers.append(asyncio.ensure_future(stop.wait()))
+    try:
+        await asyncio.wait({task, *watchers}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for watcher in watchers:
+            watcher.cancel()
+        if not task.done():
+            task.cancel()
+        await asyncio.gather(task, *watchers, return_exceptions=True)
+    for watcher in watchers:
+        # A watcher that failed says nothing about a stop, the lease or a
+        # halt. Read as one of them, the work would be given up for nothing.
+        if not watcher.cancelled() and (broken := watcher.exception()) is not None:
+            raise broken
+    if task.done() and not task.cancelled():
+        return True, task.result()
+    if lease.lost:
+        raise LeaseLost(lease.job_id, lease.epoch)
+    halt.check()
+    return False, None
+
+
+@dataclass(frozen=True, slots=True)
+class HeldJob:
+    """What a body gets: the job, its lease and halt, the worker's stop, and its log."""
+
+    job: Job
+    lease: Lease
+    halt: Halt
+    stop: asyncio.Event
+    writer: StepWriter
+    # The step log as it was read when the run began.
+    steps: list[Step]
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """How a body leaves its job: `succeeded`, `needs_approval`, `waiting` or `queued`.
+
+    With `needs_approval` comes the question the job waits on, with
+    `waiting` the wait.
+    """
+
+    status: JobStatus
+    question: held.Question | None = None
+    wait: Wait | None = None
+
+
+type Body = Callable[[HeldJob], Awaitable[Outcome]]
+
+
+async def run_held(
+    engine: AsyncEngine,
+    job: Job,
+    lease: Lease,
+    stop: asyncio.Event,
+    halt: Halt,
+    body: Body,
+    *,
+    read: Callable[[AsyncEngine, UUID], Awaitable[list[Step]]] = read_log,
+    time_left: Callable[[AsyncEngine, datetime], Awaitable[float]] = seconds_until,
+) -> JobStatus:
+    """Run `body` and record its outcome. Returns the status the job was left in:
+    the body's, `failed`, or `cancelled`.
+
+    The body returns its Outcome, or raises Halted, JobFailed, or any other
+    error, which fails the job as a crash. `read` and `time_left` read the
+    step log and the time to the deadline.
+
+    The job is halted at its deadline, by the database clock: the time left
+    is read once, here, and a timer kept on the worker's clock.
+
+    Raises LeaseLost or StoreUnreachable when the worker has to drop the job.
+    """
+    steps = await stored(read(engine, job.id))
+    writer = StepWriter(engine, lease, last_seq=steps[-1].seq if steps else 0)
+    status = JobStatus.FAILED
+    failure: str | None = None
+    wait: Wait | None = None
+    # The question a parked job waits on.
+    question: held.Question | None = None
+    left = await stored(time_left(engine, job.deadline))
+    if left <= 0:
+        halt.set(HaltReason.DEADLINE)
+    deadline = asyncio.get_running_loop().call_later(max(left, 0), halt.set, HaltReason.DEADLINE)
+    try:
+        outcome = await body(HeldJob(job, lease, halt, stop, writer, steps))
+        status, question, wait = outcome.status, outcome.question, outcome.wait
+    except Halted as halted:
+        if halted.reason is HaltReason.CANCELLED:
+            status = JobStatus.CANCELLED
+        else:
+            failure = DEADLINE_ERROR
+    except JobFailed as error:
+        failure = str(error)
+    except LeaseLost, StoreUnreachable:
+        raise
+    except Exception as error:
+        log_failure(log, "job crashed", error, job_id=job.id)
+        if database_error(error) is None:
+            failure = f"{type(error).__name__}: {error}"
+        else:
+            # The job's error is shown to whoever reads the job.
+            failure = described(error)
+    finally:
+        deadline.cancel()
+
+    if failure is None:
+        try:
+            left_as = await stored(
+                held.leave_running(
+                    engine,
+                    job_id=job.id,
+                    lease_epoch=lease.epoch,
+                    new_status=status,
+                    wait=wait,
+                    question=question,
+                )
+            )
+        except JobFailed as error:
+            # The database refused the park, the wait or the finish.
+            status = JobStatus.FAILED
+            failure = str(error)
+        else:
+            # A job that would wait for a person or the provider is
+            # cancelled instead if its cancel was requested meanwhile.
+            status = left_as.status
+            if status is JobStatus.WAITING:
+                log.info(
+                    "job waits for the provider",
+                    extra={
+                        "job_id": job.id,
+                        "not_before": left_as.not_before,
+                        "attempt": wait.attempt if wait else None,
+                        "cause": wait.cause.value if wait else None,
+                    },
+                )
+    if failure is not None:
+        failure = storable(
+            cut(failure), "the job failed with an error that cannot be stored as text"
+        )
+        # One statement for the `error` step and the status: a worker that
+        # stops here leaves the job failed, or not failed at all. The step
+        # takes the next free seq by itself, also when the failure was a
+        # step that did not go in at the seq the writer expected.
+        step = await stored(
+            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure),
+            failing=True,
+        )
+        log.info("step", extra={"job_id": job.id, "seq": step.seq, "kind": step.kind.value})
+    log.info(
+        "job finished" if status in FINAL_STATUSES else "job handed back",
+        extra={"job_id": job.id, "status": status.value, "error": failure},
+    )
+    return status
+
+
+async def hold(
+    engine: AsyncEngine,
+    job: Job,
+    run: Callable[[Lease, Halt], Awaitable[JobStatus]],
+    *,
+    lease: timedelta,
+    heartbeat: float,
+    claimed_at: float | None = None,
+) -> JobStatus | None:
+    """Hold a claimed job while `run` runs. Returns the status `run` left it in.
+
+    A heartbeat renews the lease every `heartbeat` seconds, for `lease` each
+    time. `claimed_at` is the monotonic time just before the claim was
+    sent. Left out, the lease is counted from now. A requested cancel is
+    seen within a second and sets the halt `run` gets.
+
+    Returns None when the worker dropped the job: `run` raised LeaseLost or
+    StoreUnreachable. Nothing is written then; the job stays as it is.
+    """
+    held_lease = Lease(
+        job.id,
+        job.lease_epoch,
+        lease,
+        claimed_at=time.monotonic() if claimed_at is None else claimed_at,
+    )
+    renewing = asyncio.create_task(keep_renewing(engine, held_lease, heartbeat))
+    halt = Halt(job.id)
+    watcher = asyncio.create_task(watch_cancel(engine, job.id, halt))
+    try:
+        return await run(held_lease, halt)
+    except LeaseLost:
+        log.warning(
+            "job dropped: the lease is gone",
+            extra={"job_id": job.id, "lease_epoch": job.lease_epoch},
+        )
+        return None
+    except StoreUnreachable as error:
+        log.warning(
+            "job dropped: the database refused its failure"
+            if isinstance(error, FailureRefused)
+            else "job dropped: the database could not be reached",
+            extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "error": str(error)},
+        )
+        return None
+    finally:
+        renewing.cancel()
+        watcher.cancel()
+        await asyncio.gather(renewing, watcher, return_exceptions=True)
