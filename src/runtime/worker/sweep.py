@@ -179,10 +179,24 @@ async def keep_sweeping(
     interval: float,
     claude_code: ClaudeCode | None = None,
 ) -> None:
-    """Sweep every `interval` seconds until `stop` is set. A failed sweep is logged and retried."""
+    """Sweep every `interval` seconds until `stop` is set. A failed sweep is logged and retried.
+
+    A pass still under way when `stop` is set is cancelled, so a slow Docker
+    daemon does not hold up the worker's exit. A later pass takes up what it left.
+    """
     while not stop.is_set():
+        sweeping = asyncio.ensure_future(sweep_workspaces(engine, root, claude_code))
+        stopping = asyncio.ensure_future(stop.wait())
         try:
-            await sweep_workspaces(engine, root, claude_code)
+            await asyncio.wait({sweeping, stopping}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            stopping.cancel()
+            sweeping.cancel()
+            await asyncio.wait({sweeping, stopping})
+        if sweeping.cancelled():
+            return
+        try:
+            sweeping.result()
         except Exception as error:
             log_failure(log, "workspace sweep failed", error)
         try:

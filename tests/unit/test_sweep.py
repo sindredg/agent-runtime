@@ -104,3 +104,34 @@ def test_keep_sweeping_hands_its_runner_to_each_pass(
     asyncio.run(scenario())
 
     assert seen == [runner]
+
+
+def test_a_pass_under_way_is_cancelled_when_the_worker_stops(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Docker daemon that does not answer would otherwise hold up the worker's exit."""
+    started = asyncio.Event()
+    cancelled: list[bool] = []
+
+    async def hangs(engine: object, root: Path, claude_code: object = None) -> int:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.append(True)
+            raise
+        return 0
+
+    monkeypatch.setattr(sweep, "sweep_workspaces", hangs)
+
+    async def scenario() -> None:
+        stop = asyncio.Event()
+        sweeping = asyncio.create_task(sweep.keep_sweeping(None, tmp_path, stop, 60.0))  # type: ignore[arg-type]
+        await started.wait()
+        stop.set()
+        async with asyncio.timeout(2):
+            await sweeping
+
+    asyncio.run(scenario())
+
+    assert cancelled == [True]

@@ -120,6 +120,8 @@ On SIGTERM the worker claims nothing more and hands its job back.
   resumes the session ([claude_code jobs](claude-code-jobs.md)).
 - A worker told to stop while it looks up a scoped call's names starts no
   call. The job goes back with the call open.
+- A sweep pass under way, and the removal of an ended `claude_code` job, are
+  cancelled. A later pass on any worker takes them up.
 - The stack gives the worker `STOP_GRACE_SECONDS` (75) before Docker kills
   it. A whole sandboxed call has to fit in that time: see
   [Sandbox](sandbox.md#time-bounds).
