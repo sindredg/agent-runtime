@@ -91,9 +91,6 @@ timeout --signal=KILL -- <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/p
   workspace then stays for the sweep, which removes the container first.
 - A cancel or the deadline at the same moment as a workspace end fails the
   job with the workspace's reason.
-- The workspace's removal after a final status walks it by path. A link
-  swapped in during that walk is followed:
-  [Known limits](limits.md#sandbox-and-scope).
 
 ## The outcome
 
