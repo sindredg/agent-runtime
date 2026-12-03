@@ -1,8 +1,15 @@
-"""Which directories under the workspace root the sweep takes for a job's."""
+"""Which directories under the workspace root the sweep takes for a job's, and how it runs."""
 
+import asyncio
+import logging
 import uuid
 from pathlib import Path
+from typing import Any
 
+import pytest
+
+from runtime.sandbox.runner import JOB_LABEL, KIND_LABEL, LABEL
+from runtime.worker import sweep
 from runtime.worker.sweep import workspace_jobs
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
@@ -33,3 +40,43 @@ def test_anything_else_is_left_alone(tmp_path: Path) -> None:
 
 def test_a_root_that_does_not_exist_has_no_jobs(tmp_path: Path) -> None:
     assert workspace_jobs(tmp_path / "missing") == set()
+
+
+class Docker:
+    """Lists the given containers and records what is removed."""
+
+    def __init__(self, found: list[dict[str, Any]]) -> None:
+        self.found = found
+        self.removed: list[str] = []
+
+    async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
+        return self.found
+
+    async def remove(self, container_id: str) -> None:
+        self.removed.append(container_id)
+
+
+class Runner:
+    def __init__(self, docker: Docker) -> None:
+        self.docker = docker
+
+
+def test_containers_without_a_job_id_stay_and_are_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    kind = {LABEL: "1", KIND_LABEL: "claude_code"}
+    docker = Docker(
+        [
+            {"Id": "no-label", "Labels": kind},
+            {"Id": "not-an-id", "Labels": {**kind, JOB_LABEL: "job-1"}},
+            {"Id": "upper-case", "Labels": {**kind, JOB_LABEL: str(JOB).upper()}},
+        ]
+    )
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        stay = asyncio.run(sweep.sweep_containers(None, Runner(docker)))  # type: ignore[arg-type]
+
+    assert stay == set()
+    assert docker.removed == []
+    (logged,) = [r for r in caplog.records if r.getMessage() == "containers without a job id left"]
+    assert logged.__dict__["count"] == 3

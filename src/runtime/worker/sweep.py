@@ -107,6 +107,9 @@ async def sweep_containers(engine: AsyncEngine, claude_code: ClaudeCode) -> set[
     """
     found = await claude_code.docker.containers({LABEL: "1", KIND_LABEL: JobKind.CLAUDE_CODE.value})
     listed = [(container, job_id) for container in found if (job_id := container_job(container))]
+    if unreadable := len(found) - len(listed):
+        # No job to judge them by: they stay, as an unknown job's container does.
+        log.info("containers without a job id left", extra={"count": unreadable})
     leases = await _leases(engine, {job_id for _, job_id in listed})
     stay: set[UUID] = set()
     removed = failed = 0
