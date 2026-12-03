@@ -16,7 +16,7 @@ make up
 ANTHROPIC_API_KEY=<key> CONTRACT_MODEL=<model id> uv run pytest tests/contract
 ```
 
-It sends eight small requests to the API, one of which is refused on purpose.
+It sends nine small requests to the API, one of which is refused on purpose.
 
 ```mermaid
 flowchart LR
@@ -46,6 +46,14 @@ which every request but a summary carries in a job with a trigger
 answer holds at most one tool call.
 
 Status: tested twice, in the same runs as the summary request.
+
+## The system message
+
+Claude Code sends messages with the role `system` inside `messages`. One
+entry sends a request with one between the turns, as text blocks, and one at
+the end, as a string. It passes when the provider accepts it with a message.
+
+Status: configured, not tested. No run with a key has included it.
 
 ## Both directions
 

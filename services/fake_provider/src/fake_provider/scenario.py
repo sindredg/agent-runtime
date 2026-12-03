@@ -5,6 +5,11 @@ returns when the request already holds N assistant messages, so sending the
 same conversation again always gets the same answer. After a summary, turns
 are counted on from the turn its marker names (`fake_provider.summary`).
 
+A scenario with `turn_from` `last_call` picks the turn after the last one
+whose tool call it issued, read from the call's id. A client that adds an
+assistant message of its own, as Claude Code does on resume, moves nothing.
+Every turn but the last must call a tool, and such a scenario has no summary.
+
 A scenario with a `summary` section answers a request with `tool_choice`
 `none` with a summary. Without one, such a request is refused.
 
@@ -133,6 +138,21 @@ class Scenario(_Strict):
     # The context window, in the fake's estimated tokens. A request over it
     # is refused as the API refuses one. Left out, there is no window.
     context_window: int | None = Field(default=None, ge=1, strict=True)
+    # How a request's turn is picked: by the number of assistant messages, or
+    # as the turn after the last tool call the fake issued for this scenario.
+    turn_from: Literal["assistant_count", "last_call"] = "assistant_count"
+
+    @model_validator(mode="after")
+    def _last_call_can_find_each_turn(self) -> Scenario:
+        if self.turn_from != "last_call":
+            return self
+        # A turn without a call leaves no id to find the next turn by.
+        if any(not turn.calls_tool for turn in self.turns[:-1]):
+            raise ValueError("turn_from last_call: every turn but the last must call a tool")
+        # The summary's markers carry a turn counted from assistant messages.
+        if self.summary is not None:
+            raise ValueError("turn_from last_call: a scenario with a summary is not allowed")
+        return self
 
 
 def parse_scenario(text: str) -> Scenario:
