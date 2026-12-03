@@ -63,7 +63,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | Variable | Default | Meaning |
 |---|---|---|
 | `WORKSPACE_ROOT` | `/tmp/workspaces` | Parent of the job workspaces. The stack sets the shared volume at `/workspaces`. |
-| `SWEEP_INTERVAL_SECONDS` | 300 | Time between two sweeps of `WORKSPACE_ROOT` |
+| `SWEEP_INTERVAL_SECONDS` | 300 | Time between two sweeps of `WORKSPACE_ROOT`, and of `claude_code` containers on workers of the kind |
 | `SANDBOX_IMAGE` | unset | The image of the tool containers. Unset, `run_shell` and `list_dir` are not offered. |
 | `SANDBOX_VOLUME` | required with `SANDBOX_IMAGE` | The named volume mounted at `WORKSPACE_ROOT` |
 | `SANDBOX_TIMEOUT_SECONDS` | 30 | Time a sandboxed command may run. See [Sandbox](sandbox.md#time-bounds). |
@@ -97,10 +97,12 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 | `CLAUDE_CODE_WORKSPACE_LIMIT_MIB` | 2048 | Soft size limit of the job's workspace |
 | `CLAUDE_CODE_WORKSPACE_FILE_LIMIT` | 500000 | Files and directories the job's workspace may hold |
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
+| `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 
 - Memory, processes and CPUs default to the sandbox's limits. The workspace
   limits are the sandbox's raised: a coding job's dependencies can pass
-  100,000 entries, and a walk over them 3 s. No watcher applies them yet.
+  100,000 entries, and a walk over them 3 s. How they apply:
+  [the workspace's size](claude-code-workspace.md#its-size).
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 
 ## API, CLI and the fakes

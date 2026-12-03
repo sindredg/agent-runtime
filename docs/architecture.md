@@ -108,6 +108,9 @@ Only a tool call with an intent and no result needs more: see
 - Every worker sweeps its root every `SWEEP_INTERVAL_SECONDS`
   (`worker/sweep.py`). It removes the directories of jobs that are final or
   that the database does not know, and leaves those of open jobs.
+- A `claude_code` job's workspace goes only once its containers are gone.
+  Workers of the kind sweep those first; other workers keep such workspaces
+  ([Cleanup](claude-code-jobs.md#cleanup)).
 - `read_file` refuses absolute paths, `..`, and symlinks that lead out.
 
 ## Pages
@@ -123,7 +126,8 @@ Only a tool call with an intent and no result needs more: see
 | [Durability](durability.md) | Claim, lease, fencing, takeover, graceful stop |
 | [Interrupted tool calls](interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](sandbox.md) | The container of a tool call and its time bounds |
-| [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its session and its ends |
+| [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its session, its ends and its cleanup |
+| [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the worker's writes into it, its removal |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
