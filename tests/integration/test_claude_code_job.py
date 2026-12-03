@@ -92,8 +92,9 @@ class Claude:
         kind: type[ClaudeCode] = ClaudeCode,
         image: str = STUB,
         memory_mib: int = CLAUDE_CODE_MEMORY_MIB,
+        **limits: Any,
     ) -> ClaudeCode:
-        config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB)
+        config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB, **limits)
         return kind(docker, config, volume=self.volume, user=f"{os.getuid()}:{os.getgid()}")
 
     def settings(self, **changes: Any) -> AgentSettings:

@@ -11,6 +11,10 @@ The worker removes its own container on cancel, deadline, stop, a lost lease
 and at the end. Without a worker, `timeout` in the container ends it at the
 job's deadline, unless the coding agent stopped that process: it runs as the
 same uid.
+
+The workspace is measured before the start and every `watch_interval`
+seconds while the container runs (ADR 0043). Over its limits, or not
+measurable in time, the job fails and its container goes.
 """
 
 import asyncio
@@ -18,7 +22,7 @@ import json
 import logging
 import math
 import os
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -45,6 +49,7 @@ from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.tools.sandboxed import over_limits
 from runtime.worker.agent import AgentSettings
 from runtime.worker.halt import Halt, Halted, HaltReason
 from runtime.worker.held_job import (
@@ -265,6 +270,32 @@ def check_same_user(user: str, uid: int | None = None) -> None:
         )
 
 
+def container_name(job_id: UUID, lease_epoch: int) -> str:
+    """The name of the container a claim starts. Chosen by the worker, not by Docker: a
+    container whose create was cut off before Docker's answer can still be removed by it."""
+    return f"agent-runtime-claude-code-{job_id}-{lease_epoch}"
+
+
+async def _settled(task: asyncio.Future[Any]) -> None:
+    """Cancel `task` if it still runs, and wait for its end.
+
+    A cancel of this wait does not cut it short: it is raised once the task
+    has ended. Its result or error is read, so asyncio does not report it.
+    """
+    if not task.done():
+        task.cancel()
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if not task.cancelled():
+        task.exception()
+    if cancelled:
+        raise asyncio.CancelledError
+
+
 def _oom_killed(info: dict[str, Any]) -> bool:
     state = info.get("State")
     return isinstance(state, dict) and state.get("OOMKilled") is True
@@ -305,6 +336,13 @@ class ClaudeCode:
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:
         """The job's containers of earlier claims removed, whatever their state."""
         return await remove_older(self.docker, job_id, lease_epoch)
+
+    async def measure(self, workspace: Path) -> str | None:
+        """Why the workspace is over this kind's limits or not measurable in time, or None."""
+        config = self.config
+        return await over_limits(
+            workspace, config.workspace_limit, config.workspace_entries, config.measure_within
+        )
 
     async def _remove(self, name: str) -> bool:
         """Remove this worker's own container by name. False, and logged, when that failed."""
@@ -366,6 +404,38 @@ class ClaudeCode:
             # Shielded: a second cancel does not stop the removal.
             await asyncio.shield(removal)
 
+    async def _watched(
+        self,
+        workspace: Path,
+        run: Coroutine[Any, Any, tuple[int, bool]],
+    ) -> tuple[int, bool] | str:
+        """Await the container's run while measuring the workspace every `watch_interval` seconds.
+
+        Returns why it was stopped instead, once the workspace is over its
+        limits or not measurable in time. Stopping cancels the run, and its
+        container is removed before this returns, also when this is
+        cancelled meanwhile: the workspace may go next. A run that ends while
+        a measurement is under way is returned at once.
+        """
+        task = asyncio.ensure_future(run)
+        measuring: asyncio.Future[str | None] | None = None
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=self.config.watch_interval)
+                if done:
+                    return task.result()
+                measuring = asyncio.ensure_future(self.measure(workspace))
+                await asyncio.wait({task, measuring}, return_when=asyncio.FIRST_COMPLETED)
+                if task.done():
+                    return task.result()
+                if (reason := measuring.result()) is not None:
+                    return reason
+        finally:
+            if measuring is not None and not measuring.done():
+                # Its walk is told to stop.
+                measuring.cancel()
+            await _settled(task)
+
     async def run(
         self,
         engine: AsyncEngine,
@@ -415,9 +485,17 @@ class ClaudeCode:
             return Outcome(JobStatus.QUEUED)
         halt.check()
 
-        # Chosen here, not by Docker: a container whose create was cut off
-        # before Docker's answer arrived can still be removed by its name.
-        name = f"agent-runtime-claude-code-{job.id}-{lease.epoch}"
+        # Within its limits before the start, as before a tool call (ADR 0014).
+        workspace = root / str(job.id)
+        done, over = await race(self.measure(workspace), lease=lease, halt=halt, stop=stop)
+        lease.check()
+        if stop.is_set() or not done:
+            return Outcome(JobStatus.QUEUED)
+        halt.check()
+        if over is not None:
+            raise JobFailed(over)
+
+        name = container_name(job.id, lease.epoch)
         image = self.config.image
         await writer.append(
             StepKind.CONTAINER_STARTED,
@@ -463,8 +541,11 @@ class ClaudeCode:
             )
 
         try:
-            done, outcome = await race(
-                self._container(name, body, running, transcript), lease=lease, halt=halt, stop=stop
+            done, ran = await race(
+                self._watched(workspace, self._container(name, body, running, transcript)),
+                lease=lease,
+                halt=halt,
+                stop=stop,
             )
         except Halted as halted:
             await ended(halted.reason.value)
@@ -483,10 +564,14 @@ class ClaudeCode:
                     f"Docker refused the job's container (status {error.status})"
                 ) from error
             raise Dropped(f"Docker failed during the job's container: {error}") from error
-        if not done or outcome is None:
+        if not done or ran is None:
             await ended("stopped")
             return Outcome(JobStatus.QUEUED)
-        exit_code, oom = outcome
+        if isinstance(ran, str):
+            # The workspace passed a limit, or could not be measured in time.
+            await ended("workspace")
+            raise JobFailed(ran)
+        exit_code, oom = ran
         await ended("finished", exit_code, oom)
         if (reason := failure(exit_code, oom, transcript)) is not None:
             raise JobFailed(reason)

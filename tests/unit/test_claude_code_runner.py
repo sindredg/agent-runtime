@@ -6,10 +6,12 @@ The whole job against the real daemon is in
 """
 
 import asyncio
+import dataclasses
 import gc
 import json
 import logging
 import struct
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -22,11 +24,13 @@ import pytest
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.sandbox.workspace import Bounds
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.tools import sandboxed
 from runtime.worker.agent import AgentSettings
 from runtime.worker.claude_code import (
     CONTINUE,
@@ -196,10 +200,18 @@ def started(session: uuid.UUID = SESSION) -> Step:
 class Run:
     """One claim of a job by the runner, with the stand-ins it used."""
 
-    def __init__(self, tmp_path: Path, docker: FakeDocker, events: list[str]) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        docker: FakeDocker,
+        events: list[str],
+        config: ClaudeCodeConfig = CONFIG,
+        kind: type[ClaudeCode] = ClaudeCode,
+    ) -> None:
         self.root = tmp_path / "workspaces"
         self.docker = docker
         self.events = events
+        self.runner = kind(docker, config, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
         self.writer = Writer(events)
         self.stop = asyncio.Event()
         self.lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
@@ -219,7 +231,7 @@ class Run:
             return left
 
         async def scenario() -> Outcome:
-            runner = ClaudeCode(self.docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+            runner = self.runner
             running = HeldJob(
                 job(spec),
                 self.lease,
@@ -247,8 +259,15 @@ def events() -> list[str]:
     return []
 
 
-def a_run(tmp_path: Path, events: list[str], **docker: Any) -> Run:
-    return Run(tmp_path, FakeDocker(events, **docker), events)
+def a_run(
+    tmp_path: Path,
+    events: list[str],
+    *,
+    config: ClaudeCodeConfig = CONFIG,
+    kind: type[ClaudeCode] = ClaudeCode,
+    **docker: Any,
+) -> Run:
+    return Run(tmp_path, FakeDocker(events, **docker), events, config, kind)
 
 
 # One start, in order
@@ -683,6 +702,110 @@ def test_an_oom_kill_is_in_the_end_step(tmp_path: Path, events: list[str]) -> No
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["oom_killed"] is True
 
 
+# The workspace limits
+
+
+def limits(**changes: Any) -> ClaudeCodeConfig:
+    return dataclasses.replace(CONFIG, **changes)
+
+
+def test_a_workspace_over_its_limit_before_the_start_fails_with_no_container(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, config=limits(workspace_limit=MIB))
+    (run.root / str(JOB)).mkdir(parents=True)
+    (run.root / str(JOB) / "big").write_bytes(b"b" * (2 * MIB))
+
+    with pytest.raises(JobFailed) as failed:
+        run.go()
+
+    assert str(failed.value) == "the job's workspace holds more than its limit of 1.0 MiB"
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def hangs_after(calls: int, seen: list[float]) -> Any:
+    """A walk that measures 0 bytes `calls` times, then hangs until it is told to stop."""
+
+    def walk(root: Path, bounds: Bounds) -> int:
+        seen.append(bounds.deadline - time.monotonic())
+        if len(seen) > calls:
+            bounds.stop.wait(5)
+        return 0
+
+    return walk
+
+
+def test_a_workspace_not_measurable_in_time_while_the_agent_runs_fails_the_job(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, seen))
+    run = a_run(tmp_path, events, runs=True, config=limits(measure_within=0.2, watch_interval=0.05))
+
+    with pytest.raises(JobFailed) as failed:
+        run.go()
+
+    assert str(failed.value) == (
+        "the job's workspace cannot be measured (the walk took more than 0.2 s)"
+    )
+    # Measured before the start, then once while it ran, each within this kind's time.
+    assert len(seen) == 2 and all(0 < left <= 0.2 for left in seen)
+    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "workspace"
+
+
+def test_a_stop_during_the_measurement_before_the_start_starts_nothing(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(0, seen))
+    run = a_run(tmp_path, events, config=limits(measure_within=5.0))
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while not seen:  # noqa: ASYNC110 - the walk runs in a thread
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    started = time.monotonic()
+    assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+    assert time.monotonic() - started < 2
+    assert "create" not in events and run.writer.steps == []
+
+
+class SlowRemoval(FakeDocker):
+    """A removal that takes a while, and says when it is done."""
+
+    async def remove(self, name: str) -> None:
+        await super().remove(name)
+        await asyncio.sleep(0.3)
+        self.events.append("removed")
+
+
+class OverOnTheSecondLook(ClaudeCode):
+    async def measure(self, workspace: Path) -> str | None:
+        self.looks = getattr(self, "looks", 0) + 1
+        return None if self.looks == 1 else "the job's workspace holds too much"
+
+
+def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Else the job could end, and its workspace go, beside a container still there."""
+    docker = SlowRemoval(events, runs=True)
+    run = Run(tmp_path, docker, events, limits(watch_interval=0.05), OverOnTheSecondLook)
+
+    async def cancel(run: Run) -> None:
+        await docker.removed.wait()
+        run.halt.set(HaltReason.CANCELLED)
+
+    with pytest.raises(Halted):
+        run.go(during=cancel)
+
+    assert events[-3:] == [f"remove {NAME}", "removed", "step container_ended"]
+
+
 # Reading the output
 
 
@@ -784,35 +907,43 @@ def test_a_dropped_job_is_left_as_it_is() -> None:
     assert asyncio.run(scenario()) is None
 
 
-def test_a_dropped_job_keeps_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+class Ended:
+    """The runner after a claim: whether that claim's container may still be there."""
+
+    def __init__(self, left: bool = False) -> None:
+        self.left = left
+
+    def left_behind(self, job_id: uuid.UUID, lease_epoch: int) -> bool:
+        assert (job_id, lease_epoch) == (JOB, 3)
+        return self.left
+
+
+def after_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: JobStatus | None, runner: Ended
+) -> tuple[JobStatus | None, Path]:
+    """Run the job with a hold that leaves it in `status`. Returns that and its workspace."""
     from runtime.worker import claude_code
 
     workspace = tmp_path / str(JOB)
     workspace.mkdir()
 
-    async def dropped(*args: Any, **named: Any) -> None:
-        return None
+    async def held(*args: Any, **named: Any) -> JobStatus | None:
+        return status
 
-    monkeypatch.setattr(claude_code, "hold", dropped)
+    monkeypatch.setattr(claude_code, "hold", held)
     settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
-    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+    return asyncio.run(run_claude_code_job(None, runner, job(), settings)), workspace  # type: ignore[arg-type]
+
+
+def test_a_dropped_job_keeps_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    status, workspace = after_hold(tmp_path, monkeypatch, None, Ended())
 
     assert status is None
     assert workspace.is_dir()
 
 
 def test_a_final_job_loses_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from runtime.worker import claude_code
-
-    workspace = tmp_path / str(JOB)
-    workspace.mkdir()
-
-    async def finished(*args: Any, **named: Any) -> JobStatus:
-        return JobStatus.FAILED
-
-    monkeypatch.setattr(claude_code, "hold", finished)
-    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
-    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+    status, workspace = after_hold(tmp_path, monkeypatch, JobStatus.FAILED, Ended())
 
     assert status is JobStatus.FAILED
     assert not workspace.exists()
