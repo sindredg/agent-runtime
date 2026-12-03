@@ -105,9 +105,10 @@ has `is_error` set to `false`. Otherwise it fails with the first that holds:
 5. "the coding agent ended with exit status N", with the last 4 KiB of stderr.
 
 Docker can miss an out-of-memory kill. It then reads as item 3 with exit
-status 137, or as item 1 or 5 if a result line came first. In probe [run 47174874157](https://github.com/sindredg/agent-runtime/actions/runs/47174874157) of 2026-12-03,
-Docker 29.4.2 on a CI runner (cgroup v2, systemd driver) missed 29 of 300
-kills. The cause is not known: [issue 384](https://github.com/sindredg/agent-runtime/issues/384).
+status 137, or as item 1 or 5 if a result line came first. In probe
+[run 47174874157](https://github.com/sindredg/agent-runtime/actions/runs/47174874157)
+of 2026-12-03, Docker 29.4.2 on a CI runner (cgroup v2, systemd driver)
+missed 29 of 300 kills. The cause is not known: [issue 384](https://github.com/sindredg/agent-runtime/issues/384).
 
 stdout is read in lines. A line over 1 MiB is skipped and counted. A text
 goes into a step cut to 1000 characters.
