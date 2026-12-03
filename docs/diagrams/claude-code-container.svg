@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="730" viewBox="0 0 600 730" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="644" viewBox="0 0 600 644" role="img" aria-labelledby="title desc">
   <title id="title">The container of a claude_code job, one claim</title>
-  <desc id="desc">A claim at epoch n removes the job's containers of a lower epoch, writes the prompt, looks for the session file, measures the workspace and appends container_started. Then it creates, attaches and starts one container and reads its output to the end. At the end, and at a stop, a cancel, the deadline, a lost lease or a workspace over its limits, the worker removes the container by name. What it writes after the removal depends on why the container ended.</desc>
-  <rect width="600" height="730" rx="8" fill="#0d1117"/>
+  <desc id="desc">A claim at epoch n removes the job's containers of a lower epoch, writes the prompt, looks for the session file and appends container_started. Then it creates, attaches and starts one container and reads its output to the end. At the end, and at a stop, a cancel, the deadline or a lost lease, the worker removes the container by name. What it writes after the removal depends on why the container ended.</desc>
+  <rect width="600" height="644" rx="8" fill="#0d1117"/>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -14,12 +14,11 @@
     <path d="M170 232v18"/>
     <path d="M170 290v18"/>
     <path d="M170 348v18"/>
-    <path d="M170 406v18"/>
-    <path d="M480 397v40q0 8-8 8H322"/>
+    <path d="M480 329v50q0 8-8 8H322"/>
   </g>
   <g fill="none" stroke="#657382" stroke-dasharray="3 5">
-    <path d="M328 310h8v96h-8"/>
-    <path d="M336 358H380"/>
+    <path d="M328 252h8v96h-8"/>
+    <path d="M336 300H380"/>
   </g>
   <g fill="#1b2531" stroke="#788798">
     <rect x="20" y="20" width="300" height="38" rx="6"/>
@@ -28,44 +27,39 @@
     <rect x="20" y="194" width="300" height="38" rx="6"/>
     <rect x="20" y="252" width="300" height="38" rx="6"/>
     <rect x="20" y="310" width="300" height="38" rx="6"/>
-    <rect x="20" y="368" width="300" height="38" rx="6"/>
-    <rect x="20" y="426" width="300" height="38" rx="6" fill="#322722" stroke="#f3a579"/>
-    <rect x="380" y="319" width="200" height="78" rx="6"/>
+    <rect x="20" y="368" width="300" height="38" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="380" y="271" width="200" height="58" rx="6"/>
   </g>
   <g font-family="system-ui, sans-serif" font-size="16" fill="#eef2f6" text-anchor="middle">
     <text x="170" y="44">Claim the job, at epoch n</text>
     <text x="170" y="102">Remove its containers below epoch n</text>
     <text x="170" y="160">Write the prompt, find the session</text>
-    <text x="170" y="218">Measure the workspace</text>
-    <text x="170" y="276">Append container_started</text>
-    <text x="170" y="334">Create, attach, start</text>
-    <text x="170" y="392">Read stdout, wait, inspect</text>
-    <text x="170" y="450" fill="#ffb991" font-weight="600">Remove the container by name</text>
+    <text x="170" y="218">Append container_started</text>
+    <text x="170" y="276">Create, attach, start</text>
+    <text x="170" y="334">Read stdout, wait, inspect</text>
+    <text x="170" y="392" fill="#ffb991" font-weight="600">Remove the container by name</text>
     <g font-size="15">
-      <text x="480" y="344">Stop, cancel,</text>
-      <text x="480" y="364">deadline, lost lease,</text>
-      <text x="480" y="384">workspace limit</text>
+      <text x="480" y="296">Stop, cancel,</text>
+      <text x="480" y="316">deadline, lost lease</text>
     </g>
-    <text x="480" y="310" font-size="14" fill="#d6dfe9">at any time here</text>
+    <text x="480" y="262" font-size="14" fill="#d6dfe9">at any time here</text>
   </g>
-  <path d="M20 484H580" stroke="#495667"/>
+  <path d="M20 426H580" stroke="#495667"/>
   <g font-family="system-ui, sans-serif" font-size="16" fill="#d6dfe9">
-    <text x="22" y="510" fill="#eef2f6" font-size="17" font-weight="600">After the removal</text>
+    <text x="22" y="452" fill="#eef2f6" font-size="17" font-weight="600">After the removal</text>
     <g font-weight="600">
-      <text x="22" y="540">Finished</text>
-      <text x="22" y="568">Stopped</text>
-      <text x="22" y="596">Cancel, deadline</text>
-      <text x="22" y="624">Docker refused</text>
-      <text x="22" y="652">Lost lease</text>
-      <text x="22" y="680">Docker failed</text>
-      <text x="22" y="708">Workspace limit</text>
+      <text x="22" y="482">Finished</text>
+      <text x="22" y="510">Stopped</text>
+      <text x="22" y="538">Cancel, deadline</text>
+      <text x="22" y="566">Docker refused</text>
+      <text x="22" y="594">Lost lease</text>
+      <text x="22" y="622">Docker failed</text>
     </g>
-    <text x="190" y="540">container_ended, then the result decides</text>
-    <text x="190" y="568">container_ended, the job back to queued</text>
-    <text x="190" y="596">container_ended, the job ends</text>
-    <text x="190" y="624">container_ended, the job fails</text>
-    <text x="190" y="652">no step: the new holder goes on</text>
-    <text x="190" y="680">no step: the next claim tries again</text>
-    <text x="190" y="708">container_ended, the job fails</text>
+    <text x="190" y="482">container_ended, then the result decides</text>
+    <text x="190" y="510">container_ended, the job back to queued</text>
+    <text x="190" y="538">container_ended, the job ends</text>
+    <text x="190" y="566">container_ended, the job fails</text>
+    <text x="190" y="594">no step: the new holder goes on</text>
+    <text x="190" y="622">no step: the next claim tries again</text>
   </g>
 </svg>
