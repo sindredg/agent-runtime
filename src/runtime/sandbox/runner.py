@@ -410,13 +410,30 @@ class NotStarted(SandboxError):
     """The sandbox failed before it asked Docker to start the command."""
 
 
-def _epoch(container: dict[str, Any]) -> int | None:
+def _label(container: dict[str, Any], name: str) -> str | None:
     labels = container.get("Labels")
-    value = labels.get(EPOCH_LABEL) if isinstance(labels, dict) else None
+    value = labels.get(name) if isinstance(labels, dict) else None
+    return value if isinstance(value, str) else None
+
+
+def container_epoch(container: dict[str, Any]) -> int | None:
+    """The lease epoch on a listed container, or None when it cannot be read."""
+    value = _label(container, EPOCH_LABEL)
     try:
-        return int(value) if isinstance(value, str) else None
+        return int(value) if value is not None else None
     except ValueError:
         return None
+
+
+def container_job(container: dict[str, Any]) -> UUID | None:
+    """The job of a listed container, or None when its label is not a job id as written here."""
+    value = _label(container, JOB_LABEL)
+    try:
+        job_id = UUID(value) if value is not None else None
+    except ValueError:
+        return None
+    # Only the canonical spelling: no worker writes another.
+    return job_id if str(job_id) == value else None
 
 
 async def _remove_each(docker: Docker, containers: list[dict[str, Any]]) -> int:
@@ -446,7 +463,7 @@ async def remove_older(docker: Docker, job_id: UUID, lease_epoch: int) -> int:
     SandboxError when the list cannot be read or any removal failed.
     """
     found = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
-    older = [c for c in found if (epoch := _epoch(c)) is None or epoch < lease_epoch]
+    older = [c for c in found if (epoch := container_epoch(c)) is None or epoch < lease_epoch]
     return await _remove_each(docker, older)
 
 

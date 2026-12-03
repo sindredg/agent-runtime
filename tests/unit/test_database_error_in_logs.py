@@ -297,7 +297,7 @@ def test_a_failed_workspace_sweep_names_the_database_error(
 ) -> None:
     stop = asyncio.Event()
 
-    async def sweep_workspaces(engine: Any, root: Path) -> int:
+    async def sweep_workspaces(engine: Any, root: Path, claude_code: Any = None) -> int:
         stop.set()
         raise refused()
 

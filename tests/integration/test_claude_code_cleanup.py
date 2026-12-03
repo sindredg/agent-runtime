@@ -7,24 +7,30 @@ the container's own deadline (ADR 0043). Uses the stub and the helpers of
 
 import asyncio
 import time
+import uuid
+from collections.abc import Callable, Iterator
+from pathlib import Path
 from typing import Any
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker, SandboxError
-from runtime.sandbox.runner import MIB
-from runtime.store.jobs import Job, cancel_job
+from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.store.jobs import DEADLINE_ERROR, Job, cancel_job, fail_overdue
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.tools.base import ToolRegistry
-from runtime.worker.claude_code import container_name, run_claude_code_job
+from runtime.worker.claude_code import ClaudeCode, container_name, run_claude_code_job
 from runtime.worker.loop import work
+from runtime.worker.sweep import sweep_workspaces
 from runtime.worker.workspace import prepare_workspace
 
-from .conftest import expire_lease
+from .conftest import Stack, expire_lease
 from .test_claude_code_job import (
+    STUB,
     Claude,
     claim,
     exists,
@@ -82,42 +88,6 @@ def test_a_workspace_over_its_limit_while_the_agent_runs_ends_the_container_and_
     assert not claude.workspace(job.id).exists()
 
 
-# The worker's own removal
-
-
-class RemoveFails:
-    """A Docker client whose removals fail: the daemon answers, then errs."""
-
-    def __init__(self, docker: Docker) -> None:
-        self.docker = docker
-
-    async def remove(self, container_id: str, *, within: float = 10.0) -> None:
-        raise SandboxError("Docker could not be reached: the removal")
-
-    def __getattr__(self, name: str) -> Any:
-        return getattr(self.docker, name)
-
-
-def test_a_container_the_worker_could_not_remove_keeps_the_workspace(claude: Claude) -> None:
-    """The coding agent may still run in it: the workspace would be walked beside it."""
-
-    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, str]:
-        job_id = await submit(engine, spec())
-        job = await claim(engine)
-        await run_claude_code_job(
-            engine, claude.runner(RemoveFails(docker)), job, claude.settings()
-        )
-        return (await read(engine, job_id))[0], container_name(job.id, job.lease_epoch)
-
-    job, name = claude.run(body)
-    try:
-        assert job.status is JobStatus.SUCCEEDED, job.error
-        assert exists(name)
-        assert claude.workspace(job.id).is_dir()
-    finally:
-        docker_cli("rm", "--force", name)
-
-
 # The claim that ends a job
 
 
@@ -162,3 +132,282 @@ def test_a_claim_that_ends_a_job_removes_its_containers_of_every_epoch_then_its_
 
     assert job.status is JobStatus.CANCELLED
     assert not any(map(exists, made))
+
+
+# The container sweep
+
+# Only the containers of one test carry its value of this label, and the
+# sweep a test runs lists only those: a sweep under test never sees the
+# containers of another stack or test on the same daemon.
+TEST_LABEL = "agent-runtime.test"
+
+
+class Scoped:
+    """A Docker client that lists only one test's containers, and marks those it makes."""
+
+    def __init__(self, docker: Any, scope: str) -> None:
+        self.docker = docker
+        self.scope = scope
+
+    async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
+        return list(await self.docker.containers({**labels, TEST_LABEL: self.scope}))
+
+    async def create(self, name: str, config: dict[str, Any]) -> None:
+        config["Labels"][TEST_LABEL] = self.scope
+        await self.docker.create(name, config)
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.docker, name)
+
+
+class RemoveFailsFor(Scoped):
+    """As Scoped, but the removal of the containers named here fails."""
+
+    def __init__(self, docker: Any, scope: str, names: set[str]) -> None:
+        super().__init__(docker, scope)
+        self.names = names
+        self.ids: set[str] = set()
+
+    async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
+        found = await super().containers(labels)
+        self.ids |= {c["Id"] for c in found if {f"/{n}" for n in self.names} & set(c["Names"])}
+        return found
+
+    async def remove(self, container_id: str, *, within: float = 10.0) -> None:
+        if container_id in self.ids:
+            raise SandboxError("Docker could not be reached: the removal")
+        await self.docker.remove(container_id, within=within)
+
+
+class RemoveFails:
+    """A Docker client whose removals fail, as the worker's own can."""
+
+    def __init__(self, docker: Any) -> None:
+        self.docker = docker
+
+    async def remove(self, container_id: str, *, within: float = 10.0) -> None:
+        raise SandboxError("Docker could not be reached: the removal")
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.docker, name)
+
+
+class ListFailsFor(Scoped):
+    async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
+        raise SandboxError("Docker could not be reached: the list")
+
+
+@pytest.fixture
+def scope() -> str:
+    return uuid.uuid4().hex
+
+
+@pytest.fixture
+def sweep_made(scope: str) -> Iterator[Callable[[uuid.UUID | str, int | str], str]]:
+    """Makes a `claude_code` container of the test, never started; all removed afterwards."""
+    names: list[str] = []
+
+    def make(job_id: uuid.UUID | str, epoch: int | str) -> str:
+        name = f"test-claude-code-{uuid.uuid4().hex}"
+        docker_cli(
+            "create", "--name", name,
+            "--label", f"{LABEL}=1", "--label", f"{KIND_LABEL}=claude_code",
+            "--label", f"{JOB_LABEL}={job_id}", "--label", f"{EPOCH_LABEL}={epoch}",
+            "--label", f"{TEST_LABEL}={scope}",
+            STUB, "true",
+        )  # fmt: skip
+        names.append(name)
+        return name
+
+    yield make
+    for name in names:
+        docker_cli("rm", "--force", name)
+
+
+def workspace_of(claude: Claude, job_id: uuid.UUID) -> Path:
+    path = claude.workspace(job_id)
+    path.mkdir()
+    (path / "a.txt").write_text("a")
+    return path
+
+
+type Make = Callable[[uuid.UUID | str, int | str], str]
+
+
+def swept(claude: Claude, docker: Any, scope: str) -> ClaudeCode:
+    """The runner a worker of the kind sweeps with, seeing only this test's containers."""
+    return claude.runner(Scoped(docker, scope))
+
+
+def test_the_sweep_removes_the_containers_of_jobs_made_final_without_a_claim(
+    claude: Claude, scope: str, sweep_made: Make
+) -> None:
+    """An API cancel of a job no worker holds, and the deadline of a dead worker's job."""
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[list[Job], list[str], int]:
+        cancelled = await submit(engine, spec())
+        async with engine.begin() as conn:
+            await cancel_job(conn, cancelled)
+        overdue = await submit(engine, spec(), seconds=2)
+        held = await claim(engine)
+        assert held.id == overdue
+        async with engine.begin() as conn:
+            await expire_lease(conn, overdue)
+        names = [sweep_made(cancelled, 0), sweep_made(overdue, held.lease_epoch)]
+        for job_id in (cancelled, overdue):
+            workspace_of(claude, job_id)
+        await asyncio.sleep(2.5)
+        async with engine.begin() as conn:
+            assert [job.id for job in await fail_overdue(conn)] == [overdue]
+        removed = await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
+        return [(await read(engine, job_id))[0] for job_id in (cancelled, overdue)], names, removed
+
+    (cancelled, overdue), names, removed = claude.run(body)
+
+    assert cancelled.status is JobStatus.CANCELLED
+    assert overdue.status is JobStatus.FAILED and overdue.error == DEADLINE_ERROR
+    assert not any(map(exists, names))
+    # Their containers gone, their workspaces went too.
+    assert removed == 2
+    assert not claude.workspace(cancelled.id).exists()
+    assert not claude.workspace(overdue.id).exists()
+
+
+def test_the_sweep_removes_a_running_jobs_older_containers_and_keeps_the_current_one(
+    claude: Claude, scope: str, sweep_made: Make
+) -> None:
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[dict[str, str], int]:
+        job_id = await submit(engine, spec())
+        first = await claim(engine)
+        async with engine.begin() as conn:
+            await expire_lease(conn, job_id)
+        second = await claim(engine, "w2")
+        names = {
+            "older": sweep_made(job_id, first.lease_epoch),
+            "unreadable": sweep_made(job_id, "x"),
+            "current": sweep_made(job_id, second.lease_epoch),
+        }
+        workspace_of(claude, job_id)
+        return names, await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
+
+    names, removed = claude.run(body)
+
+    assert not exists(names["older"])
+    assert not exists(names["unreadable"])
+    assert exists(names["current"])
+    assert removed == 0
+
+
+def test_the_sweep_leaves_the_container_and_workspace_of_a_job_this_database_does_not_know(
+    claude: Claude, scope: str, sweep_made: Make
+) -> None:
+    """Another stack's job on the same daemon, or one from before a database reset."""
+    unknown = uuid.uuid4()
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[list[str], int]:
+        names = [sweep_made(unknown, 1), sweep_made(str(unknown).upper(), 1)]
+        workspace_of(claude, unknown)
+        return names, await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
+
+    names, removed = claude.run(body)
+
+    assert all(map(exists, names))
+    assert claude.workspace(unknown).is_dir()
+    assert removed == 0
+
+
+def test_a_workspace_whose_container_could_not_be_swept_is_kept(
+    claude: Claude, scope: str, sweep_made: Make
+) -> None:
+    async def body(
+        engine: AsyncEngine, docker: Docker
+    ) -> tuple[dict[str, str], dict[str, uuid.UUID]]:
+        jobs = {"stuck": await submit(engine, spec()), "gone": await submit(engine, spec())}
+        async with engine.begin() as conn:
+            for job_id in jobs.values():
+                await cancel_job(conn, job_id)
+        names = {key: sweep_made(job_id, 0) for key, job_id in jobs.items()}
+        for job_id in jobs.values():
+            workspace_of(claude, job_id)
+        client = RemoveFailsFor(docker, scope, {names["stuck"]})
+        await sweep_workspaces(engine, claude.root, claude.runner(client))
+        return names, jobs
+
+    names, jobs = claude.run(body)
+
+    assert exists(names["stuck"])
+    assert claude.workspace(jobs["stuck"]).is_dir()
+    assert not exists(names["gone"])
+    assert not claude.workspace(jobs["gone"]).exists()
+
+
+def test_a_container_list_that_fails_skips_the_workspace_sweep(
+    claude: Claude, scope: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    unknown = uuid.uuid4()
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[uuid.UUID, int]:
+        job_id = await submit(engine, spec())
+        async with engine.begin() as conn:
+            await cancel_job(conn, job_id)
+        workspace_of(claude, job_id)
+        workspace_of(claude, unknown)
+        client = ListFailsFor(docker, scope)
+        return job_id, await sweep_workspaces(engine, claude.root, claude.runner(client))
+
+    job_id, removed = claude.run(body)
+
+    assert removed == 0
+    assert claude.workspace(job_id).is_dir()
+    assert claude.workspace(unknown).is_dir()
+    assert any(r.getMessage().startswith("container sweep failed") for r in caplog.records)
+
+
+def test_the_sweep_removes_a_container_the_worker_could_not_then_the_workspace(
+    claude: Claude, scope: str
+) -> None:
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, str, bool]:
+        job_id = await submit(engine, spec())
+        job = await claim(engine)
+        runner = claude.runner(RemoveFails(Scoped(docker, scope)))
+        await run_claude_code_job(engine, runner, job, claude.settings())
+        kept = claude.workspace(job_id).is_dir()
+        await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
+        return (await read(engine, job_id))[0], container_name(job.id, job.lease_epoch), kept
+
+    job, name, kept = claude.run(body)
+
+    assert job.status is JobStatus.SUCCEEDED, job.error
+    assert kept
+    assert not exists(name)
+    assert not claude.workspace(job.id).exists()
+
+
+# A worker without the kind
+
+
+def test_a_worker_without_the_kind_keeps_a_final_claude_code_jobs_workspace(
+    stack: Stack,
+) -> None:
+    """It cannot see the job's containers: workers of the kind sweep that workspace."""
+    root = stack.workspace_root
+
+    async def body(engine: AsyncEngine, _: AnthropicProvider) -> tuple[dict[str, Path], int]:
+        coding = await submit(engine, spec())
+        async with engine.begin() as conn:
+            agent = await stack.create(conn, {"prompt": "an agent job"})
+            await cancel_job(conn, coding)
+            await cancel_job(conn, agent.id)
+        paths = {
+            "coding": prepare_workspace(root, coding, {}),
+            "agent": prepare_workspace(root, agent.id, {}),
+            "unknown": prepare_workspace(root, uuid.uuid4(), {}),
+        }
+        return paths, await sweep_workspaces(engine, root)
+
+    paths, removed = stack.run(body)
+
+    assert paths["coding"].is_dir()
+    assert not paths["agent"].exists()
+    assert not paths["unknown"].exists()
+    assert removed == 2

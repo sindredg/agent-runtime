@@ -137,7 +137,9 @@ async def run(config: WorkerConfig) -> None:
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(keep_alive(config.alive_file, stop, ALIVE_INTERVAL_SECONDS))
             tasks.create_task(
-                keep_sweeping(engine, config.workspace_root, stop, config.sweep_interval)
+                keep_sweeping(
+                    engine, config.workspace_root, stop, config.sweep_interval, claude_code
+                )
             )
             tasks.create_task(keep_failing_overdue(engine, stop))
             if config.notify_url is not None:
