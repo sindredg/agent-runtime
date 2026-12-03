@@ -19,6 +19,7 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
+from runtime.store.engine import create_engine
 from runtime.store.jobs import (
     TAKEOVER_LIMIT,
     Job,
@@ -30,6 +31,7 @@ from runtime.store.jobs import (
 )
 from runtime.store.kinds import JobKind
 from runtime.store.listing import list_jobs
+from runtime.store.roles import SchemaError, wait_for_app_role
 from runtime.store.status import JobStatus
 
 from .conftest import (
@@ -37,6 +39,7 @@ from .conftest import (
     Connection,
     alembic,
     an_hour_ahead,
+    as_owner,
     database_now,
     expire_lease,
     in_transaction,
@@ -362,6 +365,22 @@ def test_the_api_stores_and_returns_the_kind(database_url: str) -> None:
             {"prompt": "go", "kind": "claude_code", "needs_approval": ["run_shell"]},
             "needs_approval is refused for kind claude_code",
         ),
+        (
+            {
+                "prompt": "go",
+                "kind": "claude_code",
+                "scope": [{"host": "example.com", "ports": [443]}],
+            },
+            "scope is refused for kind claude_code",
+        ),
+        (
+            {"prompt": "go", "kind": "claude_code", "files": {".home": "x"}},
+            "files may not hold .home or a path under it for kind claude_code",
+        ),
+        (
+            {"prompt": "go", "kind": "claude_code", "files": {".runtime/prompt": "x"}},
+            "files may not hold .runtime or a path under it for kind claude_code",
+        ),
     ],
 )
 def test_the_api_refuses_a_kind_or_a_field_with_422_and_stores_nothing(
@@ -393,3 +412,53 @@ def test_nothing_here_runs_a_claude_code_job(database_url: str) -> None:
     assert claimed is None
     assert job is not None
     assert job.status is JobStatus.QUEUED
+
+
+# The start check of a worker that runs the kind
+
+# The check on a step's kind as migration 0013 left it: no container steps.
+KINDS_AT_0013 = (
+    "kind IN ('model_request', 'model_response', 'tool_intent', 'tool_result',"
+    " 'error', 'approval_requested', 'approval_given', 'approval_denied', 'status_changed',"
+    " 'notification_sent', 'summary')"
+)
+
+
+def container_start_check(database_url: str, *, container_steps: bool) -> bool:
+    async def run() -> bool:
+        engine = create_engine(database_url)
+        try:
+            # Bounded: a check that tries again instead of refusing fails the test.
+            return await asyncio.wait_for(
+                wait_for_app_role(
+                    engine, asyncio.Event(), retry_seconds=0.1, container_steps=container_steps
+                ),
+                10,
+            )
+        finally:
+            await engine.dispose()
+
+    return asyncio.run(run())
+
+
+def test_a_worker_that_runs_claude_code_does_not_start_below_0014(database_url: str) -> None:
+    assert container_start_check(database_url, container_steps=True) is True
+
+    async def swap(conn: Connection) -> None:
+        # 0014's downgrade of the check, without dropping what later
+        # migrations would add.
+        async with conn.transaction():
+            await conn.execute("ALTER TABLE steps DROP CONSTRAINT steps_kind_valid")
+            await conn.execute(
+                f"ALTER TABLE steps ADD CONSTRAINT steps_kind_valid CHECK ({KINDS_AT_0013})"
+            )
+
+    on(as_owner(database_url), swap)
+
+    with pytest.raises(SchemaError) as refusal:
+        container_start_check(database_url, container_steps=True)
+
+    assert "WORKER_KINDS includes claude_code" in str(refusal.value)
+    assert "0014" in str(refusal.value)
+    # The same database serves a worker that runs only agent jobs.
+    assert container_start_check(database_url, container_steps=False) is True

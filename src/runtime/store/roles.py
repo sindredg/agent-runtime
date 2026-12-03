@@ -4,8 +4,8 @@ The owner runs the migrations and owns the tables. The app role, used by the
 API and the worker, may read and add steps but not change them, and cannot
 switch a trigger off (ADR 0013). Migrations 0006 and 0007 grant its rights.
 
-The same start check refuses a worker that would write summaries to a
-schema that cannot hold them (ADR 0033).
+The same start check refuses a worker that would write summaries (ADR 0033),
+or run `claude_code` jobs, on a schema that cannot hold their steps.
 """
 
 import asyncio
@@ -89,6 +89,22 @@ async def check_holds_summaries(conn: AsyncConnection) -> None:
         )
 
 
+async def check_holds_container_steps(conn: AsyncConnection) -> None:
+    """Raise SchemaError unless the step log takes both container steps (migration 0014).
+
+    A worker that runs `claude_code` jobs logs each start and end of a job's
+    container. On an older schema it could start a container and not record it.
+    """
+    definition = (await conn.execute(_STEP_KINDS)).scalar_one_or_none()
+    if not isinstance(definition, str) or not all(
+        f"'{kind}'" in definition for kind in ("container_started", "container_ended")
+    ):
+        raise SchemaError(
+            "WORKER_KINDS includes claude_code and the database cannot hold a container step."
+            " Run the migrations to 0014 or later, or leave claude_code out of WORKER_KINDS."
+        )
+
+
 async def check_app_role(conn: AsyncConnection) -> None:
     """Raise RoleError unless the connection's role is limited like the app role.
 
@@ -121,6 +137,7 @@ async def wait_for_app_role(
     retry_seconds: float = RETRY_SECONDS,
     *,
     summaries: bool = False,
+    container_steps: bool = False,
 ) -> bool:
     """Run the start check once the database answers. False if `stop` was set first.
 
@@ -128,7 +145,8 @@ async def wait_for_app_role(
     cannot be reached yet is tried again, as the worker's loop does. A role
     with too many rights raises RoleError at once: waiting does not fix it.
     With `summaries`, a schema that cannot hold a summary step raises
-    SchemaError the same way.
+    SchemaError the same way; with `container_steps`, one that cannot hold
+    the steps of a `claude_code` job's container.
     """
     while not stop.is_set():
         try:
@@ -136,6 +154,8 @@ async def wait_for_app_role(
                 await check_app_role(conn)
                 if summaries:
                     await check_holds_summaries(conn)
+                if container_steps:
+                    await check_holds_container_steps(conn)
         except RoleError, SchemaError:
             raise
         except Exception as error:

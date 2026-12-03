@@ -39,7 +39,7 @@ flowchart LR
   stack does, so a missing right fails a test. The owner builds and
   migrates the test databases ([Database roles](database-roles.md)).
 - They stop before the first test unless every worker is on the fake
-  provider ([The Claude API](settings.md#the-claude-api)). The kill runs
+  provider ([The Claude API](claude-api.md)). The kill runs
   stop unless every worker is on the provider they were started for.
 - `make chaos`, `make kills` and `make long` replace the normal stack:
   run `make up` afterwards. `make lab` puts it back itself.

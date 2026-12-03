@@ -31,7 +31,7 @@ make kills-claude KILLS_MODEL=claude-haiku-5-5
 
 - The API run submits 33 jobs of at most 50,000 tokens each, and stops
   after the first test that fails. It needs `CLAUDE_API_KEY` in `.env`
-  ([Settings](settings.md#the-claude-api)).
+  ([The Claude API](claude-api.md)).
 - Both replace the normal stack. Run `make up` afterwards.
 - The `KILLS_*` variables are in [Settings](settings.md#the-kill-runs).
 

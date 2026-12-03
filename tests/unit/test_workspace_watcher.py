@@ -341,6 +341,35 @@ def test_a_walk_that_hangs_past_its_time_box_starts_no_command(
     assert stopped == [True]
 
 
+def test_a_measurement_keeps_to_the_budget_it_is_given(
+    workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The budget is the caller's: the walk's deadline and the time box both use it.
+
+    The sandbox's own constant stays at its value, so a measurement that
+    reads that instead takes 3 s and names it.
+    """
+    seen: list[float] = []
+
+    def hangs(root: Path, bounds: Bounds) -> int:
+        seen.append(bounds.deadline - time.monotonic())
+        bounds.stop.wait(5)
+        return 0
+
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs)
+    settings = SandboxSettings(image="sandbox:test", volume="workspaces", workspace_limit=MIB)
+    assert runner.MEASURE_WITHIN == 3.0
+
+    started = time.monotonic()
+    reason = asyncio.run(sandboxed._over(workspace, settings, MIB, 0.3))
+    took = time.monotonic() - started
+
+    assert reason == "the job's workspace cannot be measured (the walk took more than 0.3 s)"
+    assert took < 1.0
+    assert len(seen) == 1
+    assert 0 < seen[0] <= 0.3
+
+
 def test_a_run_that_ends_does_not_wait_for_a_measurement(
     workspace: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

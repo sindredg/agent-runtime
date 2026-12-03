@@ -62,6 +62,8 @@ the role:
 
 A worker with `SUMMARY_TRIGGER` set also stops, with `SchemaError`, when the
 check on a step's kind does not name `summary` (a database below migration 0012).
+One whose kinds include `claude_code` stops the same way when the check does not
+name `container_started` and `container_ended` (below migration 0014).
 
 Connected as the owner, both would run, and nothing on the step log would
 hold them back. A database that cannot be reached yet is tried again every

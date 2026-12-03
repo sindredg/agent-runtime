@@ -3,7 +3,10 @@
 Each test runs against a real Postgres server and its own new database.
 """
 
+import asyncio
+import os
 import subprocess
+import sys
 from datetime import UTC, datetime, timedelta
 
 import asyncpg
@@ -53,6 +56,8 @@ STEP_KINDS = [
     "approval_given",
     "approval_denied",
     "summary",
+    "container_started",
+    "container_ended",
 ]
 
 DEADLINE = datetime.now(UTC) + timedelta(hours=1)
@@ -311,6 +316,94 @@ def test_the_summary_step_kind_arrives_with_0012_and_a_summary_blocks_the_downgr
         alembic(url, "downgrade", "0011")
     assert on(url, current_revision) == "0012"
     count = "SELECT count(*) FROM steps WHERE kind = 'summary'"
+    assert on(url, lambda c: c.fetchval(count)) == 1
+
+
+def downgrade(url: str, revision: str) -> subprocess.CompletedProcess[str]:
+    """Run an alembic downgrade that may be refused, and keep what it said."""
+    return subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
+        [sys.executable, "-m", "alembic", "downgrade", revision],
+        cwd=REPO_ROOT,
+        env={**os.environ, "DATABASE_URL": url},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+
+
+@pytest.mark.parametrize("kind", ["container_started", "container_ended"])
+def test_the_container_step_kinds_arrive_with_0014_and_block_the_downgrade(
+    empty_database_url: str, kind: str
+) -> None:
+    url = empty_database_url
+
+    async def add(conn: Connection, kind: str) -> None:
+        job_id = await conn.fetchval(INSERT_JOB, DEADLINE)
+        await conn.execute(INSERT_STEP, job_id, 1, kind)
+
+    alembic(url, "upgrade", "0013")
+    with pytest.raises(asyncpg.CheckViolationError):
+        on(url, lambda c: add(c, kind))
+
+    # Up and down with no container step in the table.
+    alembic(url, "upgrade", "0014")
+    alembic(url, "downgrade", "0013")
+    assert on(url, current_revision) == "0013"
+    alembic(url, "upgrade", "0014")
+
+    on(url, lambda c: add(c, kind))
+    # A log that holds one is not cut to fit the older schema, and the
+    # refusal says why.
+    refused = downgrade(url, "0013")
+    assert refused.returncode != 0
+    assert "cannot downgrade below 0014: the step log holds 1 container steps" in refused.stderr
+    assert on(url, current_revision) == "0014"
+    count = "SELECT count(*) FROM steps WHERE kind = $1"
+    assert on(url, lambda c: c.fetchval(count, kind)) == 1
+
+
+def test_the_0014_downgrade_sees_a_container_step_stored_while_it_waits(
+    empty_database_url: str,
+) -> None:
+    """A container step whose insert ends while the downgrade waits is still counted."""
+    url = empty_database_url
+    alembic(url, "upgrade", "head")
+
+    async def body() -> tuple[int, str]:
+        writer = await asyncpg.connect(url, timeout=5)
+        watcher = await asyncpg.connect(url, timeout=5)
+        try:
+            job_id = await writer.fetchval(INSERT_JOB, DEADLINE)
+            insert = writer.transaction()
+            await insert.start()
+            await writer.execute(INSERT_STEP, job_id, 1, "container_started")
+            refused = asyncio.create_task(asyncio.to_thread(downgrade, url, "0013"))
+            # The downgrade waits on the open insert's lock, with or without
+            # its own lock; only then does the insert end.
+            for _ in range(600):
+                waiting = await watcher.fetchval(
+                    "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation"
+                    " WHERE c.relname = 'steps' AND NOT l.granted"
+                    " AND l.database = (SELECT oid FROM pg_database"
+                    " WHERE datname = current_database())"
+                )
+                if waiting:
+                    break
+                await asyncio.sleep(0.05)
+            else:
+                pytest.fail("the downgrade never waited on the open insert")
+            await insert.commit()
+            done = await asyncio.wait_for(refused, timeout=60)
+            return done.returncode, done.stderr
+        finally:
+            await writer.close()
+            await watcher.close()
+
+    code, err = asyncio.run(body())
+    assert code != 0
+    assert "cannot downgrade below 0014: the step log holds 1 container steps" in err
+    count = "SELECT count(*) FROM steps WHERE kind = 'container_started'"
     assert on(url, lambda c: c.fetchval(count)) == 1
 
 
