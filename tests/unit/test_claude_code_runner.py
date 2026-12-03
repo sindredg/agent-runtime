@@ -470,6 +470,47 @@ def test_a_deadline_already_past_creates_no_container(tmp_path: Path, events: li
     assert "create" not in events
 
 
+def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str]
+) -> None:
+    """A claim that ends the job at once has removed an earlier claim's container first.
+
+    Else the workspace would go, walked by path, beside a container that may still run.
+    """
+    from runtime.worker import claude_code
+
+    labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
+    docker = FakeDocker(events, found=[{"Id": "older", "Labels": labels}])
+    runner = ClaudeCode(docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+
+    async def held(engine: Any, job: Job, run: Any, **named: Any) -> JobStatus | None:
+        halt = Halt(JOB)
+        halt.set(HaltReason.CANCELLED)
+        lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+        status: JobStatus | None = await run(lease, halt)
+        return status
+
+    async def run_held(
+        engine: Any, job: Job, lease: Lease, stop: Any, halt: Halt, body: Any, **named: Any
+    ) -> JobStatus:
+        with pytest.raises(Halted):
+            await body(HeldJob(job, lease, halt, stop, Writer(events), []))  # type: ignore[arg-type]
+        return JobStatus.CANCELLED
+
+    def remove_workspace(root: Path, job_id: uuid.UUID) -> None:
+        events.append("remove workspace")
+
+    monkeypatch.setattr(claude_code, "hold", held)
+    monkeypatch.setattr(claude_code, "run_held", run_held)
+    monkeypatch.setattr(claude_code, "remove_workspace", remove_workspace)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+
+    status = asyncio.run(run_claude_code_job(None, runner, job(), settings))  # type: ignore[arg-type]
+
+    assert status is JobStatus.CANCELLED
+    assert events == ["list", "remove older", "remove workspace"]
+
+
 def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing(
     tmp_path: Path, events: list[str]
 ) -> None:
@@ -656,7 +697,8 @@ def test_a_stop_before_the_container_starts_none(tmp_path: Path, events: list[st
     run.stop.set()
 
     assert run.go() == Outcome(JobStatus.QUEUED)
-    assert events == []
+    # Only the look for older claims' containers, which comes first.
+    assert events == ["list"]
 
 
 # The outcome

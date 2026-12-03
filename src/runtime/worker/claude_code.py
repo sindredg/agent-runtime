@@ -482,17 +482,20 @@ class ClaudeCode:
         spec = JobSpec.model_validate(job.spec)
         if problems := refused_fields(spec):
             raise JobFailed("the job's spec does not fit its kind: " + "; ".join(problems))
-        # Never write to the workspace of a job that may be final by now.
         lease.check()
-        root = settings.workspace_root
-        await asyncio.to_thread(prepare_workspace, root, job.id, spec.files)
-        if stop.is_set():
-            return Outcome(JobStatus.QUEUED)
-        halt.check()
+        # Older claims' containers go first: no exit before this can make the
+        # job final, so its workspace is never removed beside one of them.
         try:
             await self.remove_older(job.id, lease.epoch)
         except SandboxError as error:
             raise Dropped(f"the job's earlier containers were not removed: {error}") from error
+        # Never write to the workspace of a job that may be final by now.
+        lease.check()
+        if stop.is_set():
+            return Outcome(JobStatus.QUEUED)
+        halt.check()
+        root = settings.workspace_root
+        await asyncio.to_thread(prepare_workspace, root, job.id, spec.files)
         lease.check()
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
