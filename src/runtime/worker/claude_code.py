@@ -328,20 +328,21 @@ class ClaudeCode:
             ) from error
 
     async def _container(
-        self, name: str, body: dict[str, Any], lease: Lease, transcript: Transcript
+        self, name: str, body: dict[str, Any], running: HeldJob, transcript: Transcript
     ) -> tuple[int, bool]:
         """Create, attach, start and follow the container to its end. Returns its exit
         status and whether it ran out of memory.
 
-        The container is removed afterwards, also when this is cancelled.
+        It runs under `race`: a stop, a halt or a lost lease cancels it. The
+        container is removed afterwards, on each of those and at its end.
         """
         creating = asyncio.ensure_future(self.docker.create(name, body))
         try:
             await asyncio.shield(creating)
-            lease.check()
+            running.lease.check()
             # Attached before the start: output from before the attach is lost.
             async with self.docker.attach(name) as stream:
-                lease.check()
+                running.lease.check()
                 await self._start(name)
                 async for chunk in stream:
                     transcript.feed(chunk)
@@ -453,7 +454,7 @@ class ClaudeCode:
 
         try:
             done, outcome = await race(
-                self._container(name, body, lease, transcript), lease=lease, halt=halt, stop=stop
+                self._container(name, body, running, transcript), lease=lease, halt=halt, stop=stop
             )
         except Halted as halted:
             await ended(halted.reason.value)

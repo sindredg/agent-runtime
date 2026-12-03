@@ -57,7 +57,7 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     assert with_digest <= set(files)
     # Every digest in those files is read as a pin.
     digests = sum(len(IMAGE_DIGEST.findall(path.read_bytes())) for path in files)
-    assert sum(len(places) for places in found.values()) == digests == 7
+    assert sum(len(places) for places in found.values()) == digests == 8
     assert {pin.name for pin in found} == {
         "ghcr.io/astral-sh/uv",
         "python",
