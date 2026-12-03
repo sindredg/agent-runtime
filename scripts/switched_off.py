@@ -483,7 +483,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Edit(
                 AGENT,
                 "            return JobStatus.QUEUED, None\n",
-                "            raise LeaseLost(job.id, lease.epoch)  # switched off\n",
+                "            raise held.LeaseLost(job.id, lease.epoch)  # switched off\n",
             ),
         ),
         stack="chaos",
