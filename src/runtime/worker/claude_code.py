@@ -454,9 +454,13 @@ class ClaudeCode:
                 if (reason := measuring.result()) is not None:
                     return reason
         finally:
-            if measuring is not None and not measuring.done():
-                # Its walk is told to stop.
-                measuring.cancel()
+            if measuring is not None:
+                if not measuring.done():
+                    # Its walk is told to stop.
+                    measuring.cancel()
+                elif not measuring.cancelled():
+                    # Read, so asyncio does not report an error of a run that ended first.
+                    measuring.exception()
             await _settled(task)
 
     async def run(

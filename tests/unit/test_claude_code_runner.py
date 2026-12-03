@@ -841,6 +841,35 @@ class OverOnTheSecondLook(ClaudeCode):
         return None if self.looks == 1 else "the job's workspace holds too much"
 
 
+def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
+    tmp_path: Path, events: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    gate = asyncio.Event()
+
+    class BreaksAsTheRunEnds(ClaudeCode):
+        async def measure(self, workspace: Path) -> str | None:
+            # The run and this measurement end in one turn of the loop.
+            gate.set()
+            raise RuntimeError("the walk broke")
+
+    async def container() -> tuple[int, bool]:
+        await gate.wait()
+        return 0, False
+
+    runner = BreaksAsTheRunEnds(
+        FakeDocker(events),  # type: ignore[arg-type]
+        limits(watch_interval=0.01),
+        volume="workspaces",
+        user="10001:10001",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        assert asyncio.run(runner._watched(tmp_path, container())) == (0, False)
+        gc.collect()
+
+    assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]
+
+
 def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
     tmp_path: Path, events: list[str]
 ) -> None:
