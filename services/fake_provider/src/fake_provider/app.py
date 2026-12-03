@@ -2,7 +2,9 @@
 
 `POST /v1/messages` picks a scenario by the request's `model` and a turn by
 the number of assistant messages in the request, counted on from a summary's
-marker. A request with `tool_choice` `none` gets the scenario's summary
+marker. A scenario with `turn_from` `last_call` picks the turn after the last
+tool call the fake issued for it instead. System messages inside `messages`
+count for neither. A request with `tool_choice` `none` gets the scenario's summary
 (`fake_provider.summary`). A request over the scenario's context window is
 refused with 400, before any turn is picked. It answers as a stream of
 server-sent events when the request sets `stream`, otherwise as one JSON
@@ -37,7 +39,12 @@ from allowed_hosts import AllowedHosts
 from fake_provider import faults
 from fake_provider.faults import SPEND_CAP_DETAILS, BrokenStream, Fault
 from fake_provider.messages import build_message, encode_sse, estimate_tokens, stream_events
-from fake_provider.requests import RequestError, check_request, turn_index
+from fake_provider.requests import (
+    RequestError,
+    check_request,
+    turn_after_last_call,
+    turn_index,
+)
 from fake_provider.scenario import Scenario, load_scenarios
 from fake_provider.summary import build_summary, place
 
@@ -228,7 +235,11 @@ def create_app(
                 f"prompt is too long: {estimate} tokens > {window} maximum",
             )
         summaries, start = place(messages)
-        turn = start + turn_index(messages)
+        if scenario.turn_from == "last_call":
+            # Such a scenario has no summary, so its ids carry the job-wide turn.
+            turn = turn_after_last_call(name, messages)
+        else:
+            turn = start + turn_index(messages)
         if body.get("tool_choice") == {"type": "none"}:
             if scenario.summary is None:
                 # So that a test cannot pass on a summary request it did not expect.

@@ -14,11 +14,14 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
 from _pytest._io.saferepr import saferepr
+from fastapi.testclient import TestClient
+
+from fake_provider.app import create_app
 
 CONTRACT = Path(__file__).resolve().parents[1] / "contract" / "test_messages_contract.py"
 
@@ -178,6 +181,31 @@ def test_every_declared_entry_has_its_line_on_the_contract_test_page(contract: M
     assert listed == set(contract.NOT_MODELLED)
 
 
+# The system message case
+
+
+def test_the_system_message_case_sends_one_between_the_turns_and_one_at_the_end(
+    contract: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The case's request has a system message between the turns, as text blocks, and one at
+    the end, as a string. The fake, in process here, accepts it: the run with a key adds the API.
+    """
+    fake = TestClient(create_app(), base_url="http://localhost")
+    sent: list[dict[str, Any]] = []
+
+    def post(url: str, **more: Any) -> Any:
+        sent.append(more["json"])
+        return fake.post("/v1/messages", headers=more["headers"], json=more["json"])
+
+    monkeypatch.setattr(contract, "httpx2", SimpleNamespace(post=post))
+    contract.test_a_system_message_inside_messages_is_accepted("fake")
+    roles = [message["role"] for message in sent[0]["messages"]]
+    assert roles == ["user", "system", "assistant", "user", "system"]
+    between, last = sent[0]["messages"][1], sent[0]["messages"][-1]
+    assert [block["type"] for block in between["content"]] == ["text"]
+    assert isinstance(last["content"], str)
+
+
 # The key in a failure report
 
 
@@ -294,6 +322,7 @@ BOTH = [
     "the fake returns what the API does not: [\"turn 0: stop_reason is 'end_turn' in the fake",
     "an entry of api-only.txt is not in NOT_MODELLED",
     "both answer with an error",
+    "the provider accepts system messages inside messages",
 ]
 REACHED = {
     "names": ["the first answer calls read_file once", "the call's input is the path hello.txt"],
@@ -335,7 +364,7 @@ def test_a_failed_contract_assert_prints_no_text_of_the_answer(
     )
     out = done.stdout + done.stderr
     assert done.returncode == 1, out
-    assert "9 failed" in out
+    assert "11 failed" in out
     for message in [*REACHED[scenario], *BOTH]:
         assert f"AssertionError: {message}" in out
     assert MARK not in out

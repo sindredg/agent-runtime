@@ -124,16 +124,16 @@ result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void`
   `model` and a turn by the assistant messages, counted on from a summary's
   `[turn N]` marker. A turn's ids carry that job-wide turn, so none repeats
   across windows: `msg_fake_<scenario>_<turn>`, `toolu_fake_<scenario>_<turn>_<block>`.
+- A scenario with `turn_from: last_call` picks the turn after the last call
+  id it issued, so an assistant message a client adds on resume moves nothing
+  ([ADR 0041](adr/0041-let-the-fake-pick-a-turn-by-its-last-call.md)).
+  Messages with the role `system` hold text only and count for neither rule.
 - It counts tokens as a quarter of the characters of JSON, at least 1: input
   from `system`, `tools` and `messages`, output from the answer's content.
-- A request over the scenario's `context_window` gets 400 before any turn is
-  picked: `prompt is too long: <n> tokens > <w> maximum`.
-- It never answers with more output tokens than `max_tokens`. A longer turn
-  is cut, with stop reason `max_tokens`.
-- `PUT /_fake/busy` makes it answer 429 or 529 for a time, for one model or
-  all ([Backoff](backoff.md)).
-- `PUT /_fake/fault` fails the next N requests for one model in one named
-  way. Each stays in the request log with what it was answered.
+  Output never passes `max_tokens`: a longer turn is cut, with that stop reason.
+- A request over the scenario's `context_window` gets 400 before any turn is picked.
+- `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
+  ([Backoff](backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
 - The fake tracker stores up to 100,000 issues in memory and never merges
   two. `FAKE_TRACKER_FIRST_ISSUE` sets its first number ([Settings](settings.md#api-cli-and-the-fakes)).
 
