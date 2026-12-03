@@ -583,7 +583,7 @@ def test_a_container_out_of_memory_reads_as_such(claude: Claude) -> None:
         else "the coding agent ended without a result (exit status 137)"
     )
     assert exit_code == 137, (exit_code, oom_killed)
-    assert job.status is JobStatus.FAILED
+    assert job.status is JobStatus.FAILED, (exit_code, oom_killed)
     assert job.error == reason, (exit_code, oom_killed)
 
 
