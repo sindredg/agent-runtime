@@ -1324,7 +1324,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 WORKSPACE,
-                "                    if error.errno in _CHANGED:\n",
+                "                    if error.errno in CHANGED:\n",
                 "                    if False:  # switched off\n",
             ),
         ),

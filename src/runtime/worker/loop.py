@@ -13,6 +13,7 @@ from runtime.store.jobs import Job, claim_job, fail_overdue
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings, run_job
+from runtime.worker.claude_code import ClaudeCode, run_claude_code_job
 from runtime.worker.workspace import remove_workspace
 
 log = logging.getLogger("runtime.worker")
@@ -48,12 +49,17 @@ async def work(
     poll_interval: float,
     stop: asyncio.Event,
     kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
+    claude_code: ClaudeCode | None = None,
 ) -> None:
     """Claim and run jobs of `kinds` one at a time until `stop` is set.
 
-    Once `stop` is set, no further job is claimed. The job in hand is
-    released at its next step boundary.
+    An `agent` job runs in the agent loop, a `claude_code` job in a
+    container of its own, through `claude_code`. Once `stop` is set, no
+    further job is claimed. The job in hand is released at its next step
+    boundary.
     """
+    if JobKind.CLAUDE_CODE in kinds and claude_code is None:
+        raise ValueError("a worker that claims claude_code jobs needs their runner")
     while not stop.is_set():
         # Taken before the claim is sent: the worker's deadline for the
         # lease counts from here, so it is never later than the database's.
@@ -87,9 +93,18 @@ async def work(
             extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "takeovers": job.takeovers},
         )
         try:
-            await run_job(engine, provider, tools, job, settings, claimed_at=claimed_at, stop=stop)
+            if job.kind is JobKind.AGENT:
+                await run_job(
+                    engine, provider, tools, job, settings, claimed_at=claimed_at, stop=stop
+                )
+            elif job.kind is JobKind.CLAUDE_CODE and claude_code is not None:
+                await run_claude_code_job(
+                    engine, claude_code, job, settings, claimed_at=claimed_at, stop=stop
+                )
+            else:
+                raise ValueError(f"this worker has no runner for kind {job.kind}")
         except Exception as error:
-            # run_job records a job's own failure and drops a job it can no
+            # A runner records a job's own failure and drops a job it can no
             # longer write to. This is anything else; the job stays `running`
             # until its lease runs out.
             log_failure(log, "job could not be finished", error, job_id=job.id)

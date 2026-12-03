@@ -425,7 +425,11 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             ),
             'echo "$HADOLINT_SHA256  $RUNNER_TEMP/hadolint" | sha256sum --check --strict',
             'chmod +x "$RUNNER_TEMP/hadolint"',
-            '"$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile images/guard/Dockerfile',
+            (
+                '"$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile'
+                " images/guard/Dockerfile \\"
+            ),
+            "  tests/claude_stub/Dockerfile",
         ),
     ),
     "checkmake": (

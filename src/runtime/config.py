@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 import httpx2
 
 from runtime.failpoints import NAMES as FAILPOINT_NAMES
+from runtime.sandbox.docker import REQUEST_TIMEOUT
 from runtime.sandbox.runner import (
     DEFAULT_WORKSPACE_ENTRIES,
     DEFAULT_WORKSPACE_LIMIT_MIB,
@@ -24,6 +25,9 @@ from runtime.store.kinds import DEFAULT_KINDS, JobKind
 # stop, but the intent before the call, the result after it and the release
 # of the job are written in that time.
 STOP_MARGIN_SECONDS = 5.0
+# Seconds a stop of a `claude_code` job needs for its container, besides the
+# steps: a create in flight is waited for, then the container is removed.
+CLAUDE_CODE_STOP_SECONDS = 2 * REQUEST_TIMEOUT
 
 
 class ConfigError(Exception):
@@ -125,9 +129,10 @@ def _notify_url(env: Mapping[str, str]) -> str | None:
     return value
 
 
-# The job kinds this worker can run. A kind the store knows but no runner
-# serves yet is refused at start, never claimed and left unrun.
-RUNNABLE_KINDS = frozenset({JobKind.AGENT})
+# The job kinds a worker can run. A kind the store knows but no runner
+# serves is refused at start, never claimed and left unrun. `claude_code`
+# also needs its image and the sandbox: see `WorkerConfig.from_env`.
+RUNNABLE_KINDS = frozenset({JobKind.AGENT, JobKind.CLAUDE_CODE})
 
 
 def _worker_kinds(env: Mapping[str, str]) -> tuple[JobKind, ...]:
@@ -307,7 +312,8 @@ CLAUDE_CODE_MEASURE_SECONDS = 10.0
 class ClaudeCodeConfig:
     """The container a `claude_code` job runs in, and the limits of its workspace.
 
-    CLAUDE_CODE_IMAGE names the image. No worker runs the kind yet.
+    CLAUDE_CODE_IMAGE names the image. A worker runs the kind only with the
+    image and the sandbox set: the container takes the sandbox's volume and user.
     """
 
     image: str
@@ -352,6 +358,28 @@ class ClaudeCodeConfig:
             ),
         )
         return config if config.image else None
+
+
+def _check_claude_code(
+    claude_code: ClaudeCodeConfig | None, sandbox: SandboxConfig | None, stop_grace_seconds: float
+) -> None:
+    """Refuse `claude_code` in WORKER_KINDS without what its container needs, or a stop
+    grace period that its container does not fit in."""
+    missing = []
+    if claude_code is None:
+        missing.append("CLAUDE_CODE_IMAGE")
+    if sandbox is None:
+        missing.append("the sandbox (SANDBOX_IMAGE and SANDBOX_VOLUME)")
+    if missing:
+        raise ConfigError(f"WORKER_KINDS includes claude_code, which needs {' and '.join(missing)}")
+    if stop_grace_seconds < CLAUDE_CODE_STOP_SECONDS + STOP_MARGIN_SECONDS:
+        # A stop would kill the worker before its job's container is removed
+        # and the job released.
+        raise ConfigError(
+            f"a stop of a claude_code job can take {CLAUDE_CODE_STOP_SECONDS:g} s for its"
+            f" container and {STOP_MARGIN_SECONDS:g} s for the steps: more than"
+            f" STOP_GRACE_SECONDS ({stop_grace_seconds:g})"
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -424,6 +452,10 @@ class WorkerConfig:
             chaos_log_dir = Path(_required(env, "CHAOS_LOG_DIR"))
         stop_grace_seconds = _positive_float(env, "STOP_GRACE_SECONDS", 75.0)
         sandbox = SandboxConfig.from_env(env)
+        kinds = _worker_kinds(env)
+        claude_code = ClaudeCodeConfig.from_env(env)
+        if JobKind.CLAUDE_CODE in kinds:
+            _check_claude_code(claude_code, sandbox, stop_grace_seconds)
         if sandbox is not None:
             within = call_within(sandbox.settings)
             if within + STOP_MARGIN_SECONDS > stop_grace_seconds:
@@ -455,8 +487,8 @@ class WorkerConfig:
             stop_grace_seconds=stop_grace_seconds,
             notify_url=_notify_url(env),
             summary_trigger=_optional_positive_int(env, "SUMMARY_TRIGGER"),
-            kinds=_worker_kinds(env),
-            claude_code=ClaudeCodeConfig.from_env(env),
+            kinds=kinds,
+            claude_code=claude_code,
         )
 
 

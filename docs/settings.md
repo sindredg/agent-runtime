@@ -34,7 +34,7 @@ flowchart LR
 | `POLL_INTERVAL_SECONDS` | 1 | Wait between two looks for a job when none was found |
 | `STOP_GRACE_SECONDS` | 75 | Time the worker gets after SIGTERM. Also the stack's `stop_grace_period`. |
 | `WORKER_ID` | host name and process id | Stored as `lease_owner` |
-| `WORKER_KINDS` | `agent` | Comma-separated job kinds this worker claims. Only `agent` runs yet: any other name stops the worker at start. |
+| `WORKER_KINDS` | `agent` | Comma-separated job kinds this worker claims: `agent`, `claude_code`. An unknown name stops the worker at start. |
 | `WORKER_ALIVE_FILE` | `/tmp/worker.alive` | Touched every 5 seconds. The compose health check reads its age. |
 | `SUMMARY_TRIGGER` | unset | Input plus output tokens of a response at which the job's conversation is summarised. Unset, a job this worker starts never is. |
 
@@ -85,8 +85,8 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 
 ## Worker: `claude_code` jobs
 
-No worker runs this kind yet: `WORKER_KINDS` refuses it. A worker reads and
-checks these settings at start all the same.
+A worker runs this kind when `WORKER_KINDS` names it, `CLAUDE_CODE_IMAGE` is
+set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -100,7 +100,7 @@ checks these settings at start all the same.
 
 - Memory, processes and CPUs default to the sandbox's limits. The workspace
   limits are the sandbox's raised: a coding job's dependencies can pass
-  100,000 entries, and a walk over them 3 s.
+  100,000 entries, and a walk over them 3 s. No watcher applies them yet.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 
 ## API, CLI and the fakes

@@ -22,7 +22,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md) | Rerun an interrupted tool call only when that is known to be safe. Otherwise ask a person. | Yes |
 | [0006](0006-count-takeovers-apart-from-claims.md) | Count takeovers apart from claims, and release the job when a worker is told to stop | Yes |
 | [0007](0007-security-agents-and-owasp-apts-as-the-yardstick.md) | Build for security agents, and measure the controls against OWASP APTS | [The APTS table](../apts.md). Narrowed by [0035](0035-prove-the-runtime-on-defensive-jobs-over-synthetic-data-first.md), widened by [0040](0040-run-claude-code-as-a-durable-job-kind.md). |
-| [0008](0008-run-each-tool-call-in-its-own-container.md) | Run each tool call in its own container, started by the worker | For `run_shell` and `list_dir` |
+| [0008](0008-run-each-tool-call-in-its-own-container.md) | Run each tool call in its own container, started by the worker | For `run_shell` and `list_dir`. Not for `claude_code` jobs: [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md). |
 | [0009](0009-enforce-the-target-scope-in-the-network-namespace.md) | Enforce a job's target scope in the network namespace of its tools | For `run_shell` |
 | [0010](0010-one-halt-path-and-a-budget-bound.md) | Halt a job through one path, and bound a model call's tokens before it is sent | Yes |
 | [0011](0011-ask-a-person-before-a-risky-tool-call.md) | Ask a person before a risky tool call runs | Yes |
@@ -53,8 +53,9 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0037](0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md) | Ask for one tool call per response in a job with a summary trigger, and fail a response with more. Extends 0033. | Yes. Its bound for the summary request is corrected by [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md). |
 | [0038](0038-size-the-long-job-trigger-so-no-request-passes-100k-tokens.md) | Size the keyed long job's trigger at 32,000 so no request passes 100,000 tokens. Corrects 0037's bound. | Yes, in the long-job suite's numbers. |
 | [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md) | Judge the intent-write entry of the kill runs by its duplicates, at 3 of 5. Extends 0022. | Yes, two entries. Neither has a run from `main` yet. |
-| [0040](0040-run-claude-code-as-a-durable-job-kind.md) | Run Claude Code as a durable job kind, and build apps with it first. Widens 0007. | Planned. |
+| [0040](0040-run-claude-code-as-a-durable-job-kind.md) | Run Claude Code as a durable job kind, and build apps with it first. Widens 0007. | In part: the container per claim, [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md). The model proxy, the runtime tools and skills are planned. |
 | [0041](0041-let-the-fake-pick-a-turn-by-its-last-call.md) | Let a scenario pick its turn after the last tool call the fake issued. Extends 0003. | Yes, opt-in per scenario (`turn_from`). |
+| [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md) | Run a `claude_code` job in one container per claim, removed by its worker. Replaces 0008, and the stop of 0006 and 0010, for this kind. | [Yes](../claude-code-jobs.md), with a stand-in for the coding agent. No container sweep yet. |
 
 There is no record 0024: it was withdrawn before anything was built.
 

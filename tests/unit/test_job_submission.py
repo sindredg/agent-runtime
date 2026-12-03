@@ -124,6 +124,20 @@ def test_every_problem_is_named_when_a_field_and_paths_are_given() -> None:
     assert "files may not hold .runtime" in message
 
 
+@pytest.mark.parametrize("model", ["-p", "--dangerously-skip-permissions"])
+def test_a_model_that_starts_with_a_dash_is_refused_for_a_claude_code_job(model: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate({**PROMPT, "kind": "claude_code", "model": model})
+    (error,) = refused.value.errors()
+    assert "model may not start with '-' for kind claude_code" in error["msg"]
+
+
+def test_a_dash_inside_a_model_is_taken_and_an_agent_job_may_start_with_one() -> None:
+    body = {**PROMPT, "kind": "claude_code", "model": "claude-x-1"}
+    assert JobSubmission.model_validate(body).spec()["model"] == "claude-x-1"
+    assert JobSubmission.model_validate({**PROMPT, "model": "-x"}).spec()["model"] == "-x"
+
+
 def test_the_reserved_paths_are_single_names() -> None:
     for names in RESERVED_PATHS.values():
         assert all("/" not in name and name not in (".", "..") for name in names)

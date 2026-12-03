@@ -1,4 +1,4 @@
-"""The few calls of the Docker Engine API the sandbox needs, over the unix socket.
+"""The few calls of the Docker Engine API the worker needs, over the unix socket.
 
 The API is plain HTTP, so the worker's HTTP client is enough and no Docker
 library is added (ADR 0008).
@@ -110,6 +110,17 @@ class Docker:
         if not isinstance(status, int):
             raise SandboxError("Docker gave no exit status")
         return status
+
+    async def inspect(self, container_id: str) -> dict[str, Any]:
+        """What Docker knows of the container: its config and its state, such as `OOMKilled`."""
+        response = await self._send("GET", f"/containers/{container_id}/json", 200)
+        try:
+            found = response.json()
+        except ValueError as error:
+            raise SandboxError("Docker's answer about a container is not JSON") from error
+        if not isinstance(found, dict):
+            raise SandboxError("Docker's answer about a container has an unexpected shape")
+        return found
 
     async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
         """Every container, running or not, that has all these labels with these values."""

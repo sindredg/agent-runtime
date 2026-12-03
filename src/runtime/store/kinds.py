@@ -6,7 +6,7 @@ from enum import StrEnum
 class JobKind(StrEnum):
     # The runtime's own agent loop.
     AGENT = "agent"
-    # A coding agent in a container of its own. No worker runs it yet.
+    # A coding agent in one container per claim (ADR 0042).
     CLAUDE_CODE = "claude_code"
 
 

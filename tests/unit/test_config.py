@@ -98,8 +98,6 @@ def test_the_worker_kinds_are_read(value: str) -> None:
         ("agent,Agent", "unknown kind 'Agent'"),
         ("agent,", "kind names separated by commas"),
         (",", "kind names separated by commas"),
-        ("claude_code", "claude_code, which is not supported by this worker yet"),
-        ("agent,claude_code", "claude_code, which is not supported by this worker yet"),
     ],
 )
 def test_a_kind_the_worker_cannot_run_is_refused_at_start(value: str, message: str) -> None:
@@ -522,3 +520,48 @@ def test_the_smallest_memory_limit_docker_takes_is_accepted() -> None:
     assert config.memory == 6 * MIB
     with pytest.raises(ConfigError, match="CLAUDE_CODE_MEMORY_MIB must be at least 6, got 5"):
         WorkerConfig.from_env({**env, "CLAUDE_CODE_MEMORY_MIB": "5"})
+
+
+# The gate of the kind: its image, the sandbox, and a stop that fits
+
+CLAUDE_CODE_ENV = {**SANDBOX_ENV, "CLAUDE_CODE_IMAGE": "claude-code:dev"}
+
+
+@pytest.mark.parametrize("value", ["claude_code", "agent,claude_code", "claude_code,agent"])
+def test_a_worker_with_the_image_and_the_sandbox_runs_claude_code(value: str) -> None:
+    config = WorkerConfig.from_env({**CLAUDE_CODE_ENV, "WORKER_KINDS": value})
+    assert JobKind.CLAUDE_CODE in config.kinds
+    assert config.claude_code is not None
+    assert config.sandbox is not None
+
+
+@pytest.mark.parametrize(
+    ("unset", "missing"),
+    [
+        (("CLAUDE_CODE_IMAGE",), "needs CLAUDE_CODE_IMAGE$"),
+        (("SANDBOX_IMAGE",), r"needs the sandbox \(SANDBOX_IMAGE and SANDBOX_VOLUME\)$"),
+        (("CLAUDE_CODE_IMAGE", "SANDBOX_IMAGE"), "needs CLAUDE_CODE_IMAGE and the sandbox"),
+    ],
+)
+def test_claude_code_is_refused_without_its_image_or_the_sandbox(
+    unset: tuple[str, ...], missing: str
+) -> None:
+    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "agent,claude_code"}
+    for name in unset:
+        env[name] = ""
+    with pytest.raises(ConfigError, match=f"WORKER_KINDS includes claude_code, which {missing}"):
+        WorkerConfig.from_env(env)
+
+
+def test_the_image_and_the_sandbox_alone_do_not_make_a_worker_run_claude_code() -> None:
+    assert WorkerConfig.from_env(CLAUDE_CODE_ENV).kinds == (JobKind.AGENT,)
+
+
+def test_a_stop_grace_period_a_claude_code_container_does_not_fit_in_is_refused() -> None:
+    # 10 s for a create in flight, 10 s for the removal, 5 s for the steps.
+    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "STOP_GRACE_SECONDS": "24"}
+    with pytest.raises(
+        ConfigError,
+        match=r"stop of a claude_code job can take 20 s .* more than STOP_GRACE_SECONDS \(24\)",
+    ):
+        WorkerConfig.from_env(env)

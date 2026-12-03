@@ -26,6 +26,7 @@ from runtime.store import held
 from runtime.store.errors import database_error, described, log_failure, named
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
+from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
 from runtime.tools.base import ToolRegistry
@@ -242,7 +243,7 @@ def test_a_job_that_could_not_be_finished_names_the_database_error(
 
     async def claim(conn: Any, **_: Any) -> SimpleNamespace:
         stop.set()
-        return SimpleNamespace(id=JOB, lease_epoch=1, takeovers=0)
+        return SimpleNamespace(id=JOB, lease_epoch=1, takeovers=0, kind=JobKind.AGENT)
 
     async def run_job(*_: Any, **__: Any) -> None:
         raise refused()

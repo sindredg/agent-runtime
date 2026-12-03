@@ -2,6 +2,7 @@
 
 import asyncio
 import dataclasses
+import os
 from pathlib import Path
 from typing import Any
 
@@ -84,7 +85,7 @@ def test_a_worker_asks_for_the_summary_schema_only_with_a_trigger(
 def test_a_worker_asks_for_the_container_steps_only_when_it_runs_claude_code(
     monkeypatch: pytest.MonkeyPatch, kinds: tuple[JobKind, ...], asked: bool
 ) -> None:
-    """Built directly: WORKER_KINDS does not take `claude_code` yet."""
+    """Built directly, without the image and the sandbox that WORKER_KINDS asks for."""
     seen: list[bool] = []
 
     async def start_check(engine: Any, stop: Any, **flags: bool) -> bool:
@@ -97,3 +98,42 @@ def test_a_worker_asks_for_the_container_steps_only_when_it_runs_claude_code(
     asyncio.run(worker_main.run(config))
 
     assert seen == [asked]
+
+
+# A worker that runs `claude_code` jobs replaces what the coding agent leaves
+# in its workspace, as the owner of those files.
+
+CLAUDE_CODE = {
+    "WORKER_KINDS": "claude_code",
+    "CLAUDE_CODE_IMAGE": "claude-code:dev",
+    "SANDBOX_IMAGE": "sandbox:dev",
+    "SANDBOX_VOLUME": "v",
+}
+
+
+def test_a_claude_code_worker_whose_uid_is_not_the_containers_stops_before_the_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 4242)
+
+    with pytest.raises(SandboxError, match="sandbox user 10001:10001 is not the worker's uid 4242"):
+        start(monkeypatch, CLAUDE_CODE)
+
+
+def test_a_claude_code_worker_with_the_containers_uid_goes_on(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+
+    with pytest.raises(Reached):
+        start(monkeypatch, CLAUDE_CODE)
+
+
+def test_an_agent_worker_does_not_compare_the_uids(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 4242)
+
+    with pytest.raises(Reached):
+        start(monkeypatch, {**CLAUDE_CODE, "WORKER_KINDS": "agent"})

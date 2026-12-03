@@ -40,6 +40,8 @@ LABEL = "agent-runtime.sandbox"
 # that started it.
 JOB_LABEL = "agent-runtime.job"
 EPOCH_LABEL = "agent-runtime.lease-epoch"
+# The job kind of a container that runs a whole job, not one call.
+KIND_LABEL = "agent-runtime.kind"
 # GNU coreutils in the sandbox image. It kills the command at its timeout
 # also when the worker that started it is gone.
 TIMEOUT_PROGRAM = "/usr/bin/timeout"
@@ -417,6 +419,31 @@ def _epoch(container: dict[str, Any]) -> int | None:
         return None
 
 
+async def remove_older(docker: Docker, job_id: UUID, lease_epoch: int) -> int:
+    """Remove the job's containers that a worker with an earlier lease epoch started.
+
+    Running ones are killed. Returns how many were removed. A container
+    whose epoch cannot be read is removed too: it is not this worker's.
+    One that cannot be removed does not stop the others. Raises
+    SandboxError when the list cannot be read or any removal failed.
+    """
+    found = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
+    removed, failed = 0, []
+    for container in found:
+        epoch = _epoch(container)
+        if epoch is not None and epoch >= lease_epoch:
+            continue
+        try:
+            await docker.remove(str(container["Id"]))
+        except SandboxError as error:
+            failed.append(f"{container['Id']}: {error}")
+            continue
+        removed += 1
+    if failed:
+        raise SandboxError(f"{len(failed)} container(s) not removed: {'; '.join(failed)}")
+    return removed
+
+
 class Sandbox:
     """Runs commands for tool calls. One per worker; it shares the worker's Docker client."""
 
@@ -436,28 +463,8 @@ class Sandbox:
         return True
 
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:
-        """Remove the job's containers that a worker with an earlier lease epoch started.
-
-        Running ones are killed. Returns how many were removed. A container
-        whose epoch cannot be read is removed too: it is not this worker's.
-        One that cannot be removed does not stop the others. Raises
-        SandboxError when the list cannot be read or any removal failed.
-        """
-        found = await self.docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
-        removed, failed = 0, []
-        for container in found:
-            epoch = _epoch(container)
-            if epoch is not None and epoch >= lease_epoch:
-                continue
-            try:
-                await self.docker.remove(str(container["Id"]))
-            except SandboxError as error:
-                failed.append(f"{container['Id']}: {error}")
-                continue
-            removed += 1
-        if failed:
-            raise SandboxError(f"{len(failed)} container(s) not removed: {'; '.join(failed)}")
-        return removed
+        """The job's containers of earlier epochs removed: see `remove_older`."""
+        return await remove_older(self.docker, job_id, lease_epoch)
 
     async def _start(self, name: str) -> None:
         """Start a container. The whole request is bounded, not each phase of it."""
