@@ -493,8 +493,9 @@ class ClaudeCode:
         # A stop is no end: the job goes back to the queue with no Docker call.
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
-        # Older claims' containers go first: no exit before this can make the
-        # job final, so its workspace is never removed beside one of them.
+        # Older claims' containers go first: no exit after the spec checks can
+        # make the job final before this, so its workspace is never removed
+        # beside one of them.
         try:
             await self.remove_older(job.id, lease.epoch)
         except SandboxError as error:
