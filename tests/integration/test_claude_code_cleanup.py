@@ -216,18 +216,23 @@ def scope() -> str:
 
 
 class Make(Protocol):
-    def __call__(self, job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True) -> str: ...
+    def __call__(
+        self, job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True, start: bool = False
+    ) -> str: ...
 
 
 @pytest.fixture
 def sweep_made(scope: str) -> Iterator[Make]:
     """Makes a `claude_code` container of the test, never started; all removed afterwards.
 
-    Without `kind`, it is a sandbox tool container of that job: it has no kind label.
+    Without `kind`, it is a sandbox tool container of that job: it has no kind
+    label. With `start`, it is started and runs until it is removed.
     """
     names: list[str] = []
 
-    def make(job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True) -> str:
+    def make(
+        job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True, start: bool = False
+    ) -> str:
         name = f"test-claude-code-{uuid.uuid4().hex}"
         kind_label = ["--label", f"{KIND_LABEL}=claude_code"] if kind else []
         docker_cli(
@@ -235,9 +240,11 @@ def sweep_made(scope: str) -> Iterator[Make]:
             "--label", f"{LABEL}=1", *kind_label,
             "--label", f"{JOB_LABEL}={job_id}", "--label", f"{EPOCH_LABEL}={epoch}",
             "--label", f"{TEST_LABEL}={scope}",
-            STUB, "true",
+            STUB, *(["sleep", "300"] if start else ["true"]),
         )  # fmt: skip
         names.append(name)
+        if start:
+            docker_cli("start", name)
         return name
 
     yield make
@@ -273,13 +280,15 @@ def test_the_sweep_removes_the_containers_of_jobs_made_final_without_a_claim(
         assert held.id == overdue
         async with engine.begin() as conn:
             await expire_lease(conn, overdue)
-        names = [sweep_made(cancelled, 0), sweep_made(overdue, held.lease_epoch)]
+        names = [sweep_made(cancelled, 0), sweep_made(overdue, held.lease_epoch, start=True)]
         tool = sweep_made(cancelled, 0, kind=False)
         for job_id in (cancelled, overdue):
             workspace_of(claude, job_id)
         await asyncio.sleep(2.5)
         async with engine.begin() as conn:
             assert [job.id for job in await fail_overdue(conn)] == [overdue]
+        # Still running when the pass removes it.
+        assert running(names[1])
         removed = await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
         jobs = [(await read(engine, job_id))[0] for job_id in (cancelled, overdue)]
         return jobs, names, tool, removed
