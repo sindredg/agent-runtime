@@ -92,6 +92,14 @@ CONTINUE = "The session was interrupted. Continue the task."
 # Debian's tini in the coding agent's image. It runs below `timeout` as a
 # subreaper (`-s`), so it reaps the processes the agent leaves orphaned.
 TINI_PROGRAM = "/usr/bin/tini"
+# The coding agent uses its own tools without asking, inside the container
+# (ADR 0040), and takes no MCP server from a settings file. The tool list is
+# one argument.
+PERMISSION_MODE = "bypassPermissions"
+TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep")
+# Set by the worker, so they hold for any image: no telemetry, error reports
+# or other traffic beside the model's, and no update of its own binary.
+ENVIRONMENT = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
 # The longest stdout line read. The `result` line holds the model's whole
 # final text. A longer line is skipped and counted.
 LINE_LIMIT = 1024 * 1024
@@ -262,6 +270,11 @@ def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> li
         "--output-format",
         "stream-json",
         "--verbose",
+        "--permission-mode",
+        PERMISSION_MODE,
+        "--tools",
+        ",".join(TOOLS),
+        "--strict-mcp-config",
         "--model",
         model,
         "--resume" if resume else "--session-id",
@@ -340,7 +353,8 @@ class ClaudeCode:
         `tini`: stopped, orphans pile up within the `pids` limit; killed, the
         container ends.
 
-        The coding agent's home in the workspace. This kind's image and limits.
+        The coding agent's home in the workspace, and ENVIRONMENT. This
+        kind's image and limits.
         """
         settings = SandboxSettings(
             image=self.config.image,
@@ -352,7 +366,7 @@ class ClaudeCode:
         )
         body = container_config(settings, job_id, lease_epoch, [])
         body["Cmd"] = cmd
-        body["Env"] = [f"HOME={WORKDIR}/{HOME}"]
+        body["Env"] = [f"HOME={WORKDIR}/{HOME}", *ENVIRONMENT]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
         body["HostConfig"]["Init"] = False
         return body
