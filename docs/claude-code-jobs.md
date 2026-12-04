@@ -43,19 +43,21 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 ## The command
 
 ```sh
-timeout --signal=KILL -- <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
-  sh claude -p --output-format stream-json --verbose --model <model> --session-id <id>
+timeout --signal=KILL -- <seconds> tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
+  sh claude -p --output-format stream-json --verbose --permission-mode bypassPermissions \
+  --tools Bash,Edit,Read,Write,Glob,Grep --strict-mcp-config --model <model> --session-id <id>
 ```
 
 - `<seconds>` is the time to the deadline plus 2, rounded up. With no time
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
 - `<model>` is the spec's `model`, else `DEFAULT_MODEL`.
-- The container has no network, an init process, and this kind's limits.
+- No network, this kind's limits, and `timeout` as PID 1, which the agent
+  cannot stop: [the coding agent's image](claude-code-image.md).
 
 ## Cleanup
 
-![Four removers take a claude_code job's container away: its own worker, the next claim, a claim that ends the job, and the sweep on workers of the kind. The workspace goes only once the containers are gone. Until then the timeout in the container ends the agent at the deadline.](diagrams/claude-code-cleanup.svg)
+![Four removers take a claude_code job's container away: its own worker, the next claim, a claim that ends the job, and the sweep on workers of the kind. The workspace goes only once the containers are gone. Until then the timeout in the container ends the agent at the deadline.](diagrams/claude-code-removers.svg)
 
 | Who | Removes | When |
 |---|---|---|
@@ -127,7 +129,7 @@ be removed drop the job the same way.
   the local daemon.
 - A container whose worker died runs until the next claim removes it, or
   the sweep once the job is final. With no worker of the kind running, it
-  runs until its `timeout`, which the coding agent can stop.
+  runs until its `timeout`, 2 s past the job's deadline.
 - A queued job's container, after a stop whose removal failed, waits for
   the next claim or its `timeout`.
 - After a database reset with the volume kept, the sweep of a worker without
@@ -137,6 +139,3 @@ be removed drop the job the same way.
 - A paused worker can start a container after the next claim's removal, or
   after the sweep looked for one: see [ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences)
   and [ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md#consequences).
-- Not yet run with the real coding agent: the prompt on stdin, the session
-  path for `/workspace` with `HOME` under it, and the init process. A wrong
-  session path fails loudly: the agent refuses a reused `--session-id`.
