@@ -194,6 +194,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
+    env:
+      # The coding agent's image that the tests of its real command line run.
+      CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -218,6 +221,10 @@ jobs:
           echo "::stop-commands::$token"
           make up
           echo "::$token::"
+      # In its own step: a failed download of the command line fails here,
+      # before any test.
+      - name: Build the coding agent's image
+        run: docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
       - name: Integration tests
         run: |
           exec 2>&1

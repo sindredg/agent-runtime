@@ -444,6 +444,9 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             '"$RUNNER_TEMP/checkmake" Makefile',
         ),
     ),
+    "Build the coding agent's image": (
+        ('docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code',),
+    ),
     "Docker socket group": (
         ('echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"',),
     ),
