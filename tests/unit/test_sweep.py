@@ -95,6 +95,36 @@ def pass_over(root: Path, docker: Docker) -> int:
     return asyncio.run(sweep.sweep_workspaces(None, root, Runner(docker)))  # type: ignore[arg-type]
 
 
+def test_the_containers_that_stay_are_those_of_unknown_jobs_live_claims_and_failed_removals(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = {name: uuid.uuid4() for name in ("unknown", "live", "older", "final", "stuck")}
+    database(
+        monkeypatch,
+        {
+            jobs["live"]: (False, 3),
+            jobs["older"]: (False, 3),
+            jobs["final"]: (True, 3),
+            jobs["stuck"]: (True, 3),
+        },
+    )
+    docker = Docker(
+        [
+            container("unknown", jobs["unknown"], 1),
+            container("live", jobs["live"], 3),
+            container("older", jobs["older"], 2),
+            container("final", jobs["final"], 3),
+            container("stuck", jobs["stuck"], 3),
+        ],
+        stuck=frozenset({"stuck"}),
+    )
+
+    stay = asyncio.run(sweep.sweep_containers(None, Runner(docker)))  # type: ignore[arg-type]
+
+    assert stay == {jobs["unknown"], jobs["live"], jobs["stuck"]}
+    assert docker.removed == ["older", "final"]
+
+
 def test_a_container_made_during_a_pass_keeps_its_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
