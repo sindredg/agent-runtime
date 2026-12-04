@@ -906,6 +906,44 @@ def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
     assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]
 
 
+def test_a_run_that_ends_during_a_measurement_is_returned_at_once(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The measurement does not hold up the end: it is told to stop."""
+    measuring = asyncio.Event()
+    cancelled: list[bool] = []
+
+    class NeverDone(ClaudeCode):
+        async def measure(self, workspace: Path) -> str | None:
+            measuring.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+            return None
+
+    async def container() -> tuple[int, bool]:
+        await measuring.wait()
+        return 0, False
+
+    runner = NeverDone(
+        FakeDocker(events),  # type: ignore[arg-type]
+        limits(watch_interval=0.01),
+        volume="workspaces",
+        user="10001:10001",
+    )
+
+    async def scenario() -> tuple[tuple[int, bool] | str, list[bool]]:
+        async with asyncio.timeout(2):
+            ran = await runner._watched(tmp_path, container)
+        # One turn of the loop for the cancel to reach the measurement.
+        await asyncio.sleep(0)
+        return ran, list(cancelled)
+
+    assert asyncio.run(scenario()) == ((0, False), [True])
+
+
 def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
     tmp_path: Path, events: list[str]
 ) -> None:
