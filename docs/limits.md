@@ -40,8 +40,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
 - The stack is one host with one Postgres and one workspace volume, which all workers
   have to see. Losing the host or Postgres stops every job. No recovery objective is stated.
-- A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep.
-  A workspace root that no running worker mounts is not swept.
+- A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep, a `claude_code` job's for the sweep
+  of a worker of that kind ([Cleanup](claude-code-jobs.md#cleanup)). A workspace root that no running worker mounts is not swept.
 
 ## Tool calls
 
