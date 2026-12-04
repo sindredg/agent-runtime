@@ -10,10 +10,10 @@ import json
 import math
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -215,16 +215,24 @@ def scope() -> str:
     return uuid.uuid4().hex
 
 
+class Make(Protocol):
+    def __call__(self, job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True) -> str: ...
+
+
 @pytest.fixture
-def sweep_made(scope: str) -> Iterator[Callable[[uuid.UUID | str, int | str], str]]:
-    """Makes a `claude_code` container of the test, never started; all removed afterwards."""
+def sweep_made(scope: str) -> Iterator[Make]:
+    """Makes a `claude_code` container of the test, never started; all removed afterwards.
+
+    Without `kind`, it is a sandbox tool container of that job: it has no kind label.
+    """
     names: list[str] = []
 
-    def make(job_id: uuid.UUID | str, epoch: int | str) -> str:
+    def make(job_id: uuid.UUID | str, epoch: int | str, *, kind: bool = True) -> str:
         name = f"test-claude-code-{uuid.uuid4().hex}"
+        kind_label = ["--label", f"{KIND_LABEL}=claude_code"] if kind else []
         docker_cli(
             "create", "--name", name,
-            "--label", f"{LABEL}=1", "--label", f"{KIND_LABEL}=claude_code",
+            "--label", f"{LABEL}=1", *kind_label,
             "--label", f"{JOB_LABEL}={job_id}", "--label", f"{EPOCH_LABEL}={epoch}",
             "--label", f"{TEST_LABEL}={scope}",
             STUB, "true",
@@ -244,9 +252,6 @@ def workspace_of(claude: Claude, job_id: uuid.UUID) -> Path:
     return path
 
 
-type Make = Callable[[uuid.UUID | str, int | str], str]
-
-
 def swept(claude: Claude, docker: Any, scope: str) -> ClaudeCode:
     """The runner a worker of the kind sweeps with, seeing only this test's containers."""
     return claude.runner(Scoped(docker, scope))
@@ -255,9 +260,11 @@ def swept(claude: Claude, docker: Any, scope: str) -> ClaudeCode:
 def test_the_sweep_removes_the_containers_of_jobs_made_final_without_a_claim(
     claude: Claude, scope: str, sweep_made: Make
 ) -> None:
-    """An API cancel of a job no worker holds, and the deadline of a dead worker's job."""
+    """An API cancel of a job no worker holds, and the deadline of a dead worker's job.
 
-    async def body(engine: AsyncEngine, docker: Docker) -> tuple[list[Job], list[str], int]:
+    A sandbox tool container of a final job stays: it is not of the kind."""
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[list[Job], list[str], str, int]:
         cancelled = await submit(engine, spec())
         async with engine.begin() as conn:
             await cancel_job(conn, cancelled)
@@ -267,19 +274,22 @@ def test_the_sweep_removes_the_containers_of_jobs_made_final_without_a_claim(
         async with engine.begin() as conn:
             await expire_lease(conn, overdue)
         names = [sweep_made(cancelled, 0), sweep_made(overdue, held.lease_epoch)]
+        tool = sweep_made(cancelled, 0, kind=False)
         for job_id in (cancelled, overdue):
             workspace_of(claude, job_id)
         await asyncio.sleep(2.5)
         async with engine.begin() as conn:
             assert [job.id for job in await fail_overdue(conn)] == [overdue]
         removed = await sweep_workspaces(engine, claude.root, swept(claude, docker, scope))
-        return [(await read(engine, job_id))[0] for job_id in (cancelled, overdue)], names, removed
+        jobs = [(await read(engine, job_id))[0] for job_id in (cancelled, overdue)]
+        return jobs, names, tool, removed
 
-    (cancelled, overdue), names, removed = claude.run(body)
+    (cancelled, overdue), names, tool, removed = claude.run(body)
 
     assert cancelled.status is JobStatus.CANCELLED
     assert overdue.status is JobStatus.FAILED and overdue.error == DEADLINE_ERROR
     assert not any(map(exists, names))
+    assert exists(tool)
     # Their containers gone, their workspaces went too.
     assert removed == 2
     assert not claude.workspace(cancelled.id).exists()
