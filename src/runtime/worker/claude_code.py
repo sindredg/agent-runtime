@@ -9,8 +9,8 @@ into the workspace without following a link.
 
 The worker removes its own container on cancel, deadline, stop, a lost lease
 and at the end. Without a worker, `timeout` in the container ends it at the
-job's deadline, unless the coding agent stopped that process: it runs as the
-same uid.
+job's deadline. It is the container's PID 1, which the coding agent cannot
+stop (ADR 0044).
 
 The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
@@ -89,6 +89,9 @@ PROMPT = "prompt"
 SESSIONS = (".claude", "projects", "-workspace")
 # The prompt of a start that resumes a session.
 CONTINUE = "The session was interrupted. Continue the task."
+# Debian's tini in the coding agent's image. It runs below `timeout` as a
+# subreaper (`-s`), so it reaps the processes the agent leaves orphaned.
+TINI_PROGRAM = "/usr/bin/tini"
 # The longest stdout line read. The `result` line holds the model's whole
 # final text. A longer line is skipped and counted.
 LINE_LIMIT = 1024 * 1024
@@ -237,13 +240,19 @@ def prepare_start(root: Path, job_id: UUID, session_id: UUID, prompt: str) -> bo
 
 
 def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> list[str]:
-    """What the container runs: the coding agent, the prompt on stdin, ended at the deadline."""
+    """What the container runs: the coding agent, the prompt on stdin, ended at the deadline.
+
+    `timeout` is PID 1 and `tini` its child, which starts the coding agent.
+    """
     return [
         TIMEOUT_PROGRAM,
         "--signal=KILL",
         "--",
         # Whole seconds: `:g` would write a large number with an exponent.
         str(math.ceil(seconds + KILL_MARGIN)),
+        TINI_PROGRAM,
+        "-s",
+        "--",
         "/bin/sh",
         "-c",
         f'exec "$@" < {WORKDIR}/{RUNTIME}/{PROMPT}',
@@ -320,8 +329,18 @@ class ClaudeCode:
     def container_config(self, job_id: UUID, lease_epoch: int, cmd: list[str]) -> dict[str, Any]:
         """The body of `POST /containers/create`: a tool call's, with the changes below.
 
-        An init as PID 1, so that a kill ends every process. The coding
-        agent's home in the workspace. This kind's image and limits.
+        No init from Docker: `timeout` stays PID 1, so the coding agent
+        cannot stop its deadline. The kernel delivers no signal the init of a
+        namespace has no handler for, SIGSTOP and SIGKILL among them, from
+        inside it (see `runner.container_config`). When `timeout` ends, every
+        process in the container ends with it.
+
+        `tini -s` below it reaps orphaned processes while it runs, so they do
+        not hold `pids`. The agent runs as the same uid and can stop or kill
+        `tini`: stopped, orphans pile up within the `pids` limit; killed, the
+        container ends.
+
+        The coding agent's home in the workspace. This kind's image and limits.
         """
         settings = SandboxSettings(
             image=self.config.image,
@@ -335,7 +354,7 @@ class ClaudeCode:
         body["Cmd"] = cmd
         body["Env"] = [f"HOME={WORKDIR}/{HOME}"]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
-        body["HostConfig"]["Init"] = True
+        body["HostConfig"]["Init"] = False
         return body
 
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:

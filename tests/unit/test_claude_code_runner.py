@@ -343,7 +343,8 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         KIND_LABEL: "claude_code",
     }
     host = body["HostConfig"]
-    assert host["Init"] is True
+    # `timeout` is PID 1, not an init of Docker's: the agent cannot stop it.
+    assert host["Init"] is False
     assert host["NetworkMode"] == "none"
     assert body["NetworkDisabled"] is True
     assert (host["Memory"], host["MemorySwap"], host["PidsLimit"], host["NanoCpus"]) == (
@@ -359,6 +360,9 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         "--signal=KILL",
         "--",
         "602",
+        "/usr/bin/tini",
+        "-s",
+        "--",
         "/bin/sh",
         "-c",
         'exec "$@" < /workspace/.runtime/prompt',
