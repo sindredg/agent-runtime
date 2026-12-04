@@ -4,6 +4,7 @@ import asyncio
 import logging
 import time
 from pathlib import Path
+from uuid import UUID
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -13,7 +14,7 @@ from runtime.store.jobs import Job, claim_job, fail_overdue
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings, run_job
-from runtime.worker.claude_code import ClaudeCode, run_claude_code_job
+from runtime.worker.claude_code import ClaudeCode, remove_ended, run_claude_code_job
 from runtime.worker.workspace import remove_workspace
 
 log = logging.getLogger("runtime.worker")
@@ -56,58 +57,87 @@ async def work(
     An `agent` job runs in the agent loop, a `claude_code` job in a
     container of its own, through `claude_code`. Once `stop` is set, no
     further job is claimed. The job in hand is released at its next step
-    boundary.
+    boundary. Removals of ended `claude_code` jobs still under way then are
+    cancelled.
     """
     if JobKind.CLAUDE_CODE in kinds and claude_code is None:
         raise ValueError("a worker that claims claude_code jobs needs their runner")
-    while not stop.is_set():
-        # Taken before the claim is sent: the worker's deadline for the
-        # lease counts from here, so it is never later than the database's.
-        claimed_at = time.monotonic()
-        failed: list[Job] = []
-        try:
-            async with engine.begin() as conn:
-                job = await claim_job(
-                    conn, worker_id=worker_id, lease=settings.lease, failed=failed, kinds=kinds
-                )
-        except Exception as error:
-            # The database may be restarting. Keep the worker up and try again.
-            log_failure(log, "claim failed", error)
-            await _wait(stop, poll_interval)
-            continue
-        # Jobs the claim ended (cancelled, past their deadline, at the
-        # takeover limit) are final, and this worker made them so. Their
-        # workspaces go, like any finished job's.
-        # The claim is committed by now: a failure here must not cost the
-        # job that was claimed with them.
-        for ended in failed:
+    # Removals of ended `claude_code` jobs, beside the job in hand. One at a
+    # time: a burst of ended jobs does not crowd the Docker client and the
+    # threads the job in hand uses.
+    cleanups: set[asyncio.Task[None]] = set()
+    cleaning = asyncio.Semaphore(1)
+
+    async def clean(runner: ClaudeCode, job_id: UUID) -> None:
+        async with cleaning:
+            await remove_ended(runner, settings.workspace_root, job_id)
+
+    try:
+        while not stop.is_set():
+            # Taken before the claim is sent: the worker's deadline for the
+            # lease counts from here, so it is never later than the database's.
+            claimed_at = time.monotonic()
+            failed: list[Job] = []
             try:
-                await asyncio.to_thread(remove_workspace, settings.workspace_root, ended.id)
-            except Exception:
-                log.exception("workspace could not be removed", extra={"job_id": ended.id})
-        if job is None:
-            await _wait(stop, poll_interval)
-            continue
-        log.info(
-            "job claimed",
-            extra={"job_id": job.id, "lease_epoch": job.lease_epoch, "takeovers": job.takeovers},
-        )
-        try:
-            if job.kind is JobKind.AGENT:
-                await run_job(
-                    engine, provider, tools, job, settings, claimed_at=claimed_at, stop=stop
-                )
-            elif job.kind is JobKind.CLAUDE_CODE and claude_code is not None:
-                await run_claude_code_job(
-                    engine, claude_code, job, settings, claimed_at=claimed_at, stop=stop
-                )
-            else:
-                raise ValueError(f"this worker has no runner for kind {job.kind}")
-        except Exception as error:
-            # A runner records a job's own failure and drops a job it can no
-            # longer write to. This is anything else; the job stays `running`
-            # until its lease runs out.
-            log_failure(log, "job could not be finished", error, job_id=job.id)
+                async with engine.begin() as conn:
+                    job = await claim_job(
+                        conn, worker_id=worker_id, lease=settings.lease, failed=failed, kinds=kinds
+                    )
+            except Exception as error:
+                # The database may be restarting. Keep the worker up and try again.
+                log_failure(log, "claim failed", error)
+                await _wait(stop, poll_interval)
+                continue
+            # Jobs the claim ended (cancelled, past their deadline, at the
+            # takeover limit) are final, and this worker made them so. Their
+            # workspaces go, like any finished job's.
+            # The claim is committed by now: a failure here must not cost the
+            # job that was claimed with them.
+            for ended in failed:
+                if ended.kind is JobKind.CLAUDE_CODE and claude_code is not None:
+                    # Its containers first, then its workspace. Docker calls
+                    # can be slow: they run beside the claimed job, so they
+                    # cannot use up its lease before its first renewal.
+                    cleanup = asyncio.create_task(clean(claude_code, ended.id))
+                    cleanups.add(cleanup)
+                    cleanup.add_done_callback(cleanups.discard)
+                    continue
+                try:
+                    await asyncio.to_thread(remove_workspace, settings.workspace_root, ended.id)
+                except Exception:
+                    log.exception("workspace could not be removed", extra={"job_id": ended.id})
+            if job is None:
+                await _wait(stop, poll_interval)
+                continue
+            log.info(
+                "job claimed",
+                extra={
+                    "job_id": job.id,
+                    "lease_epoch": job.lease_epoch,
+                    "takeovers": job.takeovers,
+                },
+            )
+            try:
+                if job.kind is JobKind.AGENT:
+                    await run_job(
+                        engine, provider, tools, job, settings, claimed_at=claimed_at, stop=stop
+                    )
+                elif job.kind is JobKind.CLAUDE_CODE and claude_code is not None:
+                    await run_claude_code_job(
+                        engine, claude_code, job, settings, claimed_at=claimed_at, stop=stop
+                    )
+                else:
+                    raise ValueError(f"this worker has no runner for kind {job.kind}")
+            except Exception as error:
+                # A runner records a job's own failure and drops a job it can no
+                # longer write to. This is anything else; the job stays `running`
+                # until its lease runs out.
+                log_failure(log, "job could not be finished", error, job_id=job.id)
+    finally:
+        # The sweep removes what these leave.
+        for cleanup in cleanups:
+            cleanup.cancel()
+        await asyncio.gather(*cleanups, return_exceptions=True)
 
 
 # How often a worker fails the jobs that wait past their deadline. The

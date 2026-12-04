@@ -15,6 +15,7 @@ from runtime.sandbox.docker import REQUEST_TIMEOUT
 from runtime.sandbox.runner import (
     DEFAULT_WORKSPACE_ENTRIES,
     DEFAULT_WORKSPACE_LIMIT_MIB,
+    MAX_SECONDS,
     MIB,
     SandboxSettings,
     call_within,
@@ -306,6 +307,9 @@ CLAUDE_CODE_CPUS = 1.0
 CLAUDE_CODE_WORKSPACE_LIMIT_MIB = 2048
 CLAUDE_CODE_WORKSPACE_ENTRIES = 500_000
 CLAUDE_CODE_MEASURE_SECONDS = 10.0
+# Seconds between two measurements while the coding agent runs. Not the
+# sandbox's 1 s: one walk may take its 10 s.
+CLAUDE_CODE_POLL_SECONDS = 10.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -321,10 +325,12 @@ class ClaudeCodeConfig:
     pids: int = CLAUDE_CODE_PIDS
     cpus: float = CLAUDE_CODE_CPUS
     # The soft size limit of the job's workspace in bytes, its limit on
-    # files and directories, and the seconds one measurement of it may take.
+    # files and directories, the seconds one measurement of it may take, and
+    # the seconds between two measurements while the container runs.
     workspace_limit: int = CLAUDE_CODE_WORKSPACE_LIMIT_MIB * MIB
     workspace_entries: int = CLAUDE_CODE_WORKSPACE_ENTRIES
     measure_within: float = CLAUDE_CODE_MEASURE_SECONDS
+    watch_interval: float = CLAUDE_CODE_POLL_SECONDS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
@@ -338,6 +344,11 @@ class ClaudeCodeConfig:
         if memory < MIN_MEMORY_MIB:
             raise ConfigError(
                 f"CLAUDE_CODE_MEMORY_MIB must be at least {MIN_MEMORY_MIB}, got {memory}"
+            )
+        poll = _positive_float(env, "CLAUDE_CODE_WORKSPACE_POLL_SECONDS", CLAUDE_CODE_POLL_SECONDS)
+        if poll > MAX_SECONDS:
+            raise ConfigError(
+                f"CLAUDE_CODE_WORKSPACE_POLL_SECONDS must be at most {MAX_SECONDS:g}, got {poll:g}"
             )
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
@@ -356,6 +367,7 @@ class ClaudeCodeConfig:
             measure_within=_positive_float(
                 env, "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", CLAUDE_CODE_MEASURE_SECONDS
             ),
+            watch_interval=poll,
         )
         return config if config.image else None
 

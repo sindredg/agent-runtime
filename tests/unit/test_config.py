@@ -442,6 +442,7 @@ CLAUDE_CODE_SETTINGS = {
     "CLAUDE_CODE_WORKSPACE_LIMIT_MIB": "4096",
     "CLAUDE_CODE_WORKSPACE_FILE_LIMIT": "800000",
     "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS": "12.5",
+    "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": "30",
 }
 
 
@@ -460,6 +461,7 @@ def test_the_claude_code_defaults() -> None:
         workspace_limit=2048 * MIB,
         workspace_entries=500_000,
         measure_within=10.0,
+        watch_interval=10.0,
     )
     # Naming the image does not let the worker claim the kind.
     assert config.kinds == (JobKind.AGENT,)
@@ -485,6 +487,7 @@ def test_the_claude_code_settings_are_read() -> None:
         workspace_limit=4096 * MIB,
         workspace_entries=800_000,
         measure_within=12.5,
+        watch_interval=30.0,
     )
 
 
@@ -504,6 +507,9 @@ def test_the_claude_code_settings_are_read() -> None:
         ("CLAUDE_CODE_WORKSPACE_FILE_LIMIT", "many"),
         ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", "0"),
         ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", "nan"),
+        ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "0"),
+        ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "-1"),
+        ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "86401"),
     ],
 )
 @pytest.mark.parametrize("image", ["claude-code:dev", ""])
@@ -511,6 +517,16 @@ def test_a_claude_code_setting_out_of_range_is_refused(name: str, value: str, im
     """Also without the image: a value that is wrong never passes unseen."""
     with pytest.raises(ConfigError, match=name):
         WorkerConfig.from_env({**WORKER_ENV, "CLAUDE_CODE_IMAGE": image, name: value})
+
+
+def test_the_poll_interval_is_read_up_to_a_day() -> None:
+    env = {**WORKER_ENV, "CLAUDE_CODE_IMAGE": "i"}
+    for value, seconds in (("0.5", 0.5), ("86400", 86_400.0)):
+        config = WorkerConfig.from_env({**env, "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": value})
+        assert config.claude_code is not None
+        assert config.claude_code.watch_interval == seconds
+    with pytest.raises(ConfigError, match=r"must be at most 86400, got 86400\.5"):
+        WorkerConfig.from_env({**env, "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": "86400.5"})
 
 
 def test_the_smallest_memory_limit_docker_takes_is_accepted() -> None:

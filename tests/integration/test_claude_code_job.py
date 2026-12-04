@@ -92,8 +92,9 @@ class Claude:
         kind: type[ClaudeCode] = ClaudeCode,
         image: str = STUB,
         memory_mib: int = CLAUDE_CODE_MEMORY_MIB,
+        **limits: Any,
     ) -> ClaudeCode:
-        config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB)
+        config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB, **limits)
         return kind(docker, config, volume=self.volume, user=f"{os.getuid()}:{os.getgid()}")
 
     def settings(self, **changes: Any) -> AgentSettings:
@@ -591,6 +592,9 @@ def test_a_docker_daemon_that_fails_leaves_the_job_for_the_next_claim(claude: Cl
     async def body(engine: AsyncEngine, docker: Docker) -> tuple[JobStatus | None, Job, list[Step]]:
         job_id = await submit(engine, spec())
         job = await claim(engine)
+        # Made by an earlier claim. This one fails before it would make it:
+        # older claims' containers are removed first.
+        claude.workspace(job_id).mkdir(parents=True)
         status = await run_claude_code_job(
             engine, claude.runner(ListFails(docker)), job, claude.settings()
         )

@@ -12,6 +12,7 @@ from runtime.config import WorkerConfig
 from runtime.sandbox.docker import SandboxError
 from runtime.store.kinds import JobKind
 from runtime.worker import __main__ as worker_main
+from runtime.worker.claude_code import ClaudeCode
 
 ENV = {"DATABASE_URL": "postgresql://u:p@127.0.0.1:9/none", "MODEL": "m", "ANTHROPIC_API_KEY": "k"}
 
@@ -137,3 +138,39 @@ def test_an_agent_worker_does_not_compare_the_uids(monkeypatch: pytest.MonkeyPat
 
     with pytest.raises(Reached):
         start(monkeypatch, {**CLAUDE_CODE, "WORKER_KINDS": "agent"})
+
+
+def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The same runner as the work loop's: without it no container of the kind is removed."""
+    seen: dict[str, object] = {}
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    async def sweeping(
+        engine: Any, root: Any, stop: Any, interval: float, claude_code: Any = None
+    ) -> None:
+        seen["sweep"] = claude_code
+
+    async def working(*args: Any, claude_code: Any = None, **named: Any) -> None:
+        seen["work"] = claude_code
+
+    async def idle(*args: Any, **named: Any) -> None:
+        return None
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "keep_sweeping", sweeping)
+    monkeypatch.setattr(worker_main, "work", working)
+    monkeypatch.setattr(worker_main, "keep_alive", idle)
+    monkeypatch.setattr(worker_main, "keep_failing_overdue", idle)
+
+    asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+
+    assert isinstance(seen["sweep"], ClaudeCode)
+    assert seen["sweep"] is seen["work"]

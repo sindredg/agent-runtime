@@ -55,7 +55,8 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0039](0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md) | Judge the intent-write entry of the kill runs by its duplicates, at 3 of 5. Extends 0022. | Yes, two entries. Neither has a run from `main` yet. |
 | [0040](0040-run-claude-code-as-a-durable-job-kind.md) | Run Claude Code as a durable job kind, and build apps with it first. Widens 0007. | In part: the container per claim, [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md). The model proxy, the runtime tools and skills are planned. |
 | [0041](0041-let-the-fake-pick-a-turn-by-its-last-call.md) | Let a scenario pick its turn after the last tool call the fake issued. Extends 0003. | Yes, opt-in per scenario (`turn_from`). |
-| [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md) | Run a `claude_code` job in one container per claim, removed by its worker. Replaces 0008, and the stop of 0006 and 0010, for this kind. | [Yes](../claude-code-jobs.md), with a stand-in for the coding agent. No container sweep yet. |
+| [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md) | Run a `claude_code` job in one container per claim, removed by its worker. Replaces 0008, and the stop of 0006 and 0010, for this kind. | [Yes](../claude-code-jobs.md), with a stand-in for the coding agent. The sweep and the watcher: [0043](0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md). |
+| [0043](0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md) | Sweep a `claude_code` job's containers by the database's status and epoch, and watch its workspace. Extends 0042 and 0014. | [Yes](../claude-code-jobs.md#cleanup), with a stand-in for the coding agent. |
 
 There is no record 0024: it was withdrawn before anything was built.
 

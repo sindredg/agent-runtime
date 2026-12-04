@@ -4,6 +4,7 @@ The API is plain HTTP, so the worker's HTTP client is enough and no Docker
 library is added (ADR 0008).
 """
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager, contextmanager
@@ -18,6 +19,11 @@ API_VERSION = "1.45"
 # Seconds for one request. Reading the output of a running command has no
 # such limit: the command's own timeout bounds it.
 REQUEST_TIMEOUT = 10.0
+# What Docker's 409 says when another removal of the container is under way
+# (`daemon/delete.go`: "removal of container <name> is already in progress").
+REMOVAL_IN_PROGRESS = "is already in progress"
+# Seconds between two looks at a container that another removal is taking away.
+REMOVAL_POLL = 0.1
 
 
 class SandboxError(Exception):
@@ -154,6 +160,38 @@ class Docker:
             raise SandboxError(f"Docker's answer for network {name!r} has no subnets")
         return subnets
 
-    async def remove(self, container_id: str) -> None:
-        """Remove the container, killing it first if it still runs. Gone already is fine."""
-        await self._send("DELETE", f"/containers/{container_id}", 204, 404, params={"force": "1"})
+    async def remove(self, container_id: str, *, within: float = REQUEST_TIMEOUT) -> None:
+        """Remove the container, killing it first if it still runs. Gone already is fine.
+
+        Docker answers 409 while another removal of the same container is
+        under way, such as a sweep's beside a claim's. The container is then
+        looked up until it is gone. All of it takes at most `within`
+        seconds; a container still there after that is a SandboxError.
+        """
+        try:
+            async with asyncio.timeout(within):
+                with _unreachable():
+                    response = await self._http.request(
+                        "DELETE", f"/containers/{container_id}", params={"force": "1"}
+                    )
+                if response.status_code in (204, 404):
+                    return
+                message = _message(response)
+                if response.status_code != 409 or REMOVAL_IN_PROGRESS not in message:
+                    raise DockerError(response.status_code, message)
+                await self._gone(container_id)
+        except TimeoutError as error:
+            raise SandboxError(
+                f"container {container_id} was not removed within {within:g} s"
+            ) from error
+
+    async def _gone(self, container_id: str) -> None:
+        """Return once Docker no longer knows the container."""
+        while True:
+            with _unreachable():
+                response = await self._http.request("GET", f"/containers/{container_id}/json")
+            if response.status_code == 404:
+                return
+            if response.status_code != 200:
+                raise DockerError(response.status_code, _message(response))
+            await asyncio.sleep(REMOVAL_POLL)

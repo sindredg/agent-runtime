@@ -13,6 +13,8 @@ its flags and the prompt it read. What it does besides is read from
 - `before_session`: seconds to wait before the session file is written.
 - `child_after`, `child_file`: a child process writes that file after that
   many seconds; the stub waits for it.
+- `fill_mib`: MiB to write to `fill.bin` before the sleep.
+- `fill_files`: empty files to make in `fill/` before the sleep.
 - `sleep`: seconds to wait before the result.
 - `allocate_mib`: memory to fill before the result.
 - `exit`: the exit status. The result line still says `is_error` false.
@@ -110,6 +112,13 @@ def main() -> int:
             ]
         )
         child.wait()
+    if "fill_mib" in switches:
+        # Not zeros written by a seek: every block is taken on disk.
+        Path("fill.bin").write_bytes(b"\x01" * (int(switches["fill_mib"]) * 1024 * 1024))
+    if "fill_files" in switches:
+        Path("fill").mkdir(exist_ok=True)
+        for number in range(int(switches["fill_files"])):
+            (Path("fill") / str(number)).touch()
     time.sleep(float(switches.get("sleep", 0)))
     if "allocate_mib" in switches:
         filled = b"\x01" * (int(switches["allocate_mib"]) * 1024 * 1024)

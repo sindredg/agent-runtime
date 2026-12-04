@@ -6,11 +6,14 @@ The whole job against the real daemon is in
 """
 
 import asyncio
+import dataclasses
 import gc
 import json
 import logging
 import struct
+import time
 import uuid
+import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -22,11 +25,13 @@ import pytest
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.sandbox.workspace import Bounds
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.tools import sandboxed
 from runtime.worker.agent import AgentSettings
 from runtime.worker.claude_code import (
     CONTINUE,
@@ -196,10 +201,18 @@ def started(session: uuid.UUID = SESSION) -> Step:
 class Run:
     """One claim of a job by the runner, with the stand-ins it used."""
 
-    def __init__(self, tmp_path: Path, docker: FakeDocker, events: list[str]) -> None:
+    def __init__(
+        self,
+        tmp_path: Path,
+        docker: FakeDocker,
+        events: list[str],
+        config: ClaudeCodeConfig = CONFIG,
+        kind: type[ClaudeCode] = ClaudeCode,
+    ) -> None:
         self.root = tmp_path / "workspaces"
         self.docker = docker
         self.events = events
+        self.runner = kind(docker, config, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
         self.writer = Writer(events)
         self.stop = asyncio.Event()
         self.lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
@@ -212,14 +225,18 @@ class Run:
         steps: list[Step] | None = None,
         left: float = 600.0,
         during: Any = None,
+        at_time_left: Any = None,
     ) -> Outcome:
-        """Run the claim. `during`, if given, is awaited beside it."""
+        """Run the claim. `during`, if given, is awaited beside it. `at_time_left`, if
+        given, is called with this run when the time left is read."""
 
         async def time_left(engine: Any, deadline: datetime) -> float:
+            if at_time_left is not None:
+                at_time_left(self)
             return left
 
         async def scenario() -> Outcome:
-            runner = ClaudeCode(self.docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+            runner = self.runner
             running = HeldJob(
                 job(spec),
                 self.lease,
@@ -247,8 +264,15 @@ def events() -> list[str]:
     return []
 
 
-def a_run(tmp_path: Path, events: list[str], **docker: Any) -> Run:
-    return Run(tmp_path, FakeDocker(events, **docker), events)
+def a_run(
+    tmp_path: Path,
+    events: list[str],
+    *,
+    config: ClaudeCodeConfig = CONFIG,
+    kind: type[ClaudeCode] = ClaudeCode,
+    **docker: Any,
+) -> Run:
+    return Run(tmp_path, FakeDocker(events, **docker), events, config, kind)
 
 
 # One start, in order
@@ -451,6 +475,47 @@ def test_a_deadline_already_past_creates_no_container(tmp_path: Path, events: li
     assert "create" not in events
 
 
+def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str]
+) -> None:
+    """A claim that ends the job at once has removed an earlier claim's container first.
+
+    Else the workspace would go, walked by path, beside a container that may still run.
+    """
+    from runtime.worker import claude_code
+
+    labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
+    docker = FakeDocker(events, found=[{"Id": "older", "Labels": labels}])
+    runner = ClaudeCode(docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+
+    async def held(engine: Any, job: Job, run: Any, **named: Any) -> JobStatus | None:
+        halt = Halt(JOB)
+        halt.set(HaltReason.CANCELLED)
+        lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+        status: JobStatus | None = await run(lease, halt)
+        return status
+
+    async def run_held(
+        engine: Any, job: Job, lease: Lease, stop: Any, halt: Halt, body: Any, **named: Any
+    ) -> JobStatus:
+        with pytest.raises(Halted):
+            await body(HeldJob(job, lease, halt, stop, Writer(events), []))  # type: ignore[arg-type]
+        return JobStatus.CANCELLED
+
+    def remove_workspace(root: Path, job_id: uuid.UUID) -> None:
+        events.append("remove workspace")
+
+    monkeypatch.setattr(claude_code, "hold", held)
+    monkeypatch.setattr(claude_code, "run_held", run_held)
+    monkeypatch.setattr(claude_code, "remove_workspace", remove_workspace)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+
+    status = asyncio.run(run_claude_code_job(None, runner, job(), settings))  # type: ignore[arg-type]
+
+    assert status is JobStatus.CANCELLED
+    assert events == ["list", "remove older", "remove workspace"]
+
+
 def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing(
     tmp_path: Path, events: list[str]
 ) -> None:
@@ -527,6 +592,16 @@ def test_a_removal_that_fails_at_the_end_still_leaves_the_outcome(
 
     assert run.go() == Outcome(JobStatus.SUCCEEDED)
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "finished"
+    # The workspace is left for the sweep, which removes the container first.
+    assert run.runner.left_behind(JOB, 3)
+    assert not run.runner.left_behind(JOB, 3)
+
+
+def test_a_removal_that_succeeds_leaves_nothing_behind(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert not run.runner.left_behind(JOB, 3)
 
 
 # The worker's own kill
@@ -585,6 +660,26 @@ def test_a_lost_lease_removes_the_container_and_writes_no_end(
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 
+def test_a_lease_lost_just_before_the_container_leaves_no_run_behind(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Nothing is started, and no run is made that is never awaited."""
+    run = a_run(tmp_path, events)
+
+    def lose(run: Run) -> None:
+        run.lease.mark_lost()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(LeaseLost):
+            run.go(at_time_left=lose)
+        # An unawaited coroutine is reported when it is collected.
+        gc.collect()
+
+    assert not [w for w in caught if "never awaited" in str(w.message)]
+    assert events == ["list", "step container_started"]
+
+
 def test_a_create_in_flight_is_answered_before_the_removal(
     tmp_path: Path, events: list[str]
 ) -> None:
@@ -628,6 +723,18 @@ def test_a_stop_before_the_container_starts_none(tmp_path: Path, events: list[st
 
     assert run.go() == Outcome(JobStatus.QUEUED)
     assert events == []
+
+
+def test_a_stop_at_the_claim_hands_the_job_back_though_docker_cannot_be_reached(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """A stopping worker does not drop the job over a Docker call it did not need."""
+    run = a_run(tmp_path, events, refuse={"list": SandboxError("Docker could not be reached")})
+    run.stop.set()
+
+    assert run.go() == Outcome(JobStatus.QUEUED)
+    assert events == []
+    assert not run.root.exists()
 
 
 # The outcome
@@ -681,6 +788,202 @@ def test_an_oom_kill_is_in_the_end_step(tmp_path: Path, events: list[str]) -> No
     run, failed = ran_with(tmp_path, events, exit_code=137, oom=True, stdout=b"")
     assert failed == "the coding agent's container ran out of memory"
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["oom_killed"] is True
+
+
+# The workspace limits
+
+
+def limits(**changes: Any) -> ClaudeCodeConfig:
+    return dataclasses.replace(CONFIG, **changes)
+
+
+def test_a_workspace_over_its_limit_before_the_start_fails_with_no_container(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, config=limits(workspace_limit=MIB))
+    (run.root / str(JOB)).mkdir(parents=True)
+    (run.root / str(JOB) / "big").write_bytes(b"b" * (2 * MIB))
+
+    with pytest.raises(JobFailed) as failed:
+        run.go()
+
+    assert str(failed.value) == "the job's workspace holds more than its limit of 1.0 MiB"
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def hangs_after(calls: int, seen: list[float]) -> Any:
+    """A walk that measures 0 bytes `calls` times, then hangs until it is told to stop."""
+
+    def walk(root: Path, bounds: Bounds) -> int:
+        seen.append(bounds.deadline - time.monotonic())
+        if len(seen) > calls:
+            bounds.stop.wait(5)
+        return 0
+
+    return walk
+
+
+def test_a_workspace_not_measurable_in_time_while_the_agent_runs_fails_the_job(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, seen))
+    run = a_run(tmp_path, events, runs=True, config=limits(measure_within=0.2, watch_interval=0.05))
+
+    with pytest.raises(JobFailed) as failed:
+        run.go()
+
+    assert str(failed.value) == (
+        "the job's workspace cannot be measured (the walk took more than 0.2 s)"
+    )
+    # Measured before the start, then once while it ran, each within this kind's time.
+    assert len(seen) == 2 and all(0 < left <= 0.2 for left in seen)
+    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "workspace"
+
+
+def test_a_stop_during_the_measurement_before_the_start_starts_nothing(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(0, seen))
+    run = a_run(tmp_path, events, config=limits(measure_within=5.0))
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while not seen:  # noqa: ASYNC110 - the walk runs in a thread
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    started = time.monotonic()
+    assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+    assert time.monotonic() - started < 2
+    assert "create" not in events and run.writer.steps == []
+
+
+class SlowRemoval(FakeDocker):
+    """A removal that takes a while, and says when it is done."""
+
+    async def remove(self, name: str) -> None:
+        await super().remove(name)
+        await asyncio.sleep(0.3)
+        self.events.append("removed")
+
+
+class OverOnTheSecondLook(ClaudeCode):
+    async def measure(self, workspace: Path) -> str | None:
+        self.looks = getattr(self, "looks", 0) + 1
+        return None if self.looks == 1 else "the job's workspace holds too much"
+
+
+def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
+    tmp_path: Path, events: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    gate = asyncio.Event()
+
+    class BreaksAsTheRunEnds(ClaudeCode):
+        async def measure(self, workspace: Path) -> str | None:
+            # The run and this measurement end in one turn of the loop.
+            gate.set()
+            raise RuntimeError("the walk broke")
+
+    async def container() -> tuple[int, bool]:
+        await gate.wait()
+        return 0, False
+
+    runner = BreaksAsTheRunEnds(
+        FakeDocker(events),  # type: ignore[arg-type]
+        limits(watch_interval=0.01),
+        volume="workspaces",
+        user="10001:10001",
+    )
+
+    with caplog.at_level(logging.ERROR):
+        assert asyncio.run(runner._watched(tmp_path, container)) == (0, False)
+        gc.collect()
+
+    assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]
+
+
+def test_a_run_that_ends_during_a_measurement_is_returned_at_once(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The measurement does not hold up the end: it is told to stop."""
+    measuring = asyncio.Event()
+    cancelled: list[bool] = []
+
+    class NeverDone(ClaudeCode):
+        async def measure(self, workspace: Path) -> str | None:
+            measuring.set()
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+            return None
+
+    async def container() -> tuple[int, bool]:
+        await measuring.wait()
+        return 0, False
+
+    runner = NeverDone(
+        FakeDocker(events),  # type: ignore[arg-type]
+        limits(watch_interval=0.01),
+        volume="workspaces",
+        user="10001:10001",
+    )
+
+    async def scenario() -> tuple[tuple[int, bool] | str, list[bool]]:
+        async with asyncio.timeout(2):
+            ran = await runner._watched(tmp_path, container)
+        # One turn of the loop for the cancel to reach the measurement.
+        await asyncio.sleep(0)
+        return ran, list(cancelled)
+
+    assert asyncio.run(scenario()) == ((0, False), [True])
+
+
+def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Else the job could end, and its workspace go, beside a container still there."""
+    docker = SlowRemoval(events, runs=True)
+    run = Run(tmp_path, docker, events, limits(watch_interval=0.05), OverOnTheSecondLook)
+
+    async def cancel(run: Run) -> None:
+        await docker.removed.wait()
+        run.halt.set(HaltReason.CANCELLED)
+
+    with pytest.raises(Halted):
+        run.go(during=cancel)
+
+    assert events[-3:] == [f"remove {NAME}", "removed", "step container_ended"]
+
+
+@pytest.mark.parametrize("cancel", ["stop", "halt"])
+def test_a_cancel_while_a_run_that_ended_removes_its_container_waits_for_the_removal(
+    tmp_path: Path, events: list[str], cancel: str
+) -> None:
+    """The run is in its own removal when the cancel lands: it still ends after it."""
+    docker = SlowRemoval(events)
+
+    async def meanwhile(run: Run) -> None:
+        await docker.removed.wait()
+        if cancel == "stop":
+            run.stop.set()
+        else:
+            run.halt.set(HaltReason.CANCELLED)
+
+    run = Run(tmp_path, docker, events)
+    if cancel == "stop":
+        assert run.go(during=meanwhile) == Outcome(JobStatus.QUEUED)
+    else:
+        with pytest.raises(Halted):
+            run.go(during=meanwhile)
+
+    assert events[-4:] == ["inspect", f"remove {NAME}", "removed", "step container_ended"]
+    assert not run.runner.left_behind(JOB, 3)
 
 
 # Reading the output
@@ -801,35 +1104,87 @@ def test_a_dropped_job_is_left_as_it_is() -> None:
     assert asyncio.run(scenario()) is None
 
 
-def test_a_dropped_job_keeps_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+class Ended:
+    """The runner after a claim: whether that claim's container may still be there."""
+
+    def __init__(self, left: bool = False) -> None:
+        self.left = left
+
+    def left_behind(self, job_id: uuid.UUID, lease_epoch: int) -> bool:
+        assert (job_id, lease_epoch) == (JOB, 3)
+        return self.left
+
+
+def after_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: JobStatus | None, runner: Ended
+) -> tuple[JobStatus | None, Path]:
+    """Run the job with a hold that leaves it in `status`. Returns that and its workspace."""
     from runtime.worker import claude_code
 
     workspace = tmp_path / str(JOB)
     workspace.mkdir()
 
-    async def dropped(*args: Any, **named: Any) -> None:
-        return None
+    async def held(*args: Any, **named: Any) -> JobStatus | None:
+        return status
 
-    monkeypatch.setattr(claude_code, "hold", dropped)
+    monkeypatch.setattr(claude_code, "hold", held)
     settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
-    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+    return asyncio.run(run_claude_code_job(None, runner, job(), settings)), workspace  # type: ignore[arg-type]
+
+
+def test_a_dropped_job_keeps_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    status, workspace = after_hold(tmp_path, monkeypatch, None, Ended())
 
     assert status is None
     assert workspace.is_dir()
 
 
 def test_a_final_job_loses_its_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    status, workspace = after_hold(tmp_path, monkeypatch, JobStatus.FAILED, Ended())
+
+    assert status is JobStatus.FAILED
+    assert not workspace.exists()
+
+
+class Asked(Ended):
+    """An `Ended` that records whether it was asked."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.asked = False
+
+    def left_behind(self, job_id: uuid.UUID, lease_epoch: int) -> bool:
+        self.asked = True
+        return super().left_behind(job_id, lease_epoch)
+
+
+def test_a_hold_that_raises_still_asks_whether_the_container_is_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Else the runner keeps the claim's container name for the worker's life."""
     from runtime.worker import claude_code
 
     workspace = tmp_path / str(JOB)
     workspace.mkdir()
 
-    async def finished(*args: Any, **named: Any) -> JobStatus:
-        return JobStatus.FAILED
+    async def held(*args: Any, **named: Any) -> JobStatus | None:
+        raise RuntimeError("the hold broke")
 
-    monkeypatch.setattr(claude_code, "hold", finished)
+    monkeypatch.setattr(claude_code, "hold", held)
     settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
-    status = asyncio.run(run_claude_code_job(None, None, job(), settings))  # type: ignore[arg-type]
+    runner = Asked()
+    with pytest.raises(RuntimeError, match="the hold broke"):
+        asyncio.run(run_claude_code_job(None, runner, job(), settings))  # type: ignore[arg-type]
 
-    assert status is JobStatus.FAILED
-    assert not workspace.exists()
+    assert runner.asked
+    assert workspace.is_dir()
+
+
+def test_a_final_job_whose_container_may_still_be_there_keeps_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    status, workspace = after_hold(tmp_path, monkeypatch, JobStatus.SUCCEEDED, Ended(left=True))
+
+    assert status is JobStatus.SUCCEEDED
+    assert workspace.is_dir()
+    assert any("left for the sweep" in r.getMessage() for r in caplog.records)

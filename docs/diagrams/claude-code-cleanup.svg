@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="472" viewBox="0 0 760 472" role="img" aria-labelledby="claude-code-cleanup-title claude-code-cleanup-desc">
+  <title id="claude-code-cleanup-title">What removes a claude_code job's container</title>
+  <desc id="claude-code-cleanup-desc">Four removers take a claude_code job's container away, in any state: its own worker at the end, a stop, a halt, a lost lease or a workspace over its limits; the next claim, for containers of lower epochs; a claim that ends the job, for every epoch; and the sweep on workers of the kind, for final jobs and epochs below the job's. The workspace is removed only once the job's containers are gone. Until a remover gets to it, the timeout inside the container ends the agent at the job's deadline, unless the agent stopped that timeout. The live claim's own container, and any of a job this database does not know, are left alone.</desc>
+  <defs>
+    <marker id="claude-code-cleanup-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="472" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#claude-code-cleanup-arrow)">
+    <path d="M340 74H378"/>
+    <path d="M340 146H378"/>
+    <path d="M340 218H378"/>
+    <path d="M340 290H378"/>
+    <path d="M520 182H562"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="320" height="60" rx="6"/>
+    <rect x="20" y="116" width="320" height="60" rx="6"/>
+    <rect x="20" y="188" width="320" height="60" rx="6"/>
+    <rect x="20" y="260" width="320" height="60" rx="6"/>
+    <rect x="380" y="44" width="140" height="276" rx="6"/>
+    <rect x="564" y="138" width="176" height="88" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="20" y="340" width="720" height="60" rx="6" stroke-dasharray="5 4"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">WHO REMOVES THE CONTAINER, IN ANY STATE</text>
+    <g font-size="16" font-weight="600">
+      <text x="36" y="68">Its own worker</text>
+      <text x="36" y="140">The next claim</text>
+      <text x="36" y="212">A claim that ends the job</text>
+      <text x="36" y="284">The sweep, on workers of the kind</text>
+      <text x="450" y="176" text-anchor="middle">Container</text>
+      <text x="578" y="166" fill="#ffb991">Workspace</text>
+      <text x="36" y="364">Until then: the timeout in the container</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="36" y="90">end, stop, halt, lost lease, watcher</text>
+      <text x="36" y="162">the job's containers of lower epochs</text>
+      <text x="36" y="234">every epoch, beside the claimed job</text>
+      <text x="36" y="306">final jobs, and epochs below the job's</text>
+      <text x="450" y="198" text-anchor="middle">gone</text>
+      <text x="578" y="192" fill="#ffb991">removed only once</text>
+      <text x="578" y="212" fill="#ffb991">its containers are gone</text>
+      <text x="36" y="386">ends the agent at the job's deadline, unless the agent stopped that timeout</text>
+    </g>
+    <text x="541" y="170" font-size="12" fill="#d6dfe9" letter-spacing="1" text-anchor="middle">THEN</text>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="432">Left alone: the live claim's own container, and any of a job this database does not know.</text>
+      <text x="20" y="454">A worker without the kind sees no containers: it keeps the workspace of every claude_code job.</text>
+    </g>
+  </g>
+</svg>

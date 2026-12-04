@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="claude-code-workspace-title claude-code-workspace-desc">
+  <title id="claude-code-workspace-title">How a claude_code job's workspace is watched</title>
+  <desc id="claude-code-workspace-desc">The worker measures the workspace once before the start. Over a limit, or not measurable in time, fails the job with no container. Within, the container starts, and the workspace is measured every poll interval while it runs. Over a limit, or not measurable in time, removes the container, appends container_ended with workspace, and fails the job. A run that ends first ends the usual way.</desc>
+  <defs>
+    <marker id="claude-code-workspace-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="396" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#claude-code-workspace-arrow)">
+    <path d="M320 74H428"/>
+    <path d="M170 104V146"/>
+    <path d="M320 178H428"/>
+    <path d="M170 208V250"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="300" height="60" rx="6"/>
+    <rect x="430" y="44" width="310" height="60" rx="6"/>
+    <rect x="20" y="148" width="300" height="60" rx="6"/>
+    <rect x="430" y="148" width="310" height="60" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="20" y="252" width="300" height="60" rx="6"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">ONE CLAIM, WITH THIS KIND'S LIMITS</text>
+    <g font-size="16" font-weight="600">
+      <text x="36" y="68">Measure before the start</text>
+      <text x="446" y="68">The job fails</text>
+      <text x="36" y="172">The container runs</text>
+      <text x="446" y="172" fill="#ffb991">Remove the container</text>
+      <text x="36" y="276">Its run ends first</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="36" y="90">once the prompt file is written</text>
+      <text x="446" y="90">no container, no container step</text>
+      <text x="36" y="194">measured again every poll interval</text>
+      <text x="446" y="194" fill="#ffb991">container_ended (workspace), job failed</text>
+      <text x="36" y="298">the usual end: see the jobs page</text>
+    </g>
+    <g font-size="12" fill="#d6dfe9" letter-spacing="1" text-anchor="middle">
+      <text x="374" y="64">NOT WITHIN</text>
+      <text x="374" y="168">NOT WITHIN</text>
+    </g>
+    <g font-size="12" fill="#d6dfe9" letter-spacing="1">
+      <text x="182" y="130">WITHIN</text>
+      <text x="182" y="234">WITHIN</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="348">Not within: over the size or entry limit, or a walk that did not end in time.</text>
+      <text x="20" y="370">The workspace can pass a limit by what is written in one interval plus one walk.</text>
+    </g>
+  </g>
+</svg>

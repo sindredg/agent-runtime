@@ -67,6 +67,53 @@ def test_remove_forces_and_accepts_a_container_that_is_gone() -> None:
     assert seen[0].url.params["force"] == "1"
 
 
+IN_PROGRESS = {"message": "removal of container abc is already in progress"}
+
+
+def test_a_removal_already_under_way_elsewhere_is_waited_out() -> None:
+    """A sweep and a claim can remove one container at once: the second gets a 409."""
+    seen: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.method)
+        if request.method == "DELETE":
+            return httpx2.Response(409, json=IN_PROGRESS)
+        assert request.url.path == "/v1.45/containers/abc/json"
+        # There for two looks, then gone.
+        if seen.count("GET") < 3:
+            return httpx2.Response(200, json={"Id": "abc"})
+        return httpx2.Response(404, json={"message": "No such container: abc"})
+
+    with_docker(handler, lambda docker: docker.remove("abc"))
+    assert seen == ["DELETE", "GET", "GET", "GET"]
+
+
+def test_a_removal_under_way_elsewhere_that_never_ends_is_a_sandbox_error() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.method == "DELETE":
+            return httpx2.Response(409, json=IN_PROGRESS)
+        return httpx2.Response(200, json={"Id": "abc"})
+
+    with pytest.raises(SandboxError, match=r"not removed within 0\.3 s"):
+        with_docker(handler, lambda docker: docker.remove("abc", within=0.3))
+
+
+def test_any_other_conflict_on_removal_is_a_docker_error() -> None:
+    seen: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request.method)
+        if request.method == "DELETE":
+            return httpx2.Response(409, json={"message": "container is paused"})
+        return httpx2.Response(200, json={"Id": "abc"})
+
+    with pytest.raises(DockerError, match="409: container is paused") as raised:
+        with_docker(handler, lambda docker: docker.remove("abc", within=0.3))
+    assert raised.value.status == 409
+    # Not waited for as a removal under way.
+    assert seen == ["DELETE"]
+
+
 def test_wait_returns_the_exit_status() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(200, json={"StatusCode": 3})

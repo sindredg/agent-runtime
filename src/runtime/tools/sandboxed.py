@@ -84,19 +84,15 @@ def describe(run: Run, *, timeout: float, limit: int) -> ToolResult:
     )
 
 
-async def _over(
-    workspace: Path, settings: SandboxSettings, limit: int, within: float
-) -> str | None:
-    """Why the workspace is over its limits, or None while it is within them.
+async def over_limits(workspace: Path, limit: int, entries: int, within: float) -> str | None:
+    """Why the workspace is over `limit` bytes or `entries` files and directories, or None.
 
     Returns within `within` seconds, also when the walk's thread waits for
     the executor or a slow file system. For a sandboxed call that is
     `measure_within`, the part of the call's bound kept for it. Past it, or
     when cancelled, the walk is told to stop and ends on its own.
     """
-    bounds = Bounds(
-        size=limit, entries=settings.workspace_entries, deadline=time.monotonic() + within
-    )
+    bounds = Bounds(size=limit, entries=entries, deadline=time.monotonic() + within)
     try:
         async with asyncio.timeout(within):
             await asyncio.to_thread(workspace_size, workspace, bounds)
@@ -130,7 +126,7 @@ async def _watched(
             if done:
                 return task.result()
             measuring = asyncio.ensure_future(
-                _over(workspace, settings, limit, measure_within(settings))
+                over_limits(workspace, limit, settings.workspace_entries, measure_within(settings))
             )
             await asyncio.wait({task, measuring}, return_when=asyncio.FIRST_COMPLETED)
             if task.done():
@@ -188,7 +184,10 @@ class SandboxTool:
         settings = self.sandbox.settings
         limit = settings.workspace_limit
         within = measure_within(settings)
-        if limit is not None and (reason := await _over(call.workspace, settings, limit, within)):
+        entries = settings.workspace_entries
+        if limit is not None and (
+            reason := await over_limits(call.workspace, limit, entries, within)
+        ):
             return ToolResult(f"{reason}. The command did not start.", is_error=True)
         try:
             scope = call.scope if self.networked else None

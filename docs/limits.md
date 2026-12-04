@@ -40,8 +40,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
 - The stack is one host with one Postgres and one workspace volume, which all workers
   have to see. Losing the host or Postgres stops every job. No recovery objective is stated.
-- A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep.
-  A workspace root that no running worker mounts is not swept.
+- A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep, a `claude_code` job's for the sweep
+  of a worker of that kind ([Cleanup](claude-code-jobs.md#cleanup)). A workspace root that no running worker mounts is not swept.
 
 ## Tool calls
 
@@ -77,7 +77,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   `/dev/mqueue`. Neither outlives the call.
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
-  creates it after that, it stays `created`, without running. The sweep removes workspaces only.
+  creates it after that, it stays `created`, without running. The sweep removes no sandbox tool container.
 - What a scope does not cover is on [Scope](scope.md#limits).
 - `read_file` checks paths and symlinks, not hard links. Nothing built so far
   can create a hard link out of a workspace. It checks the file it opened,
