@@ -134,8 +134,8 @@ be removed drop the job the same way.
   the volume kept, its sweep can remove a workspace beside a running container.
 - The workspace can pass a limit by what is written in one interval plus one
   walk: [its size](claude-code-workspace.md#its-size).
-- A paused worker can start a container after the next claim's removal:
-  see [ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences).
+- A paused worker can start a container after the next claim's removal, or
+  after the sweep looked for one: see [ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences).
 - Not yet run with the real coding agent: the prompt on stdin, the session
   path for `/workspace` with `HOME` under it, and the init process. A wrong
   session path fails loudly: the agent refuses a reused `--session-id`.

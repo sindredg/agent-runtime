@@ -15,13 +15,15 @@ or removed.
 A `claude_code` job's container can outlive its worker (ADR 0043). On a
 worker of that kind the sweep first removes the containers of jobs this
 database knows as final, and those below their job's lease epoch. A
-workspace stays while a container of its job is listed. A worker without
-the kind sees no containers: it leaves `claude_code` workspaces alone.
+workspace stays while a container of its job is listed, in a list read
+before or after its job's status. A worker without the kind sees no
+containers: it leaves `claude_code` workspaces alone.
 """
 
 import asyncio
 import logging
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
 from sqlalchemy import ColumnElement, or_, select
@@ -93,19 +95,26 @@ async def _leases(engine: AsyncEngine, ids: set[UUID]) -> dict[UUID, tuple[bool,
         }
 
 
+async def _containers(claude_code: ClaudeCode) -> list[dict[str, Any]]:
+    """The containers of `claude_code` jobs, in any state. Raises SandboxError."""
+    return await claude_code.docker.containers({LABEL: "1", KIND_LABEL: JobKind.CLAUDE_CODE.value})
+
+
 async def sweep_containers(engine: AsyncEngine, claude_code: ClaudeCode) -> set[UUID]:
     """Remove the containers of `claude_code` jobs that no claim will remove, in any state.
 
     A container goes when this database knows its job, and the job is final
     or the container's epoch is below the job's (unreadable counts as
     below). A final job is never claimed again, and the epoch only grows:
-    either order of the list and the query is safe. The container of a job
-    this database does not know stays: it may be another stack's.
+    for a container, either order of the list and the query is safe. For a
+    workspace it is not: `sweep_workspaces` lists again after its own
+    query. The container of a job this database does not know stays: it
+    may be another stack's.
 
     Returns the jobs with a listed container that stays: unknown, held by a
     live claim, or not removed. Raises SandboxError when the list cannot be read.
     """
-    found = await claude_code.docker.containers({LABEL: "1", KIND_LABEL: JobKind.CLAUDE_CODE.value})
+    found = await _containers(claude_code)
     listed = [(container, job_id) for container in found if (job_id := container_job(container))]
     if unreadable := len(found) - len(listed):
         # No job to judge them by: they stay, as an unknown job's container does.
@@ -144,9 +153,11 @@ async def sweep_workspaces(
     """Remove the workspaces under `root` of jobs that are final or unknown. Returns how many.
 
     With `claude_code`, on a worker of that kind, its containers are swept
-    first, and a workspace whose job still has a container listed stays. A
-    list that cannot be read skips this pass. Without, the workspaces of
-    `claude_code` jobs stay, final or not: this worker cannot see their containers.
+    first, and a workspace whose job still has a container listed stays.
+    The containers are listed again after the jobs' statuses are read: a
+    container made meanwhile keeps its workspace too. A list that cannot be
+    read skips this pass. Without, the workspaces of `claude_code` jobs
+    stay, final or not: this worker cannot see their containers.
     """
     stay: set[UUID] = set()
     if claude_code is not None:
@@ -163,6 +174,16 @@ async def sweep_workspaces(
         engine, found, kind=None if claude_code is not None else JobKind.CLAUDE_CODE
     )
     keep |= stay
+    if claude_code is not None:
+        try:
+            listed = await _containers(claude_code)
+        except SandboxError as error:
+            log.warning(
+                "container list failed: no workspace is removed this time",
+                extra={"error": str(error)},
+            )
+            return 0
+        keep |= {job_id for container in listed if (job_id := container_job(container))}
     removed = 0
     for job_id in sorted(found - keep):
         await asyncio.to_thread(remove_workspace, root, job_id)

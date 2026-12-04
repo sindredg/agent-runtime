@@ -8,7 +8,8 @@ from typing import Any
 
 import pytest
 
-from runtime.sandbox.runner import JOB_LABEL, KIND_LABEL, LABEL
+from runtime.sandbox.docker import SandboxError
+from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL
 from runtime.worker import sweep
 from runtime.worker.sweep import workspace_jobs
 
@@ -43,22 +44,99 @@ def test_a_root_that_does_not_exist_has_no_jobs(tmp_path: Path) -> None:
 
 
 class Docker:
-    """Lists the given containers and records what is removed."""
+    """Gives one answer per list, the last one again after that, and records what is removed.
 
-    def __init__(self, found: list[dict[str, Any]]) -> None:
-        self.found = found
+    An answer that is an error is raised. The removal of a container in `stuck` fails.
+    """
+
+    def __init__(
+        self, *answers: list[dict[str, Any]] | SandboxError, stuck: frozenset[str] = frozenset()
+    ) -> None:
+        self.answers = list(answers)
+        self.stuck = stuck
         self.removed: list[str] = []
 
     async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
-        return self.found
+        answer = self.answers.pop(0) if len(self.answers) > 1 else self.answers[0]
+        if isinstance(answer, SandboxError):
+            raise answer
+        return answer
 
     async def remove(self, container_id: str) -> None:
+        if container_id in self.stuck:
+            raise SandboxError("Docker could not be reached")
         self.removed.append(container_id)
 
 
 class Runner:
     def __init__(self, docker: Docker) -> None:
         self.docker = docker
+
+
+def container(id_: str, job_id: uuid.UUID, epoch: int) -> dict[str, Any]:
+    labels = {LABEL: "1", KIND_LABEL: "claude_code", JOB_LABEL: str(job_id)}
+    return {"Id": id_, "Labels": {**labels, EPOCH_LABEL: str(epoch)}}
+
+
+def database(monkeypatch: pytest.MonkeyPatch, leases: dict[uuid.UUID, tuple[bool, int]]) -> None:
+    """Stands in for the jobs table: `leases` gives each known job's (final, lease epoch)."""
+
+    async def read_leases(engine: object, ids: set[uuid.UUID]) -> dict[uuid.UUID, tuple[bool, int]]:
+        return {job_id: leases[job_id] for job_id in ids if job_id in leases}
+
+    async def kept(engine: object, ids: set[uuid.UUID], **named: object) -> set[uuid.UUID]:
+        return {job_id for job_id in ids if job_id in leases and not leases[job_id][0]}
+
+    monkeypatch.setattr(sweep, "_leases", read_leases)
+    monkeypatch.setattr(sweep, "kept_jobs", kept)
+
+
+def pass_over(root: Path, docker: Docker) -> int:
+    return asyncio.run(sweep.sweep_workspaces(None, root, Runner(docker)))  # type: ignore[arg-type]
+
+
+def test_a_container_made_during_a_pass_keeps_its_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Not listed before the job's status was read, final at that read, listed after it."""
+    database(monkeypatch, {JOB: (True, 3)})
+    (tmp_path / str(JOB)).mkdir()
+
+    removed = pass_over(tmp_path, Docker([], [container("late", JOB, 3)]))
+
+    assert removed == 0
+    assert (tmp_path / str(JOB)).is_dir()
+
+
+def test_a_second_list_that_fails_skips_the_workspaces(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    database(monkeypatch, {JOB: (True, 3)})
+    (tmp_path / str(JOB)).mkdir()
+
+    removed = pass_over(tmp_path, Docker([], SandboxError("Docker could not be reached")))
+
+    assert removed == 0
+    assert (tmp_path / str(JOB)).is_dir()
+    assert any(r.getMessage().startswith("container list failed") for r in caplog.records)
+
+
+def test_a_container_not_removed_keeps_its_workspace_though_a_later_list_misses_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its removal failed: whether it is gone is not known."""
+    database(monkeypatch, {JOB: (True, 3), STAGED: (True, 3)})
+    for job_id in (JOB, STAGED):
+        (tmp_path / str(job_id)).mkdir()
+    docker = Docker(
+        [container("stuck", JOB, 3), container("gone", STAGED, 3)], [], stuck=frozenset({"stuck"})
+    )
+
+    removed = pass_over(tmp_path, docker)
+
+    assert removed == 1
+    assert (tmp_path / str(JOB)).is_dir()
+    assert not (tmp_path / str(STAGED)).exists()
 
 
 def test_containers_without_a_job_id_stay_and_are_counted(

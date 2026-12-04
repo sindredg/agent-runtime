@@ -197,8 +197,17 @@ class RemoveFails:
 
 
 class ListFailsFor(Scoped):
+    """As Scoped, but the first list of a pass fails."""
+
+    def __init__(self, docker: Any, scope: str) -> None:
+        super().__init__(docker, scope)
+        self.lists = 0
+
     async def containers(self, labels: dict[str, str]) -> list[dict[str, Any]]:
-        raise SandboxError("Docker could not be reached: the list")
+        self.lists += 1
+        if self.lists == 1:
+            raise SandboxError("Docker could not be reached: the list")
+        return await super().containers(labels)
 
 
 @pytest.fixture
