@@ -130,8 +130,8 @@ be removed drop the job the same way.
   runs until its `timeout`, which the coding agent can stop.
 - A queued job's container, after a stop whose removal failed, waits for
   the next claim or its `timeout`.
-- A worker without the kind sees no containers. After a database reset with
-  the volume kept, its sweep can remove a workspace beside a running container.
+- After a database reset with the volume kept, the sweep of a worker without
+  the kind can remove a workspace beside a running container.
 - The workspace can pass a limit by what is written in one interval plus one
   walk: [its size](claude-code-workspace.md#its-size).
 - A paused worker can start a container after the next claim's removal, or
