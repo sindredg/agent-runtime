@@ -45,4 +45,6 @@ container's labels name its job and lease epoch.
   volume kept, it can remove an unknown job's workspace beside its container.
 - The workspace can pass a limit by what is written in one interval plus
   one walk, as in 0014.
+- A paused worker can still start a container after the sweep looked for
+  one, as after the next claim's removal in 0042. The next sweep removes it.
 - Every worker of the kind still uses one Docker daemon.
