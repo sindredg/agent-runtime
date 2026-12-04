@@ -71,8 +71,8 @@ timeout --signal=KILL -- <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/p
 - A failed container list skips that pass of the workspace sweep.
 - A worker without the kind sees no containers. Its sweep keeps the
   workspace of every `claude_code` job.
-- A second removal of one container gets Docker's 409. It then waits until
-  the container is gone, up to 10 s.
+- A removal sent while another removal of the same container is under way
+  gets Docker's 409. It then waits until the container is gone, up to 10 s.
 
 ## How it ends
 
