@@ -26,7 +26,7 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 1. Remove the job's containers of a lower epoch, in any state.
 2. Make the workspace from the spec's files, at the first claim.
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
-4. Measure the workspace. Over a limit, the job fails here.
+4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
 5. Append `container_started`.
 6. Create the container, attach to it, then start it. Attached first, no
    output is lost.
