@@ -437,7 +437,7 @@ def test_a_worker_without_the_sandbox_has_no_call_to_fit() -> None:
 
 CLAUDE_CODE_SETTINGS = {
     "CLAUDE_CODE_MEMORY_MIB": "512",
-    "CLAUDE_CODE_PIDS": "256",
+    "CLAUDE_CODE_PIDS": "128",
     "CLAUDE_CODE_CPUS": "1.5",
     "CLAUDE_CODE_WORKSPACE_LIMIT_MIB": "4096",
     "CLAUDE_CODE_WORKSPACE_FILE_LIMIT": "800000",
@@ -455,9 +455,9 @@ def test_the_claude_code_defaults() -> None:
     config = WorkerConfig.from_env({**WORKER_ENV, "CLAUDE_CODE_IMAGE": "claude-code:dev"})
     assert config.claude_code == ClaudeCodeConfig(
         image="claude-code:dev",
-        memory=256 * MIB,
-        pids=64,
-        cpus=1.0,
+        memory=1024 * MIB,
+        pids=256,
+        cpus=2.0,
         workspace_limit=2048 * MIB,
         workspace_entries=500_000,
         measure_within=10.0,
@@ -467,14 +467,10 @@ def test_the_claude_code_defaults() -> None:
     assert config.kinds == (JobKind.AGENT,)
 
 
-def test_the_container_limits_default_to_the_sandbox_s() -> None:
-    sandbox = SandboxSettings(image="i", volume="v")
+def test_the_container_limits_default_to_the_measured_ones() -> None:
+    """Memory and processes: four times what the coding agent's scripted sessions pass at."""
     claude_code = ClaudeCodeConfig(image="i")
-    assert (claude_code.memory, claude_code.pids, claude_code.cpus) == (
-        sandbox.memory,
-        sandbox.pids,
-        sandbox.cpus,
-    )
+    assert (claude_code.memory, claude_code.pids, claude_code.cpus) == (1024 * MIB, 256, 2.0)
 
 
 def test_the_claude_code_settings_are_read() -> None:
@@ -482,7 +478,7 @@ def test_the_claude_code_settings_are_read() -> None:
     assert WorkerConfig.from_env(env).claude_code == ClaudeCodeConfig(
         image="claude-code:dev",
         memory=512 * MIB,
-        pids=256,
+        pids=128,
         cpus=1.5,
         workspace_limit=4096 * MIB,
         workspace_entries=800_000,
