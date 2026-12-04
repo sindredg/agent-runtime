@@ -13,6 +13,7 @@ import logging
 import struct
 import time
 import uuid
+import warnings
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -224,10 +225,14 @@ class Run:
         steps: list[Step] | None = None,
         left: float = 600.0,
         during: Any = None,
+        at_time_left: Any = None,
     ) -> Outcome:
-        """Run the claim. `during`, if given, is awaited beside it."""
+        """Run the claim. `during`, if given, is awaited beside it. `at_time_left`, if
+        given, is called with this run when the time left is read."""
 
         async def time_left(engine: Any, deadline: datetime) -> float:
+            if at_time_left is not None:
+                at_time_left(self)
             return left
 
         async def scenario() -> Outcome:
@@ -655,6 +660,26 @@ def test_a_lost_lease_removes_the_container_and_writes_no_end(
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 
+def test_a_lease_lost_just_before_the_container_leaves_no_run_behind(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Nothing is started, and no run is made that is never awaited."""
+    run = a_run(tmp_path, events)
+
+    def lose(run: Run) -> None:
+        run.lease.mark_lost()
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with pytest.raises(LeaseLost):
+            run.go(at_time_left=lose)
+        # An unawaited coroutine is reported when it is collected.
+        gc.collect()
+
+    assert not [w for w in caught if "never awaited" in str(w.message)]
+    assert events == ["list", "step container_started"]
+
+
 def test_a_create_in_flight_is_answered_before_the_removal(
     tmp_path: Path, events: list[str]
 ) -> None:
@@ -875,7 +900,7 @@ def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
     )
 
     with caplog.at_level(logging.ERROR):
-        assert asyncio.run(runner._watched(tmp_path, container())) == (0, False)
+        assert asyncio.run(runner._watched(tmp_path, container)) == (0, False)
         gc.collect()
 
     assert not [r for r in caplog.records if "never retrieved" in r.getMessage()]

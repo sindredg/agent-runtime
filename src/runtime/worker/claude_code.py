@@ -25,6 +25,7 @@ import math
 import os
 from collections.abc import Awaitable, Callable, Coroutine
 from datetime import datetime
+from functools import partial
 from pathlib import Path, PurePosixPath
 from typing import Any
 from uuid import UUID, uuid4
@@ -430,7 +431,7 @@ class ClaudeCode:
     async def _watched(
         self,
         workspace: Path,
-        run: Coroutine[Any, Any, tuple[int, bool]],
+        run: Callable[[], Coroutine[Any, Any, tuple[int, bool]]],
     ) -> tuple[int, bool] | str:
         """Await the container's run while measuring the workspace every `watch_interval` seconds.
 
@@ -438,9 +439,10 @@ class ClaudeCode:
         limits or not measurable in time. Stopping cancels the run, and its
         container is removed before this returns, also when this is
         cancelled meanwhile: the workspace may go next. A run that ends while
-        a measurement is under way is returned at once.
+        a measurement is under way is returned at once. The run is made
+        here: a watch closed before its start leaves none behind.
         """
-        task = asyncio.ensure_future(run)
+        task = asyncio.ensure_future(run())
         measuring: asyncio.Future[str | None] | None = None
         try:
             while True:
@@ -581,7 +583,7 @@ class ClaudeCode:
         self._unconfirmed.add(name)
         try:
             done, ran = await race(
-                self._watched(workspace, self._container(name, body, running, transcript)),
+                self._watched(workspace, partial(self._container, name, body, running, transcript)),
                 lease=lease,
                 halt=halt,
                 stop=stop,
