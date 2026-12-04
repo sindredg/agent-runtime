@@ -225,12 +225,24 @@ jobs:
       # before any test.
       - name: Build the coding agent's image
         run: docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
+      # Where the test of the coding agent's limits writes its numbers.
+      - name: Measurement directory
+        run: echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"
       - name: Integration tests
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           uv run --frozen pytest -v tests/integration
+          echo "::$token::"
+      # Printed also after a failure: a quarter run that fails raises a default.
+      - name: The coding agent's measured limits
+        if: always()
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          cat "$CLAUDE_CODE_MEASURE_DIR/claude-code-limits.json"
           echo "::$token::"
       - name: Service logs
         if: failure()

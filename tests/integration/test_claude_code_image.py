@@ -7,6 +7,9 @@ in `.home/.claude/settings.json` holds it alive: hooks run before the login
 check, and it waits for them. Each test with a hook first asserts the hook's
 start marker, so that it cannot pass on a hook that never ran.
 
+The measurement adds one thing to the runner's body: a network to a fake
+provider of its own, and a made-up key.
+
 The image is CLAUDE_CODE_TEST_IMAGE, which CI builds before the tests. The
 fixture builds it when the tag is absent, and removes only a tag it built.
 Workspaces are on the test's volume, as in test_claude_code_job.
@@ -26,10 +29,10 @@ from typing import Any
 
 import pytest
 
-from runtime.config import ClaudeCodeConfig
+from runtime.config import CLAUDE_CODE_MEMORY_MIB, CLAUDE_CODE_PIDS, ClaudeCodeConfig
 from runtime.sandbox.docker import Docker, DockerError
 from runtime.sandbox.output import Frames
-from runtime.sandbox.runner import KILL_MARGIN
+from runtime.sandbox.runner import KILL_MARGIN, MIB
 from runtime.worker.claude_code import (
     CONTINUE,
     HOME,
@@ -214,21 +217,22 @@ class Real:
         prompt: str,
         *,
         image: str | None = None,
+        model: str = MODEL,
         resume: bool | None = None,
         seconds: float = 60.0,
         within: float = 60.0,
         during: Callable[[], Awaitable[None]] | None = None,
         change: Callable[[dict[str, Any]], None] | None = None,
-        **limits: Any,
+        limits: dict[str, Any] | None = None,
     ) -> Ran:
         """One start as the runner makes it: the prompt file, the body and the command.
 
         `resume` None: as the runner picks, from the session file.
         """
         present = await asyncio.to_thread(prepare_start, self.root, job_id, session_id, prompt)
-        runner = self.runner(docker, image, **limits)
+        runner = self.runner(docker, image, **(limits or {}))
         epoch = self.epochs[job_id] = self.epochs.get(job_id, 0) + 1
-        cmd = command(seconds, MODEL, session_id, resume=present if resume is None else resume)
+        cmd = command(seconds, model, session_id, resume=present if resume is None else resume)
         body = runner.container_config(job_id, epoch, cmd)
         if change is not None:
             change(body)
@@ -452,3 +456,170 @@ def test_a_removal_during_a_child_process_ends_the_child(real: Real) -> None:
 
     assert removed == [1]
     assert not (workspace / "child.txt").exists()
+
+
+# The limits (Q63's rule: the defaults are four times what passes)
+
+SCENARIOS = ("claude-code-tools", "claude-code-long")
+RUNS = 3
+# Where CI picks up the numbers. Unset: none are written.
+MEASURE_DIR = "CLAUDE_CODE_MEASURE_DIR"
+# The cgroup numbers the scenarios' last step prints, one `name value` a line.
+# `pids.events.max` counts the processes the limit refused: a shell retries a
+# refused fork, so a session can end well after the limit was hit.
+MEASURED = (
+    "memory.peak",
+    "anon",
+    "file",
+    "pids.peak",
+    "pids.events.max",
+    "usage_usec",
+    "nr_throttled",
+    "throttled_usec",
+)
+
+
+def compose_service(name: str) -> dict[str, Any]:
+    """A service of docker-compose.yml as Compose merges it."""
+    env = {**os.environ, "DOCKER_GID": os.environ.get("DOCKER_GID", "999")}
+    merged = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],  # noqa: S607
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    service: dict[str, Any] = json.loads(merged.stdout)["services"][name]
+    return service
+
+
+def healthy(container: str, check: list[str], seconds: float = 60.0) -> None:
+    ends = time.monotonic() + seconds
+    while subprocess.run(  # noqa: S603 - fixed program, the check from docker-compose.yml
+        ["docker", "exec", container, *check],  # noqa: S607
+        capture_output=True,
+        check=False,
+        timeout=30,
+    ).returncode:
+        assert time.monotonic() < ends, f"{container} is not healthy after {seconds:g} s"
+        time.sleep(0.5)
+
+
+@pytest.fixture
+def fake_network() -> Iterator[str]:
+    """A fake provider of its own on a new internal network, named `fake-provider` there.
+
+    The stack's image and command, with its packaged scenarios: the two used
+    here reach it only once that image is built from this tree (`make up`;
+    CI does). Returns the network's name.
+    """
+    service = compose_service("fake-provider")
+    name = f"test-claude-code-fake-{uuid.uuid4().hex[:12]}"
+    docker_cli("network", "create", "--internal", name)
+    try:
+        docker_cli(
+            "run", "--detach", "--name", name, "--network", name,
+            "--network-alias", "fake-provider", "--read-only",
+            "--tmpfs", "/tmp",  # noqa: S108 - the fake's own, in its memory
+            "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+            service["image"], *service["command"],
+        )  # fmt: skip
+        try:
+            # The compose check without its CMD.
+            healthy(name, service["healthcheck"]["test"][1:])
+            yield name
+        finally:
+            docker_cli("rm", "--force", name)
+    finally:
+        docker_cli("network", "rm", name)
+
+
+def peaks(ran: Ran) -> dict[str, str]:
+    """What the scenario's last step printed of the container's cgroup, and the arch."""
+    for block in reversed(ran.tool_results()):
+        content = block.get("content")
+        text = (
+            content
+            if isinstance(content, str)
+            else "\n".join(part.get("text", "") for part in content or [] if isinstance(part, dict))
+        )
+        if "memory.peak " in text:
+            return dict(line.split(" ", 1) for line in text.splitlines() if " " in line)
+    return {}
+
+
+def test_the_defaults_fit_the_coding_agents_scripted_sessions(
+    real: Real, fake_network: str
+) -> None:
+    """Both sessions pass at the defaults and at a quarter of the memory and the processes.
+
+    Passing is a result that is not an error, with no process refused.
+    """
+    limits: dict[str, dict[str, Any]] = {
+        "defaults": {},
+        "quarter": {"memory": CLAUDE_CODE_MEMORY_MIB // 4 * MIB, "pids": CLAUDE_CODE_PIDS // 4},
+    }
+
+    def reach_the_fake(body: dict[str, Any]) -> None:
+        body["NetworkDisabled"] = False
+        body["HostConfig"]["NetworkMode"] = fake_network
+        body["Env"] += [
+            "ANTHROPIC_BASE_URL=http://fake-provider:8000",
+            "ANTHROPIC_API_KEY=not-a-key",
+        ]
+
+    async def body(docker: Docker) -> list[tuple[str, str, Ran]]:
+        found = []
+        for scenario in SCENARIOS:
+            for label, given in limits.items():
+                for _ in range(RUNS):
+                    ran = await real.start(
+                        docker, real.workspace(), uuid.uuid4(), "Do the steps.",
+                        model=scenario, change=reach_the_fake, limits=given,
+                        seconds=120, within=150,
+                    )  # fmt: skip
+                    found.append((scenario, label, ran))
+        return found
+
+    found = on_docker(body)
+
+    runs = []
+    for number, (scenario, label, ran) in enumerate(found):
+        config = ClaudeCodeConfig(image=real.image, **limits[label])
+        seen = peaks(ran)
+        result = ran.result or {}
+        runs.append(
+            {
+                "session": scenario,
+                "limits": label,
+                "memory_mib": config.memory // MIB,
+                "pids": config.pids,
+                "cpus": config.cpus,
+                "run": number % RUNS + 1,
+                "exit_code": ran.exit_code,
+                "is_error": result.get("is_error"),
+                "tool_errors": sum(block.get("is_error") is True for block in ran.tool_results()),
+                **{name: int(seen[name]) if name in seen else None for name in MEASURED},
+            }
+        )
+    inits = [event for _, _, ran in found for event in ran.events if event.get("subtype") == "init"]
+    record = {
+        "image": real.image,
+        "cli_version": inits[0].get("claude_code_version") if inits else None,
+        "arch": next((peaks(ran)["arch"] for _, _, ran in found if "arch" in peaks(ran)), None),
+        "runs": runs,
+    }
+    if where := os.environ.get(MEASURE_DIR):
+        Path(where).mkdir(parents=True, exist_ok=True)
+        (Path(where) / "claude-code-limits.json").write_text(json.dumps(record, indent=2) + "\n")
+
+    failed = [
+        run
+        for run in runs
+        if run["is_error"] is not False
+        or any(run[name] is None for name in MEASURED)
+        or run["pids.events.max"] != 0
+    ]
+    assert failed == [], failed
