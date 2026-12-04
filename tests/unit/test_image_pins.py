@@ -57,7 +57,7 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     assert with_digest <= set(files)
     # Every digest in those files is read as a pin.
     digests = sum(len(IMAGE_DIGEST.findall(path.read_bytes())) for path in files)
-    assert sum(len(places) for places in found.values()) == digests == 8
+    assert sum(len(places) for places in found.values()) == digests == 10
     assert {pin.name for pin in found} == {
         "ghcr.io/astral-sh/uv",
         "python",
@@ -68,6 +68,8 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     # One pin in two files is one lookup that names both.
     debian = next(pin for pin in found if pin.name == "debian")
     assert [place.split(":")[0] for place in found[debian]] == [
+        "images/claude-code/Dockerfile",
+        "images/claude-code/Dockerfile",
         "images/guard/Dockerfile",
         "images/sandbox/Dockerfile",
     ]

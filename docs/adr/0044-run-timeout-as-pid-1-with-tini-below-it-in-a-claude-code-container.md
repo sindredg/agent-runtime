@@ -1,0 +1,43 @@
+# 0044: Run timeout as PID 1 with tini below it in a claude_code container
+
+Status: accepted, 2026-12-04. Changes one consequence of
+[0042](0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences):
+the coding agent can no longer stop its container's `timeout`. 0042 keeps its
+text. Built with [the coding agent's image](../claude-code-image.md).
+
+![timeout is PID 1 and starts tini -s, which starts sh, which execs claude and its tools. An orphan is reparented to tini and reaped. The agent's SIGSTOP to timeout is ignored. When PID 1 ends, every process ends.](../diagrams/claude-code-processes.svg)
+
+## Context
+
+A `claude_code` container ran Docker's init as PID 1 and `timeout` below it,
+as the agent's uid. The real agent stopped `timeout`, and its container ran
+5 minutes past a 6 s deadline. A kill ends every process with or without the
+init: the kernel ends a PID namespace with its PID 1. The init only reaped
+orphans.
+
+## Options
+
+| Option | For | Against |
+|---|---|---|
+| Docker's init, `timeout` below it | Orphans are reaped. | The agent can stop `timeout`, and the deadline does not hold. |
+| No init: `timeout` as PID 1 | The deadline holds, as in a tool call's container. | Orphans stay as zombies and count toward `pids`. |
+| `timeout` as PID 1, `tini -s` below it | The deadline holds, and orphans are reaped. | The image must hold `tini`. |
+
+## Decision
+
+- No init from Docker. The command is `timeout --signal=KILL -- <seconds>
+  tini -s -- /bin/sh -c ...`, and `sh` execs the coding agent.
+- The agent runs with `--permission-mode bypassPermissions`, six tools and
+  `--strict-mcp-config`. Its tools run in the container, outside the
+  runtime's approval, as [0040](0040-run-claude-code-as-a-durable-job-kind.md) set.
+- The worker sets the environment that turns off the agent's other traffic
+  and its self-update, for any image.
+
+## Consequences
+
+- The deadline holds without a worker. The kernel ignores a stop of PID 1
+  from inside, and `check_host` refuses a host where ptrace could stop it.
+- Orphans are reaped while `tini` runs. The agent can stop `tini`: orphans
+  then pile up within its own `pids` limit. Killing `tini` ends the container.
+- An image without `/usr/bin/tini` fails each job with exit status 127.
+- A seeded `.mcp.json` adds no MCP server.

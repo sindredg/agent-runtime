@@ -295,13 +295,15 @@ class SandboxConfig:
         )
 
 
-# Container limits of a `claude_code` job: the sandbox's until the coding
-# agent's own needs are measured.
-CLAUDE_CODE_MEMORY_MIB = 256
+# Container limits of a `claude_code` job (docs/claude-code-image.md). The
+# coding agent's scripted sessions pass at a quarter of the memory and the
+# processes. The rest is for the build's own tools, which is not measured.
+CLAUDE_CODE_MEMORY_MIB = 1024
 # Docker refuses a memory limit below 6 MiB.
 MIN_MEMORY_MIB = 6
-CLAUDE_CODE_PIDS = 64
-CLAUDE_CODE_CPUS = 1.0
+CLAUDE_CODE_PIDS = 256
+# At 1 CPU the coding agent's start is throttled.
+CLAUDE_CODE_CPUS = 2.0
 # Its workspace limits. A coding job's dependencies can pass the sandbox's
 # 100,000 entries, and a walk over them its 3 s.
 CLAUDE_CODE_WORKSPACE_LIMIT_MIB = 2048

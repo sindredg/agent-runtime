@@ -429,7 +429,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 '"$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile'
                 " images/guard/Dockerfile \\"
             ),
-            "  tests/claude_stub/Dockerfile",
+            "  images/claude-code/Dockerfile tests/claude_stub/Dockerfile",
         ),
     ),
     "checkmake": (
@@ -443,6 +443,12 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'chmod +x "$RUNNER_TEMP/checkmake"',
             '"$RUNNER_TEMP/checkmake" Makefile',
         ),
+    ),
+    "Build the coding agent's image": (
+        ('docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code',),
+    ),
+    "Measurement directory": (
+        ('echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"',),
     ),
     "Docker socket group": (
         ('echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"',),
@@ -778,7 +784,9 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("manual-runs.yml", "long-job", "Check the run") in wrapped
     # It prints a registry's error text.
     assert ("image-pins.yml", "pins", "Compare the pins with their tags") in wrapped
-    assert len(wrapped) == 41
+    # It prints numbers a test wrote.
+    assert ("ci.yml", "integration", "The coding agent's measured limits") in wrapped
+    assert len(wrapped) == 42
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
