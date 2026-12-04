@@ -94,18 +94,23 @@ the `pids` limit. Both sessions pass three runs at the defaults and three at
 a quarter of the memory and the processes. A quarter that fails in CI
 raises that default; the rule stays.
 
-| Session | Limits | Memory peak | Anon | Processes | CPU time |
-|---|---|---|---|---|---|
-| Tools | 1024 MiB, 256 | 179 to 189 MiB | 158 to 167 MiB | 22 | 0.8 to 0.9 s |
-| Tools | 256 MiB, 64 | 170 to 175 MiB | 139 to 142 MiB | 23 | 0.9 to 1.0 s |
-| Long | 1024 MiB, 256 | 254 to 263 MiB | 233 to 241 MiB | 13 | 2.3 to 2.4 s |
-| Long | 256 MiB, 64 | 210 to 218 MiB | 188 to 203 MiB | 13 | 3.3 to 3.4 s |
+| Arch | Session | Limits | Memory peak | Anon | Processes | CPU time |
+|---|---|---|---|---|---|---|
+| x86-64 | Tools | 1024 MiB, 256 | 168 to 170 MiB | 157 to 161 MiB | 22 | 0.5 to 0.6 s |
+| x86-64 | Tools | 256 MiB, 64 | 155 to 160 MiB | 133 to 149 MiB | 23 | 0.6 to 0.7 s |
+| x86-64 | Long | 1024 MiB, 256 | 245 to 278 MiB | 234 to 253 MiB | 13 | 1.5 to 1.8 s |
+| x86-64 | Long | 256 MiB, 64 | 209 to 211 MiB | 187 to 196 MiB | 13 | 2.6 to 2.8 s |
+| arm64 | Tools | 1024 MiB, 256 | 179 to 189 MiB | 158 to 167 MiB | 22 | 0.8 to 0.9 s |
+| arm64 | Tools | 256 MiB, 64 | 170 to 175 MiB | 139 to 142 MiB | 23 | 0.9 to 1.0 s |
+| arm64 | Long | 1024 MiB, 256 | 254 to 263 MiB | 233 to 241 MiB | 13 | 2.3 to 2.4 s |
+| arm64 | Long | 256 MiB, 64 | 210 to 218 MiB | 188 to 203 MiB | 13 | 3.3 to 3.4 s |
 
-Measured on arm64 (WSL2, Docker 29.1.3), three runs each at 2 CPUs, no
-process refused. The x86-64 runner of CI prints its own numbers after the
-integration tests.
+Three runs each at 2 CPUs, no process refused, CLI 2.1.332. x86-64: CI run
+[47446146428](https://github.com/sindredg/agent-runtime/actions/runs/47446146428),
+which prints these numbers after the integration tests on every run. arm64:
+WSL2, Docker 29.1.3.
 
 - The peak grows with the limit: the runtime keeps more before it collects.
   At 1 CPU the agent's start was throttled.
-- Not measured: a real model's context, the build's own tools such as
-  compilers and package managers, and x86-64 here.
+- Not measured: a real model's context, and the build's own tools such as
+  compilers and package managers.
