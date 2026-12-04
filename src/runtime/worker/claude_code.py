@@ -490,6 +490,9 @@ class ClaudeCode:
         if problems := refused_fields(spec):
             raise JobFailed("the job's spec does not fit its kind: " + "; ".join(problems))
         lease.check()
+        # A stop is no end: the job goes back to the queue with no Docker call.
+        if stop.is_set():
+            return Outcome(JobStatus.QUEUED)
         # Older claims' containers go first: no exit before this can make the
         # job final, so its workspace is never removed beside one of them.
         try:

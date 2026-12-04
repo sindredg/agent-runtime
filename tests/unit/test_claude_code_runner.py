@@ -697,8 +697,19 @@ def test_a_stop_before_the_container_starts_none(tmp_path: Path, events: list[st
     run.stop.set()
 
     assert run.go() == Outcome(JobStatus.QUEUED)
-    # Only the look for older claims' containers, which comes first.
-    assert events == ["list"]
+    assert events == []
+
+
+def test_a_stop_at_the_claim_hands_the_job_back_though_docker_cannot_be_reached(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """A stopping worker does not drop the job over a Docker call it did not need."""
+    run = a_run(tmp_path, events, refuse={"list": SandboxError("Docker could not be reached")})
+    run.stop.set()
+
+    assert run.go() == Outcome(JobStatus.QUEUED)
+    assert events == []
+    assert not run.root.exists()
 
 
 # The outcome
