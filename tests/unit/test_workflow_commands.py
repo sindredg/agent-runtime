@@ -429,7 +429,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 '"$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile'
                 " images/guard/Dockerfile \\"
             ),
-            "  tests/claude_stub/Dockerfile",
+            "  images/claude-code/Dockerfile tests/claude_stub/Dockerfile",
         ),
     ),
     "checkmake": (
