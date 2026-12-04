@@ -923,6 +923,31 @@ def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
     assert events[-3:] == [f"remove {NAME}", "removed", "step container_ended"]
 
 
+@pytest.mark.parametrize("cancel", ["stop", "halt"])
+def test_a_cancel_while_a_run_that_ended_removes_its_container_waits_for_the_removal(
+    tmp_path: Path, events: list[str], cancel: str
+) -> None:
+    """The run is in its own removal when the cancel lands: it still ends after it."""
+    docker = SlowRemoval(events)
+
+    async def meanwhile(run: Run) -> None:
+        await docker.removed.wait()
+        if cancel == "stop":
+            run.stop.set()
+        else:
+            run.halt.set(HaltReason.CANCELLED)
+
+    run = Run(tmp_path, docker, events)
+    if cancel == "stop":
+        assert run.go(during=meanwhile) == Outcome(JobStatus.QUEUED)
+    else:
+        with pytest.raises(Halted):
+            run.go(during=meanwhile)
+
+    assert events[-4:] == ["inspect", f"remove {NAME}", "removed", "step container_ended"]
+    assert not run.runner.left_behind(JOB, 3)
+
+
 # Reading the output
 
 

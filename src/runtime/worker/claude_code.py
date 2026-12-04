@@ -313,8 +313,6 @@ class ClaudeCode:
         self.config = config
         self.volume = volume
         self.user = user
-        # Removals that go on after the run that started them was cancelled.
-        self._removals: set[asyncio.Future[bool]] = set()
         # Containers this worker started and has not seen removed: their
         # removal failed, or is still under way.
         self._unconfirmed: set[str] = set()
@@ -406,7 +404,8 @@ class ClaudeCode:
         status and whether it ran out of memory.
 
         It runs under `race`: a stop, a halt or a lost lease cancels it. The
-        container is removed afterwards, on each of those and at its end.
+        container is removed afterwards, on each of those and at its end. A
+        cancel during the removal is raised once the removal has ended.
         """
         creating = asyncio.ensure_future(self.docker.create(name, body))
         try:
@@ -423,10 +422,20 @@ class ClaudeCode:
             return exit_code, _oom_killed(await self.docker.inspect(name))
         finally:
             removal = asyncio.ensure_future(self._kill(name, creating))
-            self._removals.add(removal)
-            removal.add_done_callback(self._removals.discard)
-            # Shielded: a second cancel does not stop the removal.
-            await asyncio.shield(removal)
+            # Waited for through every cancel, also one that lands after a
+            # run that ended by itself: the workspace may go once this ends.
+            cancelled = False
+            while not removal.done():
+                try:
+                    await asyncio.wait({removal})
+                except asyncio.CancelledError:
+                    cancelled = True
+            if cancelled:
+                if not removal.cancelled():
+                    # Read, so asyncio does not report it.
+                    removal.exception()
+                raise asyncio.CancelledError
+            await removal
 
     async def _watched(
         self,
