@@ -101,9 +101,9 @@ raises that default; the rule stays.
 | Long | 1024 MiB, 256 | 254 to 263 MiB | 233 to 241 MiB | 13 | 2.3 to 2.4 s |
 | Long | 256 MiB, 64 | 210 to 218 MiB | 188 to 203 MiB | 13 | 3.3 to 3.4 s |
 
-Measured on arm64 (WSL2, Docker 29.1.3) at `b435ea8`, three runs each, 2
-CPUs, no CPU throttling and no process refused. The x86-64 runner of CI
-prints its own numbers after the integration tests.
+Measured on arm64 (WSL2, Docker 29.1.3), three runs each at 2 CPUs, no
+process refused. The x86-64 runner of CI prints its own numbers after the
+integration tests.
 
 - The peak grows with the limit: the runtime keeps more before it collects.
   At 1 CPU the agent's start was throttled.

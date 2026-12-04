@@ -458,7 +458,7 @@ def test_a_removal_during_a_child_process_ends_the_child(real: Real) -> None:
     assert not (workspace / "child.txt").exists()
 
 
-# The limits (Q63's rule: the defaults are four times what passes)
+# The limits: the defaults are four times what passes.
 
 SCENARIOS = ("claude-code-tools", "claude-code-long")
 RUNS = 3
