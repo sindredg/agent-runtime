@@ -65,10 +65,12 @@ def run_work(
     kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
     settings: AgentSettings = SETTINGS,
     runner: Any = RUNNER,
+    then: Callable[[], None] | None = None,
 ) -> None:
     """Run the work loop against a database that is not there, then stop it.
 
     It is stopped after `stop_after` seconds, or once `until` is true.
+    `then` is called once the loop has returned, before the event loop closes.
     """
 
     async def watch(stop: asyncio.Event) -> None:
@@ -98,6 +100,8 @@ def run_work(
                     kinds=kinds,
                     claude_code=runner if JobKind.CLAUDE_CODE in kinds else None,
                 )
+            if then is not None:
+                then()
         finally:
             if watcher is not None:
                 watcher.cancel()
@@ -311,12 +315,17 @@ class Containers:
         self.fails = fails
         self.asked: list[uuid.UUID] = []
         self.release = asyncio.Event()
+        self.cancelled: list[uuid.UUID] = []
 
     async def remove_all(self, job_id: uuid.UUID) -> int:
         self.asked.append(job_id)
         if self.fails:
             raise SandboxError("Docker could not be reached")
-        await self.release.wait()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cancelled.append(job_id)
+            raise
         return 1
 
 
@@ -381,12 +390,18 @@ def test_the_removal_of_an_ended_job_does_not_hold_up_the_claimed_one(
     monkeypatch.setattr(loop, "run_claude_code_job", run)
     monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
     settings = dataclasses.replace(SETTINGS, workspace_root=tmp_path)
+    at_return: list[list[uuid.UUID]] = []
     run_work(
-        until=lambda: bool(ran), kinds=(JobKind.CLAUDE_CODE,), settings=settings, runner=runner
+        until=lambda: bool(ran),
+        kinds=(JobKind.CLAUDE_CODE,),
+        settings=settings,
+        runner=runner,
+        then=lambda: at_return.append(list(runner.cancelled)),
     )
 
     assert ran == [True]
-    # Cancelled with the loop, before its workspace went.
+    # Cancelled by the loop before it returned, and before its workspace went.
+    assert at_return == [[ended.id]]
     assert workspace.is_dir()
 
 
