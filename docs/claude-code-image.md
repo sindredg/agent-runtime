@@ -84,10 +84,10 @@ The job lifecycle, stops, takeovers and cleanup run on the stand-in
 
 ## The limits
 
-The memory and process defaults are four times what the agent needs on two
-scripted sessions of the fake provider. One runs each tool once, with
-orphaned processes; one reads a 120 KB file 30 times. Each session's last
-step prints the container's cgroup numbers.
+Two scripted sessions of the fake provider pass at a quarter of the memory
+and process defaults. One runs each tool once, with orphaned processes; one
+reads a 120 KB file 30 times. Each session's last step prints the
+container's cgroup numbers. The rest of each default is for the build's tools.
 
 A run passes with a result that is not an error and no process refused by
 the `pids` limit. Both sessions pass three runs at the defaults and three at

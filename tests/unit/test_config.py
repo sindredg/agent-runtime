@@ -468,7 +468,7 @@ def test_the_claude_code_defaults() -> None:
 
 
 def test_the_container_limits_default_to_the_measured_ones() -> None:
-    """Memory and processes: four times what the coding agent's scripted sessions pass at."""
+    """The coding agent's scripted sessions pass at a quarter of memory and processes."""
     claude_code = ClaudeCodeConfig(image="i")
     assert (claude_code.memory, claude_code.pids, claude_code.cpus) == (1024 * MIB, 256, 2.0)
 

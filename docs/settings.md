@@ -99,8 +99,8 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 
-- Memory and processes default to four times what the coding agent's
-  scripted sessions pass at: [the limits](claude-code-image.md#the-limits).
+- The coding agent's scripted sessions pass at a quarter of the memory and
+  process defaults: [the limits](claude-code-image.md#the-limits).
 - The workspace limits are the sandbox's raised: a coding job's dependencies
   can pass 100,000 entries, and a walk over them 3 s. How they apply:
   [the workspace's size](claude-code-workspace.md#its-size).
