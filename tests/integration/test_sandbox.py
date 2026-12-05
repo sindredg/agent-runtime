@@ -921,8 +921,7 @@ def test_the_timeout_holds_while_nobody_reads_the_output_and_the_command_dumps_c
 ) -> None:
     """A worker that holds the stream and stops reading, while the command fills it.
 
-    `timeout` would write "dumped core" when its child dumps core. With that
-    write on the stream, it would block, and the deadline with it.
+    `timeout` has no write there that could block (ADR 0047).
     """
     job_id = new_workspace(workspace_volume[0])
     path = workspace_volume[0] / str(job_id)
