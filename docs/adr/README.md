@@ -59,6 +59,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0043](0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md) | Sweep a `claude_code` job's containers by the database's status and epoch, and watch its workspace. Extends 0042 and 0014. | [Yes](../claude-code-jobs.md#cleanup), with a stand-in for the coding agent. |
 | [0045](0045-let-a-sandboxed-process-change-only-its-own-scheduling.md) | Let a sandboxed process change only its own scheduling: Docker's seccomp profile with scheduling calls on the caller only, no core scheduling. Extends 0008. | [Yes](../sandbox.md#why-the-command-cannot-stop-its-own-timeout), for tool calls. A `claude_code` body carries it too. |
 | [0046](0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md) | The runtime is an execution layer for skill-based agents, not an agent framework. Changes how 0040 handles skills. | In part: the core. A skill in the job, the model proxy and a tool package are planned. |
+| [0047](0047-give-timeout-no-write-that-can-block-its-deadline.md) | Give `timeout` no write that can block its deadline: its own stderr on `/dev/null`. Extends 0008 and 0042. | [Yes](../sandbox.md#why-the-command-cannot-stop-its-own-timeout), for tool calls and `claude_code` jobs. |
 
 There is no record 0024: it was withdrawn before anything was built.
 

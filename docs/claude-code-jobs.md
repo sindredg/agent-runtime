@@ -43,10 +43,12 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 ## The command
 
 ```sh
-timeout --signal=KILL -- <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
+/bin/sh -c <script> <seconds> /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
   sh claude -p --output-format stream-json --verbose --model <model> --session-id <id>
 ```
 
+- `<script>` runs the rest under `timeout --signal=KILL`, with timeout's own
+  stderr on `/dev/null`, as in a [tool call](sandbox.md#time-bounds).
 - `<seconds>` is the time to the deadline plus 2, rounded up. With no time
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
