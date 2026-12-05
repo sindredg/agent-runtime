@@ -24,9 +24,9 @@ the command's arguments, never an image, a mount or a flag.
 |---|---|
 | Network | None. A `run_shell` call of a job with a [scope](scope.md) gets its targets. |
 | Root file system | Read-only, with an in-memory `/tmp` of 16 MiB |
-| Capabilities | All dropped, and `no-new-privileges` |
+| Capabilities, system calls | Capabilities: all dropped, and `no-new-privileges`. System calls: Docker's seccomp profile, scheduling and priority calls on the caller only ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)). |
 | User | uid 10001, not root |
-| CPU, memory, processes | 1 CPU, 256 MiB with no swap, 64 processes |
+| CPU, memory, processes | 1 CPU, 256 MiB with no swap, 64 processes. `nice` and `rtprio` limits 0. |
 | Mount | Only the job's directory of the workspace volume, by `volume-subpath` |
 | Workspace size | 1 GiB, soft: see [below](#workspace-size) |
 | Labels | The job id and the lease epoch |
@@ -114,6 +114,7 @@ flowchart LR
 - When `timeout` exits, every process left in the container ends.
 - ptrace could stop it too. A worker with the sandbox refuses to start on a
   host where `kernel.yama.ptrace_scope` is 0 or Yama is missing.
+- Nor can it pin, idle or renice `timeout` ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)).
 - Nothing reaps orphaned processes during a call. They count toward the 64.
 
 ## The result

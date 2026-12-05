@@ -16,6 +16,7 @@ from runtime.sandbox.runner import (
     container_config,
     ends_within,
 )
+from runtime.sandbox.seccomp import SECURITY_OPT
 
 SETTINGS = SandboxSettings(image="sandbox:test", volume="workspaces")
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
@@ -38,12 +39,18 @@ def test_the_container_is_locked_down() -> None:
     assert host["ReadonlyRootfs"] is True
     assert host["CapDrop"] == ["ALL"]
     assert "CapAdd" not in host
-    assert host["SecurityOpt"] == ["no-new-privileges:true"]
+    # The derived seccomp profile (ADR 0045).
+    assert host["SecurityOpt"] == ["no-new-privileges:true", SECURITY_OPT]
     assert host["Privileged"] is False
     assert host["NanoCpus"] == 1_000_000_000
     # Swap equal to memory: no swap on top of the limit.
     assert host["Memory"] == host["MemorySwap"] == 256 * 1024 * 1024
     assert host["PidsLimit"] == 64
+    # No raised priority and no real-time policy for any process in it.
+    assert host["Ulimits"] == [
+        {"Name": "nice", "Soft": 0, "Hard": 0},
+        {"Name": "rtprio", "Soft": 0, "Hard": 0},
+    ]
     # Output reaches the worker through the attach stream only. No log
     # driver keeps a copy on the host.
     assert host["LogConfig"] == {"Type": "none", "Config": {}}

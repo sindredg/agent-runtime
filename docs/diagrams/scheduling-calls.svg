@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="388" viewBox="0 0 760 388" role="img" aria-labelledby="scheduling-calls-title scheduling-calls-desc">
+  <title id="scheduling-calls-title">What a tool call's command may reschedule</title>
+  <desc id="scheduling-calls-desc">Docker's default seccomp profile, vendored byte for byte, is derived in code so that scheduling, priority and I/O priority calls work only on the caller and core scheduling is refused, and every tool call's body carries the result with nice and real-time limits of 0. In the container, the command's calls on itself work; the same calls on timeout, PID 1, on its process group or on its user fail, so the timeout still ends the call.</desc>
+  <defs>
+    <marker id="scheduling-calls-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="388" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#scheduling-calls-arrow)">
+    <path d="M140 104V126"/>
+    <path d="M140 188V210"/>
+    <path d="M260 240H298"/>
+    <path d="M436 136V204"/>
+    <path d="M524 104H580"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="240" height="60" rx="6"/>
+    <rect x="20" y="128" width="240" height="60" rx="6"/>
+    <rect x="20" y="212" width="240" height="60" rx="6"/>
+    <rect x="300" y="44" width="440" height="244" rx="6" fill="none" stroke-dasharray="5 4"/>
+    <rect x="348" y="72" width="176" height="64" rx="6"/>
+    <rect x="348" y="206" width="176" height="64" rx="6"/>
+    <rect x="582" y="72" width="140" height="64" rx="6" fill="#322722" stroke="#f3a579"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">THE PROFILE</text>
+    <text x="300" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">A TOOL CALL'S CONTAINER, ONE UID</text>
+    <g font-size="16" font-weight="600">
+      <text x="36" y="68">Docker's default profile</text>
+      <text x="36" y="152">Derived in code</text>
+      <text x="36" y="236">SecurityOpt</text>
+      <text x="364" y="98">The command</text>
+      <text x="364" y="232">Itself</text>
+      <text x="598" y="98" fill="#ffb991">timeout</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="36" y="90">moby/profiles v0.3.0, pinned</text>
+      <text x="36" y="174">scheduling: the caller only</text>
+      <text x="36" y="258">every tool call's body</text>
+      <text x="364" y="120">any process it starts</text>
+      <text x="364" y="254">pid 0: allowed</text>
+      <text x="598" y="120" fill="#ffb991">PID 1</text>
+      <text x="536" y="160">pid 1, its group,</text>
+      <text x="536" y="180">the uid: refused</text>
+    </g>
+    <text x="552" y="96" font-size="12" fill="#d6dfe9" letter-spacing="1" text-anchor="middle">EPERM</text>
+    <text x="448" y="174" font-size="12" fill="#d6dfe9" letter-spacing="1">SELF</text>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="320">Caller only: sched_setaffinity, sched_setscheduler, sched_setattr, sched_setparam,</text>
+      <text x="20" y="342">setpriority, ioprio_set. Refused: prctl(PR_SCHED_CORE).</text>
+      <text x="20" y="364">Limits nice and rtprio 0. The rest stays as Docker's.</text>
+    </g>
+  </g>
+</svg>
