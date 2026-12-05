@@ -75,6 +75,31 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     ]
 
 
+# An ADD of a URL, its continued lines joined; BuildKit checks the sum it names.
+DOWNLOAD = re.compile(r"^ADD\s.*\bhttps?://", re.IGNORECASE)
+CHECKSUM = re.compile(r"^ADD\s+(?:--\S+\s+)*--checksum=sha256:[0-9a-f]{64}\s", re.IGNORECASE)
+
+
+def instructions(text: str) -> list[str]:
+    """A Dockerfile's instructions, each on one line, comments left out."""
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    joined = re.sub(r"\\\n", " ", "\n".join(lines))
+    return [line.strip() for line in joined.splitlines() if line.strip()]
+
+
+def test_every_download_in_a_dockerfile_names_its_sha256() -> None:
+    downloads = {
+        (path.relative_to(ROOT).as_posix(), line)
+        for path in tracked()
+        if path.name == "Dockerfile"
+        for line in instructions(path.read_text())
+        if DOWNLOAD.search(line)
+    }
+    assert [place for place, line in sorted(downloads) if not CHECKSUM.search(line)] == []
+    # The coding agent's command line, one download per platform.
+    assert sorted(place for place, _ in downloads) == ["images/claude-code/Dockerfile"] * 2
+
+
 def test_a_dated_tag_is_compared_with_the_tag_that_moves(pins: ModuleType) -> None:
     def follows(tag: str) -> str:
         return str(pins.Pin("debian", tag, OLD).follows)
