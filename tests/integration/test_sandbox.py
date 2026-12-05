@@ -844,13 +844,14 @@ def test_a_live_worker_ends_and_removes_a_call_while_its_cpu_is_busy(
 # (ADR 0047). The command's arguments pass through two shells untouched.
 ARGUMENTS = ["$(id)", "a;b", "c'd", 'e"f', "g h", "i\nj", "-x", "--", "$0", "*"]
 # What the command sees of the container: who PID 1 and its parent are, where
-# PID 1's stderr and its own go, and whether fd 3 is open. Then its
-# arguments, one line on stderr, and exit status 3.
+# PID 1's stderr goes, whether its own is the stream PID 1 saved as fd 3, and
+# whether its fd 3 is open. Then its arguments, one line on stderr, and exit
+# status 3.
 SHAPE = (
     "echo pid1 $(cat /proc/1/comm);"
     " echo parent $(cat /proc/$PPID/comm);"
     " echo pid1-stderr $(readlink /proc/1/fd/2);"
-    ' [ "$(readlink /proc/$$/fd/2)" != "$(readlink /proc/$$/fd/1)" ] && echo own-stderr;'
+    ' [ "$(readlink /proc/$$/fd/2)" = "$(readlink /proc/1/fd/3)" ] && echo own-stderr;'
     " [ -e /proc/$$/fd/3 ] && echo fd3-open;"
     " printf '[%s]' \"$@\"; echo;"
     " echo on-stderr >&2; exit 3"
@@ -861,11 +862,17 @@ def test_the_command_gets_its_arguments_its_stderr_and_its_exit_status(
     settings: SandboxSettings, workspace_volume: tuple[Path, str]
 ) -> None:
     job_id = new_workspace(workspace_volume[0])
-    (workspace_volume[0] / str(job_id) / "not-executable").write_text("echo ran\n")
+    workspace = workspace_volume[0] / str(job_id)
+    (workspace / "not-executable").write_text("echo ran\n")
+    # A command whose own name holds a space and `$(id)`.
+    named = workspace / "say $(id)"
+    named.write_text('#!/bin/sh\nprintf "[%s]" "$0" "$@"\n')
+    named.chmod(0o755)
 
     done = run(settings, job_id, ["/bin/sh", "-c", SHAPE, "sh", *ARGUMENTS])
     missing = run(settings, job_id, ["-x", "y"])
     refused = run(settings, job_id, ["./not-executable"])
+    odd = run(settings, job_id, ["./say $(id)", "a b"])
 
     # stdout and stderr arrive as one stream; the stderr line is one write.
     assert done.exit_code == 3, done.output
@@ -882,6 +889,7 @@ def test_the_command_gets_its_arguments_its_stderr_and_its_exit_status(
     assert b"-x: not found" in missing.output
     assert refused.exit_code == 126
     assert b"not-executable: Permission denied" in refused.output
+    assert (odd.exit_code, odd.output) == (0, b"[./say $(id)][a b]")
 
 
 FILL = 64 * 1024 * 1024
