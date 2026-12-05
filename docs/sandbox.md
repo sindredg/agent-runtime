@@ -101,7 +101,7 @@ flowchart LR
 
 - The command also runs under `timeout` inside the container, at the timeout
   plus 2 s. A container whose worker is gone ends by itself. A shell starts
-  `timeout` with its own stderr on `/dev/null`: a start error of it is not shown.
+  `timeout` with its own stderr on `/dev/null`.
 - The worker refuses to start unless `call_within` plus the stop margin fits
   in `STOP_GRACE_SECONDS`, and unless it can connect to the Docker socket.
 - A call that Docker holds up past its bound fails: as a command that did not

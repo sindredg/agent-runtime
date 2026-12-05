@@ -36,8 +36,7 @@ outlive its bound.
 
 - In a tool call `timeout` stays PID 1 and is the command's parent. In a
   `claude_code` container it stays below Docker's init.
-- The image needs `/bin/sh`: without it Docker cannot start the container.
-  Without `timeout`, the call ends with exit status 127 and no message.
+- The image needs `/bin/sh` and `/usr/bin/timeout`.
 - A command that is not found or not executable gets the shell's message,
   with the same exit status as before.
 - `timeout` no longer reports that the command dumped core.
