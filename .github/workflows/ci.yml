@@ -209,6 +209,10 @@ jobs:
       # call compose directly read it from here.
       - name: Docker socket group
         run: echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+      # A sandbox test needs a command's core dump flagged; the runner's own
+      # pattern may pipe dumps to a helper. Not namespaced: containers share it.
+      - name: Core dumps to a file
+        run: sudo sysctl -q -w kernel.core_pattern=core
       # Postgres with the migrations applied. The tests run on the host and
       # reach it on 127.0.0.1:5432.
       - name: Start the stack

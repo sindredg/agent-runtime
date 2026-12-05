@@ -47,8 +47,8 @@ flowchart LR
   `CHAOS_NOTIFY_JOBS` sets the jobs of each G12 run (default 20).
 - `NOTIFY_TIMING_JOBS` sets the jobs of the timed run (default 50).
   Recorded timed runs start from the Manual runs workflow, `suite: notify-timing`.
-- CI runs every suite above on the fake provider but the contract test and the
-  timed run; a docs-only pull request into main runs lint and unit tests only.
+- CI runs every suite above on the fake provider but the contract test and the timed run;
+  a docs-only pull request into main runs lint and unit tests only. It sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
 - A workflow step that runs tests or the stack, or prints service logs or
   results, stops workflow commands while it runs. Printers of stored text
   also escape command markers.

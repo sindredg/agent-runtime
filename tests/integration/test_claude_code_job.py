@@ -546,6 +546,11 @@ def test_a_start_with_no_time_left_makes_no_container(claude: Claude) -> None:
     ("switches", "error"),
     [
         ({"exit": 1}, "the coding agent ended with exit status 1"),
+        # stderr reaches the worker as stderr, past the shells before the agent.
+        (
+            {"exit": 1, "stderr": "said on stderr"},
+            "the coding agent ended with exit status 1: said on stderr",
+        ),
         ({"is_error": True}, "the stub reports an error"),
         ({"no_result": True}, "the coding agent ended without a result (exit status 0)"),
         (

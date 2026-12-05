@@ -362,10 +362,13 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         {"Name": "nice", "Soft": 0, "Hard": 0},
         {"Name": "rtprio", "Soft": 0, "Hard": 0},
     ]
+    # A shell that becomes `timeout` with its own stderr on /dev/null, as
+    # for a tool call, then the shell that reads the prompt on stdin.
     assert body["Cmd"] == [
-        "/usr/bin/timeout",
-        "--signal=KILL",
-        "--",
+        "/bin/sh",
+        "-c",
+        'exec 3>&2 2>/dev/null; exec /usr/bin/timeout --signal=KILL -- "$0"'
+        ' /bin/sh -c \'exec 2>&3 3>&-; exec "$@"\' sh "$@"',
         "602",
         "/bin/sh",
         "-c",
@@ -387,6 +390,7 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
 
 def test_the_timeout_is_whole_seconds_also_for_a_long_job() -> None:
     cmd = command(999_999.2, "m", SESSION, resume=True)
+    # The seconds follow the shell's script, as $0.
     assert cmd[3] == "1000002"
     assert cmd[-2:] == ["--resume", str(SESSION)]
 

@@ -64,7 +64,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 |---|---|---|
 | `WORKSPACE_ROOT` | `/tmp/workspaces` | Parent of the job workspaces. The stack sets the shared volume at `/workspaces`. |
 | `SWEEP_INTERVAL_SECONDS` | 300 | Time between two sweeps of `WORKSPACE_ROOT`, and of `claude_code` containers on workers of the kind |
-| `SANDBOX_IMAGE` | unset | The image of the tool containers. Unset, `run_shell` and `list_dir` are not offered. |
+| `SANDBOX_IMAGE` | unset | The image of the tool containers, with `/bin/sh` and `/usr/bin/timeout`. Unset, `run_shell` and `list_dir` are not offered. |
 | `SANDBOX_VOLUME` | required with `SANDBOX_IMAGE` | The named volume mounted at `WORKSPACE_ROOT` |
 | `SANDBOX_TIMEOUT_SECONDS` | 30 | Time a sandboxed command may run. See [Sandbox](sandbox.md#time-bounds). |
 | `SANDBOX_WORKSPACE_LIMIT_MIB` | 1024 | Soft size limit of a job's workspace. See [Sandbox](sandbox.md#workspace-size). |
@@ -90,7 +90,7 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs |
+| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs, with `/bin/sh` and `/usr/bin/timeout` |
 | `CLAUDE_CODE_MEMORY_MIB` | 256 | Memory limit of the container. At least 6. |
 | `CLAUDE_CODE_PIDS` | 64 | Processes the container may hold |
 | `CLAUDE_CODE_CPUS` | 1 | CPUs the container may use. At least 0.01. |
