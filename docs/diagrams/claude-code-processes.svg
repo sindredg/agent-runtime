@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="456" viewBox="0 0 760 456" role="img" aria-labelledby="claude-code-processes-title claude-code-processes-desc">
   <title id="claude-code-processes-title">The processes in a claude_code job's container</title>
-  <desc id="claude-code-processes-desc">Docker starts no init. timeout is PID 1 and starts tini -s, which starts sh, which execs claude with the prompt on stdin; claude starts its tools' processes. A process a tool leaves orphaned is reparented to tini, the subreaper, which reaps it. The agent's SIGSTOP to every timeout it can see is ignored by the kernel, because timeout is the init of the namespace. At the deadline timeout kills tini, and once PID 1 ends every process left in the container ends. The agent can stop or kill tini: stopped, orphans pile up within the pids limit; killed, the container ends.</desc>
+  <desc id="claude-code-processes-desc">Docker starts no init. timeout is PID 1 and starts tini -s, which starts sh, which execs claude with the prompt on stdin; claude starts its tools' processes. A process a tool leaves orphaned is reparented to tini, the subreaper, which reaps it. The agent's SIGSTOP to every timeout it can see is ignored by the kernel, because timeout is the init of the namespace. Up to 3 s past the deadline timeout kills tini, and once PID 1 ends every process left in the container ends. The agent can stop or kill tini: stopped, orphans pile up within the pids limit; killed, the container ends.</desc>
   <defs>
     <marker id="claude-code-processes-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -34,7 +34,7 @@
       <text x="476" y="344">An orphan</text>
     </g>
     <g font-size="14" fill="#d6dfe9">
-      <text x="36" y="90" fill="#ffb991">kills tini at the deadline plus 2 s</text>
+      <text x="36" y="90" fill="#ffb991">kills tini up to 3 s past the deadline</text>
       <text x="36" y="182">a subreaper: reaps orphaned processes</text>
       <text x="36" y="274">sh execs it, the prompt on stdin</text>
       <text x="36" y="366">Bash, Grep: the agent's own tools</text>

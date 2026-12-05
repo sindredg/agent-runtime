@@ -10,10 +10,10 @@ text. Built with [the coding agent's image](../claude-code-image.md).
 ## Context
 
 A `claude_code` container ran Docker's init as PID 1 and `timeout` below it,
-as the agent's uid. The real agent stopped `timeout`, and its container ran
-5 minutes past a 6 s deadline. A kill ends every process with or without the
-init: the kernel ends a PID namespace with its PID 1. The init only reaped
-orphans.
+as the agent's uid. A hook run by the real agent sent `timeout` SIGSTOP, and
+the container outlived its deadline. A kill ends every process with or
+without the init: the kernel ends a PID namespace with its PID 1. The init
+only reaped orphans.
 
 ## Options
 
@@ -35,9 +35,16 @@ orphans.
 
 ## Consequences
 
-- The deadline holds without a worker. The kernel ignores a stop of PID 1
-  from inside, and `check_host` refuses a host where ptrace could stop it.
-- Orphans are reaped while `tini` runs. The agent can stop `tini`: orphans
-  then pile up within its own `pids` limit. Killing `tini` ends the container.
-- An image without `/usr/bin/tini` fails each job with exit status 127.
+- The deadline holds without a worker, against signals and scheduling calls.
+  The kernel ignores a stop of PID 1 from inside. `check_host` refuses a host
+  where ptrace could stop it. The tool call's seccomp profile and limits
+  refuse a call that would pin or idle it
+  ([0045](0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)).
+- Tested on the real image: `test_the_deadline_holds_when_the_coding_agent_stops_its_timeout`
+  and `test_the_deadline_holds_when_the_coding_agent_tries_to_slow_its_timeout`.
+- Orphans are reaped while `tini` runs. Killing `tini` ends the container
+  (tested). The agent can stop `tini`: orphans then pile up within its own
+  `pids` limit (not tested).
+- An image without `/usr/bin/tini` fails each job with exit status 127 (not
+  tested).
 - A seeded `.mcp.json` adds no MCP server.

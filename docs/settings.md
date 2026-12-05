@@ -90,7 +90,7 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs |
+| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs. It must hold `/usr/bin/tini`. |
 | `CLAUDE_CODE_MEMORY_MIB` | 1024 | Memory limit of the container. At least 6. |
 | `CLAUDE_CODE_PIDS` | 256 | Processes the container may hold |
 | `CLAUDE_CODE_CPUS` | 2 | CPUs the container may use. At least 0.01. |
@@ -99,8 +99,8 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 
-- The coding agent's scripted sessions pass at a quarter of the memory and
-  process defaults: [the limits](claude-code-image.md#the-limits).
+- The coding agent's scripted sessions pass at a quarter of the memory,
+  process and CPU defaults: [the limits](claude-code-image.md#the-limits).
 - The workspace limits are the sandbox's raised: a coding job's dependencies
   can pass 100,000 entries, and a walk over them 3 s. How they apply:
   [the workspace's size](claude-code-workspace.md#its-size).
