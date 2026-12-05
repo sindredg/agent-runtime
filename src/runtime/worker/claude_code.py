@@ -9,8 +9,8 @@ into the workspace without following a link.
 
 The worker removes its own container on cancel, deadline, stop, a lost lease
 and at the end. Without a worker, `timeout` in the container ends it at the
-job's deadline. It is the container's PID 1, which the coding agent cannot
-stop (ADR 0044).
+job's deadline. It is the container's PID 1: the coding agent cannot stop
+it with a signal (ADR 0044), nor slow it with a scheduling call (ADR 0045).
 
 The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
@@ -342,11 +342,13 @@ class ClaudeCode:
     def container_config(self, job_id: UUID, lease_epoch: int, cmd: list[str]) -> dict[str, Any]:
         """The body of `POST /containers/create`: a tool call's, with the changes below.
 
-        No init from Docker: `timeout` stays PID 1, so the coding agent
-        cannot stop its deadline. The kernel delivers no signal the init of a
-        namespace has no handler for, SIGSTOP and SIGKILL among them, from
-        inside it (see `runner.container_config`). When `timeout` ends, every
-        process in the container ends with it.
+        No init from Docker: `timeout` stays PID 1, so no signal from the
+        coding agent stops its deadline. The kernel delivers no signal the
+        init of a namespace has no handler for, SIGSTOP and SIGKILL among
+        them, from inside it (see `runner.container_config`). The tool call's
+        seccomp profile and limits keep it from slowing `timeout` with a
+        scheduling call. When `timeout` ends, every process in the container
+        ends with it.
 
         `tini -s` below it reaps orphaned processes while it runs, so they do
         not hold `pids`. The agent runs as the same uid and can stop or kill

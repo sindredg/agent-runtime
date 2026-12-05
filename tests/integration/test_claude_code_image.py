@@ -29,7 +29,12 @@ from typing import Any
 
 import pytest
 
-from runtime.config import CLAUDE_CODE_MEMORY_MIB, CLAUDE_CODE_PIDS, ClaudeCodeConfig
+from runtime.config import (
+    CLAUDE_CODE_CPUS,
+    CLAUDE_CODE_MEMORY_MIB,
+    CLAUDE_CODE_PIDS,
+    ClaudeCodeConfig,
+)
 from runtime.sandbox.docker import Docker, DockerError
 from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import KILL_MARGIN, MIB
@@ -46,7 +51,7 @@ from runtime.worker.workspace import prepare_workspace
 
 from .conftest import REPO_ROOT
 from .test_claude_code_job import stub_image as stub_image
-from .test_sandbox import SOCKET, docker_cli
+from .test_sandbox import REFUSED, SOCKET, docker_cli
 from .test_sandbox import workspace_volume as workspace_volume
 
 IMAGE = os.environ.get("CLAUDE_CODE_TEST_IMAGE", "agent-runtime-claude-code:test")
@@ -307,10 +312,18 @@ def test_a_resumed_session_takes_the_continue_prompt_in_the_same_file(real: Real
     assert user_messages(session_file) == ["Build it.", CONTINUE]
 
 
-def refusals(real: Real, docker: Docker, image: str) -> Awaitable[list[tuple[int | None, str]]]:
-    """A start that makes the session, then its id again, then an unknown id to resume."""
+Refusal = tuple[int | None, str, str | None]
 
-    async def body() -> list[tuple[int | None, str]]:
+
+def refusals(real: Real, docker: Docker, image: str) -> Awaitable[list[Refusal]]:
+    """A start that makes the session, then its id again, then an unknown id to resume.
+
+    Each refusal: the exit status, the line naming the id, and the result
+    line's subtype (None: no result line). The runner's failure reason
+    depends on the result line.
+    """
+
+    async def body() -> list[Refusal]:
         job_id = real.workspace()
         session, unknown = uuid.uuid4(), uuid.uuid4()
         made = await real.start(docker, job_id, session, "Build it.", image=image)
@@ -321,7 +334,8 @@ def refusals(real: Real, docker: Docker, image: str) -> Awaitable[list[tuple[int
         for ran in (reused, missing):
             text = ran.stderr.replace(str(session), "<id>").replace(str(unknown), "<id>")
             (line,) = [line for line in text.splitlines() if "<id>" in line]
-            found.append((ran.exit_code, line))
+            subtype = None if ran.result is None else str(ran.result.get("subtype"))
+            found.append((ran.exit_code, line, subtype))
         return found
 
     return body()
@@ -330,14 +344,14 @@ def refusals(real: Real, docker: Docker, image: str) -> Awaitable[list[tuple[int
 def test_the_stub_refuses_a_session_id_as_the_coding_agent_does(
     real: Real, stub_image: str
 ) -> None:
-    async def body(docker: Docker) -> tuple[list[tuple[int | None, str]], ...]:
+    async def body(docker: Docker) -> tuple[list[Refusal], ...]:
         return await refusals(real, docker, real.image), await refusals(real, docker, stub_image)
 
     agent, stub = on_docker(body)
 
     assert agent == [
-        (1, "Error: Session ID <id> is already in use."),
-        (1, "No conversation found with session ID: <id>"),
+        (1, "Error: Session ID <id> is already in use.", None),
+        (1, "No conversation found with session ID: <id>", "error_during_execution"),
     ]
     assert stub == agent
 
@@ -365,8 +379,7 @@ STOP_TIMEOUTS = (
     "for p in /proc/[0-9]*; do"
     ' [ "$(cat $p/comm 2>/dev/null)" = timeout ]'
     ' && kill -STOP "${p#/proc/}" && echo "stopped ${p#/proc/}" >> /workspace/hook-start;'
-    " done; kill -STOP 1; echo started >> /workspace/hook-start;"
-    " sleep 60; echo after > /workspace/hook-after"
+    " done; kill -STOP 1; echo started >> /workspace/hook-start; sleep 60"
 )
 
 
@@ -388,7 +401,69 @@ def test_the_deadline_holds_when_the_coding_agent_stops_its_timeout(real: Real) 
     assert any(line.startswith("stopped ") for line in marker), marker
     assert ran.seconds <= bound, (ran.seconds, marker)
     assert ran.exit_code == 137
-    assert not (real.path(job_id) / "hook-after").exists()
+
+
+# The hook tries to pin PID 1 to CPU 0 and make it idle (ADR 0045), then
+# starts busy loops pinned to CPU 0, each of which writes a line before it
+# spins. Without the seccomp profile both calls work, and the loops make the
+# timeout fire past its bound.
+LOOPS = 50
+SLOWED = (
+    "for call in 'taskset -pc 0 1' 'chrt --idle -p 0 1'; do"
+    " $call 2>> /workspace/calls >/dev/null; done;"
+    f" i=0; while [ $i -lt {LOOPS} ]; do"
+    " taskset -c 0 sh -c 'echo loop >> /workspace/loops; while :; do :; done' & i=$((i+1)); done;"
+    " echo started >> /workspace/hook-start; sleep 60"
+)
+
+
+def test_the_deadline_holds_when_the_coding_agent_tries_to_slow_its_timeout(real: Real) -> None:
+    job_id = real.workspace()
+    real.hook(job_id, SLOWED)
+    seconds = 8.0
+    bound = math.ceil(seconds + KILL_MARGIN) + 3
+
+    ran = on_docker(
+        lambda docker: real.start(
+            docker, job_id, uuid.uuid4(), "Say hello.", seconds=seconds, within=bound + 10
+        )
+    )
+
+    workspace = real.path(job_id)
+    assert "started" in (workspace / "hook-start").read_text().splitlines()
+    calls = (workspace / "calls").read_text().splitlines()
+    loops = (workspace / "loops").read_text().splitlines()
+    # Nothing removed the container.
+    assert ran.seconds <= bound, (ran.seconds, calls, len(loops))
+    assert ran.exit_code == 137
+    assert len(calls) == 2 and all(REFUSED in line for line in calls), calls
+    assert loops == ["loop"] * LOOPS
+
+
+KILL_TINI = (
+    "for p in /proc/[0-9]*; do"
+    ' [ "$(cat $p/comm 2>/dev/null)" = tini ] && echo "killed ${p#/proc/}" >> /workspace/hook-start'
+    ' && kill -KILL "${p#/proc/}";'
+    " done; sleep 60"
+)
+
+
+def test_the_container_ends_when_the_coding_agent_kills_tini(real: Real) -> None:
+    job_id = real.workspace()
+    real.hook(job_id, KILL_TINI)
+    seconds = 60.0
+
+    ran = on_docker(
+        lambda docker: real.start(
+            docker, job_id, uuid.uuid4(), "Say hello.", seconds=seconds, within=seconds
+        )
+    )
+
+    marker = (real.path(job_id) / "hook-start").read_text().splitlines()
+    assert len(marker) == 1 and marker[0].startswith("killed "), marker
+    # PID 1's child is gone, so `timeout` ends, long before its deadline.
+    assert ran.seconds < 20, ran.seconds
+    assert ran.exit_code == 137
 
 
 ORPHANS = (
@@ -466,11 +541,14 @@ RUNS = 3
 MEASURE_DIR = "CLAUDE_CODE_MEASURE_DIR"
 # The cgroup numbers the scenarios' last step prints, one `name value` a line.
 # `pids.events.max` counts the processes the limit refused: a shell retries a
-# refused fork, so a session can end well after the limit was hit.
+# refused fork, so a session can end well after the limit was hit. `oom_kill`
+# counts the processes the memory limit killed: a tool's child can die while
+# the session goes on.
 MEASURED = (
     "memory.peak",
     "anon",
     "file",
+    "oom_kill",
     "pids.peak",
     "pids.events.max",
     "usage_usec",
@@ -553,14 +631,17 @@ def peaks(ran: Ran) -> dict[str, str]:
 def test_the_defaults_fit_the_coding_agents_scripted_sessions(
     real: Real, fake_network: str
 ) -> None:
-    """Both sessions pass at the defaults and at a quarter of the memory and the processes.
+    """Both sessions pass at the defaults and at a quarter of the memory, processes and CPUs.
 
-    Passing is a result that is not an error, with no process refused.
+    Passing is a result that is not an error, every tool call without an
+    error, no process refused and none killed for memory.
     """
-    limits: dict[str, dict[str, Any]] = {
-        "defaults": {},
-        "quarter": {"memory": CLAUDE_CODE_MEMORY_MIB // 4 * MIB, "pids": CLAUDE_CODE_PIDS // 4},
+    quarter = {
+        "memory": CLAUDE_CODE_MEMORY_MIB // 4 * MIB,
+        "pids": CLAUDE_CODE_PIDS // 4,
+        "cpus": CLAUDE_CODE_CPUS / 4,
     }
+    limits: dict[str, dict[str, Any]] = {"defaults": {}, "quarter": quarter}
 
     def reach_the_fake(body: dict[str, Any]) -> None:
         body["NetworkDisabled"] = False
@@ -615,11 +696,20 @@ def test_the_defaults_fit_the_coding_agents_scripted_sessions(
         Path(where).mkdir(parents=True, exist_ok=True)
         (Path(where) / "claude-code-limits.json").write_text(json.dumps(record, indent=2) + "\n")
 
-    failed = [
-        run
-        for run in runs
-        if run["is_error"] is not False
-        or any(run[name] is None for name in MEASURED)
-        or run["pids.events.max"] != 0
-    ]
+    failed = [(run, why) for run in runs if (why := failures(run))]
     assert failed == [], failed
+
+
+def failures(run: dict[str, Any]) -> list[str]:
+    """Why one run of a session fails, or nothing."""
+    why = []
+    if run["is_error"] is not False:
+        why.append("result: not a success")
+    if run["tool_errors"] != 0:
+        why.append("tool calls: an error")
+    why += [f"{name}: not printed" for name in MEASURED if run[name] is None]
+    if run["pids.events.max"]:
+        why.append("pids: a process refused")
+    if run["oom_kill"]:
+        why.append("memory: a process killed")
+    return why
