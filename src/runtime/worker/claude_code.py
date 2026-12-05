@@ -42,7 +42,7 @@ from runtime.sandbox.runner import (
     TIMEOUT_PROGRAM,
     WORKDIR,
     SandboxSettings,
-    container_config,
+    container_body,
     remove_all,
     remove_older,
 )
@@ -331,8 +331,7 @@ class ClaudeCode:
             memory=self.config.memory,
             pids=self.config.pids,
         )
-        body = container_config(settings, job_id, lease_epoch, [])
-        body["Cmd"] = cmd
+        body = container_body(settings, job_id, lease_epoch, cmd)
         body["Env"] = [f"HOME={WORKDIR}/{HOME}"]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
         body["HostConfig"]["Init"] = True

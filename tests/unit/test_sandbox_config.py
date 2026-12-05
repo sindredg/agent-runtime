@@ -15,15 +15,22 @@ from runtime.sandbox.runner import (
     SandboxSettings,
     container_config,
     ends_within,
+    under_timeout,
 )
 from runtime.sandbox.seccomp import SECURITY_OPT
 
 SETTINGS = SandboxSettings(image="sandbox:test", volume="workspaces")
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 EPOCH = 7
-# What runs before the command: the timeout inside the container, at the
-# worker's timeout plus a margin.
-PREFIX = ["/usr/bin/timeout", "--signal=KILL", "--", "32"]
+# The shell the container starts. It becomes `timeout`, PID 1, with its own
+# stderr on /dev/null, and gives the command the real stderr back.
+SCRIPT = (
+    'exec 3>&2 2>/dev/null; exec /usr/bin/timeout --signal=KILL -- "$0"'
+    ' /bin/sh -c \'exec 2>&3 3>&-; exec "$@"\' sh "$@"'
+)
+# What runs before the command: that shell, then the timeout inside the
+# container, at the worker's timeout plus a margin.
+PREFIX = ["/bin/sh", "-c", SCRIPT, "32"]
 
 
 def test_the_container_is_locked_down() -> None:
@@ -88,8 +95,16 @@ def test_the_command_runs_under_a_timeout_inside_the_container() -> None:
 
     config = container_config(short, JOB, EPOCH, ["-x", "y"])
 
-    # `--` before the duration: a command that starts with a dash is still the command.
-    assert config["Cmd"] == ["/usr/bin/timeout", "--signal=KILL", "--", "4.5", "-x", "y"]
+    # The seconds and the command are arguments of the shell, never part of
+    # its script. A command that starts with a dash is still the command.
+    assert config["Cmd"] == ["/bin/sh", "-c", SCRIPT, "4.5", "-x", "y"]
+
+
+def test_an_empty_command_is_refused() -> None:
+    with pytest.raises(ValueError, match="no command"):
+        under_timeout("32", [])
+    with pytest.raises(ValueError, match="no command"):
+        container_config(SETTINGS, JOB, EPOCH, [])
 
 
 def test_a_container_ends_within_the_start_bound_plus_its_timeout() -> None:

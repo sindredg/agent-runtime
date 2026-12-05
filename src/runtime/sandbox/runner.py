@@ -47,6 +47,20 @@ KIND_LABEL = "agent-runtime.kind"
 # GNU coreutils in the sandbox image. It kills the command at its timeout
 # also when the worker that started it is gone.
 TIMEOUT_PROGRAM = "/usr/bin/timeout"
+# The shell that starts `timeout` with its own stderr on /dev/null. Every
+# image a container runs needs it.
+SHELL = "/bin/sh"
+# `timeout` writes only to stderr. With its stderr on /dev/null, it has no
+# write that can block on an output nobody reads, and hold up its deadline
+# (ADR 0047). The command gets the real stderr back from fd 3, and fd 3 is
+# closed. Each shell ends in `exec`, so `timeout` keeps the first shell's pid
+# and is the command's parent. The seconds come in as $0 and the command as
+# "$@": no shell parses them, and `--` ends timeout's options. dash's `exec`
+# takes no options, so a command named `-x` is still the command.
+_UNDER_TIMEOUT = (
+    f'exec 3>&2 2>/dev/null; exec {TIMEOUT_PROGRAM} --signal=KILL -- "$0"'
+    f' {SHELL} -c \'exec 2>&3 3>&-; exec "$@"\' sh "$@"'
+)
 # Seconds the timeout inside the container waits beyond the worker's own, so
 # that a worker that is still there stops the command first and reports it.
 KILL_MARGIN = 2.0
@@ -255,6 +269,16 @@ def guard_config(
     }
 
 
+def under_timeout(seconds: str, argv: Sequence[str]) -> list[str]:
+    """A container's command line: `argv` under `timeout`, killed after `seconds`.
+
+    Raises ValueError on an empty `argv`.
+    """
+    if not argv:
+        raise ValueError("no command to run under timeout")
+    return [SHELL, "-c", _UNDER_TIMEOUT, seconds, *argv]
+
+
 def container_config(
     settings: SandboxSettings,
     job_id: UUID,
@@ -268,16 +292,22 @@ def container_config(
     With `guard`, the command joins that guard's network namespace and gets
     what its rules allow. Without, it has no network.
     """
+    cmd = under_timeout(f"{settings.timeout + KILL_MARGIN:g}", argv)
+    return container_body(settings, job_id, lease_epoch, cmd, guard=guard)
+
+
+def container_body(
+    settings: SandboxSettings,
+    job_id: UUID,
+    lease_epoch: int,
+    cmd: list[str],
+    *,
+    guard: str | None = None,
+) -> dict[str, Any]:
+    """The body of `container_config`, with `cmd` as the whole command line."""
     return {
         "Image": settings.image,
-        # `--` ends timeout's options, so the command cannot add any.
-        "Cmd": [
-            TIMEOUT_PROGRAM,
-            "--signal=KILL",
-            "--",
-            f"{settings.timeout + KILL_MARGIN:g}",
-            *argv,
-        ],
+        "Cmd": cmd,
         "User": settings.user,
         "WorkingDir": WORKDIR,
         "Labels": _labels(job_id, lease_epoch),

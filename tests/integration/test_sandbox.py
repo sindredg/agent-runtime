@@ -10,6 +10,7 @@ import asyncio
 import dataclasses
 import ipaddress
 import json
+import math
 import os
 import re
 import subprocess
@@ -27,8 +28,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from runtime.provider.base import ModelRequest, ModelResponse
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
+from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     DEFAULT_WORKSPACE_LIMIT_MIB,
+    KILL_MARGIN,
     LABEL,
     MIB,
     Run,
@@ -782,8 +785,9 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_timeout_while_its_cpu_is_
     """
     job_id = new_workspace(workspace_volume[0])
     eight = dataclasses.replace(settings, timeout=8.0)
-    # The timeout inside the container, as the call's body gives it, plus 3 s.
-    bound = float(container_config(eight, job_id, 1, [])["Cmd"][3]) + 3
+    # The timeout inside the container, as the call's body gives it after
+    # the shell's script, plus 3 s.
+    bound = float(container_config(eight, job_id, 1, ["true"])["Cmd"][3]) + 3
 
     container, seen, _ = abandoned_call(eight, job_id, workspace_volume[1], SLOWED)
     try:
@@ -824,7 +828,7 @@ def test_a_live_worker_ends_and_removes_a_call_while_its_cpu_is_busy(
     job_id = new_workspace(workspace_volume[0])
     eight = dataclasses.replace(settings, timeout=8.0)
     # The same bound as for a dead worker's container.
-    bound = float(container_config(eight, job_id, 1, [])["Cmd"][3]) + 3
+    bound = float(container_config(eight, job_id, 1, ["true"])["Cmd"][3]) + 3
 
     began = time.monotonic()
     done = shell(eight, job_id, SLOWED)
@@ -834,6 +838,130 @@ def test_a_live_worker_ends_and_removes_a_call_while_its_cpu_is_busy(
     assert done.exit_code is None
     assert took <= bound
     assert our_containers(workspace_volume[1]) == []
+
+
+# `timeout`'s own stderr is /dev/null and the command keeps the real one
+# (ADR 0047). The command's arguments pass through two shells untouched.
+ARGUMENTS = ["$(id)", "a;b", "c'd", 'e"f', "g h", "i\nj", "-x", "--", "$0", "*"]
+# What the command sees of the container: who PID 1 and its parent are, where
+# PID 1's stderr and its own go, and whether fd 3 is open. Then its
+# arguments, one line on stderr, and exit status 3.
+SHAPE = (
+    "echo pid1 $(cat /proc/1/comm);"
+    " echo parent $(cat /proc/$PPID/comm);"
+    " echo pid1-stderr $(readlink /proc/1/fd/2);"
+    ' [ "$(readlink /proc/$$/fd/2)" != "$(readlink /proc/$$/fd/1)" ] && echo own-stderr;'
+    " [ -e /proc/$$/fd/3 ] && echo fd3-open;"
+    " printf '[%s]' \"$@\"; echo;"
+    " echo on-stderr >&2; exit 3"
+)
+
+
+def test_the_command_gets_its_arguments_its_stderr_and_its_exit_status(
+    settings: SandboxSettings, workspace_volume: tuple[Path, str]
+) -> None:
+    job_id = new_workspace(workspace_volume[0])
+    (workspace_volume[0] / str(job_id) / "not-executable").write_text("echo ran\n")
+
+    done = run(settings, job_id, ["/bin/sh", "-c", SHAPE, "sh", *ARGUMENTS])
+    missing = run(settings, job_id, ["-x", "y"])
+    refused = run(settings, job_id, ["./not-executable"])
+
+    # stdout and stderr arrive as one stream; the stderr line is one write.
+    assert done.exit_code == 3, done.output
+    assert b"on-stderr\n" in done.output
+    assert done.output.replace(b"on-stderr\n", b"", 1).decode() == (
+        "pid1 timeout\n"
+        "parent timeout\n"
+        "pid1-stderr /dev/null\n"
+        "own-stderr\n"
+        "[$(id)][a;b][c'd][e\"f][g h][i\nj][-x][--][$0][*]\n"
+    )
+    # A first argument that starts with a dash is the command, not an option.
+    assert missing.exit_code == 127
+    assert b"-x: not found" in missing.output
+    assert refused.exit_code == 126
+    assert b"not-executable: Permission denied" in refused.output
+
+
+FILL = 64 * 1024 * 1024
+# A heartbeat in the workspace, five times a second, from a process outside
+# the command's group: it ends only when PID 1 does.
+BEAT = (
+    "cut -d' ' -f22 /proc/1/stat > /workspace/pid1-start;"
+    " setsid sh -c 'while :; do cut -d\\  -f1 /proc/uptime >> /workspace/beat; sleep 0.2; done'"
+    " < /dev/null > /dev/null 2>&1 &"
+)
+# Fills stdout and stderr, then ends `timeout`'s child with a core dump.
+CORE_AFTER_FILL = (
+    BEAT
+    + f" setsid sh -c 'head -c {FILL} /dev/zero' < /dev/null &"
+    + f" setsid sh -c 'head -c {FILL} /dev/zero >&2' < /dev/null &"
+    + " sleep 3; ulimit -c unlimited; kill -SEGV $$"
+)
+# A parent that says whether its child dumped core.
+CORE_DUMPED = (
+    "my $pid = fork; exec '/bin/sh', '-c', 'ulimit -c unlimited; kill -SEGV $$' unless $pid;"
+    " waitpid $pid, 0; print $? & 128 ? 'core' : 'no core'"
+)
+
+
+def lived(path: Path) -> float | None:
+    """Seconds from the start of PID 1 to the last heartbeat. Clock ticks of 100 Hz."""
+    try:
+        start = int((path / "pid1-start").read_text()) / 100
+        beats = (path / "beat").read_text().split()
+    except FileNotFoundError, ValueError:
+        return None
+    return float(beats[-1]) - start if beats else None
+
+
+def test_the_timeout_holds_while_nobody_reads_the_output_and_the_command_dumps_core(
+    settings: SandboxSettings, workspace_volume: tuple[Path, str]
+) -> None:
+    """A worker that holds the stream and stops reading, while the command fills it.
+
+    `timeout` would write "dumped core" when its child dumps core. With that
+    write on the stream, it would block, and the deadline with it.
+    """
+    job_id = new_workspace(workspace_volume[0])
+    path = workspace_volume[0] / str(job_id)
+    # Without a core dump here the case below would pass whatever the body.
+    dumped = run(settings, job_id, ["perl", "-e", CORE_DUMPED])
+    if dumped.output != b"core":
+        pattern = run(settings, job_id, ["cat", "/proc/sys/kernel/core_pattern"]).output
+        pytest.fail(
+            f"no core dump on {os.uname().nodename}: {dumped.output!r}, core_pattern {pattern!r}"
+        )
+    eight = dataclasses.replace(settings, timeout=8.0)
+    body = container_config(eight, job_id, 1, ["/bin/sh", "-c", CORE_AFTER_FILL])
+    bound = math.ceil(8.0 + KILL_MARGIN) + 3
+    name = f"agent-runtime-sandbox-{uuid.uuid4().hex}"
+
+    async def unread() -> tuple[float | None, bytes]:
+        docker = Docker(SOCKET)
+        try:
+            await docker.create(name, body)
+            async with docker.attach(name) as stream:
+                await docker.start(name)
+                await asyncio.sleep(bound + 5)
+                ended = await asyncio.to_thread(lived, path)
+                frames, stderr = Frames(), bytearray()
+                async with asyncio.timeout(60):
+                    async for chunk in stream:
+                        for kind, data in frames.split(chunk):
+                            if kind == 2:
+                                stderr.extend(data)
+            return ended, bytes(stderr)
+        finally:
+            await asyncio.to_thread(docker_cli, "rm", "--force", name)
+            await docker.aclose()
+
+    ended, stderr = asyncio.run(unread())
+    print(f"\nsandbox timing {json.dumps({'lived': ended, 'bound': bound})}")
+
+    assert ended is not None and ended <= bound
+    assert b"dumped core" not in stderr
 
 
 # A job with a scope (ADR 0009): the worker resolves it before the intent,
