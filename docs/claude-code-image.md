@@ -109,17 +109,17 @@ that fails in CI raises that default; the rule stays.
 
 | Arch | Session | Limits | Memory peak | Anon | Processes | CPU time | Throttled periods |
 |---|---|---|---|---|---|---|---|
-| arm64 | Tools | 1024 MiB, 256, 2 CPUs | 183 to 185 MiB | 157 to 168 MiB | 22 to 23 | 1.2 to 2.2 s | 0 |
-| arm64 | Tools | 256 MiB, 64, 0.5 CPU | 170 to 171 MiB | 162 to 165 MiB | 22 | 1.8 to 2.2 s | 33 to 41 |
-| arm64 | Long | 1024 MiB, 256, 2 CPUs | 238 to 258 MiB | 196 to 235 MiB | 13 | 3.4 to 3.6 s | 0 |
-| arm64 | Long | 256 MiB, 64, 0.5 CPU | 197 to 202 MiB | 168 to 180 MiB | 12 | 5.7 to 6.1 s | 108 to 117 |
+| arm64 | Tools | 1024 MiB, 256, 2 CPUs | 167 to 181 MiB | 162 to 170 MiB | 22 to 23 | 1.1 to 2.2 s | 0 to 1 |
+| arm64 | Tools | 256 MiB, 64, 0.5 CPU | 170 to 175 MiB | 164 to 165 MiB | 22 | 1.7 to 1.9 s | 31 to 34 |
+| arm64 | Long | 1024 MiB, 256, 2 CPUs | 244 to 255 MiB | 221 to 233 MiB | 13 | 3.2 to 3.9 s | 0 to 2 |
+| arm64 | Long | 256 MiB, 64, 0.5 CPU | 201 to 206 MiB | 182 to 186 MiB | 12 | 5.2 to 5.7 s | 100 to 109 |
 
 Three runs each, CLI 2.1.332, every run passed. arm64: one run at commit
-`0bbaa9e` on 2026-12-05, WSL2 with Docker Desktop 29.1.3. CI prints the same
+`3d03ca4` on 2026-12-05, WSL2 with Docker Desktop 29.1.3. CI prints the same
 numbers for x86-64 after the integration tests on every run.
 
 - The peak grows with the limit: the runtime keeps more before it collects.
-- At a quarter of the CPUs the sessions pass, throttled. At 2 CPUs this run
-  was not throttled.
+- At a quarter of the CPUs the sessions pass, throttled in about 30 to 110
+  periods. At 2 CPUs a run was throttled in 2 periods at most.
 - Not measured: a real model's context, and the build's own tools such as
   compilers and package managers.
