@@ -711,6 +711,8 @@ def test_the_defaults_fit_the_coding_agents_scripted_sessions(
 def failures(run: dict[str, Any]) -> list[str]:
     """Why one run of a session fails, or nothing."""
     why = []
+    if run["exit_code"] != 0:
+        why.append("exit: not 0")
     if run["is_error"] is not False:
         why.append("result: not a success")
     if run["tool_errors"] != 0:
@@ -721,3 +723,10 @@ def failures(run: dict[str, Any]) -> list[str]:
     if run["oom_kill"]:
         why.append("memory: a process killed")
     return why
+
+
+def test_a_run_that_did_not_exit_0_fails_the_limits() -> None:
+    """The worker needs exit 0 as well as a result: a clean record but its exit fails."""
+    clean = {"exit_code": 0, "is_error": False, "tool_errors": 0, **dict.fromkeys(MEASURED, 0)}
+    assert failures(clean) == []
+    assert failures({**clean, "exit_code": 1}) == ["exit: not 0"]
