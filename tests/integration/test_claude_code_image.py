@@ -379,8 +379,10 @@ def test_the_flags_and_the_environment_reach_the_coding_agent(real: Real) -> Non
 
 # The container's processes (ADR 0044)
 
+# PID 1 and its stderr, then a SIGSTOP to every `timeout` and to PID 1.
 STOP_TIMEOUTS = (
-    "for p in /proc/[0-9]*; do"
+    'echo "pid1 $(cat /proc/1/comm) $(readlink /proc/1/fd/2)" >> /workspace/hook-start;'
+    " for p in /proc/[0-9]*; do"
     ' [ "$(cat $p/comm 2>/dev/null)" = timeout ]'
     ' && kill -STOP "${p#/proc/}" && echo "stopped ${p#/proc/}" >> /workspace/hook-start;'
     " done; kill -STOP 1; echo started >> /workspace/hook-start; sleep 60"
@@ -401,6 +403,8 @@ def test_the_deadline_holds_when_the_coding_agent_stops_its_timeout(real: Real) 
 
     marker = (real.path(job_id) / "hook-start").read_text().splitlines()
     assert "started" in marker
+    # The outer shell became `timeout` by exec: PID 1, its own stderr on /dev/null.
+    assert marker[0] == "pid1 timeout /dev/null", marker
     # It found a `timeout` and sent it SIGSTOP. Nothing removed the container.
     assert any(line.startswith("stopped ") for line in marker), marker
     assert ran.seconds <= bound, (ran.seconds, marker)
