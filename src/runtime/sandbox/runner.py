@@ -56,7 +56,9 @@ SHELL = "/bin/sh"
 # closed. Each shell ends in `exec`, so `timeout` keeps the first shell's pid
 # and is the command's parent. The seconds come in as $0 and the command as
 # "$@": no shell parses them, and `--` ends timeout's options. dash's `exec`
-# takes no options, so a command named `-x` is still the command.
+# takes no options, so a command named `-x` is still the command. `timeout`
+# keeps fd 1 and fd 3 on the stream; it never writes its stdout, and fd 3
+# only passes the stream on.
 _UNDER_TIMEOUT = (
     f'exec 3>&2 2>/dev/null; exec {TIMEOUT_PROGRAM} --signal=KILL -- "$0"'
     f' {SHELL} -c \'exec 2>&3 3>&-; exec "$@"\' sh "$@"'
