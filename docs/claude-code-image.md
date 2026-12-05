@@ -111,17 +111,22 @@ that fails in CI raises that default; the rule stays.
 
 | Arch | Session | Limits | Memory peak | Anon | Processes | CPU time | Throttled periods |
 |---|---|---|---|---|---|---|---|
-| arm64 | Tools | 1024 MiB, 256, 2 CPUs | 167 to 181 MiB | 162 to 170 MiB | 22 to 23 | 1.1 to 2.2 s | 0 to 1 |
-| arm64 | Tools | 256 MiB, 64, 0.5 CPU | 170 to 175 MiB | 164 to 165 MiB | 22 | 1.7 to 1.9 s | 31 to 34 |
-| arm64 | Long | 1024 MiB, 256, 2 CPUs | 244 to 255 MiB | 221 to 233 MiB | 13 | 3.2 to 3.9 s | 0 to 2 |
-| arm64 | Long | 256 MiB, 64, 0.5 CPU | 201 to 206 MiB | 182 to 186 MiB | 12 | 5.2 to 5.7 s | 100 to 109 |
+| x86-64 | Tools | 1024 MiB, 256, 2 CPUs | 170 MiB | 159 to 161 MiB | 22 | 0.7 to 0.8 s | 0 |
+| x86-64 | Tools | 256 MiB, 64, 0.5 CPU | 159 to 160 MiB | 135 to 137 MiB | 22 | 0.8 s | 14 to 16 |
+| x86-64 | Long | 1024 MiB, 256, 2 CPUs | 249 to 259 MiB | 230 to 245 MiB | 13 | 1.7 to 1.9 s | 0 |
+| x86-64 | Long | 256 MiB, 64, 0.5 CPU | 196 to 207 MiB | 183 to 189 MiB | 12 | 2.7 to 2.8 s | 53 to 54 |
+| arm64 | Tools | 1024 MiB, 256, 2 CPUs | 183 to 190 MiB | 165 to 179 MiB | 22 | 0.8 to 1.3 s | 0 |
+| arm64 | Tools | 256 MiB, 64, 0.5 CPU | 170 to 178 MiB | 166 to 168 MiB | 22 | 0.9 to 1.0 s | 16 to 17 |
+| arm64 | Long | 1024 MiB, 256, 2 CPUs | 252 to 263 MiB | 224 to 240 MiB | 13 | 2.2 to 2.4 s | 0 |
+| arm64 | Long | 256 MiB, 64, 0.5 CPU | 205 to 216 MiB | 177 to 187 MiB | 12 | 2.9 to 3.2 s | 55 to 61 |
 
-Three runs each, CLI 2.1.332, every run passed. arm64: one run at commit
-`3d03ca4` on 2026-12-05, WSL2 with Docker Desktop 29.1.3. CI prints the same
-numbers for x86-64 after the integration tests on every run.
+Three runs each, CLI 2.1.332, every run passed, all at commit `21a1581`.
+x86-64: CI run 47566118220 on 2026-12-05. arm64: one run on 2026-12-05,
+WSL2 with Docker Desktop 29.1.3. CI prints the same numbers for x86-64
+after the integration tests on every run.
 
 - The peak grows with the limit: the runtime keeps more before it collects.
-- At a quarter of the CPUs the sessions pass, throttled in about 30 to 110
-  periods. At 2 CPUs a run was throttled in 2 periods at most.
+- At a quarter of the CPUs the sessions pass, throttled in about 15 to 60
+  periods. At 2 CPUs no run was throttled.
 - Not measured: a real model's context, and the build's own tools such as
   compilers and package managers.
