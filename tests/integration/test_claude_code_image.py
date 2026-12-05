@@ -16,6 +16,7 @@ Workspaces are on the test's volume, as in test_claude_code_job.
 """
 
 import asyncio
+import contextlib
 import json
 import math
 import os
@@ -35,7 +36,7 @@ from runtime.config import (
     CLAUDE_CODE_PIDS,
     ClaudeCodeConfig,
 )
-from runtime.sandbox.docker import Docker, DockerError
+from runtime.sandbox.docker import Docker, DockerError, SandboxError
 from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import KILL_MARGIN, MIB
 from runtime.worker.claude_code import (
@@ -163,7 +164,10 @@ async def run_container(
                 exit_code = None
         return Ran(exit_code, seconds, bytes(stdout), bytes(stderr).decode("utf-8", "replace"))
     finally:
-        await docker.remove(name)
+        # Not gone within the runner's wait, as a container whose PID 1 is
+        # starved of its CPU: the volume's fixture removes it.
+        with contextlib.suppress(SandboxError):
+            await docker.remove(name)
 
 
 def on_docker[T](body: Callable[[Docker], Awaitable[T]]) -> T:
