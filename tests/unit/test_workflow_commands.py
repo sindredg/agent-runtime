@@ -444,9 +444,6 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             '"$RUNNER_TEMP/checkmake" Makefile',
         ),
     ),
-    "Build the coding agent's image": (
-        ('docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code',),
-    ),
     "Measurement directory": (
         ('echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"',),
     ),
@@ -786,7 +783,9 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("image-pins.yml", "pins", "Compare the pins with their tags") in wrapped
     # It prints numbers a test wrote.
     assert ("ci.yml", "integration", "The coding agent's measured limits") in wrapped
-    assert len(wrapped) == 42
+    # It prints a package mirror's text.
+    assert ("ci.yml", "integration", "Build the coding agent's image") in wrapped
+    assert len(wrapped) == 43
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
