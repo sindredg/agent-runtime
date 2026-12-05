@@ -9,10 +9,10 @@ container starts its `timeout`.
 ## Context
 
 `timeout` shared its stdout and stderr with the command: the attach stream
-the worker reads. GNU `timeout` writes to stderr in a few cases, one of them
-after its child ends. A write to a stream nobody reads can block, and the
-deadline cannot fire while it does. A container whose worker stops reading
-would then outlive its bound.
+the worker reads. `timeout` writes to stderr in a few cases, one after its
+child ends. A write to a stream nobody reads can block, and the deadline
+cannot fire while it does. A container whose worker stops reading would then
+outlive its bound.
 
 ## Options
 
