@@ -39,12 +39,13 @@ from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     KILL_MARGIN,
     KIND_LABEL,
-    TIMEOUT_PROGRAM,
+    SHELL,
     WORKDIR,
     SandboxSettings,
     container_body,
     remove_all,
     remove_older,
+    under_timeout,
 )
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
@@ -238,26 +239,25 @@ def prepare_start(root: Path, job_id: UUID, session_id: UUID, prompt: str) -> bo
 
 def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> list[str]:
     """What the container runs: the coding agent, the prompt on stdin, ended at the deadline."""
-    return [
-        TIMEOUT_PROGRAM,
-        "--signal=KILL",
-        "--",
+    return under_timeout(
         # Whole seconds: `:g` would write a large number with an exponent.
         str(math.ceil(seconds + KILL_MARGIN)),
-        "/bin/sh",
-        "-c",
-        f'exec "$@" < {WORKDIR}/{RUNTIME}/{PROMPT}',
-        "sh",
-        "claude",
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--model",
-        model,
-        "--resume" if resume else "--session-id",
-        str(session_id),
-    ]
+        [
+            SHELL,
+            "-c",
+            f'exec "$@" < {WORKDIR}/{RUNTIME}/{PROMPT}',
+            "sh",
+            "claude",
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--model",
+            model,
+            "--resume" if resume else "--session-id",
+            str(session_id),
+        ],
+    )
 
 
 def check_same_user(user: str, uid: int | None = None) -> None:

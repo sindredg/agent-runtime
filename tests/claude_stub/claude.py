@@ -18,6 +18,7 @@ its flags and the prompt it read. What it does besides is read from
 - `sleep`: seconds to wait before the result.
 - `allocate_mib`: memory to fill before the result.
 - `exit`: the exit status. The result line still says `is_error` false.
+- `stderr`: a line to write to stderr before the result.
 - `is_error`: the result line says `is_error` true, with a text that says so.
 - `no_result`: no result line.
 - `result_size`: bytes of result text. Else the text is this start's line
@@ -123,6 +124,9 @@ def main() -> int:
     if "allocate_mib" in switches:
         filled = b"\x01" * (int(switches["allocate_mib"]) * 1024 * 1024)
         print(len(filled), file=sys.stderr)
+
+    if "stderr" in switches:
+        print(switches["stderr"], file=sys.stderr)
 
     if not switches.get("no_result"):
         if "result_size" in switches:
