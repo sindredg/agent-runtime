@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="776" height="408" viewBox="0 0 776 408" role="img" aria-labelledby="execution-layer-title execution-layer-desc">
+  <title id="execution-layer-title">The runtime as the layer under a skill and an agent</title>
+  <desc id="execution-layer-desc">A job names a skill folder, which is the workload. A general agent plans and acts on it. Under both sits the runtime core: the queue, leases, the step log, takeover, the sandbox, limits, the model proxy, and the intent and check for outside actions. Tools for one outside system, such as push, pull request and issue, are registered into the core and kept in a package of their own.</desc>
+  <rect width="776" height="408" rx="8" fill="#0d1117"/>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="16" y="40" width="744" height="64" rx="5"/>
+    <rect x="16" y="112" width="744" height="64" rx="5"/>
+    <rect x="16" y="276" width="744" height="64" rx="5"/>
+  </g>
+  <rect x="16" y="184" width="744" height="84" rx="5" fill="#3b2b25" stroke="#ffb991"/>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <g font-size="13" fill="#d6dfe9" letter-spacing="1">
+      <text x="16" y="28">WHAT A JOB RUNS ON, TOP TO BOTTOM</text>
+      <text x="744" y="66" text-anchor="end">THE WORKLOAD</text>
+      <text x="744" y="138" text-anchor="end">NOT BUILT HERE</text>
+      <text x="744" y="210" text-anchor="end" fill="#ffb991">BUILT HERE</text>
+      <text x="744" y="302" text-anchor="end">OUTSIDE THE CORE</text>
+    </g>
+    <g font-size="16" font-weight="600">
+      <text x="32" y="66">Skill folder</text>
+      <text x="32" y="138">General agent</text>
+      <text x="32" y="210" fill="#ffb991">Runtime core</text>
+      <text x="32" y="302">Outside-action tools</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="32" y="88">SKILL.md, documents, scripts. The job names it and gives the input.</text>
+      <text x="32" y="160">Plans and acts in the job's container. Claude Code today.</text>
+      <text x="32" y="232" fill="#ffb991">Queue, leases, step log, takeover, sandbox, limits, model proxy,</text>
+      <text x="32" y="252" fill="#ffb991">and the intent and check for outside actions.</text>
+      <text x="32" y="324">Push, pull request, issue. Registered into the core, kept in a package of their own.</text>
+      <text x="16" y="372">Built: the core without the model proxy, and one tool, create_issue, still inside it.</text>
+      <text x="16" y="392">Planned: the skill as a job's unit, the model proxy, tools in a package of their own.</text>
+    </g>
+  </g>
+</svg>
