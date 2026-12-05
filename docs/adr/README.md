@@ -21,7 +21,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0004](0004-fence-writes-with-the-lease-epoch-and-a-row-lock.md) | Fence a worker's writes with the lease epoch and a row lock, and accept one gap | Yes |
 | [0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md) | Rerun an interrupted tool call only when that is known to be safe. Otherwise ask a person. | Yes |
 | [0006](0006-count-takeovers-apart-from-claims.md) | Count takeovers apart from claims, and release the job when a worker is told to stop | Yes |
-| [0007](0007-security-agents-and-owasp-apts-as-the-yardstick.md) | Build for security agents, and measure the controls against OWASP APTS | [The APTS table](../apts.md). Narrowed by [0035](0035-prove-the-runtime-on-defensive-jobs-over-synthetic-data-first.md), widened by [0040](0040-run-claude-code-as-a-durable-job-kind.md). |
+| [0007](0007-security-agents-and-owasp-apts-as-the-yardstick.md) | Build for security agents, and measure the controls against OWASP APTS | [The APTS table](../apts.md). Narrowed by [0035](0035-prove-the-runtime-on-defensive-jobs-over-synthetic-data-first.md), widened by [0040](0040-run-claude-code-as-a-durable-job-kind.md) and [0046](0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md). |
 | [0008](0008-run-each-tool-call-in-its-own-container.md) | Run each tool call in its own container, started by the worker | For `run_shell` and `list_dir`. Not for `claude_code` jobs: [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md). |
 | [0009](0009-enforce-the-target-scope-in-the-network-namespace.md) | Enforce a job's target scope in the network namespace of its tools | For `run_shell` |
 | [0010](0010-one-halt-path-and-a-budget-bound.md) | Halt a job through one path, and bound a model call's tokens before it is sent | Yes |
@@ -57,6 +57,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0041](0041-let-the-fake-pick-a-turn-by-its-last-call.md) | Let a scenario pick its turn after the last tool call the fake issued. Extends 0003. | Yes, opt-in per scenario (`turn_from`). |
 | [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md) | Run a `claude_code` job in one container per claim, removed by its worker. Replaces 0008, and the stop of 0006 and 0010, for this kind. | [Yes](../claude-code-jobs.md), with a stand-in for the coding agent. The sweep and the watcher: [0043](0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md). |
 | [0043](0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md) | Sweep a `claude_code` job's containers by the database's status and epoch, and watch its workspace. Extends 0042 and 0014. | [Yes](../claude-code-jobs.md#cleanup), with a stand-in for the coding agent. |
+| [0046](0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md) | The runtime is an execution layer for skill-based agents, not an agent framework. Changes how 0040 handles skills. | In part: the core. A skill in the job, the model proxy and a tool package are planned. |
 
 There is no record 0024: it was withdrawn before anything was built.
 
