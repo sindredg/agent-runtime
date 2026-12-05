@@ -447,6 +447,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     "Docker socket group": (
         ('echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"',),
     ),
+    "Core dumps to a file": (("sudo sysctl -q -w kernel.core_pattern=core",),),
     "Paths outside the docs": (
         (
             'if [ "$EVENT" = pull_request ] && [ "$BASE" = main ]; then',
