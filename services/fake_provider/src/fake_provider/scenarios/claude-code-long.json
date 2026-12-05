@@ -1,8 +1,8 @@
 {
-  "description": "For the coding agent's image: 30 reads of a 120 KB file, then the container's cgroup peaks.",
+  "description": "For the coding agent's image: 30 reads of a 128,000-byte file, then the container's cgroup peaks.",
   "turn_from": "last_call",
   "turns": [
-    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "seq -f 'line %06g of a long file that the model reads again and again' 1 2000 > /workspace/big.txt; wc -c /workspace/big.txt", "description": "A 120 KB file"}}]},
+    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "seq -f 'line %06g of a long file that the model reads again and again' 1 2000 > /workspace/big.txt; wc -c /workspace/big.txt", "description": "A 128,000-byte file"}}]},
     {"content": [{"type": "text", "text": "Reading it again, pass 0."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
     {"content": [{"type": "text", "text": "Reading it again, pass 1."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
     {"content": [{"type": "text", "text": "Reading it again, pass 2."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
@@ -33,7 +33,7 @@
     {"content": [{"type": "text", "text": "Reading it again, pass 27."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
     {"content": [{"type": "text", "text": "Reading it again, pass 28."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
     {"content": [{"type": "text", "text": "Reading it again, pass 29."}, {"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/big.txt"}}]},
-    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "printf 'memory.peak %s\\npids.peak %s\\npids.events.max %s\\n' \"$(cat /sys/fs/cgroup/memory.peak)\" \"$(cat /sys/fs/cgroup/pids.peak)\" \"$(sed -n 's/^max //p' /sys/fs/cgroup/pids.events)\"; grep -E '^(anon|file) ' /sys/fs/cgroup/memory.stat; grep -E '^(usage_usec|nr_throttled|throttled_usec) ' /sys/fs/cgroup/cpu.stat; printf 'arch %s\\n' \"$(uname -m)\"", "description": "The container's peaks"}}]},
+    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "printf 'memory.peak %s\\npids.peak %s\\npids.events.max %s\\n' \"$(cat /sys/fs/cgroup/memory.peak)\" \"$(cat /sys/fs/cgroup/pids.peak)\" \"$(sed -n 's/^max //p' /sys/fs/cgroup/pids.events)\"; grep -E '^(anon|file) ' /sys/fs/cgroup/memory.stat; grep -E '^oom_kill ' /sys/fs/cgroup/memory.events; grep -E '^(usage_usec|nr_throttled|throttled_usec) ' /sys/fs/cgroup/cpu.stat; printf 'arch %s\\n' \"$(uname -m)\"", "description": "The container's peaks"}}]},
     {"content": [{"type": "text", "text": "The file was read 30 times. The job is done."}]}
   ]
 }

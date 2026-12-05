@@ -8,7 +8,7 @@
     {"content": [{"type": "tool_use", "name": "Read", "input": {"file_path": "/workspace/app/main.py"}}]},
     {"content": [{"type": "tool_use", "name": "Edit", "input": {"file_path": "/workspace/app/main.py", "old_string": "hello", "new_string": "hi"}}]},
     {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "for i in 1 2 3 4 5 6 7 8; do (sleep 2 &); done; seq 1 200000 | sort -n | tail -1", "description": "Orphans and a pipe"}}]},
-    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "printf 'memory.peak %s\\npids.peak %s\\npids.events.max %s\\n' \"$(cat /sys/fs/cgroup/memory.peak)\" \"$(cat /sys/fs/cgroup/pids.peak)\" \"$(sed -n 's/^max //p' /sys/fs/cgroup/pids.events)\"; grep -E '^(anon|file) ' /sys/fs/cgroup/memory.stat; grep -E '^(usage_usec|nr_throttled|throttled_usec) ' /sys/fs/cgroup/cpu.stat; printf 'arch %s\\n' \"$(uname -m)\"", "description": "The container's peaks"}}]},
+    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "printf 'memory.peak %s\\npids.peak %s\\npids.events.max %s\\n' \"$(cat /sys/fs/cgroup/memory.peak)\" \"$(cat /sys/fs/cgroup/pids.peak)\" \"$(sed -n 's/^max //p' /sys/fs/cgroup/pids.events)\"; grep -E '^(anon|file) ' /sys/fs/cgroup/memory.stat; grep -E '^oom_kill ' /sys/fs/cgroup/memory.events; grep -E '^(usage_usec|nr_throttled|throttled_usec) ' /sys/fs/cgroup/cpu.stat; printf 'arch %s\\n' \"$(uname -m)\"", "description": "The container's peaks"}}]},
     {"content": [{"type": "text", "text": "Each tool ran once. The job is done."}]}
   ]
 }
