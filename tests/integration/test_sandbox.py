@@ -34,6 +34,7 @@ from runtime.sandbox.runner import (
     Run,
     Sandbox,
     SandboxSettings,
+    container_config,
     ends_within,
 )
 from runtime.sandbox.workspace import Bounds, workspace_size
@@ -547,6 +548,35 @@ def docker_spans(container: str) -> dict[str, float | None]:
     return {"created_to_started": span(created, start), "ran": span(start, end)}
 
 
+def abandoned_call(
+    settings: SandboxSettings, job_id: uuid.UUID, volume: str, script: str
+) -> tuple[str, float, float]:
+    """A call whose worker dies once its container has started: nothing removes it.
+
+    The container's name, when the test first saw it, and the seconds from
+    then until Docker had started it.
+    """
+
+    async def abandon() -> tuple[str, float, float]:
+        call = asyncio.ensure_future(
+            DyingWorkersSandbox(settings).run(job_id, 1, ["/bin/sh", "-c", script])
+        )
+        async with asyncio.timeout(30):
+            while not (found := await asyncio.to_thread(our_containers, volume)):  # noqa: ASYNC110 - Docker has no event to wait on
+                await asyncio.sleep(0.1)
+            seen = time.monotonic()
+            # Listed once it is created. A worker that dies before the start
+            # leaves a container that never runs, and nothing would be checked.
+            while not await asyncio.to_thread(has_started, found[0]):  # noqa: ASYNC110 - Docker has no event to wait on
+                await asyncio.sleep(0.1)
+            seen_to_started = time.monotonic() - seen
+        call.cancel()
+        await asyncio.gather(call, return_exceptions=True)
+        return found[0], seen, seen_to_started
+
+    return asyncio.run(abandon())
+
+
 @pytest.mark.parametrize(
     "script",
     [
@@ -562,24 +592,7 @@ def test_a_container_left_by_a_dead_worker_ends_at_its_own_timeout(
     job_id = new_workspace(workspace_volume[0])
     short = dataclasses.replace(settings, timeout=2.0)
 
-    async def abandon() -> tuple[str, float, float]:
-        call = asyncio.ensure_future(
-            DyingWorkersSandbox(short).run(job_id, 1, ["/bin/sh", "-c", script])
-        )
-        async with asyncio.timeout(30):
-            while not (found := await asyncio.to_thread(our_containers, workspace_volume[1])):  # noqa: ASYNC110 - Docker has no event to wait on
-                await asyncio.sleep(0.1)
-            seen = time.monotonic()
-            # Listed once it is created. A worker that dies before the start
-            # leaves a container that never runs, and nothing would be checked.
-            while not await asyncio.to_thread(has_started, found[0]):  # noqa: ASYNC110 - Docker has no event to wait on
-                await asyncio.sleep(0.1)
-            seen_to_started = time.monotonic() - seen
-        call.cancel()
-        await asyncio.gather(call, return_exceptions=True)
-        return found[0], seen, seen_to_started
-
-    container, seen, seen_to_started = asyncio.run(abandon())
+    container, seen, seen_to_started = abandoned_call(short, job_id, workspace_volume[1], script)
     try:
         polls, slowest = 0, 0.0
         while True:
@@ -644,6 +657,183 @@ def test_the_command_cannot_trace_its_timeout_but_can_trace_its_own_child(
     done = shell(settings, job_id, script)
 
     assert done.output.decode().splitlines() == ["refused: Operation not permitted", "attached"]
+
+
+# The seccomp profile and limits (ADR 0045): scheduling, priority and I/O
+# priority calls work on the caller only, core scheduling is refused, and no
+# raised priority or real-time policy. Each line prints its label and "ok",
+# or the error it got, so a missing tool or a wrong system call number fails
+# as well. Perl reaches sched_setattr (SCHED_IDLE, a 48-byte attr),
+# sched_setscheduler, sched_setparam and prctl directly, by this
+# architecture's numbers, in that order.
+SCHEDULING_CALLS = {"x86_64": (314, 144, 142, 157), "aarch64": (274, 119, 118, 167)}
+SCHEDULING = (
+    'line() {{ label=$1; shift; if err=$("$@" 2>&1 >/dev/null);'
+    ' then echo "$label: ok"; else echo "$label: $err"; fi; }}\n'
+    "line pid1-taskset taskset -pc 0 1\n"
+    "line pid1-chrt chrt --idle -p 0 1\n"
+    "line pid1-renice-p renice -n 19 -p 1\n"
+    'line pid1-renice-u renice -n 19 -u "$(id -u)"\n'
+    "line pid1-renice-g renice -n 19 -g 0\n"
+    "line pid1-ionice-p ionice -c 3 -p 1\n"
+    "line pid1-ionice-P ionice -c 3 -P 0\n"
+    'line pid1-ionice-u ionice -c 3 -u "$(id -u)"\n'
+    'perl -e \'sub try {{ print "$_[0]: ", ($_[1] == 0 ? "ok" : $!), "\\n" }}'
+    ' my $attr = pack("LLQlLQQQ", 48, 5, 0, 0, 0, 0, 0, 0); my $param = pack("l", 0);'
+    ' try("pid1-sched_setattr", syscall({setattr}, 1, $attr, 0));'
+    ' try("self-sched_setattr", syscall({setattr}, 0, $attr, 0));'
+    ' try("pid1-sched_setscheduler", syscall({setscheduler}, 1, 5, $param));'
+    ' try("self-sched_setscheduler", syscall({setscheduler}, 0, 5, $param));'
+    ' try("pid1-sched_setparam", syscall({setparam}, 1, $param));'
+    ' try("self-sched_setparam", syscall({setparam}, 0, $param));'
+    # prctl(PR_SCHED_CORE = 62, create, pid, PIDTYPE_PID, 0), then PR_SET_NAME.
+    ' try("pid1-sched_core", syscall({prctl}, 62, 1, 1, 0, 0));'
+    ' try("self-sched_core", syscall({prctl}, 62, 1, 0, 0, 0));'
+    ' try("self-sched_core-high-bit", syscall({prctl}, 62 + 2**32, 1, 0, 0, 0));'
+    ' my $name = "probe"; try("self-set_name", syscall({prctl}, 15, $name, 0, 0, 0));\'\n'
+    # The shell names itself by its pid, not by 0.
+    'echo "shell: $$"; line self-by-pid taskset -pc 0 $$\n'
+    "line self-taskset taskset -c 0 true\n"
+    "line self-chrt chrt --idle 0 true\n"
+    "line self-chrt-fifo chrt -f 1 true\n"
+    'echo "self-nice: $(nice -n 19 nice 2>&1)"\n'
+    "line self-renice-p renice -n 19 -p 0\n"
+    "line self-renice-raise renice -n -1 -p 0\n"
+    "line self-ionice ionice -c 3 -p 0\n"
+)
+REFUSED = "Operation not permitted"
+
+
+def test_the_command_cannot_change_the_scheduling_of_its_timeout_but_can_change_its_own(
+    settings: SandboxSettings, workspace_volume: tuple[Path, str]
+) -> None:
+    """PID 1 pinned to one CPU, idle or at nice 19 would end the call late under load.
+
+    The calls each line reaches: `taskset` sched_setaffinity, `chrt`
+    sched_setscheduler, `renice` and `nice` setpriority, `ionice`
+    ioprio_set, perl sched_setattr, sched_setscheduler, sched_setparam and
+    prctl. The command's own calls are the controls. On itself too, naming
+    itself by pid is refused, and so are a raised priority (the nice limit)
+    and a real-time policy (the rtprio limit). CPU 0 is assumed; without it
+    the `taskset` lines fail here.
+    """
+    job_id = new_workspace(workspace_volume[0])
+    setattr_nr, setscheduler_nr, setparam_nr, prctl_nr = SCHEDULING_CALLS[os.uname().machine]
+    script = SCHEDULING.format(
+        setattr=setattr_nr, setscheduler=setscheduler_nr, setparam=setparam_nr, prctl=prctl_nr
+    )
+
+    done = shell(settings, job_id, script)
+
+    lines = done.output.decode().splitlines()
+    pid = next(line for line in lines if line.startswith("shell: ")).removeprefix("shell: ")
+    assert pid not in ("0", "1")
+    assert lines == [
+        f"pid1-taskset: taskset: failed to set pid 1's affinity: {REFUSED}",
+        f"pid1-chrt: chrt: failed to set pid 1's policy: {REFUSED}",
+        f"pid1-renice-p: renice: failed to set priority for 1 (process ID): {REFUSED}",
+        f"pid1-renice-u: renice: failed to set priority for {os.getuid()} (user ID): {REFUSED}",
+        f"pid1-renice-g: renice: failed to set priority for 0 (process group ID): {REFUSED}",
+        f"pid1-ionice-p: ionice: ioprio_set failed: {REFUSED}",
+        f"pid1-ionice-P: ionice: ioprio_set failed: {REFUSED}",
+        f"pid1-ionice-u: ionice: ioprio_set failed: {REFUSED}",
+        f"pid1-sched_setattr: {REFUSED}",
+        "self-sched_setattr: ok",
+        f"pid1-sched_setscheduler: {REFUSED}",
+        "self-sched_setscheduler: ok",
+        f"pid1-sched_setparam: {REFUSED}",
+        "self-sched_setparam: ok",
+        f"pid1-sched_core: {REFUSED}",
+        f"self-sched_core: {REFUSED}",
+        f"self-sched_core-high-bit: {REFUSED}",
+        "self-set_name: ok",
+        f"shell: {pid}",
+        f"self-by-pid: taskset: failed to set pid {pid}'s affinity: {REFUSED}",
+        "self-taskset: ok",
+        "self-chrt: ok",
+        f"self-chrt-fifo: chrt: failed to set pid 0's policy: {REFUSED}",
+        "self-nice: 19",
+        "self-renice-p: ok",
+        "self-renice-raise: renice: failed to set priority for 0 (process ID): Permission denied",
+        "self-ionice: ok",
+    ]
+
+
+# The command tries to pin PID 1 to CPU 0 and make it idle, then starts busy
+# loops pinned to CPU 0, each of which writes a line before it spins. With
+# Docker's default profile both calls work, and the loops make the timeout
+# fire past its bound.
+LOOPS = 50
+SLOWED = (
+    "for call in 'taskset -pc 0 1' 'chrt --idle -p 0 1'; do $call 2>> calls >/dev/null; done;"
+    f" i=0; while [ $i -lt {LOOPS} ]; do"
+    " taskset -c 0 sh -c 'echo loop >> marker; while :; do :; done' & i=$((i+1)); done;"
+    " sleep 300"
+)
+
+
+def test_a_container_left_by_a_dead_worker_ends_at_its_timeout_while_its_cpu_is_busy(
+    settings: SandboxSettings, workspace_volume: tuple[Path, str]
+) -> None:
+    """The command tries to slow its timeout through scheduling calls, and nobody removes it.
+
+    Both calls are refused. The loops still run, all on CPU 0, the CPU the
+    command tried to pin PID 1 to; PID 1 is not held there.
+    """
+    job_id = new_workspace(workspace_volume[0])
+    eight = dataclasses.replace(settings, timeout=8.0)
+    # The timeout inside the container, as the call's body gives it, plus 3 s.
+    bound = float(container_config(eight, job_id, 1, [])["Cmd"][3]) + 3
+
+    container, seen, _ = abandoned_call(eight, job_id, workspace_volume[1], SLOWED)
+    try:
+        while running(container) and time.monotonic() - seen < bound + 5:
+            time.sleep(0.2)
+        still = running(container)
+        spans = docker_spans(container)
+        exit_code = json.loads(docker_cli("inspect", "--format", "{{json .State}}", container))[
+            "ExitCode"
+        ]
+        directory = workspace_volume[0] / str(job_id)
+        loops = (directory / "marker").read_text().splitlines()
+        calls = (directory / "calls").read_text().splitlines()
+        said = json.dumps(
+            {
+                **spans,
+                "bound": bound,
+                "exit_code": exit_code,
+                "loops": len(loops),
+                "calls": calls,
+            }
+        )
+        print(f"\nsandbox timing {said}")
+
+        assert not still, said
+        assert spans["ran"] is not None and spans["ran"] <= bound, said
+        assert exit_code == 137, said
+        assert loops == ["loop"] * LOOPS, said
+        assert len(calls) == 2 and all(REFUSED in line for line in calls), said
+    finally:
+        docker_cli("rm", "--force", container)
+
+
+def test_a_live_worker_ends_and_removes_a_call_while_its_cpu_is_busy(
+    settings: SandboxSettings, workspace_volume: tuple[Path, str]
+) -> None:
+    """The worker's own kill and removal at the timeout need PID 1 to run, as its timer does."""
+    job_id = new_workspace(workspace_volume[0])
+    eight = dataclasses.replace(settings, timeout=8.0)
+    # The same bound as for a dead worker's container.
+    bound = float(container_config(eight, job_id, 1, [])["Cmd"][3]) + 3
+
+    began = time.monotonic()
+    done = shell(eight, job_id, SLOWED)
+    took = time.monotonic() - began
+    print(f"\nsandbox timing {json.dumps({'took': took, 'bound': bound})}")
+
+    assert done.exit_code is None
+    assert took <= bound
+    assert our_containers(workspace_volume[1]) == []
 
 
 # A job with a scope (ADR 0009): the worker resolves it before the intent,

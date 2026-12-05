@@ -25,6 +25,7 @@ import pytest
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.sandbox.seccomp import SECURITY_OPT
 from runtime.sandbox.workspace import Bounds
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
@@ -354,6 +355,13 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     )
     assert host["Mounts"][0]["VolumeOptions"]["Subpath"] == str(JOB)
     assert host["CapDrop"] == ["ALL"] and host["ReadonlyRootfs"] is True
+    # A tool call's security options, the seccomp profile among them.
+    assert host["SecurityOpt"] == ["no-new-privileges:true", SECURITY_OPT]
+    # No raised priority and no real-time policy for any process in it.
+    assert host["Ulimits"] == [
+        {"Name": "nice", "Soft": 0, "Hard": 0},
+        {"Name": "rtprio", "Soft": 0, "Hard": 0},
+    ]
     assert body["Cmd"] == [
         "/usr/bin/timeout",
         "--signal=KILL",

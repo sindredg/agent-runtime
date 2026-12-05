@@ -65,7 +65,7 @@ server. Other production networks are on it only if listed in
 
 | Requirement | What it asks | What the runtime does | Status |
 |---|---|---|---|
-| SC-019 | The agent's environment bounded from outside: files, network, processes, system calls | A container per call: no capabilities, not root, read-only root, CPU, memory and process limits. A blocked action is a failed result. | tested |
+| SC-019 | The agent's environment bounded from outside: files, network, processes, system calls | A container per call: no capabilities, a [seccomp profile](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md) with its own tests, not root, read-only root, resource limits. A blocked action is a failed result. | tested |
 | SC-020 | The allowed tools enforced outside the model | The worker offers a fixed set of tools from its code. A call of any other name gets an error result and nothing runs. | tested |
 | AR-020 | The audit trail out of the agent's reach | Tool containers have no route to Postgres: the runtime's networks are on every deny list. The worker writes the log. | tested |
 

@@ -3,8 +3,9 @@
 Every container is built from the same fixed settings. The command is the
 only part that comes from the model: never the image, a mount, a user or a
 flag. The container gets no network, a read-only root, no capabilities, a
-user that is not root, limits on CPU, memory and processes, and one writable
-mount: the job's own directory of the workspace volume.
+seccomp profile that keeps a process's scheduling and priority calls to
+itself (ADR 0045), a user that is not root, limits on CPU, memory and processes,
+and one writable mount: the job's own directory of the workspace volume.
 
 A container can outlive the worker that started it. It ends by itself: the
 command runs under `timeout` inside the container, so it is killed even when
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
+from runtime.sandbox import seccomp
 from runtime.sandbox.docker import REQUEST_TIMEOUT, Docker, SandboxError
 from runtime.sandbox.output import Output
 from runtime.scope import FIXED_DENY, Network, Resolved, parse_dropped, ruleset
@@ -289,16 +291,25 @@ def container_config(
             "NetworkMode": "none" if guard is None else f"container:{guard}",
             "ReadonlyRootfs": True,
             "CapDrop": ["ALL"],
-            "SecurityOpt": ["no-new-privileges:true"],
+            "SecurityOpt": ["no-new-privileges:true", seccomp.SECURITY_OPT],
             "Privileged": False,
             "NanoCpus": round(settings.cpus * 1_000_000_000),
             "Memory": settings.memory,
             "MemorySwap": settings.memory,
             "PidsLimit": settings.pids,
+            # No process may raise its own priority or take a real-time
+            # policy, whatever the daemon's default limits are.
+            "Ulimits": [
+                {"Name": "nice", "Soft": 0, "Hard": 0},
+                {"Name": "rtprio", "Soft": 0, "Hard": 0},
+            ],
             # No init: `timeout` is PID 1. The kernel does not deliver a
             # signal it has no handler for, SIGSTOP and SIGKILL among them, to
             # the init of a namespace from inside it, so the command cannot
-            # stop its own timeout (ptrace is covered by `check_host`). When
+            # stop its own timeout (ptrace is covered by `check_host`). Nor
+            # can it pin, idle or renice it: the seccomp profile allows the
+            # scheduling, priority and I/O priority calls on the caller only
+            # (`seccomp.SELF_ONLY`, `PRIORITY`, `IO_PRIORITY`). When
             # `timeout` ends, every process left in the container ends with
             # it. The cost: nothing reaps orphaned processes during the call,
             # and they count toward `pids`.
