@@ -64,10 +64,11 @@ conversation.
 - `create_issue` and the tracker clients move out of the runtime's package
   ([issue 393](https://github.com/sindredg/agent-runtime/issues/393)). Until
   then rule 1 does not hold for them.
-- Besides the result of a tool call, with its fixed texts for a denied or
-  failed call, the runtime writes into a conversation in two places. One is
-  the summary request of kind `agent`, off by default. The other is the fixed
-  line that resumes a `claude_code` session. No more are added.
+- Besides a tool call's result, with its fixed texts for a denied or failed
+  call, the runtime writes into a conversation in two places. One is the
+  summary of kind `agent`, off by default: its request and the line that
+  opens the next window. The other is the line that resumes a `claude_code`
+  session. No more are added.
 - The summary step
   ([0033](0033-summarise-a-long-conversation-as-a-step.md)) is an exception
   to rule 4 that stays: it keeps state for the model, in the core, as a step
