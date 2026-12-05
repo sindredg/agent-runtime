@@ -39,12 +39,13 @@ from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     KILL_MARGIN,
     KIND_LABEL,
-    TIMEOUT_PROGRAM,
+    SHELL,
     WORKDIR,
     SandboxSettings,
-    container_config,
+    container_body,
     remove_all,
     remove_older,
+    under_timeout,
 )
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
@@ -252,34 +253,33 @@ def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> li
 
     `timeout` is PID 1 and `tini` its child, which starts the coding agent.
     """
-    return [
-        TIMEOUT_PROGRAM,
-        "--signal=KILL",
-        "--",
+    return under_timeout(
         # Whole seconds: `:g` would write a large number with an exponent.
         str(math.ceil(seconds + KILL_MARGIN)),
-        TINI_PROGRAM,
-        "-s",
-        "--",
-        "/bin/sh",
-        "-c",
-        f'exec "$@" < {WORKDIR}/{RUNTIME}/{PROMPT}',
-        "sh",
-        "claude",
-        "-p",
-        "--output-format",
-        "stream-json",
-        "--verbose",
-        "--permission-mode",
-        PERMISSION_MODE,
-        "--tools",
-        ",".join(TOOLS),
-        "--strict-mcp-config",
-        "--model",
-        model,
-        "--resume" if resume else "--session-id",
-        str(session_id),
-    ]
+        [
+            TINI_PROGRAM,
+            "-s",
+            "--",
+            SHELL,
+            "-c",
+            f'exec "$@" < {WORKDIR}/{RUNTIME}/{PROMPT}',
+            "sh",
+            "claude",
+            "-p",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--permission-mode",
+            PERMISSION_MODE,
+            "--tools",
+            ",".join(TOOLS),
+            "--strict-mcp-config",
+            "--model",
+            model,
+            "--resume" if resume else "--session-id",
+            str(session_id),
+        ],
+    )
 
 
 def check_same_user(user: str, uid: int | None = None) -> None:
@@ -366,8 +366,7 @@ class ClaudeCode:
             memory=self.config.memory,
             pids=self.config.pids,
         )
-        body = container_config(settings, job_id, lease_epoch, [])
-        body["Cmd"] = cmd
+        body = container_body(settings, job_id, lease_epoch, cmd)
         body["Env"] = [f"HOME={WORKDIR}/{HOME}", *ENVIRONMENT]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
         body["HostConfig"]["Init"] = False

@@ -100,7 +100,8 @@ flowchart LR
 | Stop margin | 5 s | For the steps before and after the call, and for handing the job back |
 
 - The command also runs under `timeout` inside the container, at the timeout
-  plus 2 s. A container whose worker is gone ends by itself.
+  plus 2 s. A container whose worker is gone ends by itself. A shell starts
+  `timeout` with its own stderr on `/dev/null`.
 - The worker refuses to start unless `call_within` plus the stop margin fits
   in `STOP_GRACE_SECONDS`, and unless it can connect to the Docker socket.
 - A call that Docker holds up past its bound fails: as a command that did not
@@ -114,20 +115,19 @@ flowchart LR
 - When `timeout` exits, every process left in the container ends.
 - ptrace could stop it too. A worker with the sandbox refuses to start on a
   host where `kernel.yama.ptrace_scope` is 0 or Yama is missing.
-- Nor can it pin, idle or renice `timeout` ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)).
+- Nor can it pin, idle or renice `timeout` ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)),
+  or block it on unread output ([ADR 0047](adr/0047-give-timeout-no-write-that-can-block-its-deadline.md)).
 - Nothing reaps orphaned processes during a call. They count toward the 64.
 
 ## The result
 
 The worker reads stdout and stderr from the attach stream as one stream and
-keeps the first 64 KiB. The result is, in this order:
+keeps the first 64 KiB. The result, at most 64 KiB in all, is in this order:
 
 1. The output. Invalid UTF-8 and NUL bytes become U+FFFD.
 2. A note if the output was cut.
 3. The exit status or the timeout.
 4. For a scoped call, the number of packets its guard dropped, if any.
-
-The whole text is at most 64 KiB.
 
 | What happened | The result |
 |---|---|

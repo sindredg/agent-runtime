@@ -1117,8 +1117,8 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
             Edit(
                 RUNNER,
-                '            f"{settings.timeout + KILL_MARGIN:g}",\n',
-                '            "86400",  # switched off\n',
+                '    cmd = under_timeout(f"{settings.timeout + KILL_MARGIN:g}", argv)\n',
+                '    cmd = under_timeout("86400", argv)  # switched off\n',
             ),
         ),
         stack="up",
