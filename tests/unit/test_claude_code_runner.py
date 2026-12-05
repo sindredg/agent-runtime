@@ -336,7 +336,11 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     assert body["Image"] == "claude-code:test"
     assert body["User"] == "10001:10001"
     assert body["WorkingDir"] == "/workspace"
-    assert body["Env"] == ["HOME=/workspace/.home"]
+    assert body["Env"] == [
+        "HOME=/workspace/.home",
+        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
+        "DISABLE_AUTOUPDATER=1",
+    ]
     assert body["Labels"] == {
         LABEL: "1",
         JOB_LABEL: str(JOB),
@@ -344,7 +348,8 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         KIND_LABEL: "claude_code",
     }
     host = body["HostConfig"]
-    assert host["Init"] is True
+    # `timeout` is PID 1, not an init of Docker's: the agent cannot stop it.
+    assert host["Init"] is False
     assert host["NetworkMode"] == "none"
     assert body["NetworkDisabled"] is True
     assert (host["Memory"], host["MemorySwap"], host["PidsLimit"], host["NanoCpus"]) == (
@@ -370,6 +375,9 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         'exec 3>&2 2>/dev/null; exec /usr/bin/timeout --signal=KILL -- "$0"'
         ' /bin/sh -c \'exec 2>&3 3>&-; exec "$@"\' sh "$@"',
         "602",
+        "/usr/bin/tini",
+        "-s",
+        "--",
         "/bin/sh",
         "-c",
         'exec "$@" < /workspace/.runtime/prompt',
@@ -379,6 +387,11 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         "--output-format",
         "stream-json",
         "--verbose",
+        "--permission-mode",
+        "bypassPermissions",
+        "--tools",
+        "Bash,Edit,Read,Write,Glob,Grep",
+        "--strict-mcp-config",
         "--model",
         "opus-ish",
         "--session-id",

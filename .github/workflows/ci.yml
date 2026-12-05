@@ -145,7 +145,7 @@ jobs:
           echo "$HADOLINT_SHA256  $RUNNER_TEMP/hadolint" | sha256sum --check --strict
           chmod +x "$RUNNER_TEMP/hadolint"
           "$RUNNER_TEMP/hadolint" Dockerfile images/sandbox/Dockerfile images/guard/Dockerfile \
-            tests/claude_stub/Dockerfile
+            images/claude-code/Dockerfile tests/claude_stub/Dockerfile
       - name: checkmake
         run: |
           curl -fsSL -o "$RUNNER_TEMP/checkmake" \
@@ -194,6 +194,9 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
+    env:
+      # The coding agent's image that the tests of its real command line run.
+      CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -222,12 +225,38 @@ jobs:
           echo "::stop-commands::$token"
           make up
           echo "::$token::"
+      # In its own step: a failed download of the command line fails here,
+      # before any test. It prints a mirror's text, so it is wrapped.
+      - name: Build the coding agent's image
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
+          echo "::$token::"
+      # Where the test of the coding agent's limits writes its numbers.
+      - name: Measurement directory
+        run: echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"
       - name: Integration tests
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           uv run --frozen pytest -v tests/integration
+          echo "::$token::"
+      # Printed also after a failure: a quarter run that fails raises a default.
+      - name: The coding agent's measured limits
+        if: always()
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          limits="$CLAUDE_CODE_MEASURE_DIR/claude-code-limits.json"
+          if [ -f "$limits" ]; then
+            cat "$limits"
+          else
+            echo "No measured limits: the limits test did not write them."
+          fi
           echo "::$token::"
       - name: Service logs
         if: failure()

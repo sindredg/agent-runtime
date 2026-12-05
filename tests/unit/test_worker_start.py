@@ -140,6 +140,28 @@ def test_an_agent_worker_does_not_compare_the_uids(monkeypatch: pytest.MonkeyPat
         start(monkeypatch, {**CLAUDE_CODE, "WORKER_KINDS": "agent"})
 
 
+@pytest.mark.parametrize("kinds", ["agent", "claude_code"])
+def test_a_sandbox_worker_on_a_host_that_fails_its_check_stops_before_the_database(
+    monkeypatch: pytest.MonkeyPatch, kinds: str
+) -> None:
+    """A host where ptrace could stop `timeout` runs no worker with the sandbox, of either kind."""
+
+    def refused() -> None:
+        raise SandboxError("kernel.yama.ptrace_scope is 0")
+
+    def engine(url: str) -> Any:
+        raise Reached
+
+    monkeypatch.setattr(worker_main, "check_host", refused)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+    monkeypatch.setattr(worker_main, "worker_engine", engine)
+
+    config = WorkerConfig.from_env({**ENV, **CLAUDE_CODE, "WORKER_KINDS": kinds})
+    with pytest.raises(SandboxError, match="ptrace_scope"):
+        asyncio.run(worker_main.run(config))
+
+
 def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -4,7 +4,9 @@
 It does what the real one was seen to do, without a model: the flags the
 worker passes, a `system/init` line and a final `result` line on stdout, the
 session file under HOME, and the two refusals of a session id. It reads the
-prompt from stdin and fails when there is none.
+prompt from stdin and fails when there is none. It also fails when the
+worker's permission mode, tool list, MCP flag or environment is not as
+REQUIRED says: a test of the worker then sees the change.
 
 Each start appends one line to `stub-starts.jsonl` in the working directory:
 its flags and the prompt it read. What it does besides is read from
@@ -35,6 +37,13 @@ from typing import Any
 
 STARTS = Path("stub-starts.jsonl")
 SWITCHES = Path("stub.json")
+# What the worker passes on every start, flags and environment.
+REQUIRED = {
+    "--permission-mode": "bypassPermissions",
+    "--tools": "Bash,Edit,Read,Write,Glob,Grep",
+    "--strict-mcp-config": "",
+}
+REQUIRED_ENV = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}
 
 
 def flags(argv: list[str]) -> dict[str, str]:
@@ -42,9 +51,16 @@ def flags(argv: list[str]) -> dict[str, str]:
     found: dict[str, str] = {}
     args = iter(argv)
     for arg in args:
-        if arg in ("-p", "--verbose"):
+        if arg in ("-p", "--verbose", "--strict-mcp-config"):
             found[arg] = ""
-        elif arg in ("--output-format", "--model", "--session-id", "--resume"):
+        elif arg in (
+            "--output-format",
+            "--model",
+            "--session-id",
+            "--resume",
+            "--permission-mode",
+            "--tools",
+        ):
             found[arg] = next(args)
         else:
             sys.exit(f"error: unknown option '{arg}'")
@@ -59,6 +75,12 @@ def main() -> int:
     given = flags(sys.argv[1:])
     if given.get("--output-format") != "stream-json" or "-p" not in given:
         sys.exit("error: the stub speaks only -p with --output-format stream-json")
+    for flag, value in REQUIRED.items():
+        if given.get(flag) != value:
+            sys.exit(f"error: the stub needs {flag} {value!r}, got {given.get(flag)!r}")
+    for name, value in REQUIRED_ENV.items():
+        if os.environ.get(name) != value:
+            sys.exit(f"error: the stub needs {name}={value}, got {os.environ.get(name)!r}")
     prompt = sys.stdin.read()
     if not prompt:
         sys.exit("Error: Input must be provided either through stdin or as a prompt argument")

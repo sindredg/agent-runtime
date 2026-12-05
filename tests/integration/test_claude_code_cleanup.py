@@ -449,8 +449,8 @@ def test_a_worker_without_the_kind_keeps_a_final_claude_code_jobs_workspace(
 
 
 def test_a_container_whose_worker_is_gone_ends_at_the_jobs_deadline(claude: Claude) -> None:
-    """Nothing removes it: `timeout` inside it ends it. A coding agent that stops that
-    `timeout` is not covered (ADR 0042): the stub does not try."""
+    """Nothing removes it: `timeout`, its PID 1, ends it. That this holds when the
+    real coding agent stops every `timeout` it sees: test_claude_code_image."""
     left = 3.0
 
     async def time_left(engine: AsyncEngine, deadline: datetime) -> float:

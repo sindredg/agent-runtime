@@ -57,7 +57,7 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     assert with_digest <= set(files)
     # Every digest in those files is read as a pin.
     digests = sum(len(IMAGE_DIGEST.findall(path.read_bytes())) for path in files)
-    assert sum(len(places) for places in found.values()) == digests == 8
+    assert sum(len(places) for places in found.values()) == digests == 10
     assert {pin.name for pin in found} == {
         "ghcr.io/astral-sh/uv",
         "python",
@@ -68,9 +68,36 @@ def test_every_pinned_image_of_the_repository_is_read(pins: ModuleType) -> None:
     # One pin in two files is one lookup that names both.
     debian = next(pin for pin in found if pin.name == "debian")
     assert [place.split(":")[0] for place in found[debian]] == [
+        "images/claude-code/Dockerfile",
+        "images/claude-code/Dockerfile",
         "images/guard/Dockerfile",
         "images/sandbox/Dockerfile",
     ]
+
+
+# An ADD of a URL, its continued lines joined; BuildKit checks the sum it names.
+DOWNLOAD = re.compile(r"^ADD\s.*\bhttps?://", re.IGNORECASE)
+CHECKSUM = re.compile(r"^ADD\s+(?:--\S+\s+)*--checksum=sha256:[0-9a-f]{64}\s", re.IGNORECASE)
+
+
+def instructions(text: str) -> list[str]:
+    """A Dockerfile's instructions, each on one line, comments left out."""
+    lines = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+    joined = re.sub(r"\\\n", " ", "\n".join(lines))
+    return [line.strip() for line in joined.splitlines() if line.strip()]
+
+
+def test_every_download_in_a_dockerfile_names_its_sha256() -> None:
+    downloads = {
+        (path.relative_to(ROOT).as_posix(), line)
+        for path in tracked()
+        if path.name == "Dockerfile"
+        for line in instructions(path.read_text())
+        if DOWNLOAD.search(line)
+    }
+    assert [place for place, line in sorted(downloads) if not CHECKSUM.search(line)] == []
+    # The coding agent's command line, one download per platform.
+    assert sorted(place for place, _ in downloads) == ["images/claude-code/Dockerfile"] * 2
 
 
 def test_a_dated_tag_is_compared_with_the_tag_that_moves(pins: ModuleType) -> None:

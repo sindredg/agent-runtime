@@ -90,18 +90,23 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs, with `/bin/sh` and `/usr/bin/timeout` |
-| `CLAUDE_CODE_MEMORY_MIB` | 256 | Memory limit of the container. At least 6. |
-| `CLAUDE_CODE_PIDS` | 64 | Processes the container may hold |
-| `CLAUDE_CODE_CPUS` | 1 | CPUs the container may use. At least 0.01. |
+| `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs. It must hold `/bin/sh`, `/usr/bin/tini` and GNU coreutils' `timeout` at `/usr/bin/timeout`. |
+| `CLAUDE_CODE_MEMORY_MIB` | 1024 | Memory limit of the container. At least 6. |
+| `CLAUDE_CODE_PIDS` | 256 | Processes the container may hold |
+| `CLAUDE_CODE_CPUS` | 2 | CPUs the container may use. At least 0.01, and not above the host's. |
 | `CLAUDE_CODE_WORKSPACE_LIMIT_MIB` | 2048 | Soft size limit of the job's workspace |
 | `CLAUDE_CODE_WORKSPACE_FILE_LIMIT` | 500000 | Files and directories the job's workspace may hold |
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 
-- Memory, processes and CPUs default to the sandbox's limits. The workspace
-  limits are the sandbox's raised: a coding job's dependencies can pass
-  100,000 entries, and a walk over them 3 s. How they apply:
+- The deadline rests on GNU coreutils' `timeout`, the only one tested. The
+  worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
+- Docker refuses a container that asks for more CPUs than the host has. On a
+  one-CPU host every job's container is refused: set 1 there (not tested).
+- The coding agent's scripted sessions pass at a quarter of the memory,
+  process and CPU defaults: [the limits](claude-code-image.md#the-limits).
+- The workspace limits are the sandbox's raised: a coding job's dependencies
+  can pass 100,000 entries, and a walk over them 3 s. How they apply:
   [the workspace's size](claude-code-workspace.md#its-size).
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 
