@@ -98,8 +98,9 @@ TINI_PROGRAM = "/usr/bin/tini"
 # one argument.
 PERMISSION_MODE = "bypassPermissions"
 TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep")
-# Set by the worker, so they hold for any image: no telemetry, error reports
-# or other traffic beside the model's, and no update of its own binary.
+# Set by the worker for any image, as defaults: no telemetry, error reports
+# or other traffic beside the model's, and no update of its own binary. A
+# settings file's `env`, which the agent can write, can replace them.
 ENVIRONMENT = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATER=1")
 # The longest stdout line read. The `result` line holds the model's whole
 # final text. A longer line is skipped and counted.
@@ -345,7 +346,7 @@ class ClaudeCode:
         No init from Docker: `timeout` stays PID 1, so no signal from the
         coding agent stops its deadline. The kernel delivers no signal the
         init of a namespace has no handler for, SIGSTOP and SIGKILL among
-        them, from inside it (see `runner.container_config`). The tool call's
+        them, from inside it (see `runner.container_body`). The tool call's
         seccomp profile and limits keep it from slowing `timeout` with a
         scheduling call. When `timeout` ends, every process in the container
         ends with it.

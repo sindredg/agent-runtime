@@ -18,7 +18,7 @@ Debian base, nothing else. The worker runs it with no init from Docker
 - The command line is the native binary `package/claude` from the target
   platform's npm package. BuildKit checks the package's sha256 as it fetches
   it, and the build again before it unpacks it. A wrong sum fails the build.
-- A unit test fails on a download in a Dockerfile that names no sha256.
+- A unit test fails on an `ADD` of a URL that names no sha256.
 - No Node.js, npm, git or build tools. The user is 10001:10001; the worker
   sets its own uid.
 
@@ -62,7 +62,7 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 | Flag or variable | Why |
 |---|---|
 | `--permission-mode bypassPermissions` | Without it the agent in `-p` refuses its own Bash and Write (not tested). |
-| `--tools Bash,Edit,Read,Write,Glob,Grep` | These six only. Skills and MCP tools are not built yet. |
+| `--tools Bash,Edit,Read,Write,Glob,Grep` | These six, against a seeded `.mcp.json` (tested). Settings files and plugins: [issue 391](https://github.com/sindredg/agent-runtime/issues/391). |
 | `--strict-mcp-config` | No MCP server from a settings file, such as a seeded `.mcp.json` |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | No telemetry or error reports. Without it, failed reports filled the home (not tested). |
 | `DISABLE_AUTOUPDATER=1` | No update of its own binary |
@@ -83,12 +83,12 @@ worker's own container body and command, without a key or a network:
 - The agent makes its home, and its session file where the worker looks. A
   resume adds the continue prompt to that file.
 - It refuses a reused session id and an unknown one to resume. The
-  stand-in's texts and result lines are the same.
+  stand-in gives the same texts and a result line of the same subtype.
 - Its first line lists the six tools, the permission mode, no MCP server
   from a seeded `.mcp.json`, and analytics off.
 - The container ends within its bound after a hook sent SIGSTOP to every
-  `timeout` it saw and to PID 1. It does after a hook tried to pin and idle
-  PID 1 and kept its CPU busy with 50 loops
+  `timeout` it saw and to PID 1. It does after a hook's pin and idle of
+  PID 1 were refused and 50 loops held CPU 0
   (`test_the_deadline_holds_when_the_coding_agent_tries_to_slow_its_timeout`).
 - Killing `tini` ends the container. Orphans are reaped. A removal ends a
   child process.
@@ -104,8 +104,8 @@ process and CPU defaults. One runs each tool once, with orphaned processes;
 one reads a 128,000-byte file 30 times. Each session's last step prints the
 container's cgroup numbers. The rest of each default is for the build's tools.
 
-A run passes with a result that is not an error, no tool call that failed,
-no process refused by the `pids` limit and none killed for memory. Both
+A run passes with exit status 0, a result that is not an error, no tool call
+that failed, no process refused by the `pids` limit and none killed for memory. Both
 sessions pass three runs at the defaults and three at a quarter. A quarter
 that fails in CI raises that default; the rule stays.
 
@@ -122,10 +122,10 @@ that fails in CI raises that default; the rule stays.
 
 Three runs each, CLI 2.1.332, every run passed, all at commit `21a1581`.
 x86-64: CI run 47566118220 on 2026-12-05. arm64: one run on 2026-12-05,
-WSL2 with Docker Desktop 29.1.3. CI prints the same numbers for x86-64
-after the integration tests on every run.
+WSL2 with Docker Desktop 29.1.3. CI prints each run's own x86-64 numbers
+after the integration tests.
 
-- The peak grows with the limit: the runtime keeps more before it collects.
+- The peak is higher at the defaults than at a quarter.
 - At a quarter of the CPUs the sessions pass, throttled in about 15 to 60
   periods. At 2 CPUs no run was throttled.
 - Not measured: a real model's context, and the build's own tools such as

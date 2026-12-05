@@ -43,7 +43,7 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 ## The command
 
 ```sh
-/bin/sh -c <script> <seconds> tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
+/bin/sh -c <script> <seconds> /usr/bin/tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
   sh claude -p --output-format stream-json --verbose --permission-mode bypassPermissions \
   --tools Bash,Edit,Read,Write,Glob,Grep --strict-mcp-config --model <model> --session-id <id>
 ```
@@ -54,8 +54,9 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
 - `<model>` is the spec's `model`, else `DEFAULT_MODEL`.
-- No network, this kind's limits, and `timeout` as PID 1, which the agent
-  can neither stop nor slow: [the coding agent's image](claude-code-image.md).
+- No network, this kind's limits, and `timeout` as PID 1. The agent cannot
+  stop it with a signal, and the scheduling calls the tests try do not slow
+  it: [the coding agent's image](claude-code-image.md).
 
 ## Cleanup
 
