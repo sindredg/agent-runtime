@@ -40,7 +40,9 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 
 ## The processes
 
-- `timeout` is PID 1. The kernel delivers no signal the init of a namespace
+- `timeout` is PID 1, with its own stderr on `/dev/null`
+  ([ADR 0047](adr/0047-give-timeout-no-write-that-can-block-its-deadline.md)).
+  The kernel delivers no signal the init of a namespace
   has no handler for from inside it, SIGSTOP and SIGKILL among them.
 - The tool call's seccomp profile and limits refuse a call that would pin,
   idle or renice it ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)).

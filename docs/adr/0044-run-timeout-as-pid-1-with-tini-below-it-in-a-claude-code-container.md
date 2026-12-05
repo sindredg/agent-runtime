@@ -2,8 +2,10 @@
 
 Status: accepted, 2026-12-04. Changes one consequence of
 [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences):
-the coding agent can no longer stop its container's `timeout`. 0042 keeps its
-text. Built with [the coding agent's image](../claude-code-image.md).
+the coding agent can no longer stop its container's `timeout`. It also changes
+the line of [0047](0047-give-timeout-no-write-that-can-block-its-deadline.md#consequences)
+that keeps `timeout` below Docker's init here. Both keep their text. Built
+with [the coding agent's image](../claude-code-image.md).
 
 ![timeout is PID 1 and starts tini -s, which starts sh, which execs claude and its tools. An orphan is reparented to tini and reaped. The agent's SIGSTOP to timeout is ignored. When PID 1 ends, every process ends.](../diagrams/claude-code-processes.svg)
 
@@ -25,8 +27,9 @@ only reaped orphans.
 
 ## Decision
 
-- No init from Docker. The command is `timeout --signal=KILL -- <seconds>
-  tini -s -- /bin/sh -c ...`, and `sh` execs the coding agent.
+- No init from Docker. The first shell execs `timeout --signal=KILL --
+  <seconds> tini -s -- /bin/sh -c ...`, so `timeout` is PID 1, with its own
+  stderr on `/dev/null` (0047). The last `sh` execs the coding agent.
 - The agent runs with `--permission-mode bypassPermissions`, six tools and
   `--strict-mcp-config`. Its tools run in the container, outside the
   runtime's approval, as [0040](0040-run-claude-code-as-a-durable-job-kind.md) set.
