@@ -1846,6 +1846,21 @@ def test_a_hostile_32_mib_body_does_not_hold_the_event_loop(
     assert refusal in answered.error["message"]
 
 
+def test_the_body_check_runs_outside_the_workers_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The check processes hold their own `check_body`: one broken here is not run."""
+
+    def here(raw: bytes, model: str) -> Any:
+        raise AssertionError("the body was checked in the worker's process")
+
+    monkeypatch.setattr(model_proxy, "check_body", here)
+
+    async def scenario() -> Answered:
+        return await ask(a_claim(Upstream()), raw(a_body()))
+
+    answered = in_loop(scenario)
+    assert answered.status == 200
+
+
 def test_hostile_bodies_whose_clients_close_hold_their_slots_not_the_event_loop() -> None:
     """12 in a row, each closed 0.15 s after it was sent, once its check runs: the
     slot is held until the check ends, so no more than 2 run, others get 429, and
