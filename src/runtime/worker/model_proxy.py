@@ -26,10 +26,13 @@ import hashlib
 import json
 import logging
 import math
+import multiprocessing
 import re
 import secrets
 import socket
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from concurrent.futures import Executor, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from typing import Any, TypeIs
@@ -37,13 +40,15 @@ from urllib.parse import parse_qsl
 
 import httpx2
 import uvicorn
+from uvicorn.protocols.http.h11_impl import H11Protocol
+from uvicorn.protocols.utils import get_remote_addr
 
 from runtime.config import MODEL_PROXY_SHUTDOWN_SECONDS, ProviderConfig
 from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
-from runtime.worker.budget import ALLOWANCE, _bytes, max_tokens_within
+from runtime.worker.budget import ALLOWANCE, max_tokens_within
 from runtime.worker.halt import HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed
 
@@ -54,11 +59,10 @@ MIB = 1024 * 1024
 # The largest request body, and the seconds it may take to arrive.
 MAX_BODY = 32 * MIB
 READ_SECONDS = 30.0
-# The most commas a body may hold. Python's JSON parser and encoder hold the
-# interpreter for their whole run, so a body of millions of tiny values
-# would stall the event loop for over a second, also from a thread. A
-# million commas stays far below that, and far above a real request: the
-# provider refuses any body near 32 MiB by its context window.
+# The most commas a body may hold. A body of millions of tiny values takes
+# a check process seconds, and holds one of its claim's two slots that long.
+# A million commas stays far above a real request: the provider refuses any
+# body near 32 MiB by its context window.
 MAX_COMMAS = 1_000_000
 # The keys a request body may hold; any other is refused. The coding agent's
 # CLI 2.1.332 sends ten: model, messages, max_tokens, stream, system, tools,
@@ -88,8 +92,11 @@ EDIT_PREFIX = "clear_"
 # converted: converting long literals costs time that grows faster than
 # their length.
 MAX_NUMBER_LENGTH = 100
-# The deepest a `tool_result` may hold another.
-MAX_DEPTH = 64
+# The deepest a request body may nest, in objects and arrays anywhere.
+MAX_DEPTH = 32
+# Processes that check request bodies, for all claims of the worker. A
+# claim has at most IN_FLIGHT checks running at once.
+CHECK_PROCESSES = 4
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
 # The largest answer read, and the largest error body passed on.
@@ -114,35 +121,35 @@ BLOCK_TYPES = frozenset(
 )
 # Seconds the end of a claim waits for its calls before it cancels them.
 END_WAIT_SECONDS = 10.0
-# The server's limits. A connection that never finishes its headers counts
-# toward `CONCURRENCY` too. The coding agent keeps a connection across tool
-# steps, so an idle one stays open for `KEEP_ALIVE_SECONDS`.
-CONCURRENCY = 16
+# The server's limits (`Connection`). A new connection is closed at once when
+# its peer address has PEER_CONNECTIONS open or the server has CONNECTIONS,
+# which also bounds the requests at once. A connection whose request headers
+# are not complete HEADER_SECONDS after it opened, or after the first byte
+# of its next request, is closed.
+PEER_CONNECTIONS = 8
+CONNECTIONS = 32
+HEADER_SECONDS = 10.0
+# The coding agent keeps a connection across tool steps, so an idle one
+# stays open this long.
 KEEP_ALIVE_SECONDS = 75
 # The coding agent drops a stream it gets no byte of for this long.
 STREAM_IDLE_MS = 30 * 60 * 1000
-# Request headers never passed upstream: the client's credentials, the
-# connection's own, and those that describe a body the proxy writes anew.
-DROPPED_HEADERS = frozenset(
+# Request headers passed upstream, besides the proxy's own `x-api-key`,
+# `content-type` and `accept-encoding`. Any other is dropped.
+FORWARDED_HEADERS = frozenset(
     {
-        "authorization",
-        "x-api-key",
-        "host",
-        "content-length",
-        "content-type",
-        "content-encoding",
-        "connection",
-        "accept-encoding",
-        "transfer-encoding",
-        "keep-alive",
-        "te",
-        "upgrade",
-        "expect",
+        "accept",
+        "user-agent",
+        "anthropic-version",
+        "anthropic-beta",
+        "x-app",
+        "x-claude-code-session-id",
     }
 )
+FORWARDED_PREFIX = "x-stainless-"
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
-PASSED_HEADERS = frozenset({"content-type", "retry-after", "x-should-retry", "request-id"})
+PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
 SESSION_HEADER = "x-claude-code-session-id"
 # Transport errors that show the request never reached the provider: such a
 # call costs nothing. After any other, the provider may have taken it.
@@ -252,11 +259,29 @@ def _float(text: str) -> float:
     return value
 
 
-def _images(blocks: Any, where: str, depth: int = 0) -> int:
+def _walk(body: dict[str, Any]) -> None:
+    """Refuse a body that nests deeper than MAX_DEPTH, or holds text with no UTF-8
+    form (a lone surrogate from a `\\ud800` escape). Walked without recursion."""
+    stack: list[tuple[Any, int]] = [(body, 1)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > MAX_DEPTH and isinstance(value, dict | list):
+            raise _invalid(f"the request body nests more than {MAX_DEPTH} deep")
+        if isinstance(value, dict):
+            stack.extend((key, depth) for key in value)
+            stack.extend((item, depth + 1) for item in value.values())
+        elif isinstance(value, list):
+            stack.extend((item, depth + 1) for item in value)
+        elif isinstance(value, str) and not value.isascii():
+            try:
+                value.encode("utf-8")
+            except UnicodeEncodeError:
+                raise _invalid("the request body holds text the runtime cannot count") from None
+
+
+def _images(blocks: Any, where: str) -> int:
     """Walk content blocks against the allowlist. Returns the tokens their images may
     cost beyond their bytes. Raises Refused."""
-    if depth > MAX_DEPTH:
-        raise _invalid(f"{where} nests tool results more than {MAX_DEPTH} deep")
     if isinstance(blocks, str):
         return 0
     if not isinstance(blocks, list):
@@ -264,7 +289,7 @@ def _images(blocks: Any, where: str, depth: int = 0) -> int:
     extra = 0
     for block in blocks:
         kind = block.get("type") if isinstance(block, dict) else None
-        if kind not in BLOCK_TYPES:
+        if not isinstance(kind, str) or kind not in BLOCK_TYPES:
             raise _invalid(f"{where} holds a block of a type the runtime does not pass on")
         assert isinstance(block, dict)  # noqa: S101 - checked above
         if kind == "image":
@@ -278,17 +303,21 @@ def _images(blocks: Any, where: str, depth: int = 0) -> int:
             # already in the byte count.
             extra += max(0, IMAGE_BOUND - len(data))
         elif kind == "tool_result" and "content" in block:
-            extra += _images(block["content"], where, depth + 1)
+            extra += _images(block["content"], where)
     return extra
 
 
 def check_body(raw: bytes, model: str) -> Checked:
     """Parse, check and bound one request body. Raises Refused.
 
-    The synchronous work of a request, all of it: it runs in a thread, so a
-    hostile body does not hold the event loop. The bound is the bytes of
-    the whole body less `max_tokens` (ADR 0010), each image at least
-    IMAGE_BOUND, plus ALLOWANCE.
+    The synchronous work of a request, all of it: it runs in another process
+    (`_check`), so a hostile body does not hold the worker's event loop.
+
+    The bound (ADR 0010) is the length of the JSON sent upstream less
+    `max_tokens`, plus one per `,` and `:` in it, each image at least
+    IMAGE_BOUND, plus ALLOWANCE. Counted on the JSON, not its text, empty
+    strings, lists and objects count too. It assumes the provider's rendering
+    of the body adds at most one token per separator.
     """
     if raw.count(b",") > MAX_COMMAS:
         raise _invalid(f"the request body holds more than {MAX_COMMAS} commas")
@@ -305,6 +334,7 @@ def check_body(raw: bytes, model: str) -> Checked:
         raise _invalid("the request body is not JSON the runtime reads") from None
     if not isinstance(body, dict):
         raise _invalid("the request body is not a JSON object")
+    _walk(body)
     for key in body:
         if key not in BODY_KEYS:
             name = _short(key) or "a key"
@@ -328,25 +358,51 @@ def check_body(raw: bytes, model: str) -> Checked:
     messages = body.get("messages")
     if not isinstance(messages, list):
         raise _invalid("the request's messages are not a list")
-    try:
-        extra = _images(body["system"], "system") if "system" in body else 0
-        for message in messages:
-            if not isinstance(message, dict):
-                raise _invalid("a message is not an object")
-            extra += _images(message.get("content", ""), "a message")
-    except RecursionError:
-        raise _invalid("the request body nests too deep") from None
+    extra = _images(body["system"], "system") if "system" in body else 0
+    for message in messages:
+        if not isinstance(message, dict):
+            raise _invalid("a message is not an object")
+        extra += _images(message.get("content", ""), "a message")
     thinking = body.get("thinking")
     budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
     rest = {key: value for key, value in body.items() if key != "max_tokens"}
     try:
-        bound = _bytes(rest) + extra + ALLOWANCE
-        text = json.dumps(rest, separators=(",", ":"), allow_nan=False)
-    # A lone surrogate from a `\ud800` escape has no UTF-8 bytes to count.
+        text = json.dumps(rest, separators=(",", ":"), allow_nan=False).encode("ascii")
     # ValueError: a number JSON cannot write; the parse refuses one already.
-    except UnicodeEncodeError, ValueError, RecursionError:
-        raise _invalid("the request body holds text the runtime cannot count") from None
-    return Checked(wanted, bound, text.encode("ascii"), budget if _is_count(budget) else None)
+    except ValueError:
+        raise _invalid("the request body holds a number the runtime cannot write") from None
+    bound = len(text) + text.count(b",") + text.count(b":") + extra + ALLOWANCE
+    return Checked(wanted, bound, text, budget if _is_count(budget) else None)
+
+
+def _check(raw: bytes, model: str) -> Checked | tuple[str, str]:
+    """check_body in a check process: the checked body, or why it was refused.
+
+    Returns ("refused", message) for a refusal and ("failed", the error's
+    type) for any other error, so that nothing but plain data comes back.
+    """
+    try:
+        return check_body(raw, model)
+    except Refused as refused:
+        return ("refused", refused.message)
+    except Exception as error:
+        return ("failed", type(error).__name__)
+
+
+def _ready() -> bool:
+    return True
+
+
+def check_processes() -> ProcessPoolExecutor:
+    """The processes that check request bodies.
+
+    Started by `forkserver`: a fork of the worker would copy its event loop,
+    its threads and their locks in whatever state they are in. The server
+    imports this module once, and each process is a fork of that server.
+    """
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload([__name__])
+    return ProcessPoolExecutor(CHECK_PROCESSES, mp_context=context)
 
 
 def _context_edits(management: Any) -> None:
@@ -492,7 +548,7 @@ def parse_stream(data: bytes) -> Parsed:
             index, block = event.get("index"), event.get("content_block")
             if not isinstance(index, int) or not isinstance(block, dict):
                 parsed.unparsed += 1
-            elif block.get("type") in _KEPT_BLOCKS:
+            elif isinstance(block.get("type"), str) and block["type"] in _KEPT_BLOCKS:
                 blocks[index] = dict(block)
                 partial[index] = []
             else:
@@ -504,7 +560,14 @@ def parse_stream(data: bytes) -> Parsed:
             if isinstance(delta, dict) and "stop_reason" in delta:
                 parsed.stop_reason = _short(delta["stop_reason"])
             if isinstance(event.get("usage"), dict):
-                raw_usage.update(event["usage"])
+                # An input count the delta leaves null keeps the one read
+                # before. A null output count makes the usage unknown: the
+                # start's is not the answer's.
+                raw_usage.update(
+                    (name, value)
+                    for name, value in event["usage"].items()
+                    if value is not None or name == "output_tokens"
+                )
         elif kind == "message_stop":
             parsed.complete = True
         elif kind == "error":
@@ -595,6 +658,8 @@ class Call:
     # Tokens reserved for it: its bound plus the `max_tokens` sent.
     reservation: int = 0
     task: asyncio.Task[None] | None = None
+    # Its body check, in a check process.
+    check: asyncio.Future[Any] | None = None
     request_write: asyncio.Future[Step] | None = None
     response_write: asyncio.Future[Step] | None = None
     # Its `model_response` is committed.
@@ -857,6 +922,10 @@ class _Gone(Exception):
     """The client closed the connection."""
 
 
+def _printable(value: str) -> bool:
+    return all(" " <= char <= "~" or char == "\t" for char in value)
+
+
 def _token(headers: dict[str, str]) -> str | None:
     if key := headers.get("x-api-key"):
         return key
@@ -905,6 +974,7 @@ class ModelProxy:
         provider: ProviderConfig,
         *,
         client: httpx2.AsyncClient | None = None,
+        checks: Executor | None = None,
         ping_seconds: float = PING_SECONDS,
     ) -> None:
         base = (provider.base_url or CLAUDE_API_URL).rstrip("/")
@@ -915,6 +985,9 @@ class ModelProxy:
         self.client = client or httpx2.AsyncClient(
             timeout=UPSTREAM_TIMEOUT, follow_redirects=False, trust_env=False
         )
+        # Given: shared, and shut down by its owner.
+        self._own_checks = checks is None
+        self.checks = checks or check_processes()
         self.ping_seconds = ping_seconds
         self.claims: dict[str, ClaimState] = {}
 
@@ -928,15 +1001,22 @@ class ModelProxy:
     def unregister(self, state: ClaimState) -> None:
         self.claims.pop(state.token, None)
 
+    async def ready(self) -> None:
+        """Start the check processes, before the first call needs them."""
+        started = [self.checks.submit(_ready) for _ in range(CHECK_PROCESSES)]
+        await asyncio.gather(*(asyncio.wrap_future(each) for each in started))
+
     async def aclose(self) -> None:
         await self.client.aclose()
+        if self._own_checks:
+            await asyncio.to_thread(self.checks.shutdown, cancel_futures=True)
 
     def server(self) -> Server:
         return Server(
             uvicorn.Config(
                 self,
                 interface="asgi3",
-                http="h11",
+                http=Connection,
                 ws="none",
                 lifespan="off",
                 # The worker's own JSON log; no line per request.
@@ -944,7 +1024,6 @@ class ModelProxy:
                 access_log=False,
                 proxy_headers=False,
                 server_header=False,
-                limit_concurrency=CONCURRENCY,
                 timeout_keep_alive=KEEP_ALIVE_SECONDS,
                 timeout_graceful_shutdown=int(MODEL_PROXY_SHUTDOWN_SECONDS),
             )
@@ -968,6 +1047,8 @@ class ModelProxy:
         try:
             if (refused := state.ended()) is not None and refused.status == 401:
                 raise refused
+            if not all(_printable(value) for value in headers.values()):
+                raise _invalid("a request header holds a byte outside printable ASCII")
             if state.in_flight >= IN_FLIGHT:
                 raise Refused(
                     429,
@@ -1009,7 +1090,12 @@ class ModelProxy:
                 )
         finally:
             if call.task is None:
-                state.drop(call)
+                if call.check is not None and not call.check.done():
+                    # The slot is held until the check has ended: a check not
+                    # yet started is cancelled, a running one ends on its own.
+                    call.check.add_done_callback(lambda _: state.drop(call))
+                else:
+                    state.drop(call)
 
     async def _answer(
         self,
@@ -1021,7 +1107,7 @@ class ModelProxy:
         send: Send,
     ) -> None:
         try:
-            checked = await asyncio.to_thread(check_body, raw, state.model)
+            checked = await self._check(state, call, raw)
             await self._reserve(state, call, checked, headers, query)
         except Refused as refused:
             if refused.counted:
@@ -1029,6 +1115,47 @@ class ModelProxy:
             await _send_reply(send, _refusal(refused))
             return
         await self._relay(call, send)
+
+    async def _check(self, state: ClaimState, call: Call, raw: bytes) -> Checked:
+        """`check_body` in a check process. Raises Refused: any error is a counted 400.
+
+        The check goes on when the client goes away, and holds the call's slot.
+        """
+        result: Checked | tuple[str, str]
+        pool = self.checks
+        try:
+            try:
+                work = pool.submit(_check, raw, state.model)
+            except BrokenProcessPool:
+                pool = self._rebuilt(pool)
+                work = pool.submit(_check, raw, state.model)
+            call.check = asyncio.wrap_future(work)
+            try:
+                result = await asyncio.shield(call.check)
+            except asyncio.CancelledError:
+                work.cancel()
+                raise
+        except BrokenProcessPool:
+            # A check process died: the pool is made anew for the next call.
+            self._rebuilt(pool)
+            result = ("failed", "BrokenProcessPool")
+        if isinstance(result, Checked):
+            return result
+        outcome, text = result
+        if outcome == "refused":
+            raise _invalid(text)
+        log.warning(
+            "model call body check failed",
+            extra={"job_id": state.running.job.id, "error_type": text},
+        )
+        raise _invalid("the request body could not be checked")
+
+    def _rebuilt(self, broken: Executor) -> Executor:
+        """A new pool in place of `broken`, once; a given pool is kept."""
+        if self._own_checks and self.checks is broken:
+            self.checks = check_processes()
+            broken.shutdown(wait=False, cancel_futures=True)
+        return self.checks
 
     async def _reserve(
         self,
@@ -1244,7 +1371,7 @@ class ModelProxy:
         kept = {
             name: value
             for name, value in headers.items()
-            if name not in DROPPED_HEADERS and not name.startswith("proxy-")
+            if name in FORWARDED_HEADERS or name.startswith(FORWARDED_PREFIX)
         }
         kept.update(
             {
@@ -1289,16 +1416,20 @@ class ModelProxy:
                 await self._record_error(state, call, request_seq, status, kind)
                 if 400 <= status < 500 and status != 429:
                     state.refused()
+                # The provider's text stays in the worker: it may name the account.
                 passed = tuple(
                     (name, value)
                     for name, value in response.headers.items()
                     if name.lower() in PASSED_HEADERS
                 )
-                call.answer(Reply(status, passed, body))
+                text = f"the provider refused the call (status {status})"
+                body = _error_body(_short(kind) or "api_error", text)
+                call.answer(Reply(status, (("content-type", "application/json"), *passed), body))
                 return
             content_type = response.headers.get("content-type", "")
             if content_type.split(";", 1)[0].strip().lower() != "text/event-stream":
-                await self._record_error(state, call, request_seq, 200, "not_an_event_stream")
+                # The provider may have spent tokens on it: the reservation counts.
+                await self._record_cut(state, call, request_seq, "not_an_event_stream", 200)
                 call.refuse(
                     Refused(
                         502, "api_error", "the provider's answer is not a stream", counted=False
@@ -1354,10 +1485,12 @@ class ModelProxy:
         finally:
             await response.aclose()
 
-    async def _record_cut(self, state: ClaimState, call: Call, request_seq: int, kind: str) -> None:
+    async def _record_cut(
+        self, state: ClaimState, call: Call, request_seq: int, kind: str, status: int | None = None
+    ) -> None:
         payload = {
             "request": request_seq,
-            "status": None,
+            "status": status,
             "error_type": _short(kind),
             "cut": True,
             "tokens": call.reservation,
@@ -1406,6 +1539,71 @@ def _error_type(body: bytes) -> str | None:
 
 
 # The server
+
+
+class Connection(H11Protocol):
+    """uvicorn's HTTP/1.1 connection with a cap on open connections and a deadline
+    for request headers.
+
+    A new connection is closed at once, uncounted, when its peer address has
+    PEER_CONNECTIONS open or the server has CONNECTIONS. The headers of the
+    first request must be complete HEADER_SECONDS after the connection
+    opened, and those of a later one HEADER_SECONDS after its first byte;
+    an idle connection between requests has uvicorn's keep-alive limit. A
+    response sent before its request's body was read closes the connection.
+    """
+
+    closed_at_start = False
+    deadline: asyncio.TimerHandle | None = None
+    # The request in course when the deadline was set: a new one ends it.
+    waiting: object = None
+
+    def connection_made(self, transport: asyncio.BaseTransport) -> None:
+        peer = get_remote_addr(transport)  # type: ignore[arg-type]
+        host = peer[0] if peer else None
+        peers = [getattr(other, "client", None) for other in self.connections]
+        same = sum(1 for other in peers if other and other[0] == host)
+        if len(self.connections) >= CONNECTIONS or same >= PEER_CONNECTIONS:
+            self.closed_at_start = True
+            transport.close()
+            return
+        super().connection_made(transport)  # type: ignore[arg-type]
+        self._arm()
+
+    def connection_lost(self, exc: Exception | None) -> None:
+        if self.closed_at_start:
+            return
+        self._disarm()
+        super().connection_lost(exc)
+
+    def data_received(self, data: bytes) -> None:
+        if self.closed_at_start:
+            return
+        # The first byte of a later request starts its deadline.
+        if self.deadline is None and self.cycle is not None and self.cycle.response_complete:
+            self._arm()
+        super().data_received(data)
+        if self.cycle is not self.waiting:
+            self._disarm()
+
+    def on_response_complete(self) -> None:
+        if self.cycle.more_body and not self.transport.is_closing():
+            self.transport.close()
+        super().on_response_complete()
+
+    def _arm(self) -> None:
+        self.waiting = self.cycle
+        self.deadline = self.loop.call_later(HEADER_SECONDS, self._late)
+
+    def _disarm(self) -> None:
+        if self.deadline is not None:
+            self.deadline.cancel()
+            self.deadline = None
+
+    def _late(self) -> None:
+        self.deadline = None
+        if self.cycle is self.waiting and not self.transport.is_closing():
+            self.transport.close()
 
 
 class Server(uvicorn.Server):

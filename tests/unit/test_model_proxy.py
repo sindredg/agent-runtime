@@ -9,9 +9,11 @@ the fake provider and the database, is in
 import asyncio
 import json
 import logging
+import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -28,16 +30,18 @@ from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.worker import model_proxy
-from runtime.worker.budget import ALLOWANCE, _bytes
+from runtime.worker.budget import ALLOWANCE
 from runtime.worker.halt import Halt, HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     BUDGET_TEXT,
     CANCEL_TEXT,
+    CHECK_PROCESSES,
     DEADLINE_TEXT,
     IMAGE_BOUND,
     MAX_COMMAS,
+    MIB,
     PING,
     REFUSAL_CAP,
     REFUSAL_CAP_TEXT,
@@ -45,6 +49,7 @@ from runtime.worker.model_proxy import (
     ModelProxy,
     Refused,
     check_body,
+    check_processes,
     parse_stream,
     unanswered,
     upstream_body,
@@ -116,6 +121,13 @@ def a_body(**changes: Any) -> dict[str, Any]:
 
 def raw(body: dict[str, Any]) -> bytes:
     return json.dumps(body).encode()
+
+
+def by_json(body: dict[str, Any]) -> int:
+    """The body less `max_tokens` as sent upstream, plus one per `,` and `:` in it."""
+    rest = {key: value for key, value in body.items() if key != "max_tokens"}
+    text = json.dumps(rest, separators=(",", ":"))
+    return len(text) + text.count(",") + text.count(":")
 
 
 def bound_of(body: dict[str, Any]) -> int:
@@ -259,16 +271,31 @@ class Claim:
     running: HeldJob
 
 
+_checks: list[ProcessPoolExecutor] = []
+
+
+def checks() -> ProcessPoolExecutor:
+    """One pool of check processes for all the tests here, started on first use."""
+    if not _checks:
+        pool = check_processes()
+        # Started here, as the worker starts them before it serves.
+        for started in [pool.submit(model_proxy._ready) for _ in range(CHECK_PROCESSES)]:
+            started.result()
+        _checks.append(pool)
+    return _checks[0]
+
+
 def a_claim(
     upstream: Upstream,
     *,
     budget: int = 1_000_000,
     tokens_used: int = 0,
     steps: list[Step] | None = None,
+    own_checks: bool = False,
 ) -> Claim:
     """A registered claim. Called inside the test's event loop."""
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
-    proxy = ModelProxy(PROVIDER, client=client)
+    proxy = ModelProxy(PROVIDER, client=client, checks=None if own_checks else checks())
     writer = Writer()
     lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
     running = HeldJob(
@@ -372,9 +399,8 @@ def test_a_body_like_the_coding_agents_goes_upstream_as_checked() -> None:
     body = a_body()
     checked = check_body(raw(body), MODEL)
 
-    rest = {key: value for key, value in body.items() if key != "max_tokens"}
     assert checked.max_tokens == 32000
-    assert checked.bound == _bytes(rest) + ALLOWANCE
+    assert checked.bound == by_json(body) + ALLOWANCE
     # The checked value, written again, with the output limit put back.
     assert json.loads(upstream_body(checked, 500)) == {**body, "max_tokens": 500}
 
@@ -413,6 +439,51 @@ DOCUMENT = {
     "type": "document",
     "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="},
 }
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        with_block({"type": ["text"], "text": "x"}),
+        with_block({"type": {"text": 1}}),
+        in_tool_result({"type": ["image"]}),
+        a_body(system=[{"type": {"a": 1}, "text": "x"}]),
+    ],
+)
+def test_a_block_whose_type_is_not_text_gets_400_counted(body: dict[str, Any]) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(body))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert "type the runtime does not pass on" in answered.error["message"]
+    assert claim.upstream.sent == []
+    assert claim.state.refusals == 1
+
+
+def test_any_other_error_in_the_check_gets_400_counted_and_logs_its_type_only(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(raw: bytes, model: str) -> Any:
+        raise KeyError(raw.decode())
+
+    monkeypatch.setattr(model_proxy, "check_body", broken)
+    private = "a-text-only-the-body-holds"
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        # In a thread of this process, where the broken check is in place.
+        claim.proxy.checks = ThreadPoolExecutor(1)
+        return claim, await ask(claim, raw(a_body(metadata={"user_id": private})))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    (record,) = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert getattr(record, "error_type", None) == "KeyError"
+    assert private not in caplog.text
 
 
 @pytest.mark.parametrize(
@@ -505,16 +576,13 @@ def test_an_image_counts_at_least_the_most_tokens_an_image_costs() -> None:
         }
         return in_tool_result(image)
 
-    def by_bytes(body: dict[str, Any]) -> int:
-        return _bytes({key: value for key, value in body.items() if key != "max_tokens"})
-
     small, large = "A" * 10, "A" * (IMAGE_BOUND * 3)
     # A small one counts as the most an image costs, besides its bytes.
     image = with_image(small)
-    assert bound_of(image) == by_bytes(image) - len(small) + IMAGE_BOUND + ALLOWANCE
+    assert bound_of(image) == by_json(image) - len(small) + IMAGE_BOUND + ALLOWANCE
     # A large one counts by its bytes, which are more.
     image = with_image(large)
-    assert bound_of(image) == by_bytes(image) + ALLOWANCE
+    assert bound_of(image) == by_json(image) + ALLOWANCE
 
 
 def test_a_thinking_budget_is_read_for_the_budget_check() -> None:
@@ -683,6 +751,16 @@ def test_a_block_of_another_type_is_counted_not_kept() -> None:
     assert [block["type"] for block in parsed.content] == ["thinking", "tool_use"]
 
 
+@pytest.mark.parametrize("kind", [["text"], {"text": 1}])
+def test_a_block_whose_type_is_not_text_is_counted_not_kept(kind: Any) -> None:
+    other = event(
+        "content_block_start",
+        {"type": "content_block_start", "index": 5, "content_block": {"type": kind}},
+    )
+    parsed = parse_stream(API_STREAM + other)
+    assert parsed.unparsed == 1
+
+
 def test_a_cut_stream_has_no_known_tokens() -> None:
     cut = API_STREAM.split(b"event: message_delta")[0]
     parsed = parse_stream(cut)
@@ -716,6 +794,18 @@ def test_a_usage_count_that_is_not_a_plain_count_makes_the_usage_unknown(
     parsed = parse_stream(data)
     assert parsed.usage is None
     assert parsed.tokens is None
+
+
+@pytest.mark.parametrize("name", ["cache_read_input_tokens", "input_tokens"])
+def test_a_null_input_count_in_the_last_delta_keeps_the_count_read_at_the_start(
+    name: str,
+) -> None:
+    message = a_message(input_tokens=0, output_tokens=30, cache_creation=0, cache_read=0)
+    message["usage"][name] = 50000
+    delta = b'"usage": {"output_tokens": 30, "' + name.encode() + b'": null}'
+    data = sse(message).replace(b'"usage": {"output_tokens": 30}', delta)
+    assert delta in data
+    assert parse_stream(data).tokens == 50030
 
 
 def test_a_missing_or_null_cache_count_is_0() -> None:
@@ -847,6 +937,13 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
             (b"connection", b"keep-alive"),
             (b"proxy-authorization", b"Basic x"),
             (b"content-length", b"999"),
+            (b"x-forwarded-for", b"10.0.0.1"),
+            (b"cookie", b"a=b"),
+            (b"anthropic-dangerous-direct-browser-access", b"true"),
+            (b"x-other", b"1"),
+            (b"accept", b"application/json"),
+            (b"user-agent", b"claude-cli/2.1.332"),
+            (b"x-app", b"cli"),
         )
         await ask(claim, raw(a_body()), headers=headers, query=b"beta=true&other=1")
         (request,) = claim.upstream.sent
@@ -868,9 +965,49 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert headers["content-type"] == "application/json"
     assert headers["accept-encoding"] == "identity"
     assert headers["host"] == "upstream.test"
-    for dropped in ("content-encoding", "expect", "proxy-authorization"):
-        assert dropped not in headers
+    for name, value in [
+        ("accept", "application/json"),
+        ("user-agent", "claude-cli/2.1.332"),
+        ("x-app", "cli"),
+    ]:
+        assert headers[name] == value
+    # Only the allowlist and what the client library writes for itself.
+    assert set(headers) == {
+        "anthropic-version",
+        "anthropic-beta",
+        "x-claude-code-session-id",
+        "x-stainless-retry-count",
+        "accept",
+        "user-agent",
+        "x-app",
+        "x-api-key",
+        "content-type",
+        "accept-encoding",
+        "host",
+        "content-length",
+        "connection",
+    }
     assert headers["content-length"] != "999"
+
+
+@pytest.mark.parametrize("value", [b"caf\xc3\xa9", b"a\x7fb", b"a\x00b", b"\xff"])
+def test_a_header_value_outside_printable_ascii_gets_400_counted(value: bytes) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(a_body()), headers=((b"x-stainless-os", value),))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "a request header holds a byte outside printable ASCII"
+    assert claim.upstream.sent == []
+    assert not answered.read
+    assert claim.state.refusals == 1
+
+
+def test_the_upstream_client_follows_no_redirect_and_reads_no_environment() -> None:
+    proxy = ModelProxy(PROVIDER, checks=checks())
+    assert proxy.client.follow_redirects is False
+    assert proxy.client.trust_env is False
 
 
 # One call, its steps and its answer
@@ -931,7 +1068,15 @@ def test_an_upstream_error_passes_through_with_its_status_and_retry_headers() ->
 
     claim, answered = in_loop(scenario)
     assert answered.status == 529
-    assert answered.error["type"] == "overloaded_error"
+    # The provider's text stays in the worker.
+    assert json.loads(answered.body) == {
+        "type": "error",
+        "error": {
+            "type": "overloaded_error",
+            "message": "the provider refused the call (status 529)",
+        },
+    }
+    assert answered.headers["content-type"] == "application/json"
     for name, value in [
         ("retry-after", "7"),
         ("x-should-retry", "true"),
@@ -980,7 +1125,10 @@ def test_an_upstream_200_that_is_not_an_event_stream_gets_502() -> None:
     claim, answered = in_loop(scenario)
     assert answered.status == 502
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
-    assert (recorded["status"], recorded["tokens"]) == (200, 0)
+    # The provider may have spent tokens on it: the reservation counts.
+    assert recorded["status"] == 200
+    assert recorded["error_type"] == "not_an_event_stream"
+    assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 32000)
 
 
 def iterated(top: dict[str, Any], iterations: Any) -> bytes:
@@ -1123,8 +1271,12 @@ def test_an_answer_over_its_limit_is_not_released_and_counts_its_reservation(
 
 
 def test_the_server_has_its_stated_limits() -> None:
-    config = ModelProxy(PROVIDER).server().config
-    assert (config.limit_concurrency, config.timeout_keep_alive) == (16, 75)
+    config = ModelProxy(PROVIDER, checks=checks()).server().config
+    # The connection cap bounds the requests at once: uvicorn's own limit is off.
+    assert config.http is model_proxy.Connection
+    assert (model_proxy.PEER_CONNECTIONS, model_proxy.CONNECTIONS) == (8, 32)
+    assert model_proxy.HEADER_SECONDS == 10.0
+    assert (config.limit_concurrency, config.timeout_keep_alive) == (None, 75)
     assert config.timeout_graceful_shutdown == 5
     assert (config.access_log, config.proxy_headers, config.lifespan) == (False, False, "off")
 
@@ -1547,29 +1699,48 @@ def test_a_number_of_100_characters_is_read() -> None:
     assert check_body(body, MODEL).max_tokens == 32000
 
 
-def test_tool_results_nested_3000_deep_get_400_counted() -> None:
-    content: Any = "ok"
-    for _ in range(3000):
-        content = [{"type": "tool_result", "tool_use_id": "t", "content": content}]
-    body = a_body(messages=[{"role": "user", "content": content}])
+def nested(depth: int) -> dict[str, Any]:
+    """A body whose deepest object is `depth` deep: the body, `messages`, a message,
+    its content, a `tool_use` block and its input make 6."""
+    value: dict[str, Any] = {"a": "ok"}
+    for _ in range(depth - 6):
+        value = {"a": value}
+    block = {"type": "tool_use", "id": "t", "name": "Bash", "input": value}
+    return a_body(messages=[{"role": "assistant", "content": [block]}])
 
+
+@pytest.mark.parametrize("depth", [33, 3000])
+def test_a_body_nested_more_than_32_deep_gets_400_counted(depth: int) -> None:
     async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(Upstream())
-        return claim, await ask(claim, raw(body))
+        return claim, await ask(claim, raw(nested(depth)))
 
     claim, answered = in_loop(scenario)
     assert answered.status == 400
-    assert answered.error["message"] == "a message nests tool results more than 64 deep"
+    assert answered.error["message"] == "the request body nests more than 32 deep"
     assert claim.upstream.sent == []
     assert claim.state.refusals == 1
 
 
-def test_tool_results_nested_64_deep_are_read() -> None:
+def test_a_body_nested_32_deep_is_read() -> None:
+    assert check_body(raw(nested(32)), MODEL).max_tokens == 32000
+
+
+def test_tool_results_nest_within_the_same_depth() -> None:
+    # A message's content, then a list and a block per level: 15 levels end 33 deep.
     content: Any = "ok"
-    for _ in range(64):
+    for _ in range(15):
         content = [{"type": "tool_result", "tool_use_id": "t", "content": content}]
     body = a_body(messages=[{"role": "user", "content": content}])
-    assert check_body(raw(body), MODEL).max_tokens == 32000
+    with pytest.raises(Refused, match="nests more than 32 deep"):
+        check_body(raw(body), MODEL)
+
+
+def test_empty_strings_count_at_least_their_bytes() -> None:
+    """400,000 empty strings in a tool's input: 1.6 MB of JSON, no text."""
+    block = {"type": "tool_use", "id": "t", "name": "Bash", "input": {"a": [""] * 400_000}}
+    body = raw(a_body(messages=[{"role": "assistant", "content": [block]}]))
+    assert check_body(body, MODEL).bound >= len(body)
 
 
 # The refusal cap (pass line)
@@ -1621,38 +1792,147 @@ def hostile_integers() -> bytes:
     return b"[" + b",".join([b"7" * 4300] * 7801) + b"]"
 
 
-@pytest.mark.parametrize(
-    ("numbers", "refusal"),
-    [(hostile_floats, BUDGET_TEXT), (hostile_integers, "not JSON the runtime reads")],
-)
-def test_a_hostile_32_mib_body_does_not_hold_the_event_loop(
-    numbers: Callable[[], bytes], refusal: str
-) -> None:
-    """Parsed, walked and bounded, or refused at its first long number: in a thread,
-    a 0.1 s ticker never lags more than 1 s."""
+def hostile_text() -> bytes:
+    """15.5 million two-byte characters: each is escaped to six bytes upstream."""
+    return b'"' + "\u00e9".encode() * (31 * MIB // 2) + b'"'
+
+
+def hostile(numbers: Callable[[], bytes]) -> bytes:
     tool = b'{"type": "tool_use", "id": "t", "name": "Bash", "input": {"v": ' + numbers() + b"}}"
     body = (
         b'{"model": "claude-code-test", "stream": true, "max_tokens": 1, "messages": '
         b'[{"role": "assistant", "content": [' + tool + b"]}]}"
     )
-    assert 30 * 1024 * 1024 < len(body) <= 32 * 1024 * 1024
+    assert 30 * MIB < len(body) <= 32 * MIB
+    return body
+
+
+async def lag_while[T](work: Awaitable[T], claim: Claim) -> tuple[float, int, T]:
+    """The most a 0.1 s ticker lagged, and the most calls in flight, while `work` ran."""
+    task = asyncio.ensure_future(work)
+    worst, most = 0.0, 0
+    last = time.monotonic()
+    while not task.done():
+        await asyncio.sleep(0.1)
+        now = time.monotonic()
+        worst, most = max(worst, now - last - 0.1), max(most, claim.state.in_flight)
+        last = now
+    return worst, most, await task
+
+
+@pytest.mark.parametrize(
+    ("numbers", "refusal"),
+    [
+        (hostile_floats, BUDGET_TEXT),
+        (hostile_integers, "not JSON the runtime reads"),
+        (hostile_text, BUDGET_TEXT),
+    ],
+)
+def test_a_hostile_32_mib_body_does_not_hold_the_event_loop(
+    numbers: Callable[[], bytes], refusal: str
+) -> None:
+    """Parsed, walked and bounded, or refused at its first long number: in a check
+    process, a 0.1 s ticker never lags more than 1 s."""
+    body = hostile(numbers)
 
     async def scenario() -> tuple[float, Answered]:
         claim = a_claim(Upstream(), budget=1000)
-        worst = 0.0
-        asking = asyncio.ensure_future(ask(claim, body))
-        last = time.monotonic()
-        while not asking.done():
-            await asyncio.sleep(0.1)
-            now = time.monotonic()
-            worst = max(worst, now - last - 0.1)
-            last = now
-        return worst, await asking
+        worst, _, answered = await lag_while(ask(claim, body), claim)
+        return worst, answered
 
     worst, answered = in_loop(scenario)
     assert worst < 1.0
     assert answered.status == 400
     assert refusal in answered.error["message"]
+
+
+def test_hostile_bodies_whose_clients_close_hold_their_slots_not_the_event_loop() -> None:
+    """12 in a row, each closed 0.15 s after it was sent, once its check runs: the
+    slot is held until the check ends, so no more than 2 run, others get 429, and
+    the ticker keeps time."""
+    body = hostile(hostile_floats)
+
+    async def scenario() -> tuple[Claim, float, int, list[int]]:
+        claim = a_claim(Upstream(), budget=1000)
+
+        async def asking() -> list[int]:
+            statuses = []
+            for _ in range(12):
+                gone = asyncio.Event()
+                asyncio.get_running_loop().call_later(0.15, gone.set)
+                statuses.append((await ask(claim, body, gone=gone)).status)
+            await until(lambda: claim.state.in_flight == 0)
+            return statuses
+
+        worst, most, statuses = await lag_while(asking(), claim)
+        return claim, worst, most, statuses
+
+    claim, worst, most, statuses = in_loop(scenario)
+    assert worst < 1.0
+    assert most == 2
+    assert 429 in statuses
+    assert claim.upstream.sent == []
+
+
+def test_a_check_process_that_dies_gets_400_counted_and_the_next_call_a_new_pool() -> None:
+    body = hostile(hostile_floats)
+
+    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            await claim.proxy.ready()
+            first = claim.proxy.checks
+            assert isinstance(first, ProcessPoolExecutor)
+            asking = asyncio.ensure_future(ask(claim, body))
+            await asyncio.sleep(0.3)
+            for process in list(first._processes.values()):
+                process.kill()
+            died = await asking
+            after = await ask(claim, raw(a_body()))
+            return claim, died, after, claim.proxy.checks is not first
+        finally:
+            await claim.proxy.aclose()
+
+    claim, died, after, renewed = in_loop(scenario)
+    assert died.status == 400
+    assert died.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    assert renewed
+    assert after.status == 200
+
+
+@pytest.mark.parametrize("threads", [1, 2])
+def test_a_call_whose_client_went_away_holds_its_slot_until_its_check_ends(
+    monkeypatch: pytest.MonkeyPatch, threads: int
+) -> None:
+    """A check that runs holds the slot; one not started yet is cancelled."""
+    release = threading.Event()
+    real = model_proxy.check_body
+
+    def slow(raw: bytes, model: str) -> Any:
+        release.wait(10)
+        return real(raw, model)
+
+    monkeypatch.setattr(model_proxy, "check_body", slow)
+    gone = asyncio.Event()
+
+    async def scenario() -> tuple[Claim, int, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = ThreadPoolExecutor(threads)
+        gone.set()
+        await ask(claim, raw(a_body()), gone=gone)
+        await ask(claim, raw(a_body()), gone=gone)
+        await asyncio.sleep(0.1)
+        held = claim.state.in_flight
+        third = await ask(claim, raw(a_body()), gone=gone)
+        release.set()
+        await until(lambda: claim.state.in_flight == 0)
+        return claim, held, third
+
+    claim, held, third = in_loop(scenario)
+    assert held == threads
+    assert third.status == (429 if threads == 2 else 0)
+    assert claim.upstream.sent == []
 
 
 # The end of a claim

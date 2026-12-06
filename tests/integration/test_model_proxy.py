@@ -33,7 +33,10 @@ from runtime.worker.held_job import HeldJob, StepWriter, read_log
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     CANCEL_TEXT,
+    CONNECTIONS,
     DEADLINE_TEXT,
+    HEADER_SECONDS,
+    PEER_CONNECTIONS,
     PING,
     ROUTE,
     ClaimState,
@@ -162,6 +165,7 @@ def proxied[T](
                     api_key="sk-made-up-key", base_url=url, model=MODEL, max_tokens=1
                 )
                 proxy = ModelProxy(provider, ping_seconds=ping_seconds)
+                await proxy.ready()
                 state = proxy.register(running, MODEL)
                 try:
                     async with (
@@ -256,20 +260,25 @@ def test_a_halted_claims_call_is_refused_and_nothing_goes_upstream(
     assert steps == []
 
 
-def test_an_answer_that_is_not_a_stream_gets_502_and_a_response_of_0_tokens(
+def test_an_answer_that_is_not_a_stream_gets_502_and_counts_its_reservation(
     database_url: str,
 ) -> None:
-    async def body(on: Proxied) -> tuple[httpx2.Response, list[dict[str, Any]]]:
+    async def body(on: Proxied) -> tuple[httpx2.Response, list[dict[str, Any]], Job | None]:
         fault = {"model": MODEL, "count": 1, "kind": "not_a_stream"}
         assert (await on.client.put(f"{on.fake}/_fake/fault", json=fault)).status_code == 204
         answer = await on.post(a_body())
-        return answer, await on.of(StepKind.MODEL_RESPONSE)
+        async with on.engine.connect() as conn:
+            job = await get_job(conn, on.job.id)
+        return answer, [step.payload for step in await on.steps()], job
 
-    answer, responses = proxied(database_url, body)
+    answer, (request, response), job = proxied(database_url, body)
     assert answer.status_code == 502
     assert b"html" not in answer.content
-    [response] = responses
-    assert (response["status"], response["tokens"]) == (200, 0)
+    # The provider may have spent tokens on it: the reservation counts.
+    assert (response["status"], response["cut"]) == (200, True)
+    assert response["tokens"] == request["input_bound"] + request["max_tokens"]
+    assert job is not None
+    assert job.tokens_used == response["tokens"]
     assert response["error_type"] == "not_an_event_stream"
 
 
@@ -410,3 +419,122 @@ def test_two_calls_at_once_the_second_waits_for_the_firsts_usage(database_url: s
 
 async def _sent(on: Proxied, count: int) -> bool | None:
     return True if len(await on.sent_upstream()) >= count else None
+
+
+# The server's connections
+
+
+async def opened(port: int, host: str = "127.0.0.1") -> asyncio.StreamReader:
+    """A raw connection to the proxy from `host`. Its writer closes with the test's loop."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port, local_addr=(host, 0))
+    OPEN.append(writer)
+    return reader
+
+
+OPEN: list[asyncio.StreamWriter] = []
+
+
+async def close_all() -> None:
+    for writer in OPEN:
+        writer.close()
+    OPEN.clear()
+    # The server sees each close before the next connection is counted.
+    await asyncio.sleep(0.5)
+
+
+async def closed_within(reader: asyncio.StreamReader, seconds: float) -> bytes | None:
+    """What the server sent before it closed the connection, or None if still open."""
+    try:
+        async with asyncio.timeout(seconds):
+            return await reader.read()
+    except TimeoutError:
+        return None
+    except ConnectionResetError:
+        return b""
+
+
+def test_a_ninth_connection_from_one_address_is_closed_and_the_eight_stay(
+    database_url: str,
+) -> None:
+    async def body(on: Proxied) -> tuple[bytes | None, list[bytes | None], int, int]:
+        eight = [await opened(on.port) for _ in range(PEER_CONNECTIONS)]
+        ninth = await closed_within(await opened(on.port), 2)
+        stayed = await asyncio.gather(*(closed_within(each, 0.5) for each in eight))
+        # Another address is served meanwhile.
+        other = await opened(on.port, "127.0.0.2")
+        later = await closed_within(other, 0.5)
+        assert later is None
+        await close_all()
+        return ninth, stayed, (await on.post(a_body())).status_code, len(await on.steps())
+
+    ninth, stayed, status, steps = proxied(database_url, body)
+    assert ninth == b""
+    assert stayed == [None] * PEER_CONNECTIONS
+    assert (status, steps) == (200, 2)
+
+
+def test_the_server_closes_a_connection_over_its_cap_of_32(database_url: str) -> None:
+    async def body(on: Proxied) -> tuple[bytes | None, list[bytes | None], int]:
+        hosts = [f"127.0.0.{n}" for n in range(1, CONNECTIONS // PEER_CONNECTIONS + 1)]
+        held = [await opened(on.port, host) for host in hosts for _ in range(PEER_CONNECTIONS)]
+        over = await closed_within(await opened(on.port, "127.0.0.200"), 2)
+        stayed = await asyncio.gather(*(closed_within(each, 0.5) for each in held))
+        await close_all()
+        return over, stayed, (await on.post(a_body())).status_code
+
+    over, stayed, status = proxied(database_url, body)
+    assert over == b""
+    assert stayed == [None] * CONNECTIONS
+    assert status == 200
+
+
+def test_a_connection_whose_headers_do_not_arrive_is_closed_after_the_deadline(
+    database_url: str,
+) -> None:
+    """Silent from its start, part of a first request, and part of a second one."""
+
+    async def body(on: Proxied) -> tuple[list[float], bytes, int]:
+        start = time.monotonic()
+        silent = await opened(on.port)
+        partial = await opened(on.port)
+        OPEN[-1].write(b"POST /v1/messages HTTP/1.1\r\nhost: x\r\n")
+        second = await opened(on.port)
+        OPEN[-1].write(b"GET / HTTP/1.1\r\nhost: x\r\n\r\n")
+        first_answer = await second.readuntil(b"not found")
+        await asyncio.sleep(2)
+        second_start = time.monotonic()
+        OPEN[-1].write(b"POST /v1/messages HTTP/1.1\r\n")
+
+        async def closed_at(reader: asyncio.StreamReader, since: float) -> float:
+            assert await closed_within(reader, HEADER_SECONDS + 5) is not None
+            return time.monotonic() - since
+
+        taken = await asyncio.gather(
+            closed_at(silent, start), closed_at(partial, start), closed_at(second, second_start)
+        )
+        await close_all()
+        return list(taken), first_answer, (await on.post(a_body())).status_code
+
+    taken, first_answer, status = proxied(database_url, body)
+    assert first_answer.startswith(b"HTTP/1.1 404")
+    for seconds in taken:
+        assert HEADER_SECONDS - 0.5 <= seconds <= HEADER_SECONDS + 3
+    assert status == 200
+
+
+def test_an_answer_sent_before_the_body_was_read_closes_the_connection(
+    database_url: str,
+) -> None:
+    async def body(on: Proxied) -> bytes | None:
+        reader = await opened(on.port)
+        OPEN[-1].write(
+            b"POST /v1/messages HTTP/1.1\r\nhost: x\r\nx-api-key: unknown\r\n"
+            b"content-length: 1000\r\n\r\n{"
+        )
+        answer = await closed_within(reader, 2)
+        await close_all()
+        return answer
+
+    answer = proxied(database_url, body)
+    assert answer is not None
+    assert answer.startswith(b"HTTP/1.1 401")

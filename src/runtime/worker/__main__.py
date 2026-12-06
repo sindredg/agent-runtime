@@ -165,6 +165,7 @@ async def run(config: WorkerConfig) -> None:
     serving: asyncio.Task[None] | None = None
     try:
         if proxy is not None and listening is not None:
+            await proxy.ready()
             # Outside the task group: it serves until the work has ended,
             # and the claims' calls with it.
             server = proxy.server()
