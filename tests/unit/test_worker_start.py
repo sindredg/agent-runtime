@@ -225,6 +225,66 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     }
 
 
+def test_a_worker_with_a_guard_denies_every_labelled_models_network_to_scoped_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Of any kind, and also one SANDBOX_DENY_NETWORKS does not name (ADR 0049)."""
+    seen: dict[str, Any] = {}
+    subnets = {
+        "guards": ["172.20.0.0/16"],
+        "default": ["172.21.0.0/16"],
+        "models": ["172.22.0.0/16"],
+        "other-models": ["172.23.0.0/16"],
+    }
+
+    class Labelled:
+        """Answers like a daemon with two models networks; never reaches a real socket."""
+
+        def __init__(self, socket_path: str) -> None:
+            pass
+
+        async def network_subnets(self, name: str) -> list[str]:
+            return subnets[name]
+
+        async def networks(self, labels: dict[str, str]) -> list[str]:
+            seen["labels"] = labels
+            return ["models", "other-models"]
+
+        async def aclose(self) -> None:
+            return None
+
+    class Recorded:
+        def __init__(self, docker: Any, settings: Any) -> None:
+            seen["deny"] = settings.deny
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    async def idle(*args: Any, **named: Any) -> None:
+        return None
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "Docker", Labelled)
+    monkeypatch.setattr(worker_main, "Sandbox", Recorded)
+    monkeypatch.setattr(worker_main, "default_tools", lambda **named: [])
+    for name in ("keep_sweeping", "work", "keep_alive", "keep_failing_overdue"):
+        monkeypatch.setattr(worker_main, name, idle)
+
+    asyncio.run(
+        worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE, "WORKER_KINDS": "agent"}))
+    )
+
+    assert seen["labels"] == {"agent-runtime.models": "true"}
+    assert seen["deny"] == (
+        *FIXED_DENY,
+        *(ipaddress.ip_network(subnets[name][0]) for name in ("guards", "default", "models")),
+        ipaddress.ip_network("172.23.0.0/16"),
+    )
+
+
 def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
