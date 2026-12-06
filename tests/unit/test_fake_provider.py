@@ -1006,17 +1006,26 @@ def test_a_turn_whose_cache_tokens_equal_the_estimate_reports_no_other_input() -
     assert response.json()["usage"]["input_tokens"] == 0
 
 
-def test_the_request_log_keeps_the_headers_but_the_key() -> None:
+def test_the_request_log_keeps_only_the_headers_of_its_allowlist() -> None:
     api = client({"two": TWO_TURNS})
-    sent = {**HEADERS, "authorization": "Bearer secret", "anthropic-beta": "b1,b2"}
+    sent = {
+        **HEADERS,
+        "authorization": "Bearer secret",
+        "proxy-authorization": "Basic secret",
+        "cookie": "session=secret",
+        "x-other": "dropped",
+        "anthropic-beta": "b1,b2",
+        "x-stainless-arch": "x64",
+    }
     api.post("/v1/messages", json=request(), headers=sent)
 
     (entry,) = api.get("/_fake/requests").json()
 
     assert entry["headers"]["anthropic-beta"] == "b1,b2"
     assert entry["headers"]["anthropic-version"] == HEADERS["anthropic-version"]
-    assert "x-api-key" not in entry["headers"]
-    assert "authorization" not in entry["headers"]
+    assert entry["headers"]["x-stainless-arch"] == "x64"
+    for name in ("x-api-key", "authorization", "proxy-authorization", "cookie", "x-other"):
+        assert name not in entry["headers"]
 
 
 def test_the_request_log_keeps_the_cache_tokens_and_the_session_id() -> None:

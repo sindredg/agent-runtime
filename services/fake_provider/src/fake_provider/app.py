@@ -67,8 +67,24 @@ LOGGED_USAGE = (
     "cache_creation_input_tokens",
     "cache_read_input_tokens",
 )
-# Request headers the log leaves out: they carry a key.
-SECRET_HEADERS = frozenset({"x-api-key", "authorization"})
+# Request headers the log keeps: those the coding agent's CLI sends (2.1.332),
+# less its key. Any other, a credential among them, is left out.
+LOGGED_HEADERS = frozenset(
+    {
+        "accept",
+        "accept-encoding",
+        "anthropic-beta",
+        "anthropic-version",
+        "connection",
+        "content-length",
+        "content-type",
+        "host",
+        "user-agent",
+        "x-app",
+        "x-claude-code-session-id",
+    }
+)
+LOGGED_HEADER_PREFIX = "x-stainless-"
 
 
 class Busy(BaseModel):
@@ -319,9 +335,11 @@ def create_app(
             "anthropic_version": request.headers.get("anthropic-version"),
             # The coding agent's CLI sends it on every request of a session.
             "session_id": request.headers.get("x-claude-code-session-id"),
-            # What a client sent besides its key, so a test can show what came through.
+            # What a client sent, by an allowlist, so a test can show what came through.
             "headers": {
-                name: value for name, value in request.headers.items() if name not in SECRET_HEADERS
+                name: value
+                for name, value in request.headers.items()
+                if name in LOGGED_HEADERS or name.startswith(LOGGED_HEADER_PREFIX)
             },
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
