@@ -150,6 +150,9 @@ FORWARDED_PREFIX = "x-stainless-"
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
 PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
+# Upstream statuses about the request itself: their message reaches the
+# client. Any other gets a fixed text.
+REQUEST_ERRORS = frozenset({400, 413})
 SESSION_HEADER = "x-claude-code-session-id"
 # Transport errors that show the request never reached the provider: such a
 # call costs nothing. After any other, the provider may have taken it.
@@ -1416,13 +1419,17 @@ class ModelProxy:
                 await self._record_error(state, call, request_seq, status, kind)
                 if 400 <= status < 500 and status != 429:
                     state.refused()
-                # The provider's text stays in the worker: it may name the account.
+                # The provider's text stays in the worker, as it may name the
+                # account; but for an error about the request itself, which
+                # the coding agent acts on ("prompt is too long").
                 passed = tuple(
                     (name, value)
                     for name, value in response.headers.items()
                     if name.lower() in PASSED_HEADERS
                 )
                 text = f"the provider refused the call (status {status})"
+                if status in REQUEST_ERRORS:
+                    text = _error_message(body) or text
                 body = _error_body(_short(kind) or "api_error", text)
                 call.answer(Reply(status, (("content-type", "application/json"), *passed), body))
                 return
@@ -1527,6 +1534,16 @@ async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
     except httpx2.HTTPError:
         pass
     return bytes(body[:limit])
+
+
+def _error_message(body: bytes) -> str | None:
+    try:
+        parsed = json.loads(body)
+    except ValueError, RecursionError:
+        return None
+    error = parsed.get("error") if isinstance(parsed, dict) else None
+    message = error.get("message") if isinstance(error, dict) else None
+    return message if isinstance(message, str) else None
 
 
 def _error_type(body: bytes) -> str | None:

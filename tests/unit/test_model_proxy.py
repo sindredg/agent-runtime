@@ -1049,6 +1049,30 @@ def test_a_call_is_a_request_step_then_a_response_step_then_the_answer_unchanged
     assert (claim.state.reserved, claim.state.in_flight, claim.state.unrecorded) == (0, 0, 0)
 
 
+@pytest.mark.parametrize(
+    ("code", "kind", "message"),
+    [
+        (400, "invalid_request_error", "upstream says no"),
+        (413, "request_too_large", "upstream says no"),
+        (429, "rate_limit_error", "the provider refused the call (status 429)"),
+        (529, "overloaded_error", "the provider refused the call (status 529)"),
+        (500, "api_error", "the provider refused the call (status 500)"),
+    ],
+)
+def test_only_an_error_about_the_request_keeps_the_providers_message(
+    code: int, kind: str, message: str
+) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(status(code, kind)))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == code
+    assert answered.error == {"type": kind, "message": message}
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded == {"request": 1, "status": code, "error_type": kind, "tokens": 0}
+
+
 def test_an_upstream_error_passes_through_with_its_status_and_retry_headers() -> None:
     answer = status(
         529,

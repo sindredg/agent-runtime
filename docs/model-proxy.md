@@ -95,7 +95,7 @@ not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
 | 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
-| Upstream's | Any status but 200: its error type and status, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
+| Upstream's | Any status but 200: its error type, a fixed text (400 and 413: the provider's), `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 model calls were refused 100 times". Refusals cost no tokens, so the budget
@@ -138,8 +138,6 @@ retry such a call with changed values.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in
   flight bound its calls on the shared key.
-- The agent gets an upstream error's type and status, not the provider's
-  text, so the CLI's handling of a prompt that is too long does not see it.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries
   them. A long busy window holds the job until its deadline.
 - The bound is a few times the real input: a budget is spent early.
