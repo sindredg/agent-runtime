@@ -244,6 +244,38 @@ def test_network_subnets_are_read_from_the_ipam_config() -> None:
     assert subnets == ["172.21.0.0/16", "fd00::/64"]
 
 
+def test_networks_are_listed_by_their_labels() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json=[{"Name": "a-models", "Id": "1"}, {"Name": "b-models"}])
+
+    names = with_docker(handler, lambda docker: docker.networks({"agent-runtime.models": "true"}))
+
+    assert names == ["a-models", "b-models"]
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/v1.45/networks"
+    assert json.loads(seen[0].url.params["filters"]) == {"label": ["agent-runtime.models=true"]}
+
+
+@pytest.mark.parametrize("body", [{}, [{"Id": "1"}], [{"Name": 3}]])
+def test_a_list_of_networks_of_another_shape_is_a_sandbox_error(body: object) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=body)
+
+    with pytest.raises(SandboxError, match="list of networks"):
+        with_docker(handler, lambda docker: docker.networks({"a": "b"}))
+
+
+def test_a_network_is_inspected_by_name() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.url.path == "/v1.45/networks/models"
+        return httpx2.Response(200, json={"Name": "models", "Internal": True})
+
+    assert with_docker(handler, lambda docker: docker.network("models"))["Internal"] is True
+
+
 @pytest.mark.parametrize("body", [{"IPAM": {"Config": []}}, {"IPAM": {"Config": None}}, {}, []])
 def test_a_network_without_subnets_is_a_sandbox_error(body: object) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:

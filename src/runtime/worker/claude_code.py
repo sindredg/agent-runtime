@@ -47,6 +47,7 @@ from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     KILL_MARGIN,
     KIND_LABEL,
+    MODELS_LABEL,
     SHELL,
     WORKDIR,
     SandboxSettings,
@@ -343,7 +344,8 @@ class ModelPath:
     other networks, read once when the worker starts: a network made or
     changed later is not in it until the worker restarts. The subnet of
     `network` is not in it, since it holds the worker's address; the
-    guard's final drop keeps the claims on it apart.
+    guards' rules keep the claims on it apart: each drops what it does not
+    let out, and what comes in.
     """
 
     guard_image: str
@@ -390,8 +392,22 @@ async def model_path(
     """The path of this worker's `claude_code` containers, read once at its start.
 
     `denied_networks` are the runtime's networks; `network` is left out of
-    them. Raises SandboxError.
+    them. The network must be internal and labelled MODELS_LABEL=true, so
+    that every worker with a guard denies it to scoped calls. Raises
+    SandboxError.
     """
+    info = await docker.network(network)
+    labels = info.get("Labels")
+    if not isinstance(labels, dict) or labels.get(MODELS_LABEL) != "true":
+        raise SandboxError(
+            f"the network {network} has no label {MODELS_LABEL}=true: a scoped call on a worker"
+            " that does not name it in SANDBOX_DENY_NETWORKS could reach this worker's port"
+        )
+    if info.get("Internal") is not True:
+        raise SandboxError(
+            f"the network {network} is not internal: only the guards' rules would keep its"
+            " containers from other routes"
+        )
     address = await worker_address(docker, hostname, network)
     deny = await deny_list(docker, [name for name in denied_networks if name != network])
     return ModelPath(guard_image, network, address, port, deny)
@@ -459,8 +475,8 @@ class ClaudeCode:
         worker's address and port and nothing else, and this kind's label.
 
         The deny list comes first in the rules. It holds every runtime network
-        but the guards' own, so the final drop is what keeps one claim from
-        another on it. No name is pinned: the container gets the worker's
+        but the guards' own, so the final drop and the input chain's are what
+        keep one claim from another on it. No name is pinned: the container gets the worker's
         address, not a name, and has no resolver.
         """
         path = self.path

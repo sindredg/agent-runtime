@@ -23,6 +23,7 @@ from runtime.sandbox.runner import (
     JOB_LABEL,
     LABEL,
     MIB,
+    MODELS_LABEL,
     NotStarted,
     Run,
     Sandbox,
@@ -33,8 +34,9 @@ from runtime.sandbox.runner import (
     deny_list,
     ends_within,
     measure_within,
+    scoped_deny_list,
 )
-from runtime.scope import FIXED_DENY, Resolved
+from runtime.scope import FIXED_DENY, Resolved, ScopeRefused, Target, resolve
 from runtime.tools.base import ToolCall, ToolResult
 from runtime.tools.run_shell import run_shell_tool
 
@@ -497,13 +499,23 @@ def test_a_socket_of_another_group_is_refused(
 
 
 class Networks:
-    """Answers `network_subnets` like Docker for a few named networks."""
+    """Answers `network_subnets` and `networks` like Docker for a few named networks."""
 
-    def __init__(self, subnets: dict[str, list[str]]) -> None:
+    def __init__(
+        self, subnets: dict[str, list[str]], labels: dict[str, dict[str, str]] | None = None
+    ) -> None:
         self.subnets = subnets
+        self.labels = labels or {}
 
     async def network_subnets(self, name: str) -> list[str]:
         return self.subnets[name]
+
+    async def networks(self, labels: dict[str, str]) -> list[str]:
+        return [
+            name
+            for name, has in self.labels.items()
+            if all(has.get(key) == value for key, value in labels.items())
+        ]
 
 
 def test_the_deny_list_is_the_fixed_one_plus_every_subnet_of_the_networks() -> None:
@@ -519,6 +531,37 @@ def test_the_deny_list_is_the_fixed_one_plus_every_subnet_of_the_networks() -> N
         ipaddress.ip_network("172.21.0.0/16"),
         ipaddress.ip_network("fd00::/64"),
     )
+
+
+def test_a_scoped_call_is_refused_a_models_network_its_worker_does_not_name() -> None:
+    """Another stack's models network, or one left out of SANDBOX_DENY_NETWORKS: the label
+    puts it in the deny list of every worker with a guard (ADR 0049)."""
+    subnets = {
+        "sandbox-net": ["172.22.0.0/16"],
+        "stack-net": ["172.21.0.0/16"],
+        "models": ["172.25.0.0/16"],
+        "other": ["172.26.0.0/16"],
+    }
+    docker = Networks(subnets, {"models": {MODELS_LABEL: "true"}, "other": {MODELS_LABEL: "false"}})
+
+    deny = asyncio.run(scoped_deny_list(docker, ("sandbox-net", "stack-net")))  # type: ignore[arg-type]
+
+    assert deny == (
+        *FIXED_DENY,
+        ipaddress.ip_network("172.22.0.0/16"),
+        ipaddress.ip_network("172.21.0.0/16"),
+        ipaddress.ip_network("172.25.0.0/16"),
+    )
+    with pytest.raises(ScopeRefused, match="is in the deny list"):
+        asyncio.run(resolve([Target(host="172.25.0.2", ports=(8081,))], deny))
+
+
+def test_a_models_network_already_named_is_denied_once() -> None:
+    docker = Networks({"models": ["172.25.0.0/16"]}, {"models": {MODELS_LABEL: "true"}})
+
+    deny = asyncio.run(scoped_deny_list(docker, ("models",)))  # type: ignore[arg-type]
+
+    assert deny == (*FIXED_DENY, ipaddress.ip_network("172.25.0.0/16"))
 
 
 def test_a_subnet_that_cannot_be_read_is_a_sandbox_error() -> None:

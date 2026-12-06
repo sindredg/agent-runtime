@@ -15,7 +15,7 @@ from runtime.failpoints import Failpoints
 from runtime.logs import configure_logging
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
-from runtime.sandbox.runner import Sandbox, check_host, check_socket, deny_list
+from runtime.sandbox.runner import Sandbox, check_host, check_socket, scoped_deny_list
 from runtime.store.engine import create_engine
 from runtime.store.kinds import JobKind
 from runtime.store.roles import wait_for_app_role
@@ -108,7 +108,8 @@ async def run(config: WorkerConfig) -> None:
         sandbox_settings = config.sandbox.settings
         if sandbox_settings.network is not None:
             sandbox_settings = dataclasses.replace(
-                sandbox_settings, deny=await deny_list(docker, config.sandbox.denied_networks)
+                sandbox_settings,
+                deny=await scoped_deny_list(docker, config.sandbox.denied_networks),
             )
             log.info(
                 "scoped calls enabled",

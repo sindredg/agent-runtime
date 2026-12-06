@@ -34,7 +34,7 @@ def start(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
 
     # The host's ptrace setting is not what these tests are about.
     monkeypatch.setattr(worker_main, "check_host", lambda: None)
-    monkeypatch.setattr(worker_main, "deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
     monkeypatch.setattr(worker_main, "worker_engine", engine)
     asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **env})))
 
@@ -203,7 +203,7 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     monkeypatch.setattr(os, "getuid", lambda: 10001)
     monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
-    monkeypatch.setattr(worker_main, "deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
     monkeypatch.setattr(worker_main, "model_path", path)
     monkeypatch.setattr(worker_main, "keep_sweeping", sweeping)
     monkeypatch.setattr(worker_main, "work", working)
@@ -242,6 +242,12 @@ def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
 
         async def network_subnets(self, name: str) -> list[str]:
             return []
+
+        async def network(self, name: str) -> dict[str, Any]:
+            return {"Labels": {"agent-runtime.models": "true"}, "Internal": True}
+
+        async def networks(self, labels: dict[str, str]) -> list[str]:
+            return ["models"]
 
         async def aclose(self) -> None:
             return None

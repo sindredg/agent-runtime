@@ -148,6 +148,31 @@ class Docker:
         """Send `signal` to the container's main process."""
         await self._send("POST", f"/containers/{container_id}/kill", 204, params={"signal": signal})
 
+    async def networks(self, labels: dict[str, str]) -> list[str]:
+        """The names of every network that has all these labels with these values."""
+        filters = json.dumps({"label": [f"{key}={value}" for key, value in labels.items()]})
+        response = await self._send("GET", "/networks", 200, params={"filters": filters})
+        try:
+            found = response.json()
+        except ValueError as error:
+            raise SandboxError("Docker's list of networks is not JSON") from error
+        if not isinstance(found, list) or not all(
+            isinstance(item, dict) and isinstance(item.get("Name"), str) for item in found
+        ):
+            raise SandboxError("Docker's list of networks has an unexpected shape")
+        return [item["Name"] for item in found]
+
+    async def network(self, name: str) -> dict[str, Any]:
+        """Docker's inspection of a network."""
+        response = await self._send("GET", f"/networks/{name}", 200)
+        try:
+            found = response.json()
+        except ValueError as error:
+            raise SandboxError(f"Docker's answer for network {name!r} is not JSON") from error
+        if not isinstance(found, dict):
+            raise SandboxError(f"Docker's answer for network {name!r} has an unexpected shape")
+        return found
+
     async def network_subnets(self, name: str) -> list[str]:
         """The subnets of a Docker network, as its IPAM configuration gives them."""
         response = await self._send("GET", f"/networks/{name}", 200)

@@ -44,6 +44,9 @@ JOB_LABEL = "agent-runtime.job"
 EPOCH_LABEL = "agent-runtime.lease-epoch"
 # The job kind of a container that runs a whole job, not one call.
 KIND_LABEL = "agent-runtime.kind"
+# On a Docker network where claude_code containers reach their worker. Every
+# worker with a guard denies every such network to scoped calls (ADR 0049).
+MODELS_LABEL = "agent-runtime.models"
 # GNU coreutils in the sandbox image. It kills the command at its timeout
 # also when the worker that started it is gone.
 TIMEOUT_PROGRAM = "/usr/bin/timeout"
@@ -411,6 +414,19 @@ async def deny_list(docker: Docker, networks: Sequence[str]) -> tuple[Network, .
             if network not in deny:
                 deny.append(network)
     return tuple(deny)
+
+
+async def scoped_deny_list(docker: Docker, networks: Sequence[str]) -> tuple[Network, ...]:
+    """The deny list of scoped calls: `deny_list` of `networks` and of every Docker network
+    labelled MODELS_LABEL=true, whatever this worker's kinds. Raises SandboxError.
+
+    So no scope reaches a worker's model port, also on a worker that does
+    not run claude_code jobs, or whose SANDBOX_DENY_NETWORKS leaves one out.
+    """
+    labelled = await docker.networks({MODELS_LABEL: "true"})
+    return await deny_list(
+        docker, [*networks, *(name for name in labelled if name not in networks)]
+    )
 
 
 def check_host(ptrace_scope: Path = PTRACE_SCOPE) -> None:

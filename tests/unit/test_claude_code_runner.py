@@ -25,7 +25,7 @@ import pytest
 
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import DockerError, SandboxError
-from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
+from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB, MODELS_LABEL
 from runtime.sandbox.seccomp import SECURITY_OPT
 from runtime.sandbox.workspace import Bounds
 from runtime.scope import FIXED_DENY
@@ -618,8 +618,12 @@ def test_a_guard_whose_removal_failed_leaves_the_workspace_for_the_sweep(
 class Networks:
     """A Docker client that knows one container's networks and each network's subnets."""
 
-    def __init__(self, attached: dict[str, str]) -> None:
+    def __init__(self, attached: dict[str, str], models: dict[str, Any] | None = None) -> None:
         self.attached = attached
+        # The models network as compose makes it: internal, with the label.
+        self.models = (
+            {"Labels": {MODELS_LABEL: "true"}, "Internal": True} if models is None else models
+        )
         self.subnets = {
             "guards": ["172.20.0.0/16"],
             "default": ["172.21.0.0/16"],
@@ -634,6 +638,10 @@ class Networks:
 
     async def network_subnets(self, name: str) -> list[str]:
         return self.subnets[name]
+
+    async def network(self, name: str) -> dict[str, Any]:
+        assert name == "models"
+        return self.models
 
 
 def path_of(docker: Networks, hostname: str = "worker-host") -> ModelPath:
@@ -654,7 +662,7 @@ def test_the_path_is_the_workers_address_on_its_network_and_denies_every_other_n
 
     assert path.address == ipaddress.IPv4Address("172.22.0.3")
     assert path.port == 8081
-    # The models network holds the worker's address: the final drop guards it, not the deny list.
+    # The models network holds the worker's address: the guards' rules keep claims apart on it.
     assert path.deny == (
         *FIXED_DENY,
         ipaddress.ip_network("172.20.0.0/16"),
@@ -670,6 +678,28 @@ def test_a_worker_without_an_ipv4_address_on_the_network_has_no_path(
 ) -> None:
     with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
         path_of(Networks(attached))
+
+
+@pytest.mark.parametrize(
+    "models",
+    [
+        {"Labels": {}, "Internal": True},
+        {"Labels": None, "Internal": True},
+        {"Labels": {MODELS_LABEL: "false"}, "Internal": True},
+        {"Internal": True},
+    ],
+)
+def test_a_models_network_without_its_label_has_no_path(models: dict[str, Any]) -> None:
+    """Unlabelled, a worker of another kind would not deny it to its scoped calls."""
+    with pytest.raises(SandboxError, match=f"no label {MODELS_LABEL}=true"):
+        path_of(Networks({"models": "172.22.0.3"}, models))
+
+
+@pytest.mark.parametrize("internal", [False, None, "true"])
+def test_a_models_network_that_is_not_internal_has_no_path(internal: object) -> None:
+    models = {"Labels": {MODELS_LABEL: "true"}, "Internal": internal}
+    with pytest.raises(SandboxError, match="is not internal"):
+        path_of(Networks({"models": "172.22.0.3"}, models))
 
 
 def test_a_worker_whose_container_is_not_found_has_no_path() -> None:
