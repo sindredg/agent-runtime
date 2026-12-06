@@ -630,6 +630,40 @@ def test_a_deadline_that_passes_while_the_guard_is_set_up_starts_no_container(
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "deadline"
 
 
+def test_a_run_that_fails_past_the_deadline_fails_the_job_for_the_deadline(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Its own timeout killed it: the halt did not come first."""
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
+
+    with pytest.raises(Halted) as halted:
+        asyncio.run(with_reads(run, iter([600.0, 100.0, 0.0])))
+
+    assert halted.value.reason is HaltReason.DEADLINE
+    ended = run.writer.payload(StepKind.CONTAINER_ENDED)
+    assert (ended["ended"], ended["exit_code"]) == ("deadline", 137)
+
+
+def test_a_run_that_fails_before_the_deadline_fails_the_job_for_its_exit(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
+
+    with pytest.raises(JobFailed) as failed:
+        asyncio.run(with_reads(run, iter([600.0, 100.0, 0.5])))
+
+    assert str(failed.value) == "the coding agent ended without a result (exit status 137)"
+    ended = run.writer.payload(StepKind.CONTAINER_ENDED)
+    assert (ended["ended"], ended["exit_code"]) == ("finished", 137)
+
+
+def test_a_run_that_succeeds_reads_no_time_after_its_end(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+
+    assert asyncio.run(with_reads(run, iter([600.0, 100.0]))) == Outcome(JobStatus.SUCCEEDED)
+    assert events.count("time") == 2
+
+
 def test_a_stop_during_the_guards_create_removes_the_guard_once_it_is_made(
     tmp_path: Path, events: list[str]
 ) -> None:

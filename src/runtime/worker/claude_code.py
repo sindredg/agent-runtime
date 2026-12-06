@@ -917,10 +917,17 @@ class ClaudeCode:
             await ended("workspace")
             raise JobFailed(ran)
         exit_code, oom = ran
+        if (reason := failure(exit_code, oom, transcript)) is None:
+            await ended("finished", exit_code, oom)
+            return Outcome(JobStatus.SUCCEEDED)
+        # A failed run that ended at or after the deadline, by the database
+        # clock as the halt reads it: the container's own timeout ended it
+        # when the halt did not. The job fails for its deadline.
+        if await stored(time_left(engine, job.deadline)) <= 0:
+            await ended(HaltReason.DEADLINE.value, exit_code, oom)
+            raise Halted(HaltReason.DEADLINE)
         await ended("finished", exit_code, oom)
-        if (reason := failure(exit_code, oom, transcript)) is not None:
-            raise JobFailed(reason)
-        return Outcome(JobStatus.SUCCEEDED)
+        raise JobFailed(reason)
 
 
 async def remove_ended(runner: ClaudeCode, root: Path, job_id: UUID) -> None:
