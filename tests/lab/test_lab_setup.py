@@ -21,6 +21,7 @@ from .conftest import ADMIN, COMPOSE, Lab
 OLD_DEFAULT = "lab-admin-dev"
 LAB_NETWORK = "agent-runtime_lab"
 STACK_NETWORK = "agent-runtime_default"
+MODELS_NETWORK = "agent-runtime_models"
 
 
 def networks(service: str) -> set[str]:
@@ -47,14 +48,14 @@ def test_the_old_default_admin_password_is_refused(lab: Lab) -> None:
 def test_gitea_shares_a_network_with_the_workers_only(lab: Lab) -> None:
     lab.workers_up()
     assert networks("gitea") == {LAB_NETWORK}
-    assert networks("worker") == {STACK_NETWORK, LAB_NETWORK}
+    assert networks("worker") == {STACK_NETWORK, LAB_NETWORK, MODELS_NETWORK}
     for service in ["postgres", "api", "fake-provider", "fake-tracker"]:
         assert LAB_NETWORK not in networks(service), service
 
 
-def test_the_lab_workers_deny_scopes_both_networks(lab: Lab) -> None:
-    """The guard's deny list, not Docker, keeps a scoped tool away from Gitea."""
+def test_the_lab_workers_deny_scopes_every_network_they_are_on(lab: Lab) -> None:
+    """The guard's deny list, not Docker, keeps a scoped tool away from Gitea and the worker."""
     lab.workers_up()
     for container in docker(*COMPOSE, "ps", "--quiet", "worker").split():
         value = docker("docker", "exec", container, "printenv", "SANDBOX_DENY_NETWORKS").strip()
-        assert set(value.split(",")) == {STACK_NETWORK, LAB_NETWORK}
+        assert set(value.split(",")) == {STACK_NETWORK, LAB_NETWORK, MODELS_NETWORK}

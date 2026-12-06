@@ -52,10 +52,12 @@ services:
       replicas: 2
     # A worker that stopped at the failpoint comes back.
     restart: on-failure
-    # The stack's network for Postgres and the fakes, and the lab's for Gitea.
+    # The stack's network for Postgres and the fakes, the lab's for Gitea, and
+    # the one claude_code containers reach the worker on.
     networks:
       - default
       - lab
+      - models
     environment:
       TRACKER_KIND: gitea
       TRACKER_URL: http://gitea:3000
@@ -71,7 +73,7 @@ services:
       FAILPOINT: ${FAILPOINT:-}
       FAILPOINT_TOOL: create_issue
       # No scope may reach Gitea's network either.
-      SANDBOX_DENY_NETWORKS: agent-runtime_default,agent-runtime_lab
+      SANDBOX_DENY_NETWORKS: agent-runtime_default,agent-runtime_lab,agent-runtime_models
     depends_on:
       gitea:
         condition: service_healthy

@@ -26,9 +26,10 @@ from runtime.store.kinds import DEFAULT_KINDS, JobKind
 # stop, but the intent before the call, the result after it and the release
 # of the job are written in that time.
 STOP_MARGIN_SECONDS = 5.0
-# Seconds a stop of a `claude_code` job needs for its container, besides the
-# steps: a create in flight is waited for, then the container is removed.
-CLAUDE_CODE_STOP_SECONDS = 2 * REQUEST_TIMEOUT
+# Seconds a stop of a `claude_code` job needs for its containers, besides the
+# steps: a create in flight is waited for, then the container is removed,
+# then its guard.
+CLAUDE_CODE_STOP_SECONDS = 3 * REQUEST_TIMEOUT
 
 
 class ConfigError(Exception):
@@ -312,6 +313,8 @@ CLAUDE_CODE_MEASURE_SECONDS = 10.0
 # Seconds between two measurements while the coding agent runs. Not the
 # sandbox's 1 s: one walk may take its 10 s.
 CLAUDE_CODE_POLL_SECONDS = 10.0
+# The worker's TCP port that a `claude_code` container may reach (ADR 0049).
+MODEL_PROXY_PORT = 8081
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,6 +336,10 @@ class ClaudeCodeConfig:
     workspace_entries: int = CLAUDE_CODE_WORKSPACE_ENTRIES
     measure_within: float = CLAUDE_CODE_MEASURE_SECONDS
     watch_interval: float = CLAUDE_CODE_POLL_SECONDS
+    # The internal Docker network the worker and the guards of the kind's
+    # containers share, and the worker's port on it (ADR 0049).
+    proxy_network: str | None = None
+    proxy_port: int = MODEL_PROXY_PORT
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
@@ -352,6 +359,9 @@ class ClaudeCodeConfig:
             raise ConfigError(
                 f"CLAUDE_CODE_WORKSPACE_POLL_SECONDS must be at most {MAX_SECONDS:g}, got {poll:g}"
             )
+        port = _positive_int(env, "MODEL_PROXY_PORT", MODEL_PROXY_PORT)
+        if port > 65535:
+            raise ConfigError(f"MODEL_PROXY_PORT must be a port from 1 to 65535, got {port}")
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
             memory=memory * MIB,
@@ -370,6 +380,8 @@ class ClaudeCodeConfig:
                 env, "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", CLAUDE_CODE_MEASURE_SECONDS
             ),
             watch_interval=poll,
+            proxy_network=env.get("MODEL_PROXY_NETWORK") or None,
+            proxy_port=port,
         )
         return config if config.image else None
 
@@ -384,14 +396,26 @@ def _check_claude_code(
         missing.append("CLAUDE_CODE_IMAGE")
     if sandbox is None:
         missing.append("the sandbox (SANDBOX_IMAGE and SANDBOX_VOLUME)")
+    elif sandbox.settings.guard_image is None:
+        # The container's one path to its worker sits in a guard.
+        missing.append("GUARD_IMAGE")
+    if claude_code is not None and claude_code.proxy_network is None:
+        missing.append("MODEL_PROXY_NETWORK")
     if missing:
         raise ConfigError(f"WORKER_KINDS includes claude_code, which needs {' and '.join(missing)}")
+    assert claude_code is not None and sandbox is not None  # noqa: S101 - checked above
+    if claude_code.proxy_network not in sandbox.deny_networks:
+        # A scoped tool call of the agent kind could reach the worker's port on it.
+        raise ConfigError(
+            f"MODEL_PROXY_NETWORK ({claude_code.proxy_network}) must be in"
+            " SANDBOX_DENY_NETWORKS: a scoped tool call could reach the worker on it"
+        )
     if stop_grace_seconds < CLAUDE_CODE_STOP_SECONDS + STOP_MARGIN_SECONDS:
         # A stop would kill the worker before its job's container is removed
         # and the job released.
         raise ConfigError(
             f"a stop of a claude_code job can take {CLAUDE_CODE_STOP_SECONDS:g} s for its"
-            f" container and {STOP_MARGIN_SECONDS:g} s for the steps: more than"
+            f" containers and {STOP_MARGIN_SECONDS:g} s for the steps: more than"
             f" STOP_GRACE_SECONDS ({stop_grace_seconds:g})"
         )
 

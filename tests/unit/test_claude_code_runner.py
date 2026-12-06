@@ -8,13 +8,14 @@ The whole job against the real daemon is in
 import asyncio
 import dataclasses
 import gc
+import ipaddress
 import json
 import logging
 import struct
 import time
 import uuid
 import warnings
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -27,6 +28,7 @@ from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB
 from runtime.sandbox.seccomp import SECURITY_OPT
 from runtime.sandbox.workspace import Bounds
+from runtime.scope import FIXED_DENY
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.payload import check_json
@@ -38,9 +40,11 @@ from runtime.worker.claude_code import (
     CONTINUE,
     LINE_LIMIT,
     ClaudeCode,
+    ModelPath,
     Transcript,
     command,
     failure,
+    model_path,
     run_claude_code_job,
 )
 from runtime.worker.halt import Halt, Halted, HaltReason
@@ -52,6 +56,16 @@ SESSION = uuid.UUID("11111111-2222-4333-8444-555555555555")
 NOW = datetime.now(UTC)
 CONFIG = ClaudeCodeConfig(image="claude-code:test", memory=512 * MIB, pids=128, cpus=1.5)
 NAME = f"agent-runtime-claude-code-{JOB}-3"
+GUARD = f"{NAME}-guard"
+PATH = ModelPath(
+    "guard:test",
+    "models",
+    ipaddress.IPv4Address("10.9.0.2"),
+    8081,
+    (*FIXED_DENY, ipaddress.ip_network("172.21.0.0/16")),
+)
+# What a claim asks Docker for its guard, before the container.
+GUARD_SET_UP = ["time", "guard create", "guard created", "guard attach", "guard start", "time"]
 
 
 def frame(stream: int, data: bytes) -> bytes:
@@ -70,7 +84,9 @@ class FakeDocker:
     """Answers the runner's calls and logs them in `events`, with the steps written.
 
     Like Docker, a container's output reaches only the attachments made
-    before its start.
+    before its start. The guard's calls are logged with `guard` before them;
+    its start says it is ready, with the token of its body, unless
+    `guard_silent`.
     """
 
     def __init__(
@@ -85,6 +101,8 @@ class FakeDocker:
         runs: bool = False,
         create_takes: float = 0.0,
         found: list[dict[str, Any]] | None = None,
+        guard_create_takes: float = 0.0,
+        guard_silent: bool = False,
     ) -> None:
         self.events = events
         self.stdout = stdout
@@ -97,6 +115,10 @@ class FakeDocker:
         self.create_takes = create_takes
         self.found = found or []
         self.body: dict[str, Any] = {}
+        self.guard_create_takes = guard_create_takes
+        self.guard_silent = guard_silent
+        self.guard_body: dict[str, Any] = {}
+        self._guard_attached: list[asyncio.Queue[bytes | None]] = []
         self._attached: list[asyncio.Queue[bytes | None]] = []
         self._started = False
         self.removed = asyncio.Event()
@@ -112,6 +134,12 @@ class FakeDocker:
 
     async def remove(self, name: str) -> None:
         self.events.append(f"remove {name}")
+        if name.endswith("-guard"):
+            for queue in self._guard_attached:
+                queue.put_nowait(None)
+            if "remove guard" in self.refuse:
+                raise self.refuse["remove guard"]
+            return
         self.removed.set()
         for queue in self._attached:
             queue.put_nowait(None)
@@ -119,6 +147,12 @@ class FakeDocker:
             raise self.refuse["remove"]
 
     async def create(self, name: str, body: dict[str, Any]) -> None:
+        if name.endswith("-guard"):
+            self.events.append("guard create")
+            self.guard_body = body
+            await asyncio.sleep(self.guard_create_takes)
+            self._answer("guard created")
+            return
         self.events.append("create")
         self.body = body
         await asyncio.sleep(self.create_takes)
@@ -126,8 +160,18 @@ class FakeDocker:
 
     @asynccontextmanager
     async def attach(self, name: str) -> AsyncIterator[AsyncIterator[bytes]]:
-        self._answer("attach")
         queue: asyncio.Queue[bytes | None] = asyncio.Queue()
+        if name.endswith("-guard"):
+            self._answer("guard attach")
+            self._guard_attached.append(queue)
+
+            async def said() -> AsyncIterator[bytes]:
+                while (chunk := await queue.get()) is not None:
+                    yield chunk
+
+            yield said()
+            return
+        self._answer("attach")
         self._attached.append(queue)
         if self._started and not self.runs:
             # Attached after the end: the output is gone.
@@ -140,6 +184,13 @@ class FakeDocker:
         yield stream()
 
     async def start(self, name: str) -> None:
+        if name.endswith("-guard"):
+            self._answer("guard start")
+            ready = next(e for e in self.guard_body["Env"] if e.startswith("READY="))
+            if not self.guard_silent:
+                for queue in self._guard_attached:
+                    queue.put_nowait(frame(1, f"ready {ready.removeprefix('READY=')}\n".encode()))
+            return
         self._answer("start")
         self._started = True
         for queue in self._attached:
@@ -213,7 +264,7 @@ class Run:
         self.root = tmp_path / "workspaces"
         self.docker = docker
         self.events = events
-        self.runner = kind(docker, config, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+        self.runner = kind(docker, config, volume="workspaces", user="10001:10001", path=PATH)  # type: ignore[arg-type]
         self.writer = Writer(events)
         self.stop = asyncio.Event()
         self.lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
@@ -232,6 +283,7 @@ class Run:
         given, is called with this run when the time left is read."""
 
         async def time_left(engine: Any, deadline: datetime) -> float:
+            self.events.append("time")
             if at_time_left is not None:
                 at_time_left(self)
             return left
@@ -290,13 +342,22 @@ def test_a_start_attaches_before_it_starts_and_removes_its_container_after_its_e
     assert events == [
         "list",
         "step container_started",
+        # The time for the guard's life, the guard ready, then the time for the container.
+        "time",
+        "guard create",
+        "guard created",
+        "guard attach",
+        "guard start",
+        "time",
         "create",
         "created",
         "attach",
         "start",
         "wait",
         "inspect",
+        # The container first, then its guard.
         f"remove {NAME}",
+        f"remove {GUARD}",
         "step container_ended",
     ]
 
@@ -310,6 +371,7 @@ def test_the_steps_say_what_was_started_and_how_it_ended(tmp_path: Path, events:
     assert uuid.UUID(session).version == 4
     assert started_payload == {
         "container": NAME,
+        "guard": GUARD,
         "epoch": 3,
         "image": "claude-code:test",
         "resume": False,
@@ -350,8 +412,10 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     host = body["HostConfig"]
     # `timeout` is PID 1, not an init of Docker's: the agent cannot stop it.
     assert host["Init"] is False
-    assert host["NetworkMode"] == "none"
-    assert body["NetworkDisabled"] is True
+    # In the guard's network namespace: what its rules allow and nothing else.
+    assert host["NetworkMode"] == f"container:{GUARD}"
+    assert body["NetworkDisabled"] is False
+    assert "ExtraHosts" not in host
     assert (host["Memory"], host["MemorySwap"], host["PidsLimit"], host["NanoCpus"]) == (
         512 * MIB,
         512 * MIB,
@@ -415,6 +479,202 @@ def test_the_model_is_the_workers_when_the_spec_names_none(
     run.go()
     cmd = run.docker.body["Cmd"]
     assert cmd[cmd.index("--model") + 1] == "m"
+
+
+# The guard and the path to the worker (ADR 0049)
+
+
+def test_the_guard_lets_out_tcp_to_the_workers_port_after_the_deny_list(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    run.go()
+
+    body = run.docker.guard_body
+    env = dict(entry.split("=", 1) for entry in body["Env"])
+    rules = [line.strip() for line in env["RULES"].splitlines()]
+    output = rules[rules.index("chain output {") + 2 : rules.index("chain input {") - 1]
+    assert output == [
+        "ip daddr { 127.0.0.11/32, 169.254.0.0/16, 172.21.0.0/16 } counter name dropped drop",
+        "ip6 daddr { fe80::/10, fd00:ec2::254/128 } counter name dropped drop",
+        'oifname "lo" ip daddr 127.0.0.0/8 accept',
+        'oifname "lo" ip6 daddr ::1 accept',
+        "ct state established,related accept",
+        # TCP only: no UDP to the worker, and nothing to any other address.
+        "ip daddr { 10.9.0.2/32 } tcp dport { 8081 } accept",
+        "counter name dropped drop",
+    ]
+    assert body["Image"] == "guard:test"
+    assert body["HostConfig"]["NetworkMode"] == "models"
+    # No name pinned: the container is given an address, and has no resolver.
+    assert body["HostConfig"]["ExtraHosts"] == []
+
+
+def test_the_guard_is_named_and_labelled_for_the_claim_and_the_kind(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    run.go()
+
+    # The sweep lists the kind's containers by these labels, the removals by job.
+    assert run.docker.guard_body["Labels"] == {
+        LABEL: "1",
+        JOB_LABEL: str(JOB),
+        EPOCH_LABEL: "3",
+        KIND_LABEL: "claude_code",
+    }
+    assert f"remove {GUARD}" in events
+
+
+async def with_reads(run: Run, reads: Iterator[float]) -> Outcome:
+    """The claim, with the time left read from `reads` in turn."""
+
+    async def time_left(engine: Any, deadline: datetime) -> float:
+        run.events.append("time")
+        return next(reads)
+
+    running = HeldJob(job(), run.lease, run.halt, run.stop, run.writer, [])  # type: ignore[arg-type]
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=run.root)
+    return await run.runner.run(None, running, settings, time_left)  # type: ignore[arg-type]
+
+
+def test_the_containers_time_is_read_after_the_guard_is_ready(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The guard's setup is not taken from the container's time; the guard outlives it."""
+    run = a_run(tmp_path, events)
+
+    assert asyncio.run(with_reads(run, iter([600.0, 100.0]))) == Outcome(JobStatus.SUCCEEDED)
+    ready = events.index("guard start")
+    assert events.index("time", ready) < events.index("create")
+    # The container's timeout from the second read, the guard's life from the first.
+    assert run.docker.body["Cmd"][3] == "102"
+    assert "LIFETIME=612" in run.docker.guard_body["Env"]
+
+
+def test_a_deadline_that_passes_while_the_guard_is_set_up_starts_no_container(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+    reads = iter([600.0, 0.0])
+
+    with pytest.raises(Halted) as halted:
+        asyncio.run(with_reads(run, reads))
+
+    assert halted.value.reason is HaltReason.DEADLINE
+    assert "create" not in events
+    assert events[-2:] == [f"remove {GUARD}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "deadline"
+
+
+def test_a_stop_during_the_guards_create_removes_the_guard_once_it_is_made(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, guard_create_takes=0.3)
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while "guard create" not in run.events:  # noqa: ASYNC110 - the fake has no event for it
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
+    # The create is answered, then the guard goes; no container is asked for.
+    assert events[-4:] == [
+        "guard create",
+        "guard created",
+        f"remove {GUARD}",
+        "step container_ended",
+    ]
+    assert "create" not in events
+    assert not run.runner.left_behind(JOB, 3)
+
+
+def test_a_guard_not_ready_in_time_drops_the_job_and_is_removed(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from runtime.worker import claude_code
+
+    monkeypatch.setattr(claude_code, "GUARD_START_WITHIN", 0.2)
+    run = a_run(tmp_path, events, guard_silent=True)
+
+    with pytest.raises(Dropped, match="the guard was not ready in time"):
+        run.go()
+
+    assert "create" not in events
+    assert events[-1] == f"remove {GUARD}"
+
+
+def test_a_guard_whose_removal_failed_leaves_the_workspace_for_the_sweep(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, refuse={"remove guard": DockerError(500, "busy")})
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert run.runner.left_behind(JOB, 3)
+    assert not run.runner.left_behind(JOB, 3)
+
+
+class Networks:
+    """A Docker client that knows one container's networks and each network's subnets."""
+
+    def __init__(self, attached: dict[str, str]) -> None:
+        self.attached = attached
+        self.subnets = {
+            "guards": ["172.20.0.0/16"],
+            "default": ["172.21.0.0/16"],
+            "models": ["172.22.0.0/16"],
+        }
+
+    async def inspect(self, name: str) -> dict[str, Any]:
+        if name != "worker-host":
+            raise DockerError(404, "No such container")
+        networks = {net: {"IPAddress": address} for net, address in self.attached.items()}
+        return {"NetworkSettings": {"Networks": networks}}
+
+    async def network_subnets(self, name: str) -> list[str]:
+        return self.subnets[name]
+
+
+def path_of(docker: Networks, hostname: str = "worker-host") -> ModelPath:
+    return asyncio.run(
+        model_path(
+            docker,  # type: ignore[arg-type]
+            guard_image="guard:test",
+            network="models",
+            port=8081,
+            hostname=hostname,
+            denied_networks=("guards", "default", "models"),
+        )
+    )
+
+
+def test_the_path_is_the_workers_address_on_its_network_and_denies_every_other_network() -> None:
+    path = path_of(Networks({"default": "172.21.0.5", "models": "172.22.0.3"}))
+
+    assert path.address == ipaddress.IPv4Address("172.22.0.3")
+    assert path.port == 8081
+    # The models network holds the worker's address: the final drop guards it, not the deny list.
+    assert path.deny == (
+        *FIXED_DENY,
+        ipaddress.ip_network("172.20.0.0/16"),
+        ipaddress.ip_network("172.21.0.0/16"),
+    )
+
+
+@pytest.mark.parametrize(
+    "attached", [{"default": "172.21.0.5"}, {"models": ""}, {"models": "fd00::3"}]
+)
+def test_a_worker_without_an_ipv4_address_on_the_network_has_no_path(
+    attached: dict[str, str],
+) -> None:
+    with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
+        path_of(Networks(attached))
+
+
+def test_a_worker_whose_container_is_not_found_has_no_path() -> None:
+    with pytest.raises(SandboxError, match="cannot be inspected"):
+        path_of(Networks({"models": "172.22.0.3"}), hostname="not-a-container")
 
 
 # The session
@@ -511,7 +771,7 @@ def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
 
     labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
     docker = FakeDocker(events, found=[{"Id": "older", "Labels": labels}])
-    runner = ClaudeCode(docker, CONFIG, volume="workspaces", user="10001:10001")  # type: ignore[arg-type]
+    runner = ClaudeCode(docker, CONFIG, volume="workspaces", user="10001:10001", path=PATH)  # type: ignore[arg-type]
 
     async def held(engine: Any, job: Job, run: Any, **named: Any) -> JobStatus | None:
         halt = Halt(JOB)
@@ -569,7 +829,7 @@ def test_a_request_docker_refuses_fails_the_job_after_the_removal(
         r for r in caplog.records if r.getMessage() == "Docker refused the job's container"
     ]
     assert logged.levelno == logging.WARNING and "secret-x" in logged.__dict__["error"]
-    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "docker"
 
 
@@ -590,7 +850,7 @@ def test_a_docker_failure_that_may_pass_drops_the_job_after_the_removal(
     with pytest.raises(Dropped, match="Docker failed during the job's container"):
         run.go()
 
-    assert events[-1] == f"remove {NAME}"
+    assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 
@@ -602,7 +862,8 @@ def test_a_frame_docker_did_not_send_drops_the_job(tmp_path: Path, events: list[
 
     async def start(name: str) -> None:
         await real_start(name)
-        run.docker._attached[0].put_nowait(b"\x07\x00\x00\x00\x00\x00\x00\x01x")
+        if name == NAME:
+            run.docker._attached[0].put_nowait(b"\x07\x00\x00\x00\x00\x00\x00\x01x")
 
     run.docker.start = start  # type: ignore[method-assign]
     run.docker.runs = True
@@ -648,7 +909,7 @@ def test_a_stop_removes_the_container_then_releases_the_job(
         run.stop.set()
 
     assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
-    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "stopped"
 
 
@@ -665,7 +926,7 @@ def test_a_halt_removes_the_container_then_says_why_it_ended(
     with pytest.raises(Halted):
         run.go(during=halt)
 
-    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == reason.value
 
 
@@ -681,7 +942,7 @@ def test_a_lost_lease_removes_the_container_and_writes_no_end(
     with pytest.raises(LeaseLost):
         run.go(during=lose)
 
-    assert events[-1] == f"remove {NAME}"
+    assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 
@@ -702,7 +963,8 @@ def test_a_lease_lost_just_before_the_container_leaves_no_run_behind(
         gc.collect()
 
     assert not [w for w in caught if "never awaited" in str(w.message)]
-    assert events == ["list", "step container_started"]
+    # Lost at the read of the time for the guard: no guard either.
+    assert events == ["list", "step container_started", "time"]
 
 
 def test_a_create_in_flight_is_answered_before_the_removal(
@@ -717,7 +979,13 @@ def test_a_create_in_flight_is_answered_before_the_removal(
         run.stop.set()
 
     assert run.go(during=stop) == Outcome(JobStatus.QUEUED)
-    assert events[-4:] == ["create", "created", f"remove {NAME}", "step container_ended"]
+    assert events[-5:] == [
+        "create",
+        "created",
+        f"remove {NAME}",
+        f"remove {GUARD}",
+        "step container_ended",
+    ]
 
 
 def test_a_create_that_fails_after_a_stop_is_read_and_logged(
@@ -864,7 +1132,7 @@ def test_a_workspace_not_measurable_in_time_while_the_agent_runs_fails_the_job(
     )
     # Measured before the start, then once while it ran, each within this kind's time.
     assert len(seen) == 2 and all(0 < left <= 0.2 for left in seen)
-    assert events[-2:] == [f"remove {NAME}", "step container_ended"]
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "workspace"
 
 
@@ -922,6 +1190,7 @@ def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
         limits(watch_interval=0.01),
         volume="workspaces",
         user="10001:10001",
+        path=PATH,
     )
 
     with caplog.at_level(logging.ERROR):
@@ -957,6 +1226,7 @@ def test_a_run_that_ends_during_a_measurement_is_returned_at_once(
         limits(watch_interval=0.01),
         volume="workspaces",
         user="10001:10001",
+        path=PATH,
     )
 
     async def scenario() -> tuple[tuple[int, bool] | str, list[bool]]:
@@ -983,7 +1253,13 @@ def test_a_cancel_while_the_watcher_removes_the_container_waits_for_the_removal(
     with pytest.raises(Halted):
         run.go(during=cancel)
 
-    assert events[-3:] == [f"remove {NAME}", "removed", "step container_ended"]
+    assert events[-5:] == [
+        f"remove {NAME}",
+        "removed",
+        f"remove {GUARD}",
+        "removed",
+        "step container_ended",
+    ]
 
 
 @pytest.mark.parametrize("cancel", ["stop", "halt"])
@@ -1007,7 +1283,14 @@ def test_a_cancel_while_a_run_that_ended_removes_its_container_waits_for_the_rem
         with pytest.raises(Halted):
             run.go(during=meanwhile)
 
-    assert events[-4:] == ["inspect", f"remove {NAME}", "removed", "step container_ended"]
+    assert events[-6:] == [
+        "inspect",
+        f"remove {NAME}",
+        "removed",
+        f"remove {GUARD}",
+        "removed",
+        "step container_ended",
+    ]
     assert not run.runner.left_behind(JOB, 3)
 
 

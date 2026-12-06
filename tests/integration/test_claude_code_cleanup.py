@@ -47,7 +47,9 @@ from .test_claude_code_job import (
 )
 from .test_claude_code_job import claude as claude
 from .test_claude_code_job import made as made
+from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import stub_image as stub_image
+from .test_claude_code_job import worker_path as worker_path
 from .test_sandbox import docker_cli, docker_spans, our_containers, running
 from .test_sandbox import workspace_volume as workspace_volume
 

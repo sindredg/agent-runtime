@@ -44,6 +44,7 @@ from runtime.worker.claude_code import (
     HOME,
     SESSIONS,
     ClaudeCode,
+    ModelPath,
     command,
     container_name,
     prepare_start,
@@ -51,7 +52,10 @@ from runtime.worker.claude_code import (
 from runtime.worker.workspace import prepare_workspace
 
 from .conftest import REPO_ROOT
+from .test_claude_code_job import compose_service
+from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import stub_image as stub_image
+from .test_claude_code_job import worker_path as worker_path
 from .test_sandbox import REFUSED, SOCKET, docker_cli
 from .test_sandbox import workspace_volume as workspace_volume
 
@@ -194,11 +198,13 @@ class Real:
     root: Path
     volume: str
     image: str
+    worker_path: ModelPath
     epochs: dict[uuid.UUID, int] = field(default_factory=dict)
 
     def runner(self, docker: Docker, image: str | None = None, **limits: Any) -> ClaudeCode:
         config = ClaudeCodeConfig(image=image or self.image, **limits)
-        return ClaudeCode(docker, config, volume=self.volume, user=f"{os.getuid()}:{os.getgid()}")
+        user = f"{os.getuid()}:{os.getgid()}"
+        return ClaudeCode(docker, config, volume=self.volume, user=user, path=self.worker_path)
 
     def workspace(self, files: dict[str, str] | None = None) -> uuid.UUID:
         job_id = uuid.uuid4()
@@ -251,8 +257,8 @@ class Real:
 
 
 @pytest.fixture
-def real(workspace_volume: tuple[Path, str], real_image: str) -> Real:
-    return Real(*workspace_volume, real_image)
+def real(workspace_volume: tuple[Path, str], real_image: str, worker_path: ModelPath) -> Real:
+    return Real(*workspace_volume, real_image, worker_path)
 
 
 def user_messages(session_file: Path) -> list[str]:
@@ -563,22 +569,6 @@ MEASURED = (
     "nr_throttled",
     "throttled_usec",
 )
-
-
-def compose_service(name: str) -> dict[str, Any]:
-    """A service of docker-compose.yml as Compose merges it."""
-    env = {**os.environ, "DOCKER_GID": os.environ.get("DOCKER_GID", "999")}
-    merged = subprocess.run(
-        ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],  # noqa: S607
-        cwd=REPO_ROOT,
-        env=env,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    )
-    service: dict[str, Any] = json.loads(merged.stdout)["services"][name]
-    return service
 
 
 def healthy(container: str, check: list[str], seconds: float = 60.0) -> None:

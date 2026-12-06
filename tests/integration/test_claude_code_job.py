@@ -9,6 +9,7 @@ stub reads what to do from `stub.json`, which a job seeds through its files.
 import asyncio
 import json
 import os
+import subprocess
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterator
@@ -23,8 +24,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from runtime.config import (
     CLAUDE_CODE_MEMORY_MIB,
     CLAUDE_CODE_STOP_SECONDS,
+    MODEL_PROXY_PORT,
     STOP_MARGIN_SECONDS,
     ClaudeCodeConfig,
+    SandboxConfig,
 )
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker, SandboxError
@@ -36,7 +39,13 @@ from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind, read_steps
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings
-from runtime.worker.claude_code import CONTINUE, ClaudeCode, run_claude_code_job
+from runtime.worker.claude_code import (
+    CONTINUE,
+    ClaudeCode,
+    ModelPath,
+    model_path,
+    run_claude_code_job,
+)
 from runtime.worker.loop import work
 
 from .conftest import REPO_ROOT, Stack, database_now, expire_lease
@@ -46,6 +55,22 @@ from .test_sandbox import workspace_volume as workspace_volume
 STUB = "agent-runtime-claude-stub:test"
 TASK = "Build it."
 SESSIONS = Path(".home/.claude/projects/-workspace")
+GUARD_IMAGE = os.environ.get("GUARD_IMAGE", "agent-runtime-guard:dev")
+# The worker's ports in the stand-in: the one the path opens, and one more.
+OTHER_PORT = MODEL_PROXY_PORT + 1
+LISTEN = (
+    "import socket, threading\n"
+    "def serve(port):\n"
+    "    server = socket.create_server(('0.0.0.0', port))\n"
+    "    while True:\n"
+    "        conn, _ = server.accept()\n"
+    "        conn.sendall(b'worker port %d\\n' % port)\n"
+    "        conn.close()\n"
+    "for port in PORTS:\n"
+    "    threading.Thread(target=serve, args=(port,), daemon=True).start()\n"
+    "print('listening', flush=True)\n"
+    "threading.Event().wait()\n"
+)
 
 
 @pytest.fixture(scope="session")
@@ -55,6 +80,81 @@ def stub_image() -> Iterator[str]:
         yield STUB
     finally:
         docker_cli("image", "rm", "--force", STUB)
+
+
+def compose_service(name: str) -> dict[str, Any]:
+    """A service of docker-compose.yml as Compose merges it."""
+    env = {**os.environ, "DOCKER_GID": os.environ.get("DOCKER_GID", "999")}
+    merged = subprocess.run(
+        ["docker", "compose", "-f", "docker-compose.yml", "config", "--format", "json"],  # noqa: S607
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    service: dict[str, Any] = json.loads(merged.stdout)["services"][name]
+    return service
+
+
+@pytest.fixture(scope="session")
+def model_worker() -> Iterator[str]:
+    """A stand-in for a worker of the kind: the stack's image on the stack's networks, as
+    compose attaches the worker, listening on the model port and one more.
+
+    Returns its host name, which Docker sets to its id.
+    """
+    worker = compose_service("worker")
+    networks = [f"agent-runtime_{name}" for name in worker["networks"]]
+    name = f"test-model-worker-{uuid.uuid4().hex[:12]}"
+    docker_cli(
+        "run", "--detach", "--name", name, "--network", networks[0], "--read-only",
+        "--cap-drop", "ALL", "--security-opt", "no-new-privileges:true",
+        "--env", f"PORTS={MODEL_PROXY_PORT},{OTHER_PORT}", worker["image"],
+        "python", "-I", "-c", "import os; PORTS = map(int, os.environ['PORTS'].split(','))\n"
+        + LISTEN,
+    )  # fmt: skip
+    try:
+        for network in networks[1:]:
+            docker_cli("network", "connect", network, name)
+        deadline = time.monotonic() + 30
+        while "listening" not in docker_cli("logs", name):
+            assert time.monotonic() < deadline, "the stand-in worker does not listen"
+            time.sleep(0.1)
+        yield docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip()
+    finally:
+        docker_cli("rm", "--force", name)
+
+
+def worker_networks() -> tuple[str, tuple[str, ...]]:
+    """The stack worker's models network, and the networks its deny list is made of."""
+    env = {key: str(value) for key, value in compose_service("worker")["environment"].items()}
+    sandbox = SandboxConfig.from_env(env)
+    assert sandbox is not None
+    return env["MODEL_PROXY_NETWORK"], sandbox.denied_networks
+
+
+@pytest.fixture(scope="session")
+def worker_path(model_worker: str) -> ModelPath:
+    """The stand-in's path, read as a worker of the kind reads its own at its start."""
+    network, denied = worker_networks()
+
+    async def read() -> ModelPath:
+        docker = Docker(SOCKET)
+        try:
+            return await model_path(
+                docker,
+                guard_image=GUARD_IMAGE,
+                network=network,
+                port=MODEL_PROXY_PORT,
+                hostname=model_worker,
+                denied_networks=denied,
+            )
+        finally:
+            await docker.aclose()
+
+    return asyncio.run(read())
 
 
 class NeverRemoves(ClaudeCode):
@@ -79,11 +179,12 @@ class ListFails:
 
 @dataclass
 class Claude:
-    """What a test needs for `claude_code` jobs: the stack, the volume and the stub."""
+    """What a test needs for `claude_code` jobs: the stack, the volume, the stub and the path."""
 
     stack: Stack
     root: Path
     volume: str
+    worker_path: ModelPath
 
     def runner(
         self,
@@ -95,7 +196,8 @@ class Claude:
         **limits: Any,
     ) -> ClaudeCode:
         config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB, **limits)
-        return kind(docker, config, volume=self.volume, user=f"{os.getuid()}:{os.getgid()}")
+        user = f"{os.getuid()}:{os.getgid()}"
+        return kind(docker, config, volume=self.volume, user=user, path=self.worker_path)
 
     def settings(self, **changes: Any) -> AgentSettings:
         return self.stack.settings("stub-model", **changes)
@@ -130,9 +232,11 @@ async def with_docker[T](
 
 
 @pytest.fixture
-def claude(stack: Stack, workspace_volume: tuple[Path, str], stub_image: str) -> Claude:
+def claude(
+    stack: Stack, workspace_volume: tuple[Path, str], stub_image: str, worker_path: ModelPath
+) -> Claude:
     assert stack.workspace_root == workspace_volume[0]
-    return Claude(stack, *workspace_volume)
+    return Claude(stack, *workspace_volume, worker_path)
 
 
 def spec(**switches: Any) -> dict[str, Any]:
