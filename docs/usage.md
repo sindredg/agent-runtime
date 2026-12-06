@@ -23,7 +23,7 @@ flowchart LR
 | `runtime list [--status S] [--limit N] [--before ID]` | Jobs newest first, one line each. A job that waits shows its question under it. |
 | `runtime status <job id>` | The job's status. `--json` prints the whole job. |
 | `runtime logs <job id> [--follow]` | The job's steps, one short line each |
-| `runtime answer <job id>` | A succeeded job's final answer, in full |
+| `runtime answer <job id>` | A succeeded job's final answer, in full. A `claude_code` job's is cut at 1000 characters. |
 | `runtime approve <job id> <question>` | Lets the call a question asks about run once |
 | `runtime deny <job id> <question>` | Refuses that call. The model gets an error result and the job goes on. |
 | `runtime cancel <job id>` | Cancels the job |

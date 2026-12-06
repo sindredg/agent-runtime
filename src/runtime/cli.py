@@ -150,11 +150,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     answer = commands.add_parser(
         "answer",
-        help="print a succeeded job's final answer in full",
+        help="print a succeeded job's final answer",
         description=(
             "Prints the text of the job's last model response, the answer it ended with,"
             " whole and with its line breaks. For a claude_code job, the coding agent's"
-            " result. Characters a terminal would act on are shown"
+            " result, cut at 1000 characters. Characters a terminal would act on are shown"
             " as ?. A job that has not succeeded has no final answer: exit status 2."
         ),
     )
