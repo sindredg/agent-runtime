@@ -546,14 +546,16 @@ def test_a_scoped_call_is_refused_a_models_network_its_worker_does_not_name() ->
 
     deny = asyncio.run(scoped_deny_list(docker, ("sandbox-net", "stack-net")))  # type: ignore[arg-type]
 
+    # A scope naming a worker's port on it is refused.
+    with pytest.raises(ScopeRefused, match="is in the deny list"):
+        asyncio.run(resolve([Target(host="172.25.0.2", ports=(8081,))], deny))
+    # Once, after the named networks; a network labelled otherwise is not added.
     assert deny == (
         *FIXED_DENY,
         ipaddress.ip_network("172.22.0.0/16"),
         ipaddress.ip_network("172.21.0.0/16"),
         ipaddress.ip_network("172.25.0.0/16"),
     )
-    with pytest.raises(ScopeRefused, match="is in the deny list"):
-        asyncio.run(resolve([Target(host="172.25.0.2", ports=(8081,))], deny))
 
 
 def test_a_models_network_already_named_is_denied_once() -> None:
