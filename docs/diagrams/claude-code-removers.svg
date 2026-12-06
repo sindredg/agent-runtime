@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="472" viewBox="0 0 760 472" role="img" aria-labelledby="claude-code-removers-title claude-code-removers-desc">
-  <title id="claude-code-removers-title">What removes a claude_code job's container</title>
-  <desc id="claude-code-removers-desc">Four removers take a claude_code job's container away, in any state: its own worker at the end, a stop, a halt, a lost lease or a workspace over its limits; the next claim, for containers of lower epochs; a claim that ends the job, for every epoch; and the sweep on workers of the kind, for final jobs and epochs below the job's. The workspace is removed only once the job's containers are gone. Until a remover gets to it, timeout, the container's PID 1, ends every process in it at the job's deadline. The live claim's own container, and any of a job this database does not know, are left alone.</desc>
+  <title id="claude-code-removers-title">What removes a claude_code job's container and guard</title>
+  <desc id="claude-code-removers-desc">Four removers take a claude_code job's container and its guard away, in any state: its own worker at the end, a stop, a halt, a lost lease or a workspace over its limits; the next claim, for containers of lower epochs; a claim that ends the job, for every epoch; and the sweep on workers of the kind, for final jobs and epochs below the job's. The workspace is removed only once the job's containers are gone. Until a remover gets to it, timeout, the container's PID 1, ends every process in it at the job's deadline. The live claim's own container, and any of a job this database does not know, are left alone.</desc>
   <defs>
     <marker id="claude-code-removers-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -24,13 +24,14 @@
     <rect x="20" y="340" width="720" height="60" rx="6" stroke-dasharray="5 4"/>
   </g>
   <g font-family="system-ui, sans-serif" fill="#eef2f6">
-    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">WHO REMOVES THE CONTAINER, IN ANY STATE</text>
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">WHO REMOVES THE CONTAINER AND GUARD, IN ANY STATE</text>
     <g font-size="16" font-weight="600">
       <text x="36" y="68">Its own worker</text>
       <text x="36" y="140">The next claim</text>
       <text x="36" y="212">A claim that ends the job</text>
       <text x="36" y="284">The sweep, on workers of the kind</text>
-      <text x="450" y="176" text-anchor="middle">Container</text>
+      <text x="450" y="166" text-anchor="middle">Container</text>
+      <text x="450" y="186" text-anchor="middle">and guard</text>
       <text x="578" y="166" fill="#ffb991">Workspace</text>
       <text x="36" y="364">Until then: the timeout in the container</text>
     </g>
@@ -39,7 +40,7 @@
       <text x="36" y="162">the job's containers of lower epochs</text>
       <text x="36" y="234">every epoch, beside the claimed job</text>
       <text x="36" y="306">final jobs, and epochs below the job's</text>
-      <text x="450" y="198" text-anchor="middle">gone</text>
+      <text x="450" y="208" text-anchor="middle">gone</text>
       <text x="578" y="192" fill="#ffb991">removed only once</text>
       <text x="578" y="212" fill="#ffb991">its containers are gone</text>
       <text x="36" y="386">PID 1: it ends every process in the container at the job's deadline</text>

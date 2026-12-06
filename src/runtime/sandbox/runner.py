@@ -44,6 +44,9 @@ JOB_LABEL = "agent-runtime.job"
 EPOCH_LABEL = "agent-runtime.lease-epoch"
 # The job kind of a container that runs a whole job, not one call.
 KIND_LABEL = "agent-runtime.kind"
+# On a Docker network where claude_code containers reach their worker. Every
+# worker with a guard denies every such network to scoped calls (ADR 0049).
+MODELS_LABEL = "agent-runtime.models"
 # GNU coreutils in the sandbox image. It kills the command at its timeout
 # also when the worker that started it is gone.
 TIMEOUT_PROGRAM = "/usr/bin/timeout"
@@ -223,14 +226,21 @@ def _labels(job_id: UUID, lease_epoch: int) -> dict[str, str]:
 
 
 def guard_config(
-    settings: SandboxSettings, job_id: UUID, lease_epoch: int, scope: Resolved, ready: str
+    settings: SandboxSettings,
+    job_id: UUID,
+    lease_epoch: int,
+    scope: Resolved,
+    ready: str,
+    *,
+    lifetime: int,
 ) -> dict[str, Any]:
-    """The body of `POST /containers/create` for a scoped call's guard.
+    """The body of `POST /containers/create` for a guard: a scoped call's, or a
+    `claude_code` job's.
 
-    It sets the rules in its network namespace and waits. It is root with
-    NET_ADMIN only, in a namespace of its own; the command never runs in it.
-    The scope reaches it as rules built from addresses and ports, and as
-    pinned host names.
+    It sets the rules in its network namespace and waits, `lifetime` seconds
+    at most. It is root with NET_ADMIN only, in a namespace of its own; the
+    command never runs in it. The scope reaches it as rules built from
+    addresses and ports, and as pinned host names.
     """
     assert settings.guard_image is not None and settings.network is not None  # noqa: S101
     return {
@@ -240,7 +250,7 @@ def guard_config(
             f"RULES={ruleset(scope, settings.deny)}",
             f"READY={ready}",
             # It goes away by itself, at the latest when the command must have.
-            f"LIFETIME={math.ceil(ends_within(settings))}",
+            f"LIFETIME={lifetime}",
         ],
         "Labels": _labels(job_id, lease_epoch),
         "AttachStdin": False,
@@ -406,6 +416,19 @@ async def deny_list(docker: Docker, networks: Sequence[str]) -> tuple[Network, .
     return tuple(deny)
 
 
+async def scoped_deny_list(docker: Docker, networks: Sequence[str]) -> tuple[Network, ...]:
+    """The deny list of scoped calls: `deny_list` of `networks` and of every Docker network
+    labelled MODELS_LABEL=true, whatever this worker's kinds. Raises SandboxError.
+
+    So no scope reaches a worker's model port, also on a worker that does
+    not run claude_code jobs, or whose SANDBOX_DENY_NETWORKS leaves one out.
+    """
+    labelled = await docker.networks({MODELS_LABEL: "true"})
+    return await deny_list(
+        docker, [*networks, *(name for name in labelled if name not in networks)]
+    )
+
+
 def check_host(ptrace_scope: Path = PTRACE_SCOPE) -> None:
     """Refuse a host on which a command could stop its container's timeout.
 
@@ -447,6 +470,38 @@ def check_socket(path: str) -> None:
             " Mount the socket and add its group, or set SANDBOX_IMAGE to empty to run"
             " without sandboxed tools."
         ) from error
+
+
+async def start_within_request(docker: Docker, name: str) -> None:
+    """Start a container. The whole request is bounded, not each phase of it."""
+    try:
+        async with asyncio.timeout(REQUEST_TIMEOUT):
+            await docker.start(name)
+    except TimeoutError as error:
+        raise SandboxError(f"Docker did not answer the start in {REQUEST_TIMEOUT:g} s") from error
+
+
+async def guard_ready(
+    docker: Docker, name: str, stream: AsyncIterator[bytes], start_by: float, token: str
+) -> None:
+    """Start a guard and wait until its rules are in place, at the latest by `start_by`.
+
+    `start_by` is on the event loop's clock. The guard says `ready` with the
+    token after `nft` set its rules. Raises SandboxError.
+    """
+    said = Output(64 * 1024)
+    marker = f"ready {token}\n".encode()
+    try:
+        async with asyncio.timeout_at(start_by):
+            await start_within_request(docker, name)
+            async for chunk in stream:
+                said.feed(chunk)
+                if marker in said.kept:
+                    return
+    except TimeoutError as error:
+        raise SandboxError("the guard was not ready in time") from error
+    text = bytes(said.kept).decode("utf-8", "replace")
+    raise SandboxError(f"the guard ended before its rules were in place: {text[:500]}")
 
 
 class NotStarted(SandboxError):
@@ -543,34 +598,6 @@ class Sandbox:
         """The job's containers of earlier epochs removed: see `remove_older`."""
         return await remove_older(self.docker, job_id, lease_epoch)
 
-    async def _start(self, name: str) -> None:
-        """Start a container. The whole request is bounded, not each phase of it."""
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                await self.docker.start(name)
-        except TimeoutError as error:
-            raise SandboxError(
-                f"Docker did not answer the start in {REQUEST_TIMEOUT:g} s"
-            ) from error
-
-    async def _guard_ready(
-        self, name: str, stream: AsyncIterator[bytes], start_by: float, token: str
-    ) -> None:
-        """Start the guard and wait until its rules are in place, at the latest by `start_by`."""
-        said = Output(64 * 1024)
-        marker = f"ready {token}\n".encode()
-        try:
-            async with asyncio.timeout_at(start_by):
-                await self._start(name)
-                async for chunk in stream:
-                    said.feed(chunk)
-                    if marker in said.kept:
-                        return
-        except TimeoutError as error:
-            raise SandboxError("the guard was not ready in time") from error
-        text = bytes(said.kept).decode("utf-8", "replace")
-        raise SandboxError(f"the guard ended before its rules were in place: {text[:500]}")
-
     async def _dropped(self, name: str, stream: AsyncIterator[bytes]) -> int | None:
         """Stop the guard and read its count of dropped packets. None if it cannot be had."""
         said = Output(4096)
@@ -653,11 +680,15 @@ class Sandbox:
             async with asyncio.timeout_at(end) as bound, contextlib.AsyncExitStack() as guarded:
                 guard_stream = None
                 if guard is not None and scope is not None:
+                    lifetime = math.ceil(ends_within(settings))
                     await self.docker.create(
-                        guard, guard_config(settings, job_id, lease_epoch, scope, token)
+                        guard,
+                        guard_config(
+                            settings, job_id, lease_epoch, scope, token, lifetime=lifetime
+                        ),
                     )
                     guard_stream = await guarded.enter_async_context(self.docker.attach(guard))
-                    await self._guard_ready(guard, guard_stream, start_by, token)
+                    await guard_ready(self.docker, guard, guard_stream, start_by, token)
                 await self.docker.create(
                     name, container_config(settings, job_id, lease_epoch, argv, guard=guard)
                 )
@@ -671,7 +702,7 @@ class Sandbox:
                         async with asyncio.timeout(settings.timeout) as deadline:
                             # From here on the command may run, whatever Docker answers.
                             started = True
-                            await self._start(name)
+                            await start_within_request(self.docker, name)
                             async for chunk in stream:
                                 output.feed(chunk)
                             exit_code = await self.docker.wait(name)

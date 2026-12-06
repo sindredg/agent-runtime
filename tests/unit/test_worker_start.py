@@ -2,7 +2,9 @@
 
 import asyncio
 import dataclasses
+import ipaddress
 import os
+import socket
 from pathlib import Path
 from typing import Any
 
@@ -10,9 +12,10 @@ import pytest
 
 from runtime.config import WorkerConfig
 from runtime.sandbox.docker import SandboxError
+from runtime.scope import FIXED_DENY
 from runtime.store.kinds import JobKind
 from runtime.worker import __main__ as worker_main
-from runtime.worker.claude_code import ClaudeCode
+from runtime.worker.claude_code import ClaudeCode, ModelPath
 
 ENV = {"DATABASE_URL": "postgresql://u:p@127.0.0.1:9/none", "MODEL": "m", "ANTHROPIC_API_KEY": "k"}
 
@@ -21,12 +24,17 @@ class Reached(Exception):
     """The start got as far as the database."""
 
 
+async def no_networks(docker: Any, networks: Any) -> tuple[Any, ...]:
+    return FIXED_DENY
+
+
 def start(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
     def engine(url: str) -> Any:
         raise Reached
 
     # The host's ptrace setting is not what these tests are about.
     monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
     monkeypatch.setattr(worker_main, "worker_engine", engine)
     asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **env})))
 
@@ -109,6 +117,10 @@ CLAUDE_CODE = {
     "CLAUDE_CODE_IMAGE": "claude-code:dev",
     "SANDBOX_IMAGE": "sandbox:dev",
     "SANDBOX_VOLUME": "v",
+    "GUARD_IMAGE": "guard:dev",
+    "SANDBOX_NETWORK": "guards",
+    "SANDBOX_DENY_NETWORKS": "default,models",
+    "MODEL_PROXY_NETWORK": "models",
 }
 
 
@@ -182,11 +194,17 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     async def idle(*args: Any, **named: Any) -> None:
         return None
 
+    async def path(docker: Any, **named: Any) -> ModelPath:
+        seen["path"] = named
+        return ModelPath("guard:dev", "models", ipaddress.IPv4Address("10.9.0.2"), 8081, FIXED_DENY)
+
     monkeypatch.setattr(worker_main, "check_host", lambda: None)
     monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
     monkeypatch.setattr(os, "getuid", lambda: 10001)
     monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "model_path", path)
     monkeypatch.setattr(worker_main, "keep_sweeping", sweeping)
     monkeypatch.setattr(worker_main, "work", working)
     monkeypatch.setattr(worker_main, "keep_alive", idle)
@@ -196,3 +214,112 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
 
     assert isinstance(seen["sweep"], ClaudeCode)
     assert seen["sweep"] is seen["work"]
+    assert seen["sweep"].path.address == ipaddress.IPv4Address("10.9.0.2")
+    # Its own container, on the network named, with the runtime's networks to deny.
+    assert seen["path"] == {
+        "guard_image": "guard:dev",
+        "network": "models",
+        "port": 8081,
+        "hostname": socket.gethostname(),
+        "denied_networks": ("guards", "default", "models"),
+    }
+
+
+def test_a_worker_with_a_guard_denies_every_labelled_models_network_to_scoped_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Of any kind, and also one SANDBOX_DENY_NETWORKS does not name (ADR 0049)."""
+    seen: dict[str, Any] = {}
+    subnets = {
+        "guards": ["172.20.0.0/16"],
+        "default": ["172.21.0.0/16"],
+        "models": ["172.22.0.0/16"],
+        "other-models": ["172.23.0.0/16"],
+    }
+
+    class Labelled:
+        """Answers like a daemon with two models networks; never reaches a real socket."""
+
+        def __init__(self, socket_path: str) -> None:
+            pass
+
+        async def network_subnets(self, name: str) -> list[str]:
+            return subnets[name]
+
+        async def networks(self, labels: dict[str, str]) -> list[str]:
+            seen["labels"] = labels
+            return ["models", "other-models"]
+
+        async def aclose(self) -> None:
+            return None
+
+    class Recorded:
+        def __init__(self, docker: Any, settings: Any) -> None:
+            seen["deny"] = settings.deny
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    async def idle(*args: Any, **named: Any) -> None:
+        return None
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "Docker", Labelled)
+    monkeypatch.setattr(worker_main, "Sandbox", Recorded)
+    monkeypatch.setattr(worker_main, "default_tools", lambda **named: [])
+    for name in ("keep_sweeping", "work", "keep_alive", "keep_failing_overdue"):
+        monkeypatch.setattr(worker_main, name, idle)
+
+    asyncio.run(
+        worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE, "WORKER_KINDS": "agent"}))
+    )
+
+    assert seen["labels"] == {"agent-runtime.models": "true"}
+    assert seen["deny"] == (
+        *FIXED_DENY,
+        *(ipaddress.ip_network(subnets[name][0]) for name in ("guards", "default", "models")),
+        ipaddress.ip_network("172.23.0.0/16"),
+    )
+
+
+def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its containers would have no worker to reach: it stops, and says which network."""
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    class Inspected:
+        def __init__(self, socket_path: str) -> None:
+            pass
+
+        async def inspect(self, name: str) -> dict[str, Any]:
+            return {"NetworkSettings": {"Networks": {"default": {"IPAddress": "10.0.0.5"}}}}
+
+        async def network_subnets(self, name: str) -> list[str]:
+            return []
+
+        async def network(self, name: str) -> dict[str, Any]:
+            return {"Labels": {"agent-runtime.models": "true"}, "Internal": True}
+
+        async def networks(self, labels: dict[str, str]) -> list[str]:
+            return ["models"]
+
+        async def aclose(self) -> None:
+            return None
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "Docker", Inspected)
+
+    # Bounded: a worker that starts anyway runs until it is stopped.
+    started = worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE}))
+    with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
+        asyncio.run(asyncio.wait_for(started, 30))

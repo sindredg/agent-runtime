@@ -443,6 +443,8 @@ CLAUDE_CODE_SETTINGS = {
     "CLAUDE_CODE_WORKSPACE_FILE_LIMIT": "800000",
     "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS": "12.5",
     "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": "30",
+    "MODEL_PROXY_NETWORK": "models",
+    "MODEL_PROXY_PORT": "9000",
 }
 
 
@@ -462,6 +464,8 @@ def test_the_claude_code_defaults() -> None:
         workspace_entries=500_000,
         measure_within=10.0,
         watch_interval=10.0,
+        proxy_network=None,
+        proxy_port=8081,
     )
     # Naming the image does not let the worker claim the kind.
     assert config.kinds == (JobKind.AGENT,)
@@ -484,6 +488,8 @@ def test_the_claude_code_settings_are_read() -> None:
         workspace_entries=800_000,
         measure_within=12.5,
         watch_interval=30.0,
+        proxy_network="models",
+        proxy_port=9000,
     )
 
 
@@ -506,6 +512,9 @@ def test_the_claude_code_settings_are_read() -> None:
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "0"),
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "-1"),
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "86401"),
+        ("MODEL_PROXY_PORT", "0"),
+        ("MODEL_PROXY_PORT", "65536"),
+        ("MODEL_PROXY_PORT", "http"),
     ],
 )
 @pytest.mark.parametrize("image", ["claude-code:dev", ""])
@@ -534,9 +543,17 @@ def test_the_smallest_memory_limit_docker_takes_is_accepted() -> None:
         WorkerConfig.from_env({**env, "CLAUDE_CODE_MEMORY_MIB": "5"})
 
 
-# The gate of the kind: its image, the sandbox, and a stop that fits
+# The gate of the kind: its image, the sandbox with its guard, the path to
+# the worker, and a stop that fits
 
-CLAUDE_CODE_ENV = {**SANDBOX_ENV, "CLAUDE_CODE_IMAGE": "claude-code:dev"}
+CLAUDE_CODE_ENV = {
+    **SANDBOX_ENV,
+    "CLAUDE_CODE_IMAGE": "claude-code:dev",
+    "GUARD_IMAGE": "guard:dev",
+    "SANDBOX_NETWORK": "guards",
+    "SANDBOX_DENY_NETWORKS": "default,models",
+    "MODEL_PROXY_NETWORK": "models",
+}
 
 
 @pytest.mark.parametrize("value", ["claude_code", "agent,claude_code", "claude_code,agent"])
@@ -553,9 +570,12 @@ def test_a_worker_with_the_image_and_the_sandbox_runs_claude_code(value: str) ->
         (("CLAUDE_CODE_IMAGE",), "needs CLAUDE_CODE_IMAGE$"),
         (("SANDBOX_IMAGE",), r"needs the sandbox \(SANDBOX_IMAGE and SANDBOX_VOLUME\)$"),
         (("CLAUDE_CODE_IMAGE", "SANDBOX_IMAGE"), "needs CLAUDE_CODE_IMAGE and the sandbox"),
+        (("GUARD_IMAGE", "SANDBOX_NETWORK"), "needs GUARD_IMAGE$"),
+        (("MODEL_PROXY_NETWORK",), "needs MODEL_PROXY_NETWORK$"),
+        (("GUARD_IMAGE", "SANDBOX_NETWORK", "MODEL_PROXY_NETWORK"), "needs GUARD_IMAGE and MODEL"),
     ],
 )
-def test_claude_code_is_refused_without_its_image_or_the_sandbox(
+def test_claude_code_is_refused_without_its_image_the_sandbox_the_guard_or_the_path(
     unset: tuple[str, ...], missing: str
 ) -> None:
     env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "agent,claude_code"}
@@ -569,11 +589,24 @@ def test_the_image_and_the_sandbox_alone_do_not_make_a_worker_run_claude_code() 
     assert WorkerConfig.from_env(CLAUDE_CODE_ENV).kinds == (JobKind.AGENT,)
 
 
+@pytest.mark.parametrize("deny", ["default", "default,models-2", ""])
+def test_claude_code_is_refused_while_a_scoped_call_could_reach_its_network(deny: str) -> None:
+    """The worker's port on the models network is not for a scoped tool call of the agent kind."""
+    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "SANDBOX_DENY_NETWORKS": deny}
+    with pytest.raises(ConfigError, match=r"MODEL_PROXY_NETWORK|SANDBOX_DENY_NETWORKS"):
+        WorkerConfig.from_env(env)
+    with pytest.raises(ConfigError, match=r"must be in SANDBOX_DENY_NETWORKS"):
+        WorkerConfig.from_env({**env, "SANDBOX_DENY_NETWORKS": deny or "default"})
+
+
 def test_a_stop_grace_period_a_claude_code_container_does_not_fit_in_is_refused() -> None:
-    # 10 s for a create in flight, 10 s for the removal, 5 s for the steps.
-    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "STOP_GRACE_SECONDS": "24"}
+    # 10 s for a create in flight, 10 s for each of two removals, 5 s for the steps.
+    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "STOP_GRACE_SECONDS": "34"}
     with pytest.raises(
         ConfigError,
-        match=r"stop of a claude_code job can take 20 s .* more than STOP_GRACE_SECONDS \(24\)",
+        match=r"stop of a claude_code job can take 30 s .* more than STOP_GRACE_SECONDS \(34\)",
     ):
         WorkerConfig.from_env(env)
+    # At 35 s it fits: the next check is the sandboxed call's.
+    with pytest.raises(ConfigError, match=r"a sandboxed call can take"):
+        WorkerConfig.from_env({**env, "STOP_GRACE_SECONDS": "35"})

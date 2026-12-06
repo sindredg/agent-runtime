@@ -108,6 +108,10 @@ services:
     # controls the host (ADR 0008). `make` sets the variable.
     group_add:
       - "${DOCKER_GID:?set DOCKER_GID to the group id of /var/run/docker.sock}"
+    # The stack's network, and the one its claude_code containers reach it on.
+    networks:
+      - default
+      - models
     environment:
       DATABASE_URL: *app-database-url
       # Always the fake provider, whatever .env or the shell holds.
@@ -137,7 +141,10 @@ services:
       # and no scope can reach the subnets of the networks in the deny list.
       GUARD_IMAGE: agent-runtime-guard:dev
       SANDBOX_NETWORK: agent-runtime_sandbox
-      SANDBOX_DENY_NETWORKS: agent-runtime_default
+      SANDBOX_DENY_NETWORKS: agent-runtime_default,agent-runtime_models
+      # A claude_code container reaches the worker on this network, at one
+      # TCP port, through its guard (ADR 0049).
+      MODEL_PROXY_NETWORK: agent-runtime_models
       # Seconds a sandboxed command may run before it is killed.
       SANDBOX_TIMEOUT_SECONDS: ${SANDBOX_TIMEOUT_SECONDS:-30}
       # The stop_grace_period above, in seconds.
@@ -238,6 +245,15 @@ networks:
   # own subnet is in the deny list, so one job's tools cannot reach another's.
   sandbox:
     name: agent-runtime_sandbox
+  # Where the guards of claude_code containers and the worker meet. Internal:
+  # no route out. Each guard lets out only TCP to the worker's port, so one
+  # job's container cannot reach another's. Every worker with a guard denies
+  # networks with this label to scoped calls (ADR 0049).
+  models:
+    name: agent-runtime_models
+    internal: true
+    labels:
+      agent-runtime.models: "true"
 
 volumes:
   postgres-data:

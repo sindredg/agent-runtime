@@ -4,6 +4,7 @@ import asyncio
 import dataclasses
 import logging
 import signal
+import socket
 import warnings
 from datetime import timedelta
 
@@ -14,14 +15,14 @@ from runtime.failpoints import Failpoints
 from runtime.logs import configure_logging
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
-from runtime.sandbox.runner import Sandbox, check_host, check_socket, deny_list
+from runtime.sandbox.runner import Sandbox, check_host, check_socket, scoped_deny_list
 from runtime.store.engine import create_engine
 from runtime.store.kinds import JobKind
 from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
 from runtime.tools.trackers import tracker_for
 from runtime.worker.agent import AgentSettings
-from runtime.worker.claude_code import ClaudeCode, check_same_user
+from runtime.worker.claude_code import ClaudeCode, check_same_user, model_path
 from runtime.worker.loop import keep_alive, keep_failing_overdue, work
 from runtime.worker.notify import keep_notifying
 from runtime.worker.sweep import keep_sweeping
@@ -107,7 +108,8 @@ async def run(config: WorkerConfig) -> None:
         sandbox_settings = config.sandbox.settings
         if sandbox_settings.network is not None:
             sandbox_settings = dataclasses.replace(
-                sandbox_settings, deny=await deny_list(docker, config.sandbox.denied_networks)
+                sandbox_settings,
+                deny=await scoped_deny_list(docker, config.sandbox.denied_networks),
             )
             log.info(
                 "scoped calls enabled",
@@ -119,14 +121,31 @@ async def run(config: WorkerConfig) -> None:
         JobKind.CLAUDE_CODE in config.kinds
         and docker is not None
         and config.sandbox is not None
+        and config.sandbox.settings.guard_image is not None
         and config.claude_code is not None
+        and config.claude_code.proxy_network is not None
     ):
+        # The worker's own address on the network its jobs' containers reach
+        # it by. Not there: the worker does not start (ADR 0049).
+        path = await model_path(
+            docker,
+            guard_image=config.sandbox.settings.guard_image,
+            network=config.claude_code.proxy_network,
+            port=config.claude_code.proxy_port,
+            hostname=socket.gethostname(),
+            denied_networks=config.sandbox.denied_networks,
+        )
+        log.info(
+            "claude_code path set",
+            extra={"address": str(path.address), "port": path.port, "network": path.network},
+        )
         # The same client: one Docker daemon for the tool calls and the jobs' containers.
         claude_code = ClaudeCode(
             docker,
             config.claude_code,
             volume=config.sandbox.settings.volume,
             user=config.sandbox.settings.user,
+            path=path,
         )
     if config.failpoint or config.chaos_log_dir:
         log.warning(

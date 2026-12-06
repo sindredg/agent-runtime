@@ -7,9 +7,15 @@ workspace, and starts it again under the same id when it is not. The prompt
 reaches the coding agent on standard input, from a file the worker writes
 into the workspace without following a link.
 
-The worker removes its own container on cancel, deadline, stop, a lost lease
-and at the end. Without a worker, `timeout` in the container ends it at the
-job's deadline. It is the container's PID 1: the coding agent cannot stop
+The container reaches one TCP port on its own worker and nothing else
+(ADR 0049). It runs in the network namespace of a guard, a container of the
+claim whose rules the coding agent cannot change, set up before the
+container is made.
+
+The worker removes its own container, then the guard, on cancel, deadline,
+stop, a lost lease and at the end. Without a worker, `timeout` in the
+container ends it at the job's deadline, and the guard ends by itself
+soon after. `timeout` is the container's PID 1: the coding agent cannot stop
 it with a signal (ADR 0044), nor slow it with a scheduling call (ADR 0045).
 
 The workspace is measured before the start and every `watch_interval`
@@ -19,11 +25,13 @@ removed only once the worker saw its container's removal succeed.
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import math
 import os
-from collections.abc import Awaitable, Callable, Coroutine
+from collections.abc import Awaitable, Callable, Coroutine, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path, PurePosixPath
@@ -39,14 +47,20 @@ from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     KILL_MARGIN,
     KIND_LABEL,
+    MODELS_LABEL,
     SHELL,
     WORKDIR,
     SandboxSettings,
     container_body,
+    deny_list,
+    guard_config,
+    guard_ready,
     remove_all,
     remove_older,
+    start_within_request,
     under_timeout,
 )
+from runtime.scope import Allowed, Network, Resolved
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
 from runtime.store.jobs import Job
@@ -107,6 +121,9 @@ ENVIRONMENT = ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "DISABLE_AUTOUPDATE
 LINE_LIMIT = 1024 * 1024
 # The end of stderr kept for a failure's reason.
 STDERR_TAIL = 4096
+# Seconds a claim's guard has from its create to set its rules, as a scoped
+# call's guard has (`SandboxSettings.start_within`). Past it the claim is dropped.
+GUARD_START_WITHIN = 15.0
 
 
 class Transcript:
@@ -303,6 +320,99 @@ def container_name(job_id: UUID, lease_epoch: int) -> str:
     return f"agent-runtime-claude-code-{job_id}-{lease_epoch}"
 
 
+def guard_name(job_id: UUID, lease_epoch: int) -> str:
+    """The name of the claim's guard, chosen by the worker as the container's is."""
+    return container_name(job_id, lease_epoch) + "-guard"
+
+
+def guard_lifetime(seconds: float) -> int:
+    """The seconds a guard lives at most, for a job with `seconds` left.
+
+    Past the container's own `timeout` by one Docker request: a claim reads
+    the time for the guard before the guard is made, and again for the
+    container once the guard is ready.
+    """
+    return math.ceil(seconds + KILL_MARGIN) + math.ceil(REQUEST_TIMEOUT)
+
+
+@dataclass(frozen=True, slots=True)
+class ModelPath:
+    """The one address and TCP port a `claude_code` container reaches: its worker's (ADR 0049).
+
+    `network` is the internal Docker network the guards and the worker
+    share. `deny` is the fixed deny list and the subnets of the runtime's
+    other networks, read once when the worker starts: a network made or
+    changed later is not in it until the worker restarts. The subnet of
+    `network` is not in it, since it holds the worker's address; the
+    guards' rules keep the claims on it apart: each drops what it does not
+    let out. The rules also drop new input.
+    """
+
+    guard_image: str
+    network: str
+    address: ipaddress.IPv4Address
+    port: int
+    deny: tuple[Network, ...]
+
+
+async def worker_address(docker: Docker, hostname: str, network: str) -> ipaddress.IPv4Address:
+    """The IPv4 address of the worker's own container on `network`. Raises SandboxError.
+
+    The container is found by `hostname`, which Docker sets to its id.
+    """
+    try:
+        info = await docker.inspect(hostname)
+    except SandboxError as error:
+        raise SandboxError(
+            f"the worker's own container {hostname!r} cannot be inspected ({error}): a worker"
+            " that runs claude_code jobs must run in a container"
+        ) from error
+    settings = info.get("NetworkSettings")
+    networks = settings.get("Networks") if isinstance(settings, dict) else None
+    entry = networks.get(network) if isinstance(networks, dict) else None
+    text = entry.get("IPAddress") if isinstance(entry, dict) else None
+    try:
+        return ipaddress.IPv4Address(text if isinstance(text, str) else "")
+    except ValueError as error:
+        raise SandboxError(
+            f"the worker has no IPv4 address on the network {network}: attach it to that"
+            " network, or leave claude_code out of WORKER_KINDS"
+        ) from error
+
+
+async def model_path(
+    docker: Docker,
+    *,
+    guard_image: str,
+    network: str,
+    port: int,
+    hostname: str,
+    denied_networks: Sequence[str],
+) -> ModelPath:
+    """The path of this worker's `claude_code` containers, read once at its start.
+
+    `denied_networks` are the runtime's networks; `network` is left out of
+    them. The network must be internal and labelled MODELS_LABEL=true, so
+    that every worker with a guard denies it to scoped calls. Raises
+    SandboxError.
+    """
+    info = await docker.network(network)
+    labels = info.get("Labels")
+    if not isinstance(labels, dict) or labels.get(MODELS_LABEL) != "true":
+        raise SandboxError(
+            f"the network {network} has no label {MODELS_LABEL}=true: a scoped call on a worker"
+            " that does not name it in SANDBOX_DENY_NETWORKS could reach this worker's port"
+        )
+    if info.get("Internal") is not True:
+        raise SandboxError(
+            f"the network {network} is not internal: only the guards' rules would keep its"
+            " containers from other routes"
+        )
+    address = await worker_address(docker, hostname, network)
+    deny = await deny_list(docker, [name for name in denied_networks if name != network])
+    return ModelPath(guard_image, network, address, port, deny)
+
+
 async def _settled(task: asyncio.Future[Any]) -> None:
     """Cancel `task` if it still runs, and wait for its end.
 
@@ -331,16 +441,60 @@ def _oom_killed(info: dict[str, Any]) -> bool:
 class ClaudeCode:
     """Runs the containers of `claude_code` jobs. One per worker; it shares its Docker client."""
 
-    def __init__(self, docker: Docker, config: ClaudeCodeConfig, *, volume: str, user: str) -> None:
+    def __init__(
+        self, docker: Docker, config: ClaudeCodeConfig, *, volume: str, user: str, path: ModelPath
+    ) -> None:
         self.docker = docker
         self.config = config
         self.volume = volume
         self.user = user
+        self.path = path
         # Containers this worker started and has not seen removed: their
         # removal failed, or is still under way.
         self._unconfirmed: set[str] = set()
 
-    def container_config(self, job_id: UUID, lease_epoch: int, cmd: list[str]) -> dict[str, Any]:
+    def _settings(self) -> SandboxSettings:
+        """A tool call's settings with this kind's image and limits, and the guard's network."""
+        return SandboxSettings(
+            image=self.config.image,
+            volume=self.volume,
+            user=self.user,
+            cpus=self.config.cpus,
+            memory=self.config.memory,
+            pids=self.config.pids,
+            start_within=GUARD_START_WITHIN,
+            guard_image=self.path.guard_image,
+            network=self.path.network,
+            deny=self.path.deny,
+        )
+
+    def guard_config(
+        self, job_id: UUID, lease_epoch: int, ready: str, *, lifetime: int
+    ) -> dict[str, Any]:
+        """The body of the claim's guard: a scoped call's, whose rules let out TCP to the
+        worker's address and port and nothing else, and this kind's label.
+
+        The deny list comes first in the rules. It holds every runtime network
+        but the guards' own, so the final drop is what keeps one claim from
+        another on it. No name is pinned: the container gets the worker's
+        address, not a name, and has no resolver.
+        """
+        path = self.path
+        allowed = Allowed("worker", (ipaddress.ip_network(path.address),), (path.port,), ("tcp",))
+        scope = Resolved(allowed=(allowed,), hosts=())
+        body = guard_config(self._settings(), job_id, lease_epoch, scope, ready, lifetime=lifetime)
+        body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
+        return body
+
+    def container_config(
+        self,
+        job_id: UUID,
+        lease_epoch: int,
+        cmd: list[str],
+        *,
+        guard: str | None = None,
+        env: Sequence[str] = (),
+    ) -> dict[str, Any]:
         """The body of `POST /containers/create`: a tool call's, with the changes below.
 
         No init from Docker: `timeout` stays PID 1, so no signal from the
@@ -356,19 +510,12 @@ class ClaudeCode:
         `tini`: stopped, orphans pile up within the `pids` limit; killed, the
         container ends.
 
-        The coding agent's home in the workspace, and ENVIRONMENT. This
-        kind's image and limits.
+        The coding agent's home in the workspace, ENVIRONMENT, then `env`.
+        This kind's image and limits. With `guard`, the container joins that
+        guard's network namespace; without, it has no network.
         """
-        settings = SandboxSettings(
-            image=self.config.image,
-            volume=self.volume,
-            user=self.user,
-            cpus=self.config.cpus,
-            memory=self.config.memory,
-            pids=self.config.pids,
-        )
-        body = container_body(settings, job_id, lease_epoch, cmd)
-        body["Env"] = [f"HOME={WORKDIR}/{HOME}", *ENVIRONMENT]
+        body = container_body(self._settings(), job_id, lease_epoch, cmd, guard=guard)
+        body["Env"] = [f"HOME={WORKDIR}/{HOME}", *ENVIRONMENT, *env]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
         body["HostConfig"]["Init"] = False
         return body
@@ -382,13 +529,14 @@ class ClaudeCode:
         return await remove_all(self.docker, job_id)
 
     def left_behind(self, job_id: UUID, lease_epoch: int) -> bool:
-        """Whether that claim's container may still be there: its removal was not seen to succeed.
+        """Whether that claim's container or guard may still be there: a removal was not seen
+        to succeed.
 
         Asked once, after the claim. The answer is forgotten then.
         """
-        name = container_name(job_id, lease_epoch)
-        left = name in self._unconfirmed
-        self._unconfirmed.discard(name)
+        names = {container_name(job_id, lease_epoch), guard_name(job_id, lease_epoch)}
+        left = bool(names & self._unconfirmed)
+        self._unconfirmed -= names
         return left
 
     async def measure(self, workspace: Path) -> str | None:
@@ -422,41 +570,61 @@ class ClaudeCode:
             self._unconfirmed.discard(name)
         return removed
 
-    async def _start(self, name: str) -> None:
-        """Start the container. The whole request is bounded, not each phase of it."""
-        try:
-            async with asyncio.timeout(REQUEST_TIMEOUT):
-                await self.docker.start(name)
-        except TimeoutError as error:
-            raise SandboxError(
-                f"Docker did not answer the start in {REQUEST_TIMEOUT:g} s"
-            ) from error
+    async def _kill_all(self, made: list[tuple[str, asyncio.Future[None]]]) -> None:
+        """Remove what the claim made, the last made first: the container, then its guard."""
+        for name, creating in reversed(made):
+            await self._kill(name, creating)
 
     async def _container(
-        self, name: str, body: dict[str, Any], running: HeldJob, transcript: Transcript
+        self,
+        name: str,
+        guard: str,
+        lifetime: int,
+        running: HeldJob,
+        transcript: Transcript,
+        body: Callable[[], Awaitable[dict[str, Any]]],
     ) -> tuple[int, bool]:
-        """Create, attach, start and follow the container to its end. Returns its exit
-        status and whether it ran out of memory.
+        """Set up the guard, then create, attach, start and follow the container to its end.
+        Returns its exit status and whether it ran out of memory.
+
+        The guard is ready within GUARD_START_WITHIN, or the claim is
+        dropped. `body` is called once it is: the time it reads is not
+        eaten by the guard's setup.
 
         It runs under `race`: a stop, a halt or a lost lease cancels it. The
-        container is removed afterwards, on each of those and at its end. A
+        container, then the guard, is removed afterwards, on each of those
+        and at its end. A create sent is answered before its removal. A
         cancel during the removal is raised once the removal has ended.
         """
-        creating = asyncio.ensure_future(self.docker.create(name, body))
+        job_id, lease_epoch = running.job.id, running.lease.epoch
+        start_by = asyncio.get_running_loop().time() + self._settings().start_within
+        made: list[tuple[str, asyncio.Future[None]]] = []
         try:
-            await asyncio.shield(creating)
+            token = uuid4().hex
+            config = self.guard_config(job_id, lease_epoch, token, lifetime=lifetime)
+            made.append((guard, asyncio.ensure_future(self.docker.create(guard, config))))
+            await asyncio.shield(made[-1][1])
+            running.lease.check()
+            async with self.docker.attach(guard) as said:
+                await guard_ready(self.docker, guard, said, start_by, token)
+            running.lease.check()
+            config = await body()
+            made.append((name, asyncio.ensure_future(self.docker.create(name, config))))
+            await asyncio.shield(made[-1][1])
             running.lease.check()
             # Attached before the start: output from before the attach is lost.
             async with self.docker.attach(name) as stream:
                 running.lease.check()
-                await self._start(name)
+                await start_within_request(self.docker, name)
                 async for chunk in stream:
                     transcript.feed(chunk)
                 transcript.close()
                 exit_code = await self.docker.wait(name)
             return exit_code, _oom_killed(await self.docker.inspect(name))
         finally:
-            removal = asyncio.ensure_future(self._kill(name, creating))
+            # Nothing was sent for these: nothing can be left of them.
+            self._unconfirmed -= {guard, name} - {made_name for made_name, _ in made}
+            removal = asyncio.ensure_future(self._kill_all(made))
             # Waited for through every cancel, also one that lands after a
             # run that ended by itself: the workspace may go once this ends.
             cancelled = False
@@ -579,11 +747,13 @@ class ClaudeCode:
             raise JobFailed(over)
 
         name = container_name(job.id, lease.epoch)
+        guard = guard_name(job.id, lease.epoch)
         image = self.config.image
         await writer.append(
             StepKind.CONTAINER_STARTED,
             {
                 "container": name,
+                "guard": guard,
                 "epoch": lease.epoch,
                 "image": image,
                 "session_id": str(session_id),
@@ -592,14 +762,23 @@ class ClaudeCode:
         )
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
+        # For the guard, made before the container: it outlives the container.
         left = await stored(time_left(engine, job.deadline))
         if left <= 0:
             halt.set(HaltReason.DEADLINE)
         halt.check()
         model = spec.model or settings.default_model
-        body = self.container_config(
-            job.id, lease.epoch, command(left, model, session_id, resume=resume)
-        )
+
+        async def body() -> dict[str, Any]:
+            # Read again once the guard is ready, so its setup is not taken
+            # from the container's time.
+            left = await stored(time_left(engine, job.deadline))
+            if left <= 0:
+                halt.set(HaltReason.DEADLINE)
+            halt.check()
+            cmd = command(left, model, session_id, resume=resume)
+            return self.container_config(job.id, lease.epoch, cmd, guard=guard)
+
         transcript = Transcript()
 
         async def ended(why: str, exit_code: int | None = None, oom: bool | None = None) -> None:
@@ -623,11 +802,14 @@ class ClaudeCode:
                 },
             )
 
-        # Until the removal succeeds, the workspace stays for the sweep.
-        self._unconfirmed.add(name)
+        # Until the removals succeed, the workspace stays for the sweep.
+        self._unconfirmed |= {name, guard}
+        container = partial(
+            self._container, name, guard, guard_lifetime(left), running, transcript, body
+        )
         try:
             done, ran = await race(
-                self._watched(workspace, partial(self._container, name, body, running, transcript)),
+                self._watched(workspace, container),
                 lease=lease,
                 halt=halt,
                 stop=stop,
@@ -697,8 +879,8 @@ async def run_claude_code_job(
     As `runtime.worker.agent.run_job`: None when the worker dropped the job,
     and the workspace removed once the job is final, unless the claim's
     container may still be there. The sweep then removes the container, then
-    the workspace. `time_left` is read right before the container is made,
-    for its timeout.
+    the workspace. `time_left` is read before the guard is made, for its
+    life, and again right before the container is made, for its timeout.
     """
     stopping = stop or asyncio.Event()
 

@@ -97,6 +97,13 @@ No scope can open these:
 - Docker's DNS server at 127.0.0.11.
 - Every subnet of `SANDBOX_NETWORK` and of the networks in
   `SANDBOX_DENY_NETWORKS`, read from Docker when the worker starts.
+- Every subnet of a Docker network labelled `agent-runtime.models=true`, also
+  read then, on every worker with a guard.
+
+A `claude_code` worker refuses to start unless `MODEL_PROXY_NETWORK` carries
+that label and is in `SANDBOX_DENY_NETWORKS`, so no scope reaches it. Its
+containers' guards use the list without that network, and open one TCP port
+on the worker there: [the network](claude-code-jobs.md#the-network).
 
 ## The guard container
 

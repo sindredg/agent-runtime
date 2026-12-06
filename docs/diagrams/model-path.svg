@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="356" viewBox="0 0 760 356" role="img" aria-labelledby="model-path-title model-path-desc">
+  <title id="model-path-title">A claude_code container's one path to its worker</title>
+  <desc id="model-path-desc">A claude_code container joins its claim's guard's network namespace. The guard sits on the internal network agent-runtime_models and lets the container reach one TCP port on the worker's address there. Everything else, another claim included, is dropped and counted.</desc>
+  <defs>
+    <marker id="model-path-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="356" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke-width="1.5">
+    <path d="M280 104H478" stroke="#f3a579" marker-end="url(#model-path-accent)"/>
+    <path d="M280 200H420" stroke="#bdc8d6" stroke-dasharray="5 4"/>
+    <path d="M420 188V212" stroke="#bdc8d6"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="280" height="212" rx="6" fill="none" stroke-dasharray="5 4"/>
+    <rect x="380" y="44" width="360" height="212" rx="6" fill="none" stroke-dasharray="5 4"/>
+    <rect x="40" y="68" width="240" height="72" rx="6"/>
+    <rect x="40" y="164" width="240" height="72" rx="6"/>
+    <rect x="480" y="68" width="240" height="72" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="480" y="164" width="240" height="72" rx="6"/>
+  </g>
+  <g fill="#0d1117">
+    <rect x="304" y="82" width="72" height="16"/>
+    <rect x="304" y="178" width="72" height="16"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">ONE CLAIM'S NAMESPACE</text>
+    <text x="380" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">AGENT-RUNTIME_MODELS, INTERNAL</text>
+    <g font-size="16" font-weight="600">
+      <text x="56" y="98">claude_code container</text>
+      <text x="56" y="194">Guard</text>
+      <text x="496" y="98" fill="#ffb991">Worker</text>
+      <text x="496" y="194">Another claim</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="56" y="120">uid 10001, no capabilities</text>
+      <text x="56" y="216">NET_ADMIN, holds the rules</text>
+      <text x="496" y="120">its address, port 8081</text>
+      <text x="496" y="216">behind a guard of its own</text>
+    </g>
+    <g font-size="12" fill="#d6dfe9" letter-spacing="1" text-anchor="middle">
+      <text x="340" y="94">TCP 8081</text>
+      <text x="340" y="190">DROPPED</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="288">The guard's rules: the deny list, then the worker's address and port over TCP, then drop.</text>
+      <text x="20" y="310">Dropped and counted: other claims, the runtime's networks, the host, Docker DNS, the internet.</text>
+      <text x="20" y="332">The worker is also on agent-runtime_default. A scoped tool call denies the models network.</text>
+    </g>
+  </g>
+</svg>

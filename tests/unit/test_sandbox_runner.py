@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import ipaddress
+import math
 import socket
 import threading
 import time
@@ -22,6 +23,7 @@ from runtime.sandbox.runner import (
     JOB_LABEL,
     LABEL,
     MIB,
+    MODELS_LABEL,
     NotStarted,
     Run,
     Sandbox,
@@ -32,8 +34,9 @@ from runtime.sandbox.runner import (
     deny_list,
     ends_within,
     measure_within,
+    scoped_deny_list,
 )
-from runtime.scope import FIXED_DENY, Resolved
+from runtime.scope import FIXED_DENY, Resolved, ScopeRefused, Target, resolve
 from runtime.tools.base import ToolCall, ToolResult
 from runtime.tools.run_shell import run_shell_tool
 
@@ -60,6 +63,7 @@ class FakeDocker:
         self.calls: list[tuple[str, Any]] = []
         # A guard's token, by container name: its stream says it is ready.
         self.ready: dict[str, str] = {}
+        self.bodies: dict[str, dict[str, Any]] = {}
 
     async def _answer(self, request: str) -> None:
         if request in self.late:
@@ -71,6 +75,7 @@ class FakeDocker:
 
     async def create(self, name: str, config: dict[str, Any]) -> None:
         self.calls.append(("create", name))
+        self.bodies[name] = config
         for entry in config.get("Env", []):
             if entry.startswith("READY="):
                 self.ready[name] = entry.removeprefix("READY=")
@@ -393,6 +398,18 @@ def test_a_scoped_call_whose_removal_is_late_keeps_its_result_and_loses_only_the
     assert (outcome.exit_code, outcome.dropped) == (0, None)
 
 
+def test_a_scoped_calls_guard_lives_until_its_command_must_have_ended() -> None:
+    scoped = settings(guard_image="guard:test", network="sandbox-net", timeout=30.4)
+    docker = FakeDocker()
+
+    asyncio.run(Sandbox(docker, scoped).run(JOB, 1, ["true"], Resolved(allowed=(), hosts=())))  # type: ignore[arg-type]
+
+    (guard,) = [body for name, body in docker.bodies.items() if "-guard-" in name]
+    # 15 + 10 + 30.4 + 2, rounded up.
+    assert f"LIFETIME={math.ceil(ends_within(scoped))}" in guard["Env"]
+    assert "LIFETIME=58" in guard["Env"]
+
+
 @pytest.mark.parametrize("value", ["1\n", "2\n", "3\n"])
 def test_a_host_where_a_process_can_trace_only_its_descendants_is_accepted(
     tmp_path: Path, value: str
@@ -482,13 +499,23 @@ def test_a_socket_of_another_group_is_refused(
 
 
 class Networks:
-    """Answers `network_subnets` like Docker for a few named networks."""
+    """Answers `network_subnets` and `networks` like Docker for a few named networks."""
 
-    def __init__(self, subnets: dict[str, list[str]]) -> None:
+    def __init__(
+        self, subnets: dict[str, list[str]], labels: dict[str, dict[str, str]] | None = None
+    ) -> None:
         self.subnets = subnets
+        self.labels = labels or {}
 
     async def network_subnets(self, name: str) -> list[str]:
         return self.subnets[name]
+
+    async def networks(self, labels: dict[str, str]) -> list[str]:
+        return [
+            name
+            for name, has in self.labels.items()
+            if all(has.get(key) == value for key, value in labels.items())
+        ]
 
 
 def test_the_deny_list_is_the_fixed_one_plus_every_subnet_of_the_networks() -> None:
@@ -504,6 +531,39 @@ def test_the_deny_list_is_the_fixed_one_plus_every_subnet_of_the_networks() -> N
         ipaddress.ip_network("172.21.0.0/16"),
         ipaddress.ip_network("fd00::/64"),
     )
+
+
+def test_a_scoped_call_is_refused_a_models_network_its_worker_does_not_name() -> None:
+    """Another stack's models network, or one left out of SANDBOX_DENY_NETWORKS: the label
+    puts it in the deny list of every worker with a guard (ADR 0049)."""
+    subnets = {
+        "sandbox-net": ["172.22.0.0/16"],
+        "stack-net": ["172.21.0.0/16"],
+        "models": ["172.25.0.0/16"],
+        "other": ["172.26.0.0/16"],
+    }
+    docker = Networks(subnets, {"models": {MODELS_LABEL: "true"}, "other": {MODELS_LABEL: "false"}})
+
+    deny = asyncio.run(scoped_deny_list(docker, ("sandbox-net", "stack-net")))  # type: ignore[arg-type]
+
+    # A scope naming a worker's port on it is refused.
+    with pytest.raises(ScopeRefused, match="is in the deny list"):
+        asyncio.run(resolve([Target(host="172.25.0.2", ports=(8081,))], deny))
+    # Once, after the named networks; a network labelled otherwise is not added.
+    assert deny == (
+        *FIXED_DENY,
+        ipaddress.ip_network("172.22.0.0/16"),
+        ipaddress.ip_network("172.21.0.0/16"),
+        ipaddress.ip_network("172.25.0.0/16"),
+    )
+
+
+def test_a_models_network_already_named_is_denied_once() -> None:
+    docker = Networks({"models": ["172.25.0.0/16"]}, {"models": {MODELS_LABEL: "true"}})
+
+    deny = asyncio.run(scoped_deny_list(docker, ("models",)))  # type: ignore[arg-type]
+
+    assert deny == (*FIXED_DENY, ipaddress.ip_network("172.25.0.0/16"))
 
 
 def test_a_subnet_that_cannot_be_read_is_a_sandbox_error() -> None:

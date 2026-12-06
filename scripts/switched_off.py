@@ -1483,8 +1483,8 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 "src/runtime/worker/__main__.py",
-                "deny=await deny_list(docker, config.sandbox.denied_networks)\n",
-                "deny=await deny_list(docker, ())  # switched off\n",
+                "deny=await scoped_deny_list(docker, config.sandbox.denied_networks),\n",
+                "deny=await scoped_deny_list(docker, ()),  # switched off\n",
             ),
         ),
         stack="up",
