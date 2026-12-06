@@ -26,7 +26,7 @@ from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.tools.base import ToolRegistry
-from runtime.worker.claude_code import ClaudeCode, container_name, run_claude_code_job
+from runtime.worker.claude_code import ClaudeCode, container_name, guard_name, run_claude_code_job
 from runtime.worker.loop import work
 from runtime.worker.sweep import sweep_workspaces
 from runtime.worker.workspace import prepare_workspace
@@ -458,7 +458,7 @@ def test_a_container_whose_worker_is_gone_ends_at_the_jobs_deadline(claude: Clau
     async def time_left(engine: AsyncEngine, deadline: datetime) -> float:
         return left
 
-    async def body(engine: AsyncEngine, docker: Docker) -> str:
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[str, str]:
         job_id = await submit(engine, spec(sleep=120))
         job = await claim(engine)
         runner = claude.runner(docker, kind=NeverRemoves)
@@ -469,9 +469,9 @@ def test_a_container_whose_worker_is_gone_ends_at_the_jobs_deadline(claude: Clau
         # The worker is gone. Its container is not.
         dying.cancel()
         await asyncio.gather(dying, return_exceptions=True)
-        return container_name(job.id, job.lease_epoch)
+        return container_name(job.id, job.lease_epoch), guard_name(job.id, job.lease_epoch)
 
-    name = claude.run(body)
+    name, guard = claude.run(body)
     try:
         give_up = time.monotonic() + 30
         while running(name) and time.monotonic() < give_up:
@@ -485,4 +485,5 @@ def test_a_container_whose_worker_is_gone_ends_at_the_jobs_deadline(claude: Clau
         assert ran is not None and bound - 1 < ran < bound + 3, (ran, state)
         assert state["ExitCode"] != 0, state
     finally:
-        docker_cli("rm", "--force", name)
+        # Nothing removed its guard either: the next claim or the sweep would.
+        docker_cli("rm", "--force", name, guard)

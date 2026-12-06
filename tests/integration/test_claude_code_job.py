@@ -43,6 +43,7 @@ from runtime.worker.claude_code import (
     CONTINUE,
     ClaudeCode,
     ModelPath,
+    guard_name,
     model_path,
     run_claude_code_job,
 )
@@ -518,10 +519,10 @@ def test_a_stop_ends_the_coding_agents_child_too(claude: Claude) -> None:
 
 
 def test_a_takeover_removes_the_container_its_dead_worker_left(claude: Claude) -> None:
-    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, list[Step], str]:
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, list[Step], str, str]:
         job_id = await submit(engine, spec(sleep=120))
         first = await claim(engine)
-        name = own_container(first)
+        name, guard = own_container(first), guard_name(first.id, first.lease_epoch)
         dying = asyncio.create_task(
             run_claude_code_job(
                 engine, claude.runner(docker, kind=NeverRemoves), first, claude.settings()
@@ -540,12 +541,14 @@ def test_a_takeover_removes_the_container_its_dead_worker_left(claude: Claude) -
         assert second.lease_epoch == first.lease_epoch + 1
         await run_claude_code_job(engine, claude.runner(docker), second, claude.settings())
         job, steps = await read(engine, job_id)
-        return job, steps, name
+        return job, steps, name, guard
 
-    job, steps, name = claude.run(body)
+    job, steps, name, guard = claude.run(body)
 
     assert job.status is JobStatus.SUCCEEDED, job.error
     assert not exists(name)
+    # Its guard too: it has no workspace mount, so our_containers does not see it.
+    assert not exists(guard)
     assert our_containers(claude.volume) == []
     assert [start["resume"] for start in of(steps, StepKind.CONTAINER_STARTED)] == [False, True]
 
