@@ -59,7 +59,7 @@ from runtime.worker.held_job import (
     run_held,
 )
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import ModelProxy
+from runtime.worker.model_proxy import ClaimState, ModelProxy
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 SESSION = uuid.UUID("11111111-2222-4333-8444-555555555555")
@@ -1115,6 +1115,30 @@ def test_the_claims_model_calls_end_before_its_end_is_written(
         "call ended",
         "step container_ended",
     ]
+
+
+def test_a_finished_claims_model_calls_end_before_its_end_is_written(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    async def a_call() -> None:
+        await asyncio.sleep(0.2)
+        events.append("call ended")
+
+    register = run.proxy.register
+
+    def calling(running: HeldJob, model: str) -> ClaimState:
+        # A call starts as soon as the claim is known to the proxy.
+        state = register(running, model)
+        state.spawn(a_call())
+        return state
+
+    run.proxy.register = calling  # type: ignore[method-assign]
+    outcome = run.go()
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert events.index("call ended") < events.index("step container_ended")
 
 
 def test_a_lease_lost_just_before_the_container_leaves_no_run_behind(

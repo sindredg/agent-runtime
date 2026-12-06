@@ -416,8 +416,8 @@ def test_the_model_proxy_serves_before_the_first_claim_and_stops_after_the_work(
 def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """uvicorn's own handlers would take SIGTERM from the worker. The worker then stops
-    within its stop time, the held call ended."""
+    """SIGTERM sets the worker's stop, and only the worker ends the proxy's server: it
+    still serves after the signal. The worker stops within its stop time."""
     seen: dict[str, Any] = {}
     bound: list[socket.socket] = []
 
@@ -457,6 +457,14 @@ def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(
             async with asyncio.timeout(5):
                 await stop.wait()
             seen["stopped"] = time.monotonic()
+            # The server goes on until the worker shuts it: uvicorn's own
+            # handler would start its shutdown on the same signal.
+            await asyncio.sleep(0.5)
+            other, sent = await asyncio.open_connection("127.0.0.1", bound[0].getsockname()[1])
+            sent.write(b"GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
+            await sent.drain()
+            seen["still serving"] = await other.readline()
+            sent.close()
             # As the claim's run does once it sees the stop.
             await state.close()
             proxy.unregister(state)
@@ -475,6 +483,7 @@ def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(
     ended = asyncio.run(scenario())
 
     assert seen["stopped"] - seen["signalled"] < 1
+    assert seen["still serving"] == b"HTTP/1.1 404 Not Found\r\n"
     # The held call was cut: no 200 was ever sent, so it gets the stop's refusal.
     assert seen["answer"] == b"HTTP/1.1 503 Service Unavailable\r\n"
     assert ended - seen["signalled"] < CLAUDE_CODE_STOP_SECONDS + STOP_MARGIN_SECONDS

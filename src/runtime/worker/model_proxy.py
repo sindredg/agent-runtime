@@ -1284,8 +1284,9 @@ def _error_type(body: bytes) -> str | None:
 class Server(uvicorn.Server):
     """uvicorn's server, without its signal handlers.
 
-    uvicorn sets its own SIGTERM and SIGINT handlers while it serves. They
-    would replace the worker's, and a stop would no longer reach the job.
+    uvicorn sets its own SIGTERM and SIGINT handlers while it serves. On a
+    stop they would end the server at once, beside the worker's own stop, and
+    raise the signal again when it ends. Only the worker ends this server.
     """
 
     @contextlib.contextmanager
