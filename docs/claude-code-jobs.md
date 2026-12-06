@@ -7,19 +7,19 @@ next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then creates, attaches and starts one container. The worker removes it by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-claim.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then makes a guard and starts one container in it. The worker removes both by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-claim.svg)
 
 The code is `worker/claude_code.py`. The workspace, its limits, the session
 and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
 ## A worker that runs them
 
-- `WORKER_KINDS` names `claude_code`, and `CLAUDE_CODE_IMAGE` and the sandbox
-  are set. The variables are in [Settings](settings.md#worker-claude_code-jobs).
+- `WORKER_KINDS` names `claude_code`, and `CLAUDE_CODE_IMAGE`, the sandbox,
+  its guard and the [network](#the-network) are set. The variables are in
+  [Settings](settings.md#worker-claude_code-jobs).
 - The sandbox user's uid is the worker's own: both write the workspace.
-- `STOP_GRACE_SECONDS` leaves 25 s for a stop: 20 s for the container and
-  5 s for the steps. The sandbox already needs more.
-- Each check refuses the worker's start.
+- `STOP_GRACE_SECONDS` leaves 35 s for a stop: 30 s for the container and
+  its guard, 5 s for the steps. Each check above refuses the worker's start.
 
 ## One claim
 
@@ -28,11 +28,11 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
 5. Append `container_started`.
-6. Create the container, attach to it, then start it. Attached first, no
-   output is lost.
+6. Make the [guard](#the-network), then create the container, attach, and start
+   it. Attached first, no output is lost.
 7. Read stdout to the end, wait for the exit status, and inspect the
    container for an out-of-memory kill. The workspace is measured meanwhile.
-8. Remove the container, then append `container_ended`.
+8. Remove the container, then its guard, then append `container_ended`.
 
 - The lease, a stop and a halt are checked between the steps.
 - A spec with `scope`, `system`, `needs_approval`, a `model` that starts with
@@ -54,9 +54,18 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
 - `<model>` is the spec's `model`, else `DEFAULT_MODEL`.
-- No network, this kind's limits, and `timeout` as PID 1. The agent cannot
+- The guard's [network](#the-network), this kind's limits, and `timeout` as PID 1. The agent cannot
   stop it with a signal, and the scheduling calls the tests try do not slow
   it: [the coding agent's image](claude-code-image.md).
+
+## The network
+
+The container reaches one TCP port, `MODEL_PROXY_PORT`, on the worker's address
+on `MODEL_PROXY_NETWORK`, and nothing else: [ADR 0049](adr/0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md).
+It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list).
+Nothing listens on the port yet.
+
+- A guard not ready within 15 s drops the job. The time left is read once it is.
 
 ## Cleanup
 
@@ -76,8 +85,6 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 - A failed container list skips that pass of the workspace sweep.
 - A worker without the kind sees no containers. Its sweep keeps the
   workspace of every `claude_code` job.
-- A removal sent while another removal of the same container is under way
-  gets Docker's 409. It then waits until the container is gone, up to 10 s.
 
 ## How it ends
 
@@ -110,10 +117,9 @@ has `is_error` set to `false`. Otherwise it fails with the first that holds:
 5. "the coding agent ended with exit status N", with the last 4 KiB of stderr.
 
 Docker can miss an out-of-memory kill. It then reads as item 3 with exit
-status 137, or as item 1 or 5 if a result line came first. In probe
-[run 47174874157](https://github.com/sindredg/agent-runtime/actions/runs/47174874157)
-of 2026-12-03, Docker 29.4.2 on a CI runner (cgroup v2, systemd driver)
-missed 29 of 300 kills. The cause is not known: [issue 384](https://github.com/sindredg/agent-runtime/issues/384).
+status 137, or as item 1 or 5. Docker 29.4.2 on a CI runner (cgroup v2, systemd)
+missed 29 of 300 in [run 47174874157](https://github.com/sindredg/agent-runtime/actions/runs/47174874157)
+of 2026-12-03, cause unknown: [issue 384](https://github.com/sindredg/agent-runtime/issues/384).
 
 stdout is read in lines. A line over 1 MiB is skipped and counted. A text
 goes into a step cut to 1000 characters.

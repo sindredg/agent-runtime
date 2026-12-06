@@ -23,7 +23,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0006](0006-count-takeovers-apart-from-claims.md) | Count takeovers apart from claims, and release the job when a worker is told to stop | Yes |
 | [0007](0007-security-agents-and-owasp-apts-as-the-yardstick.md) | Build for security agents, and measure the controls against OWASP APTS | [The APTS table](../apts.md). Narrowed by [0035](0035-prove-the-runtime-on-defensive-jobs-over-synthetic-data-first.md), widened by [0040](0040-run-claude-code-as-a-durable-job-kind.md). |
 | [0008](0008-run-each-tool-call-in-its-own-container.md) | Run each tool call in its own container, started by the worker | For `run_shell` and `list_dir`, extended by [0045](0045-let-a-sandboxed-process-change-only-its-own-scheduling.md) and [0047](0047-give-timeout-no-write-that-can-block-its-deadline.md). Not for `claude_code` jobs: [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md). |
-| [0009](0009-enforce-the-target-scope-in-the-network-namespace.md) | Enforce a job's target scope in the network namespace of its tools | For `run_shell` |
+| [0009](0009-enforce-the-target-scope-in-the-network-namespace.md) | Enforce a job's target scope in the network namespace of its tools | For `run_shell`. One exception for `claude_code`: [0049](0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md). |
 | [0010](0010-one-halt-path-and-a-budget-bound.md) | Halt a job through one path, and bound a model call's tokens before it is sent | Yes |
 | [0011](0011-ask-a-person-before-a-risky-tool-call.md) | Ask a person before a risky tool call runs | Yes |
 | [0012](0012-an-answer-names-its-question.md) | An answer names the question it answers | Yes |
@@ -61,6 +61,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0045](0045-let-a-sandboxed-process-change-only-its-own-scheduling.md) | Let a sandboxed process change only its own scheduling: Docker's seccomp profile with scheduling calls on the caller only, no core scheduling. Extends 0008. | [Yes](../sandbox.md#why-the-command-cannot-stop-its-own-timeout), for tool calls. A `claude_code` body carries it too; changed for `claude_code` by [0044](0044-run-timeout-as-pid-1-with-tini-below-it-in-a-claude-code-container.md). |
 | [0046](0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md) | The runtime is an execution layer for skill-based agents, not an agent framework. Changes how 0040 handles skills. | In part: the core. A skill in the job, the model proxy and a tool package are planned. |
 | [0047](0047-give-timeout-no-write-that-can-block-its-deadline.md) | Give `timeout` no write that can block its deadline: its own stderr on `/dev/null`. Extends 0008 and 0042. | [Yes](../sandbox.md#why-the-command-cannot-stop-its-own-timeout), for tool calls. A `claude_code` command uses the same helper, pinned by a unit test; changed for `claude_code` by [0044](0044-run-timeout-as-pid-1-with-tini-below-it-in-a-claude-code-container.md). |
+| [0049](0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md) | Give a `claude_code` container one TCP port on its worker, through a guard on one internal network. An exception to 0009. | [Yes](../claude-code-jobs.md#the-network), tested with the real image. Nothing listens on the port yet. |
 
 There is no record 0024: it was withdrawn before anything was built.
 

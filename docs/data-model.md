@@ -106,7 +106,7 @@ compare the CHECK constraints or the WHERE clauses of the partial indexes.
 | `error` | When the job fails, whoever fails it | `message` |
 | `status_changed` | With a cancel, a park for approval and a wait for the provider, in the same statement or transaction | `from`, `to`, `cause` (`cancel_requested`, `approval_requested`, `provider_busy` or `provider_error`). A wait adds [its details](backoff.md#the-step). |
 | `notification_sent` | When the receiver answered 2xx and the job still waits on that question. Once per question. | `question` |
-| `container_started` | Before a [`claude_code` job's](claude-code-jobs.md) container is created | `container`, `epoch`, `image`, `session_id`, `resume` |
+| `container_started` | Before a [`claude_code` job's](claude-code-jobs.md) guard and container are created | `container`, `guard`, `epoch`, `image`, `session_id`, `resume` |
 | `container_ended` | After that container is removed, while the lease is held | `container`, `ended` (why), `exit_code`, `oom_killed`, `is_error`, `result` (cut), `lines_skipped` |
 
 A new kind needs a migration: the kinds are a CHECK constraint.

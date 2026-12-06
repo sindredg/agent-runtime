@@ -70,7 +70,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `SANDBOX_WORKSPACE_LIMIT_MIB` | 1024 | Soft size limit of a job's workspace. See [Sandbox](sandbox.md#workspace-size). |
 | `SANDBOX_WORKSPACE_FILE_LIMIT` | 100000 | Files and directories a job's workspace may hold. Bounds each measurement. |
 | `SANDBOX_WORKSPACE_POLL_SECONDS` | 1 | Seconds between two measurements of the workspace while a command runs |
-| `GUARD_IMAGE` | unset | The image of a scoped call's guard, with nftables. Read only with `SANDBOX_IMAGE`. |
+| `GUARD_IMAGE` | unset | The image of a guard, with nftables. Read only with `SANDBOX_IMAGE`. |
 | `SANDBOX_NETWORK` | set with `GUARD_IMAGE` | The Docker network the guards join. Its subnet is in the deny list. |
 | `SANDBOX_DENY_NETWORKS` | required with `GUARD_IMAGE` | Comma-separated Docker network names whose subnets no scope can reach |
 | `DOCKER_SOCKET` | `/var/run/docker.sock` | The Docker Engine API socket. The stack mounts the host's socket there; the long stack does not. |
@@ -85,8 +85,8 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 
 ## Worker: `claude_code` jobs
 
-A worker runs this kind when `WORKER_KINDS` names it, `CLAUDE_CODE_IMAGE` is
-set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
+`WORKER_KINDS` with `claude_code` needs `CLAUDE_CODE_IMAGE`, the sandbox,
+`GUARD_IMAGE` and `MODEL_PROXY_NETWORK`, or the worker does not start: [claude_code jobs](claude-code-jobs.md).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -98,6 +98,8 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
 | `CLAUDE_CODE_WORKSPACE_FILE_LIMIT` | 500000 | Files and directories the job's workspace may hold |
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
+| `MODEL_PROXY_NETWORK` | unset | The internal network of the container's [one path](claude-code-jobs.md#the-network). The worker needs an IPv4 address on it, and it must be in `SANDBOX_DENY_NETWORKS`. |
+| `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
   worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
@@ -105,8 +107,7 @@ set and the sandbox is set. See [claude_code jobs](claude-code-jobs.md).
   one-CPU host every job's container is refused: set 1 there (not tested).
 - The coding agent's scripted sessions pass at a quarter of the memory,
   process and CPU defaults: [the limits](claude-code-image.md#the-limits).
-- The workspace limits are the sandbox's raised: a coding job's dependencies
-  can pass 100,000 entries, and a walk over them 3 s. How they apply:
+- The workspace limits are the sandbox's raised for a coding job's dependencies:
   [the workspace's size](claude-code-workspace.md#its-size).
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 

@@ -98,6 +98,11 @@ No scope can open these:
 - Every subnet of `SANDBOX_NETWORK` and of the networks in
   `SANDBOX_DENY_NETWORKS`, read from Docker when the worker starts.
 
+A worker of `claude_code` jobs refuses to start unless `MODEL_PROXY_NETWORK` is
+in `SANDBOX_DENY_NETWORKS`, so no scope reaches it. Its containers' guards use
+the same list without that network, and open one TCP port on the worker there:
+[the network](claude-code-jobs.md#the-network).
+
 ## The guard container
 
 Root with `NET_ADMIN` and no other capability, a read-only root, 32 MiB. It
