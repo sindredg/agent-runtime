@@ -26,7 +26,7 @@ flowchart LR
 |---|---|---|
 | `DATABASE_URL` | required | `postgresql://` URL without `sslmode`, also read by `api` and `migrate`. Names the [app role](database-roles.md) for `api` and `worker`. |
 | `ANTHROPIC_BASE_URL` | the Claude API | Which provider to call. The stack sets the fake provider. |
-| `ANTHROPIC_API_KEY` | required | The provider key. The fake accepts any value. |
+| `ANTHROPIC_API_KEY` | required | The provider key, never in a `claude_code` container. The fake accepts any value. |
 | `MODEL` | required | Model for jobs that name none. With the fake provider, a scenario name. |
 | `MAX_TOKENS` | 16000 | The most `max_tokens` a model call asks for |
 | `LEASE_SECONDS` | 30 | How long a claim or a renewal holds a job |
@@ -99,7 +99,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
-| `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network |
+| `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
   worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.

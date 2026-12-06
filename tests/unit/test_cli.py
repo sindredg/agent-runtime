@@ -1187,3 +1187,37 @@ def test_a_page_that_is_not_full_is_the_last_and_says_nothing_more() -> None:
     assert run("list", "--limit", "2", api=api)[2] == ""
     api.jobs = []
     assert run("list", api=api) == (0, "", "")
+
+
+# The answer of a `claude_code` job
+
+
+def claude_code_job(status: str = "succeeded") -> dict[str, Any]:
+    return {**job(status), "kind": "claude_code"}
+
+
+def ended(seq: int, result: Any) -> dict[str, Any]:
+    payload = {"container": "c", "ended": "finished", "exit_code": 0, "result": result}
+    return step(seq, "container_ended", payload)
+
+
+def test_a_claude_code_answer_is_the_last_claims_result_not_a_model_response() -> None:
+    """Its model responses include side calls, and an error response has no content."""
+    api = StubApi(final=claude_code_job())
+    api.steps = [
+        ended(1, "an earlier claim's text"),
+        step(2, "model_response", {"request": 1, "status": 529, "tokens": 0}),
+        answered({"type": "text", "text": "a side call's text"}),
+        ended(10, "The build passed.\nAll done."),
+    ]
+    code, out, err = run("answer", JOB_ID, api=api)
+    assert (code, err) == (0, "")
+    assert out == "The build passed.\nAll done.\n"
+
+
+@pytest.mark.parametrize("steps", [[], [ended(1, None)], [ended(1, "")]])
+def test_a_claude_code_job_without_a_result_says_so(steps: list[dict[str, Any]]) -> None:
+    api = StubApi(final=claude_code_job())
+    api.steps = steps
+    code, out, err = run("answer", JOB_ID, api=api)
+    assert (code, out, err) == (2, "", "runtime: the job's log has no result of the coding agent\n")

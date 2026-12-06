@@ -1,0 +1,1465 @@
+"""The model proxy of `claude_code` jobs, in process: its checks, its budget, its steps.
+
+The app is driven as uvicorn drives it, through ASGI messages, and its
+upstream is a stand-in transport. The same proxy behind a real socket, with
+the fake provider and the database, is in
+`tests/integration/test_model_proxy.py`.
+"""
+
+import asyncio
+import json
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import httpx2
+import pytest
+
+from fake_provider.messages import encode_sse, stream_events
+from runtime.config import ProviderConfig
+from runtime.provider.messages import MAX_TOKEN_COUNT
+from runtime.store.held import LeaseLost
+from runtime.store.jobs import Job
+from runtime.store.payload import check_json
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step, StepKind
+from runtime.worker import model_proxy
+from runtime.worker.budget import ALLOWANCE, _bytes
+from runtime.worker.halt import Halt, HaltReason
+from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
+from runtime.worker.lease import Lease
+from runtime.worker.model_proxy import (
+    BUDGET_TEXT,
+    CANCEL_TEXT,
+    DEADLINE_TEXT,
+    IMAGE_BOUND,
+    MAX_COMMAS,
+    PING,
+    REFUSAL_CAP,
+    REFUSAL_CAP_TEXT,
+    ClaimState,
+    ModelProxy,
+    Refused,
+    check_body,
+    parse_stream,
+    unanswered,
+    upstream_body,
+)
+
+JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
+NOW = datetime.now(UTC)
+MODEL = "claude-code-test"
+KEY = "sk-the-providers-key"
+PROVIDER = ProviderConfig(
+    api_key=KEY, base_url="http://upstream.test/base/", model=MODEL, max_tokens=1
+)
+# Words the coding agent reads as a reason to send the request again with other values.
+RETRY_WORDS = ("max_tokens", "context length", "prompt is too long")
+
+
+# What the coding agent sends
+
+
+def a_body(**changes: Any) -> dict[str, Any]:
+    """A request shaped as the coding agent's (keys from its 2.1.332 requests)."""
+    body: dict[str, Any] = {
+        "model": MODEL,
+        "max_tokens": 32000,
+        "stream": True,
+        "system": [
+            {
+                "type": "text",
+                "text": "You are a coding agent.",
+                "cache_control": {"type": "ephemeral"},
+            }
+        ],
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "Fix the build."}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"type": "thinking", "thinking": "Look first.", "signature": "sig"},
+                    {
+                        "type": "tool_use",
+                        "id": "toolu_1",
+                        "name": "Bash",
+                        "input": {"command": "make"},
+                    },
+                ],
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "toolu_1",
+                        "content": [{"type": "text", "text": "ok"}],
+                    }
+                ],
+            },
+        ],
+        "tools": [
+            {"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object"}}
+        ],
+        "metadata": {"user_id": "user"},
+        "thinking": {"type": "adaptive"},
+        "context_management": {"edits": []},
+        "output_config": {"effort": "high"},
+    }
+    body.update(changes)
+    return body
+
+
+def raw(body: dict[str, Any]) -> bytes:
+    return json.dumps(body).encode()
+
+
+def bound_of(body: dict[str, Any]) -> int:
+    return check_body(raw(body), MODEL).bound
+
+
+# The answers upstream gives
+
+
+def a_message(
+    *,
+    input_tokens: int = 100,
+    output_tokens: int = 20,
+    cache_creation: int = 30,
+    cache_read: int = 40,
+    text: str = "Done.",
+) -> dict[str, Any]:
+    return {
+        "id": "msg_1",
+        "type": "message",
+        "role": "assistant",
+        "model": MODEL,
+        "content": [{"type": "text", "text": text}],
+        "stop_reason": "end_turn",
+        "stop_sequence": None,
+        "usage": {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_input_tokens": cache_creation,
+            "cache_read_input_tokens": cache_read,
+        },
+    }
+
+
+def sse(message: dict[str, Any]) -> bytes:
+    """The fake provider's event stream for `message`."""
+    return b"".join(encode_sse(event, data) for event, data in stream_events(message))
+
+
+def event(name: str, data: dict[str, Any]) -> bytes:
+    return encode_sse(name, data)
+
+
+Answer = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
+
+
+def streamed(data: bytes, gate: asyncio.Event | None = None) -> Answer:
+    async def answer(request: httpx2.Request) -> httpx2.Response:
+        async def chunks() -> AsyncIterator[bytes]:
+            if gate is not None:
+                await gate.wait()
+            yield data
+
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
+
+    return answer
+
+
+def status(code: int, kind: str, **headers: str) -> Answer:
+    async def answer(request: httpx2.Request) -> httpx2.Response:
+        body = {"type": "error", "error": {"type": kind, "message": "upstream says no"}}
+
+        async def chunks() -> AsyncIterator[bytes]:
+            yield json.dumps(body).encode()
+
+        return httpx2.Response(
+            code, headers={"content-type": "application/json", **headers}, content=chunks()
+        )
+
+    return answer
+
+
+class Upstream:
+    """Answers the proxy's upstream calls in order, and keeps each request it was sent."""
+
+    def __init__(self, *answers: Answer) -> None:
+        self.answers = list(answers)
+        self.sent: list[httpx2.Request] = []
+
+    async def __call__(self, request: httpx2.Request) -> httpx2.Response:
+        self.sent.append(request)
+        answer = self.answers.pop(0) if self.answers else streamed(sse(a_message()))
+        return await answer(request)
+
+
+# The claim
+
+
+class Writer:
+    """Records steps as StepWriter does: `tokens_added` rises before append returns.
+
+    `hold` makes the append of a kind wait for its event; `fail` makes it raise.
+    """
+
+    def __init__(self) -> None:
+        self.steps: list[Step] = []
+        self.tokens_added = 0
+        self.hold: dict[StepKind, asyncio.Event] = {}
+        self.fail: dict[StepKind, list[Exception]] = {}
+
+    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+        check_json(payload)
+        if kind in self.hold:
+            await self.hold[kind].wait()
+        if self.fail.get(kind):
+            raise self.fail[kind].pop(0)
+        step = Step(JOB, len(self.steps) + 1, kind, payload, 3, NOW)
+        self.steps.append(step)
+        self.tokens_added += tokens
+        return step
+
+    def of(self, kind: StepKind) -> list[dict[str, Any]]:
+        return [step.payload for step in self.steps if step.kind is kind]
+
+
+def a_job(budget: int, tokens_used: int = 0) -> Job:
+    return Job(
+        id=JOB,
+        status=JobStatus.RUNNING,
+        spec={"prompt": "Build it."},
+        token_budget=budget,
+        tokens_used=tokens_used,
+        deadline=NOW + timedelta(hours=1),
+        not_before=None,
+        lease_owner="w",
+        lease_expires_at=None,
+        lease_epoch=3,
+        takeovers=0,
+        cancel_requested=False,
+        error=None,
+        created_at=NOW,
+    )
+
+
+@dataclass
+class Claim:
+    proxy: ModelProxy
+    upstream: Upstream
+    state: ClaimState
+    writer: Writer
+    running: HeldJob
+
+
+def a_claim(
+    upstream: Upstream,
+    *,
+    budget: int = 1_000_000,
+    tokens_used: int = 0,
+    steps: list[Step] | None = None,
+) -> Claim:
+    """A registered claim. Called inside the test's event loop."""
+    client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
+    proxy = ModelProxy(PROVIDER, client=client)
+    writer = Writer()
+    lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+    running = HeldJob(
+        a_job(budget, tokens_used),
+        lease,
+        Halt(JOB),
+        asyncio.Event(),
+        writer,  # type: ignore[arg-type]
+        steps or [],
+    )
+    state = proxy.register(running, MODEL)
+    return Claim(proxy, upstream, state, writer, running)
+
+
+@dataclass
+class Answered:
+    status: int
+    headers: dict[str, str]
+    body: bytes
+    # The body as it was sent, piece by piece.
+    pieces: list[bytes] = field(default_factory=list)
+    # Whether the app read the request body.
+    read: bool = False
+
+    @property
+    def error(self) -> dict[str, Any]:
+        found: dict[str, Any] = json.loads(self.body)["error"]
+        return found
+
+
+async def ask(
+    claim: Claim,
+    body: bytes,
+    *,
+    token: str | None = None,
+    headers: tuple[tuple[bytes, bytes], ...] = (),
+    path: str = "/v1/messages",
+    method: str = "POST",
+    query: bytes = b"beta=true",
+    gone: asyncio.Event | None = None,
+) -> Answered:
+    """One request through the app, as uvicorn passes it. `gone` set: the client closes."""
+    sent: list[dict[str, Any]] = []
+    answered = Answered(0, {}, b"")
+    first = True
+
+    async def receive() -> dict[str, Any]:
+        nonlocal first
+        if first:
+            first = False
+            answered.read = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await (gone or asyncio.Event()).wait()
+        return {"type": "http.disconnect"}
+
+    async def send(message: dict[str, Any]) -> None:
+        sent.append(message)
+
+    key = claim.state.token if token is None else token
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "query_string": query,
+        "headers": [(b"x-api-key", key.encode()), *headers],
+    }
+    await claim.proxy(scope, receive, send)
+    for message in sent:
+        if message["type"] == "http.response.start":
+            answered.status = message["status"]
+            answered.headers = {k.decode(): v.decode() for k, v in message["headers"]}
+        else:
+            answered.pieces.append(message.get("body", b""))
+    answered.body = b"".join(answered.pieces)
+    return answered
+
+
+def in_loop[T](scenario: Callable[[], Awaitable[T]]) -> T:
+    async def bounded() -> T:
+        async with asyncio.timeout(20):
+            return await scenario()
+
+    return asyncio.run(bounded())
+
+
+async def settle(claim: Claim) -> None:
+    """Wait for the claim's calls to end."""
+    while claim.state.tasks:
+        await asyncio.wait(set(claim.state.tasks))
+
+
+async def until(check: Callable[[], bool]) -> None:
+    while not check():  # noqa: ASYNC110 - the app has no event for each state
+        await asyncio.sleep(0.01)
+
+
+# The body checks (the container is untrusted)
+
+
+def test_a_body_like_the_coding_agents_goes_upstream_as_checked() -> None:
+    body = a_body()
+    checked = check_body(raw(body), MODEL)
+
+    rest = {key: value for key, value in body.items() if key != "max_tokens"}
+    assert checked.max_tokens == 32000
+    assert checked.bound == _bytes(rest) + ALLOWANCE
+    # The checked value, written again, with the output limit put back.
+    assert json.loads(upstream_body(checked, 500)) == {**body, "max_tokens": 500}
+
+
+def test_text_that_is_not_unicode_is_refused() -> None:
+    """A lone surrogate, written as its escape: it has no bytes to count."""
+    text = raw(a_body(metadata={"user_id": "X"})).replace(b'"X"', b'"\\ud800"')
+    with pytest.raises(Refused, match="cannot count"):
+        check_body(text, MODEL)
+
+
+def test_text_outside_ascii_goes_upstream_as_escapes_and_counts_its_bytes() -> None:
+    body = a_body(metadata={"user_id": "\u00e9\u6f22"})
+    checked = check_body(raw(body), MODEL)
+    sent = upstream_body(checked, 1)
+    sent.decode("ascii")
+    assert json.loads(sent)["metadata"]["user_id"] == "\u00e9\u6f22"
+
+
+def without(key: str) -> dict[str, Any]:
+    return {name: value for name, value in a_body().items() if name != key}
+
+
+def with_block(block: Any) -> dict[str, Any]:
+    return a_body(messages=[{"role": "user", "content": [block]}])
+
+
+def in_tool_result(block: Any) -> dict[str, Any]:
+    result = {"type": "tool_result", "tool_use_id": "t", "content": [block]}
+    return with_block(result)
+
+
+URL_IMAGE = {"type": "image", "source": {"type": "url", "url": "https://example.test/x.png"}}
+FILE_IMAGE = {"type": "image", "source": {"type": "file", "file_id": "file_1"}}
+DOCUMENT = {
+    "type": "document",
+    "source": {"type": "base64", "media_type": "application/pdf", "data": "JVBERi0="},
+}
+
+
+@pytest.mark.parametrize(
+    ("body", "says"),
+    [
+        (a_body(stream=False), "stream"),
+        (without("stream"), "stream"),
+        (a_body(model="claude-other"), "model other than the job's"),
+        (a_body(max_tokens=0), "output limit"),
+        (a_body(max_tokens=True), "output limit"),
+        (a_body(max_tokens=10.0), "output limit"),
+        (a_body(max_tokens="10"), "output limit"),
+        (a_body(max_tokens=MAX_TOKEN_COUNT + 1), "output limit"),
+        (without("max_tokens"), "output limit"),
+        (a_body(mcp_servers=[]), "mcp_servers"),
+        (a_body(container="c"), "container"),
+        (a_body(tools=[{"type": "web_search_20250305", "name": "web_search"}]), "tool"),
+        (a_body(tools=[{"type": "web_fetch_20250910", "name": "web_fetch"}]), "tool"),
+        (a_body(tools=[{"type": "code_execution_20250825", "name": "code_execution"}]), "tool"),
+        (a_body(tools=[{"type": "bash_20250124", "name": "bash"}]), "tool"),
+        (a_body(tools=[{"type": "text_editor_20250728", "name": "e"}]), "tool"),
+        (a_body(tools=[{"type": "computer_20250124", "name": "c"}]), "tool"),
+        (a_body(tools=["Bash"]), "tool"),
+        (a_body(tools={"name": "Bash"}), "tools"),
+        (with_block(URL_IMAGE), "not in the request itself"),
+        (with_block(FILE_IMAGE), "not in the request itself"),
+        (with_block({"type": "image", "source": {"type": "base64"}}), "without its data"),
+        (with_block(DOCUMENT), "type the runtime does not pass on"),
+        (with_block({"type": "search_result", "source": "s", "title": "t", "content": []}), "type"),
+        (
+            with_block({"type": "server_tool_use", "id": "s", "name": "web_search", "input": {}}),
+            "type",
+        ),
+        (with_block({"text": "no type"}), "type"),
+        (with_block("text, not a block"), "type"),
+        (in_tool_result(URL_IMAGE), "not in the request itself"),
+        (in_tool_result(DOCUMENT), "type"),
+        (a_body(system=[URL_IMAGE]), "system"),
+        (a_body(system=7), "system"),
+        (a_body(messages={"role": "user"}), "messages"),
+        (a_body(messages=["hello"]), "message is not an object"),
+    ],
+)
+def test_a_body_the_runtime_does_not_pass_on_is_refused(body: dict[str, Any], says: str) -> None:
+    with pytest.raises(Refused) as refused:
+        check_body(raw(body), MODEL)
+    assert (refused.value.status, refused.value.kind) == (400, "invalid_request_error")
+    assert says in refused.value.message
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A duplicate key: the provider's parser could take the other value.
+        b'{"model": "claude-code-test", "model": "claude-other", "stream": true, "max_tokens": 1}',
+        b'{"model": "claude-code-test", "stream": true, "max_tokens": 1, "stream": false}',
+        b'{"model": "claude-code-test", "stream": true, "max_tokens": NaN, "messages": []}',
+        b'{"model": "claude-code-test", "stream": true, "max_tokens": Infinity, "messages": []}',
+        b'{"model": "claude-code-test", "stream": true, "max_tokens": -Infinity, "messages": []}',
+        b"[" * 100_000 + b"]" * 100_000,
+        b"\xff\xfe not text",
+        b"",
+        b"[]",
+        b'"a string"',
+    ],
+)
+def test_a_body_that_is_not_one_plain_json_object_is_refused(text: bytes) -> None:
+    with pytest.raises(Refused) as refused:
+        check_body(text, MODEL)
+    assert refused.value.status == 400
+
+
+def test_a_body_over_the_comma_limit_is_refused_before_it_is_parsed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def no_parse(*args: Any, **named: Any) -> Any:
+        raise AssertionError("parsed")
+
+    monkeypatch.setattr(json, "loads", no_parse)
+    text = b'{"messages": [' + b"1," * (MAX_COMMAS + 1) + b"1]}"
+    with pytest.raises(Refused, match="commas"):
+        check_body(text, MODEL)
+
+
+def test_an_image_counts_at_least_the_most_tokens_an_image_costs() -> None:
+    def with_image(data: str) -> dict[str, Any]:
+        image = {
+            "type": "image",
+            "source": {"type": "base64", "media_type": "image/png", "data": data},
+        }
+        return in_tool_result(image)
+
+    def by_bytes(body: dict[str, Any]) -> int:
+        return _bytes({key: value for key, value in body.items() if key != "max_tokens"})
+
+    small, large = "A" * 10, "A" * (IMAGE_BOUND * 3)
+    # A small one counts as the most an image costs, besides its bytes.
+    image = with_image(small)
+    assert bound_of(image) == by_bytes(image) - len(small) + IMAGE_BOUND + ALLOWANCE
+    # A large one counts by its bytes, which are more.
+    image = with_image(large)
+    assert bound_of(image) == by_bytes(image) + ALLOWANCE
+
+
+def test_a_thinking_budget_is_read_for_the_budget_check() -> None:
+    body = a_body(thinking={"type": "enabled", "budget_tokens": 4000})
+    assert check_body(raw(body), MODEL).thinking_budget == 4000
+    assert check_body(raw(a_body()), MODEL).thinking_budget is None
+
+
+# The answer's events
+
+
+def test_the_fake_providers_stream_reads_with_its_cache_tokens() -> None:
+    parsed = parse_stream(
+        sse(a_message(input_tokens=100, output_tokens=20, cache_creation=30, cache_read=40))
+    )
+    assert parsed.complete
+    assert parsed.usage == {
+        "input_tokens": 100,
+        "cache_creation_input_tokens": 30,
+        "cache_read_input_tokens": 40,
+        "output_tokens": 20,
+    }
+    assert parsed.tokens == 190
+    assert parsed.content == [{"type": "text", "text": "Done."}]
+    assert (parsed.message_id, parsed.model, parsed.stop_reason) == ("msg_1", MODEL, "end_turn")
+
+
+# The shapes of the Messages API's stream (prior-art): message_start carries
+# input and cache counts and output 1; each message_delta the running output
+# total, and may carry input or cache counts that replace the earlier ones.
+API_STREAM = b"".join(
+    [
+        event(
+            "message_start",
+            {
+                "type": "message_start",
+                "message": {
+                    "id": "msg_api",
+                    "type": "message",
+                    "role": "assistant",
+                    "model": MODEL,
+                    "content": [],
+                    "stop_reason": None,
+                    "usage": {
+                        "input_tokens": 10,
+                        "cache_creation_input_tokens": 5,
+                        "cache_read_input_tokens": 20,
+                        "output_tokens": 1,
+                    },
+                },
+            },
+        ),
+        event("ping", {"type": "ping"}),
+        event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 0,
+                "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+            },
+        ),
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "Plan: "},
+            },
+        ),
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "thinking_delta", "thinking": "run make."},
+            },
+        ),
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 0,
+                "delta": {"type": "signature_delta", "signature": "EqQB"},
+            },
+        ),
+        event("content_block_stop", {"type": "content_block_stop", "index": 0}),
+        event(
+            "content_block_start",
+            {
+                "type": "content_block_start",
+                "index": 1,
+                "content_block": {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {}},
+            },
+        ),
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": '{"comm'},
+            },
+        ),
+        event(
+            "content_block_delta",
+            {
+                "type": "content_block_delta",
+                "index": 1,
+                "delta": {"type": "input_json_delta", "partial_json": 'and": "make"}'},
+            },
+        ),
+        event("content_block_stop", {"type": "content_block_stop", "index": 1}),
+        event(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {"stop_reason": "tool_use", "stop_sequence": None},
+                "usage": {"output_tokens": 7},
+            },
+        ),
+        event(
+            "message_delta",
+            {
+                "type": "message_delta",
+                "delta": {},
+                "usage": {"output_tokens": 12, "input_tokens": 11, "cache_read_input_tokens": 21},
+            },
+        ),
+        event("message_stop", {"type": "message_stop"}),
+    ]
+)
+
+
+def test_the_last_message_delta_gives_the_output_total_and_replaces_input_counts() -> None:
+    parsed = parse_stream(API_STREAM)
+    assert parsed.usage == {
+        "input_tokens": 11,
+        "cache_creation_input_tokens": 5,
+        "cache_read_input_tokens": 21,
+        "output_tokens": 12,
+    }
+    # Not 7 + 12: the output count is a running total.
+    assert parsed.tokens == 11 + 5 + 21 + 12
+    assert parsed.content == [
+        {"type": "thinking", "thinking": "Plan: run make.", "signature": "EqQB"},
+        {"type": "tool_use", "id": "toolu_9", "name": "Bash", "input": {"command": "make"}},
+    ]
+    assert parsed.stop_reason == "tool_use"
+
+
+def test_events_split_by_crlf_read_the_same() -> None:
+    assert parse_stream(API_STREAM.replace(b"\n", b"\r\n")) == parse_stream(API_STREAM)
+
+
+def test_a_block_of_another_type_is_counted_not_kept() -> None:
+    start, *rest = API_STREAM.split(b"event: ping")
+    other = event(
+        "content_block_start",
+        {
+            "type": "content_block_start",
+            "index": 5,
+            "content_block": {"type": "server_tool_use", "id": "s"},
+        },
+    )
+    parsed = parse_stream(start + other + b"event: ping" + b"".join(rest) + b"data: {not json\n\n")
+    assert parsed.unparsed == 2
+    assert [block["type"] for block in parsed.content] == ["thinking", "tool_use"]
+
+
+def test_a_cut_stream_has_no_known_tokens() -> None:
+    cut = API_STREAM.split(b"event: message_delta")[0]
+    parsed = parse_stream(cut)
+    assert not parsed.complete
+    assert parsed.tokens is None
+    # What arrived is kept.
+    assert parsed.content[1]["input"] == {"command": "make"}
+
+
+NOT_COUNTS = [True, False, -1, 1.5, 10.0, "10", MAX_TOKEN_COUNT + 1, [], {}]
+
+
+# A null cache count reads as 0 (the test after this one).
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [(name, value) for name in ("input_tokens", "output_tokens") for value in [*NOT_COUNTS, None]]
+    + [("cache_read_input_tokens", value) for value in NOT_COUNTS],
+)
+def test_a_usage_count_that_is_not_a_plain_count_makes_the_usage_unknown(
+    name: str, value: Any
+) -> None:
+    message = a_message()
+    message["usage"][name] = value
+    data = sse(message)
+    if name == "output_tokens":
+        # The fake sends the output count on message_delta.
+        data = data.replace(
+            b'"usage": {"output_tokens": 20}',
+            b'"usage": {"output_tokens": ' + json.dumps(value).encode() + b"}",
+        )
+    parsed = parse_stream(data)
+    assert parsed.usage is None
+    assert parsed.tokens is None
+
+
+def test_a_missing_or_null_cache_count_is_0() -> None:
+    message = a_message()
+    del message["usage"]["cache_read_input_tokens"]
+    message["usage"]["cache_creation_input_tokens"] = None
+    parsed = parse_stream(sse(message))
+    assert parsed.usage is not None
+    assert parsed.tokens == 100 + 20
+
+
+def test_a_tool_call_whose_input_is_not_json_keeps_its_text() -> None:
+    broken = API_STREAM.replace(b'and\\": \\"make\\"}', b"and")
+    parsed = parse_stream(broken)
+    assert parsed.content[1]["input"] is None
+    assert parsed.content[1]["partial_json"] == '{"command'
+
+
+def test_an_error_event_is_named_and_the_stream_is_not_complete() -> None:
+    start = API_STREAM.split(b"event: content_block_start")[0]
+    error = event("error", {"type": "error", "error": {"type": "overloaded_error", "message": "x"}})
+    parsed = parse_stream(start + error)
+    assert parsed.error_type == "overloaded_error"
+    assert parsed.tokens is None
+
+
+# Calls without an answer, from earlier claims
+
+
+def step(seq: int, kind: StepKind, payload: dict[str, Any]) -> Step:
+    return Step(JOB, seq, kind, payload, 2, NOW)
+
+
+def request(seq: int, bound: int, sent: int) -> Step:
+    return step(
+        seq, StepKind.MODEL_REQUEST, {"request": 1, "input_bound": bound, "max_tokens": sent}
+    )
+
+
+def response(seq: int, of: int) -> Step:
+    return step(seq, StepKind.MODEL_RESPONSE, {"request": of, "status": 200, "tokens": 5})
+
+
+def test_an_earlier_claims_call_without_a_response_counts_its_reservation() -> None:
+    steps = [
+        request(1, 100, 50),
+        response(2, 1),
+        request(3, 200, 70),
+        # Answered by the request number alone, which repeats across claims: not a pair.
+        step(4, StepKind.MODEL_RESPONSE, {"request": 1}),
+        request(5, 300, 90),
+        # An agent kind's request has no bound: not one of these.
+        step(6, StepKind.MODEL_REQUEST, {"model": "m", "max_tokens": 10, "messages": 1}),
+    ]
+    assert unanswered(steps) == 200 + 70 + 300 + 90
+
+
+# The routes and the token
+
+
+def test_only_post_to_messages_is_served() -> None:
+    async def scenario() -> list[int]:
+        claim = a_claim(Upstream())
+        found = []
+        for method, path in [
+            ("GET", "/v1/messages"),
+            ("POST", "/v1/messages/count_tokens"),
+            ("GET", "/v1/models"),
+            ("POST", "/v1/complete"),
+            ("POST", "/"),
+        ]:
+            found.append((await ask(claim, raw(a_body()), method=method, path=path)).status)
+        assert claim.upstream.sent == []
+        assert claim.writer.steps == []
+        return found
+
+    assert in_loop(scenario) == [404] * 5
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        (),
+        ((b"x-api-key", b"not-the-token"),),
+        ((b"authorization", b"Bearer not-the-token"),),
+        ((b"authorization", b"Basic xyz"),),
+    ],
+)
+def test_an_unknown_token_gets_401_before_its_body_is_read(
+    headers: tuple[tuple[bytes, bytes], ...],
+) -> None:
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream())
+        found = await ask(claim, raw(a_body()), token="", headers=headers)
+        assert claim.upstream.sent == []
+        return found
+
+    answered = in_loop(scenario)
+    assert answered.status == 401
+    assert answered.error["type"] == "authentication_error"
+    assert not answered.read
+
+
+def test_the_token_is_taken_from_a_bearer_header_too() -> None:
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream())
+        bearer = (b"authorization", f"Bearer {claim.state.token}".encode())
+        return await ask(claim, raw(a_body()), token="", headers=(bearer,))
+
+    assert in_loop(scenario).status == 200
+
+
+def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> None:
+    sent: dict[str, Any] = {}
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        headers = (
+            (b"anthropic-version", b"2023-06-01"),
+            (b"anthropic-beta", b"claude-code-20250219,interleaved-thinking-2025-05-14"),
+            (b"x-claude-code-session-id", b"11111111-2222-4333-8444-555555555555"),
+            (b"x-stainless-retry-count", b"0"),
+            (b"authorization", f"Bearer {claim.state.token}".encode()),
+            (b"host", b"10.9.0.2:8081"),
+            (b"content-type", b"text/plain"),
+            (b"content-encoding", b"gzip"),
+            (b"accept-encoding", b"gzip, br"),
+            (b"expect", b"100-continue"),
+            (b"connection", b"keep-alive"),
+            (b"proxy-authorization", b"Basic x"),
+            (b"content-length", b"999"),
+        )
+        await ask(claim, raw(a_body()), headers=headers, query=b"beta=true&other=1")
+        (request,) = claim.upstream.sent
+        sent["url"] = str(request.url)
+        sent["headers"] = dict(request.headers)
+        sent["token"] = claim.state.token
+
+    in_loop(scenario)
+    headers = sent["headers"]
+    assert sent["url"] == "http://upstream.test/base/v1/messages?beta=true"
+    assert headers["x-api-key"] == KEY
+    assert "authorization" not in headers
+    assert sent["token"] not in json.dumps(headers)
+    assert headers["anthropic-version"] == "2023-06-01"
+    # Verbatim: an allowlist of betas breaks the coding agent on its next release.
+    assert headers["anthropic-beta"] == "claude-code-20250219,interleaved-thinking-2025-05-14"
+    assert headers["x-claude-code-session-id"] == "11111111-2222-4333-8444-555555555555"
+    assert headers["x-stainless-retry-count"] == "0"
+    assert headers["content-type"] == "application/json"
+    assert headers["accept-encoding"] == "identity"
+    assert headers["host"] == "upstream.test"
+    for dropped in ("content-encoding", "expect", "proxy-authorization"):
+        assert dropped not in headers
+    assert headers["content-length"] != "999"
+
+
+# One call, its steps and its answer
+
+
+def test_a_call_is_a_request_step_then_a_response_step_then_the_answer_unchanged() -> None:
+    data = sse(a_message(input_tokens=100, output_tokens=20, cache_creation=30, cache_read=40))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(data)), tokens_used=7)
+        session = (b"x-claude-code-session-id", b"session-1")
+        return claim, await ask(claim, raw(a_body()), headers=(session,))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    assert answered.headers["content-type"] == "text/event-stream"
+    assert answered.body == data
+    bound = bound_of(a_body())
+    (asked,) = claim.writer.of(StepKind.MODEL_REQUEST)
+    (sent,) = claim.upstream.sent
+    assert asked == {
+        "request": 1,
+        "model": MODEL,
+        "max_tokens_asked": 32000,
+        "max_tokens": 32000,
+        "input_bound": bound,
+        "tokens_used": 7,
+        "reserved": 0,
+        "body_bytes": len(sent.content),
+        "body_sha256": __import__("hashlib").sha256(sent.content).hexdigest(),
+        "session_id": "session-1",
+    }
+    (answer,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert answer["request"] == claim.writer.steps[0].seq
+    assert answer["tokens"] == 190
+    assert answer["cut"] is False
+    assert answer["content"] == [{"type": "text", "text": "Done."}]
+    assert claim.writer.tokens_added == 190
+    assert (claim.state.reserved, claim.state.in_flight, claim.state.unrecorded) == (0, 0, 0)
+
+
+def test_an_upstream_error_passes_through_with_its_status_and_retry_headers() -> None:
+    answer = status(
+        529,
+        "overloaded_error",
+        **{
+            "retry-after": "7",
+            "x-should-retry": "true",
+            "anthropic-ratelimit-unified-status": "allowed",
+            "request-id": "req_1",
+            "set-cookie": "no",
+        },
+    )
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(answer))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 529
+    assert answered.error["type"] == "overloaded_error"
+    for name, value in [
+        ("retry-after", "7"),
+        ("x-should-retry", "true"),
+        ("anthropic-ratelimit-unified-status", "allowed"),
+        ("request-id", "req_1"),
+    ]:
+        assert answered.headers[name] == value
+    assert "set-cookie" not in answered.headers
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded == {
+        "request": 1,
+        "status": 529,
+        "error_type": "overloaded_error",
+        "tokens": 0,
+    }
+    assert claim.state.refusals == 0
+
+
+def test_an_upstream_that_cannot_be_reached_gets_502_and_a_response_of_0_tokens() -> None:
+    async def unreachable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("refused", request=request)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(unreachable))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 502
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["status"], recorded["tokens"], recorded["error_type"]) == (
+        None,
+        0,
+        "ConnectError",
+    )
+
+
+def test_an_upstream_200_that_is_not_an_event_stream_gets_502() -> None:
+    async def page(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, headers={"content-type": "text/html"}, content=b"<html>")
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(page))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 502
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["status"], recorded["tokens"]) == (200, 0)
+
+
+def test_a_cut_answer_counts_its_reservation_and_is_released_as_it_came() -> None:
+    cut = API_STREAM.split(b"event: message_delta")[0]
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(cut)))
+        return claim, await ask(claim, raw(a_body(max_tokens=100)))
+
+    claim, answered = in_loop(scenario)
+    assert answered.body == cut
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["cut"] is True
+    assert recorded["tokens"] == bound_of(a_body()) + 100
+
+
+def test_an_answer_whose_content_cannot_be_stored_keeps_its_tokens() -> None:
+    data = sse(a_message(text="nul \x00 inside"))
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(data)))
+        await ask(claim, raw(a_body()))
+        return claim
+
+    (recorded,) = in_loop(scenario).writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["content_dropped"] is True
+    assert "content" not in recorded
+    assert recorded["tokens"] == 190
+
+
+# The budget
+
+
+def test_a_call_that_does_not_fit_with_nothing_in_flight_is_refused_and_the_claim_goes_on() -> None:
+    body = a_body()
+    bound = bound_of(body)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), budget=bound + 50, tokens_used=50)
+        return claim, await ask(claim, raw(body))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error == {"type": "invalid_request_error", "message": BUDGET_TEXT}
+    assert not any(word in answered.error["message"] for word in RETRY_WORDS)
+    assert claim.upstream.sent == []
+    assert claim.writer.steps == []
+    assert claim.state.failure() is None
+
+
+def test_the_output_limit_is_lowered_to_what_is_left() -> None:
+    body = a_body()
+    bound = bound_of(body)
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(), budget=bound + 1000, tokens_used=400)
+        await ask(claim, raw(body))
+        return claim
+
+    claim = in_loop(scenario)
+    (asked,) = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert (asked["max_tokens_asked"], asked["max_tokens"]) == (32000, 600)
+    assert json.loads(claim.upstream.sent[0].content)["max_tokens"] == 600
+
+
+def test_a_thinking_budget_not_below_the_lowered_limit_is_refused() -> None:
+    body = a_body(thinking={"type": "enabled", "budget_tokens": 600})
+    bound = bound_of(body)
+
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream(), budget=bound + 1000, tokens_used=400)
+        return await ask(claim, raw(body))
+
+    answered = in_loop(scenario)
+    assert (answered.status, answered.error["message"]) == (400, BUDGET_TEXT)
+
+
+def test_cache_tokens_count_against_the_budget() -> None:
+    data = sse(a_message(input_tokens=100, output_tokens=20, cache_creation=3000, cache_read=4000))
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(data), streamed(data)))
+        await ask(claim, raw(a_body()))
+        await ask(claim, raw(a_body()))
+        return claim
+
+    first, second = in_loop(scenario).writer.of(StepKind.MODEL_REQUEST)
+    assert second["tokens_used"] == first["tokens_used"] + 7120
+
+
+def test_earlier_claims_unanswered_calls_count_in_the_first_request() -> None:
+    steps = [request(1, 500, 300)]
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(), tokens_used=1000, steps=steps)
+        await ask(claim, raw(a_body()))
+        return claim
+
+    (asked,) = in_loop(scenario).writer.of(StepKind.MODEL_REQUEST)
+    assert asked["tokens_used"] == 1000 + 800
+
+
+def test_two_at_once_the_second_waits_for_the_first_and_then_goes() -> None:
+    """The second fits only once the first's real usage replaces its reservation."""
+    body = a_body(max_tokens=1_000_000)
+    bound = bound_of(body)
+    gate = asyncio.Event()
+    small = sse(a_message(input_tokens=50, output_tokens=10, cache_creation=0, cache_read=0))
+
+    async def scenario() -> tuple[Claim, Answered, Answered]:
+        claim = a_claim(Upstream(streamed(small, gate), streamed(small)), budget=3 * bound)
+        first = asyncio.ensure_future(ask(claim, raw(body)))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        second = asyncio.ensure_future(ask(claim, raw(body)))
+        await asyncio.sleep(0.2)
+        # Waiting: no step, no call for it yet, and the claim is not ended.
+        assert len(claim.writer.of(StepKind.MODEL_REQUEST)) == 1
+        assert not second.done()
+        assert claim.state.reserved == 3 * bound
+        gate.set()
+        return claim, await first, await second
+
+    claim, first, second = in_loop(scenario)
+    assert (first.status, second.status) == (200, 200)
+    assert claim.state.failure() is None
+    one, two = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert one["max_tokens"] == 2 * bound
+    assert (two["tokens_used"], two["reserved"]) == (60, 0)
+    assert two["max_tokens"] == 2 * bound - 60
+    assert [step.kind for step in claim.writer.steps] == [
+        StepKind.MODEL_REQUEST,
+        StepKind.MODEL_RESPONSE,
+        StepKind.MODEL_REQUEST,
+        StepKind.MODEL_RESPONSE,
+    ]
+
+
+def test_a_call_whose_response_step_fails_counts_its_reservation_in_the_next() -> None:
+    body = a_body(max_tokens=500)
+    bound = bound_of(body)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.writer.fail[StepKind.MODEL_RESPONSE] = [StoreUnreachable("the store went away")]
+        first = await ask(claim, raw(body))
+        await settle(claim)
+        assert claim.state.unrecorded == bound + 500
+        await ask(claim, raw(body))
+        return claim, first
+
+    claim, first = in_loop(scenario)
+    # The answer is not released: the stream ends with an error event.
+    assert first.status == 200
+    assert b"event: error" in first.body
+    assert b"Done." not in first.body
+    assert isinstance(claim.state.failure(), StoreUnreachable)
+    one, two = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert one["tokens_used"] == 0
+    assert two["tokens_used"] == bound + 500
+
+
+def test_a_reservation_is_released_by_its_call_when_the_client_closes_right_after_it() -> None:
+    """The client goes away in the same turn as the reservation: the call's task holds it,
+    and releases it at its end; a call waiting for room then goes on."""
+    body = a_body(max_tokens=1_000_000)
+    bound = bound_of(body)
+    small = sse(a_message(input_tokens=50, output_tokens=10, cache_creation=0, cache_read=0))
+    gate = asyncio.Event()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(small, gate), streamed(small)), budget=3 * bound)
+        state = claim.state
+        gone = asyncio.Event()
+        reserve = state.reserve
+
+        def reserve_and_close(call: Any, tokens: int) -> None:
+            reserve(call, tokens)
+            gone.set()
+
+        state.reserve = reserve_and_close  # type: ignore[method-assign]
+        first = await ask(claim, raw(body), gone=gone)
+        # The client is gone, the call goes on upstream.
+        assert first.status == 0
+        await until(lambda: len(claim.upstream.sent) == 1)
+        state.reserve = reserve  # type: ignore[method-assign]
+        second = asyncio.ensure_future(ask(claim, raw(body)))
+        await asyncio.sleep(0.1)
+        assert not second.done()
+        gate.set()
+        answered = await second
+        await settle(claim)
+        assert state.reserved == 0
+        return claim, answered
+
+    claim, second = in_loop(scenario)
+    assert second.status == 200
+    assert len(claim.writer.of(StepKind.MODEL_RESPONSE)) == 2
+
+
+def test_a_full_claim_gets_429_with_a_retry_after() -> None:
+    gate = asyncio.Event()
+
+    async def scenario() -> Answered:
+        claim = a_claim(
+            Upstream(streamed(sse(a_message()), gate), streamed(sse(a_message()), gate))
+        )
+        held = [asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=10)))) for _ in range(2)]
+        await until(lambda: len(claim.upstream.sent) == 2)
+        third = await ask(claim, raw(a_body()))
+        gate.set()
+        await asyncio.gather(*held)
+        return third
+
+    answered = in_loop(scenario)
+    assert answered.status == 429
+    assert answered.headers["retry-after"] == "1"
+    assert not answered.read
+
+
+# Refusals of a claim that has ended
+
+
+@pytest.mark.parametrize(
+    ("reason", "text"), [(HaltReason.DEADLINE, DEADLINE_TEXT), (HaltReason.CANCELLED, CANCEL_TEXT)]
+)
+def test_a_halted_claims_call_is_refused_and_not_sent(reason: HaltReason, text: str) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.running.halt.set(reason)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, answered.error["message"]) == (400, text)
+    assert not any(word in text for word in RETRY_WORDS)
+    assert claim.upstream.sent == []
+    assert claim.writer.steps == []
+
+
+def test_a_lost_lease_gets_401() -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.running.lease.mark_lost()
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 401
+    assert not answered.read
+    assert claim.upstream.sent == []
+
+
+def test_a_refused_request_step_gets_401_and_no_call_and_ends_the_claim() -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.writer.fail[StepKind.MODEL_REQUEST] = [LeaseLost(JOB, 3)]
+        answered = await ask(claim, raw(a_body()))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 401
+    assert claim.upstream.sent == []
+    assert isinstance(claim.state.failure(), LeaseLost)
+
+
+def test_a_body_over_32_mib_is_refused_by_its_length() -> None:
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream())
+        length = (b"content-length", str(32 * 1024 * 1024 + 1).encode())
+        return await ask(claim, b"", headers=(length,))
+
+    answered = in_loop(scenario)
+    assert answered.status == 413
+    assert not answered.read
+
+
+def test_a_body_that_takes_too_long_gets_408(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(model_proxy, "READ_SECONDS", 0.1)
+
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream())
+        sent: list[dict[str, Any]] = []
+
+        async def receive() -> dict[str, Any]:
+            await asyncio.Event().wait()
+            return {}
+
+        async def send(message: dict[str, Any]) -> None:
+            sent.append(message)
+
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/v1/messages",
+            "query_string": b"",
+            "headers": [(b"x-api-key", claim.state.token.encode())],
+        }
+        await claim.proxy(scope, receive, send)
+        return Answered(sent[0]["status"], {}, sent[1]["body"])
+
+    answered = in_loop(scenario)
+    assert answered.status == 408
+
+
+# The content allowlist (pass line)
+
+SERVER_TOOL = [{"type": "web_search_20250305", "name": "web_search"}]
+TWICE = (
+    b'{"model": "claude-code-test", "model": "claude-code-test", "stream": true, "messages": []}'
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [raw(with_block(URL_IMAGE)), raw(with_block(DOCUMENT)), raw(a_body(tools=SERVER_TOOL)), TWICE],
+    ids=["url image", "document", "server tool", "model twice"],
+)
+def test_a_body_outside_the_allowlist_gets_400_and_no_step_and_no_call(body: bytes) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, body)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert claim.writer.steps == []
+    assert claim.upstream.sent == []
+    assert claim.state.refusals == 1
+
+
+# The refusal cap (pass line)
+
+
+def test_the_hundredth_counted_refusal_ends_the_claim_and_429_and_5xx_do_not_count() -> None:
+    async def scenario() -> tuple[Claim, list[BaseException | None]]:
+        upstream = Upstream()
+        claim = a_claim(upstream)
+        seen: list[BaseException | None] = []
+        # The proxy's own refusals.
+        for _ in range(REFUSAL_CAP - 2):
+            await ask(claim, raw(a_body(model="claude-other")))
+        upstream.answers = (
+            [status(429, "rate_limit_error")] * 20
+            + [status(529, "overloaded_error")] * 20
+            + [status(503, "api_error")] * 20
+        )
+        for _ in range(60):
+            await ask(claim, raw(a_body()))
+        seen.append(claim.state.failure())
+        # An upstream 4xx other than 429 counts.
+        upstream.answers = [status(400, "invalid_request_error")]
+        await ask(claim, raw(a_body()))
+        seen.append(claim.state.failure())
+        await ask(claim, raw(a_body(model="claude-other")))
+        seen.append(claim.state.failure())
+        return claim, seen
+
+    claim, seen = in_loop(scenario)
+    assert seen[0] is None
+    assert seen[1] is None
+    assert isinstance(seen[2], JobFailed)
+    assert str(seen[2]) == REFUSAL_CAP_TEXT
+    assert claim.state.refusals == REFUSAL_CAP
+
+
+# The event loop (pass line)
+
+
+def test_a_hostile_32_mib_body_does_not_hold_the_event_loop() -> None:
+    """Parsed, walked and bounded, it takes over a second of work here: in a thread,
+    a 0.1 s ticker never lags more than 1 s."""
+    floats = b"[" + b"0.12345678901234567890123456789," * (MAX_COMMAS - 20) + b"0.5]"
+    tool = b'{"type": "tool_use", "id": "t", "name": "Bash", "input": {"v": ' + floats + b"}}"
+    body = (
+        b'{"model": "claude-code-test", "stream": true, "max_tokens": 1, "messages": '
+        b'[{"role": "assistant", "content": [' + tool + b"]}]}"
+    )
+    assert 30 * 1024 * 1024 < len(body) <= 32 * 1024 * 1024
+
+    async def scenario() -> tuple[float, Answered]:
+        claim = a_claim(Upstream(), budget=1000)
+        worst = 0.0
+        asking = asyncio.ensure_future(ask(claim, body))
+        last = time.monotonic()
+        while not asking.done():
+            await asyncio.sleep(0.1)
+            now = time.monotonic()
+            worst = max(worst, now - last - 0.1)
+            last = now
+        return worst, await asking
+
+    worst, answered = in_loop(scenario)
+    # Checked to its end: the budget refuses it.
+    assert (answered.status, answered.error["message"]) == (400, BUDGET_TEXT)
+    assert worst < 1.0
+
+
+# The end of a claim
+
+
+def test_a_halt_cuts_a_call_upstream_and_records_its_reservation() -> None:
+    gate = asyncio.Event()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(sse(a_message()), gate)))
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100))))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        claim.running.halt.set(HaltReason.CANCELLED)
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    # The client had the 200 already: the stream ends with nothing released.
+    assert answered.status == 200
+    assert b"Done." not in answered.body
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["cut"] is True
+    assert recorded["tokens"] == bound_of(a_body()) + 100
+    assert claim.state.reserved == 0
+
+
+def test_the_claims_end_waits_for_its_calls_then_cancels_them() -> None:
+    gate = asyncio.Event()
+
+    async def scenario() -> tuple[Claim, float]:
+        claim = a_claim(Upstream(streamed(sse(a_message()), gate)))
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100))))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        started = time.monotonic()
+        await claim.state.close(within=0.3)
+        took = time.monotonic() - started
+        await asking
+        return claim, took
+
+    claim, took = in_loop(scenario)
+    assert 0.3 <= took < 2
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
+    assert claim.state.tasks == set()
+
+
+def test_a_call_that_ends_within_the_wait_is_recorded_whole() -> None:
+    gate = asyncio.Event()
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(sse(a_message()), gate)))
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        asyncio.get_running_loop().call_later(0.1, gate.set)
+        await claim.state.close(within=5)
+        await asking
+        return claim
+
+    (recorded,) = in_loop(scenario).writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["cut"], recorded["tokens"]) == (False, 190)
+
+
+def test_a_closing_claim_takes_no_new_call() -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        await claim.state.close()
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert claim.upstream.sent == []
+
+
+def test_a_held_answer_gets_pings_until_its_step_is_committed() -> None:
+    """In process, with a short ping interval. The same with 10 s over a socket is in
+    the integration suite."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.ping_seconds = 0.05
+        commit = asyncio.Event()
+        claim.writer.hold[StepKind.MODEL_RESPONSE] = commit
+        asyncio.get_running_loop().call_later(0.3, commit.set)
+        return claim, await ask(claim, raw(a_body()))
+
+    _, answered = in_loop(scenario)
+    pings = [piece for piece in answered.pieces if piece == PING]
+    assert len(pings) >= 3
+    assert answered.pieces[: len(pings)] == pings
+    assert answered.pieces[-1] == sse(a_message())

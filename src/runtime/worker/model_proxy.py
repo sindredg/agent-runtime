@@ -1,0 +1,1326 @@
+"""The model endpoint of `claude_code` jobs: the worker's proxy to the provider (ADR 0048).
+
+The coding agent's container reaches one TCP port on its worker (ADR 0049).
+The worker serves `POST /v1/messages` there, and nothing else. Each claim
+gets a token of its own in the container's environment; the provider's key
+stays in the worker.
+
+The container is untrusted. Each request is checked before anything goes
+upstream: the token before the body, then the body's size, read time,
+model, tools and content blocks. Its tokens are reserved before the call
+(ADR 0010): the request's byte bound plus its `max_tokens`, against the
+job's budget less what is spent, what is reserved by calls in flight, and
+what calls without a recorded answer may have cost.
+
+Every call is a fenced `model_request` step and a fenced `model_response`
+step. The upstream call runs in a task the claim owns, so a client that
+goes away does not lose the record. A 200 answer is held: the client gets
+the status and a `ping` event every 10 s, and the answer's events only
+once its step is committed. Any other status waits for upstream's own and
+is passed on.
+"""
+
+import asyncio
+import contextlib
+import hashlib
+import json
+import logging
+import re
+import secrets
+import socket
+from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from dataclasses import dataclass, field
+from ipaddress import IPv4Address
+from typing import Any, TypeIs
+from urllib.parse import parse_qsl
+
+import httpx2
+import uvicorn
+
+from runtime.config import MODEL_PROXY_SHUTDOWN_SECONDS, ProviderConfig
+from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH
+from runtime.store.held import LeaseLost
+from runtime.store.payload import InvalidPayload, check_json
+from runtime.store.steps import Step, StepKind
+from runtime.worker.budget import ALLOWANCE, _bytes, max_tokens_within
+from runtime.worker.halt import HaltReason
+from runtime.worker.held_job import HeldJob, JobFailed
+
+log = logging.getLogger("runtime.worker")
+
+ROUTE = "/v1/messages"
+MIB = 1024 * 1024
+# The largest request body, and the seconds it may take to arrive.
+MAX_BODY = 32 * MIB
+READ_SECONDS = 30.0
+# The most commas a body may hold. Python's JSON parser and encoder hold the
+# interpreter for their whole run, so a body of millions of tiny values
+# would stall the event loop for over a second, also from a thread. A
+# million commas stays far below that, and far above a real request: the
+# provider refuses any body near 32 MiB by its context window.
+MAX_COMMAS = 1_000_000
+# Calls of one claim at once. The coding agent makes one or two.
+IN_FLIGHT = 2
+# The largest answer read, and the largest error body passed on.
+MAX_ANSWER = 64 * MIB
+MAX_ERROR_BODY = 1 * MIB
+# Seconds between two `ping` events while an answer is held.
+PING_SECONDS = 10.0
+PING = b'event: ping\ndata: {"type": "ping"}\n\n'
+# Answers that were not 200 that end a claim: they cost no tokens, so the
+# budget would never end a loop of them on the shared key.
+REFUSAL_CAP = 100
+REFUSAL_CAP_TEXT = f"the coding agent's model calls were refused {REFUSAL_CAP} times"
+# The most tokens one image costs on any model the runtime can name: the
+# high-resolution tier's 4,784 visual tokens (Claude 4.7 and later; the
+# standard tier caps at 1,568). Source: "Resolution and token cost",
+# https://platform.claude.com/docs/en/build-with-claude/vision (2026-12-06).
+IMAGE_BOUND = 4784
+# Content blocks a request may hold, in `system`, `messages` and inside a
+# `tool_result`. An image only with its data in the request.
+BLOCK_TYPES = frozenset(
+    {"text", "tool_use", "tool_result", "thinking", "redacted_thinking", "image"}
+)
+# Seconds the end of a claim waits for its calls before it cancels them.
+END_WAIT_SECONDS = 10.0
+# The server's limits. A connection that never finishes its headers counts
+# toward `CONCURRENCY` too. The coding agent keeps a connection across tool
+# steps, so an idle one stays open for `KEEP_ALIVE_SECONDS`.
+CONCURRENCY = 16
+KEEP_ALIVE_SECONDS = 75
+# The coding agent drops a stream it gets no byte of for this long.
+STREAM_IDLE_MS = 30 * 60 * 1000
+# Request headers never passed upstream: the client's credentials, the
+# connection's own, and those that describe a body the proxy writes anew.
+DROPPED_HEADERS = frozenset(
+    {
+        "authorization",
+        "x-api-key",
+        "host",
+        "content-length",
+        "content-type",
+        "content-encoding",
+        "connection",
+        "accept-encoding",
+        "transfer-encoding",
+        "keep-alive",
+        "te",
+        "upgrade",
+        "expect",
+    }
+)
+# Response headers of an upstream error passed on to the client.
+PASSED_HEADERS = frozenset({"content-type", "retry-after", "x-should-retry", "request-id"})
+SESSION_HEADER = "x-claude-code-session-id"
+# Seconds to connect upstream and to send the body. Reading has no limit of
+# its own: the call is bounded by the job's deadline, halt and stop.
+UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=None)
+
+# The refusals. Their text avoids the words the coding agent reads as a
+# reason to retry with other values (max_tokens, context length, prompt is
+# too long).
+BUDGET_TEXT = "the job's token budget has no room for this call"
+DEADLINE_TEXT = "the job is past its deadline"
+CANCEL_TEXT = "the job was cancelled"
+
+
+class Refused(Exception):
+    """The proxy answers the request itself, with this status, error type and message.
+
+    `counted` says whether it counts toward the claim's refusal cap.
+    """
+
+    def __init__(
+        self,
+        status: int,
+        kind: str,
+        message: str,
+        *,
+        counted: bool = True,
+        headers: tuple[tuple[str, str], ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.status = status
+        self.kind = kind
+        self.message = message
+        self.counted = counted
+        self.headers = headers
+
+
+def _invalid(message: str) -> Refused:
+    return Refused(400, "invalid_request_error", message)
+
+
+class ProxyFailed(Exception):
+    """A call of the claim raised: the claim ends with `error`."""
+
+    def __init__(self, error: BaseException) -> None:
+        super().__init__(str(error))
+        self.error = error
+
+
+def _is_count(value: Any) -> TypeIs[int]:
+    return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TOKEN_COUNT
+
+
+def _short(value: Any) -> str | None:
+    """A provider- or client-written name, kept when it is short printable text."""
+    if isinstance(value, str) and 0 < len(value) <= NAME_LENGTH and value.isprintable():
+        return value
+    return None
+
+
+# The body: checked off the event loop
+
+
+@dataclass(frozen=True, slots=True)
+class Checked:
+    """A request body that passed the checks, ready to send but for its `max_tokens`.
+
+    `rest` is the JSON of the body without `max_tokens`, as it goes upstream.
+    """
+
+    max_tokens: int
+    bound: int
+    rest: bytes
+    thinking_budget: int | None
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    found: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in found:
+            # The provider's parser may take the other value.
+            raise ValueError(f"the key {key!r} appears twice")
+        found[key] = value
+    return found
+
+
+def _no_constant(name: str) -> Any:
+    raise ValueError(f"{name} is not a JSON number")
+
+
+def _images(blocks: Any, where: str) -> int:
+    """Walk content blocks against the allowlist. Returns the tokens their images may
+    cost beyond their bytes. Raises Refused."""
+    if isinstance(blocks, str):
+        return 0
+    if not isinstance(blocks, list):
+        raise _invalid(f"{where} is neither text nor a list of blocks")
+    extra = 0
+    for block in blocks:
+        kind = block.get("type") if isinstance(block, dict) else None
+        if kind not in BLOCK_TYPES:
+            raise _invalid(f"{where} holds a block of a type the runtime does not pass on")
+        assert isinstance(block, dict)  # noqa: S101 - checked above
+        if kind == "image":
+            source = block.get("source")
+            data = source.get("data") if isinstance(source, dict) else None
+            if not isinstance(source, dict) or source.get("type") != "base64":
+                raise _invalid(f"{where} holds an image that is not in the request itself")
+            if not isinstance(data, str):
+                raise _invalid(f"{where} holds an image without its data")
+            # An image costs at most IMAGE_BOUND tokens, and its bytes are
+            # already in the byte count.
+            extra += max(0, IMAGE_BOUND - len(data))
+        elif kind == "tool_result" and "content" in block:
+            extra += _images(block["content"], where)
+    return extra
+
+
+def check_body(raw: bytes, model: str) -> Checked:
+    """Parse, check and bound one request body. Raises Refused.
+
+    The synchronous work of a request, all of it: it runs in a thread, so a
+    hostile body does not hold the event loop. The bound is the bytes of
+    the whole body less `max_tokens` (ADR 0010), each image at least
+    IMAGE_BOUND, plus ALLOWANCE.
+    """
+    if raw.count(b",") > MAX_COMMAS:
+        raise _invalid(f"the request body holds more than {MAX_COMMAS} commas")
+    try:
+        body = json.loads(raw, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+    # UnicodeDecodeError is a ValueError. RecursionError: nesting past the parser's limit.
+    except ValueError, RecursionError:
+        raise _invalid("the request body is not JSON the runtime reads") from None
+    if not isinstance(body, dict):
+        raise _invalid("the request body is not a JSON object")
+    if body.get("stream") is not True:
+        raise _invalid("the request must set stream to true")
+    if body.get("model") != model:
+        raise _invalid("the request names a model other than the job's")
+    wanted = body.get("max_tokens")
+    if not _is_count(wanted) or wanted < 1:
+        raise _invalid("the request's output limit is not a positive whole number")
+    for key in ("mcp_servers", "container"):
+        if key in body:
+            raise _invalid(f"the request sets {key}, which the runtime does not pass on")
+    tools = body.get("tools", [])
+    if not isinstance(tools, list):
+        raise _invalid("the request's tools are not a list")
+    for tool in tools:
+        # A server tool would reach the network, or bill, outside the budget.
+        if not isinstance(tool, dict) or tool.get("type", "custom") != "custom":
+            raise _invalid("the request holds a tool the runtime does not pass on")
+    extra = 0
+    if "system" in body:
+        extra += _images(body["system"], "system")
+    messages = body.get("messages")
+    if not isinstance(messages, list):
+        raise _invalid("the request's messages are not a list")
+    for message in messages:
+        if not isinstance(message, dict):
+            raise _invalid("a message is not an object")
+        extra += _images(message.get("content", ""), "a message")
+    thinking = body.get("thinking")
+    budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
+    rest = {key: value for key, value in body.items() if key != "max_tokens"}
+    try:
+        bound = _bytes(rest) + extra + ALLOWANCE
+        text = json.dumps(rest, separators=(",", ":"))
+    # A lone surrogate from a `\ud800` escape has no UTF-8 bytes to count.
+    except UnicodeEncodeError, RecursionError:
+        raise _invalid("the request body holds text the runtime cannot count") from None
+    return Checked(wanted, bound, text.encode("ascii"), budget if _is_count(budget) else None)
+
+
+def upstream_body(checked: Checked, max_tokens: int) -> bytes:
+    """The bytes sent upstream: the checked body with `max_tokens` put back first."""
+    return b'{"max_tokens":%d,' % max_tokens + checked.rest[1:]
+
+
+# The answer: parsed off the event loop
+
+USAGE_FIELDS = (
+    "input_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+    "output_tokens",
+)
+# Usage fields the provider may leave out or send as null: read as 0.
+_CACHE_FIELDS = frozenset({"cache_creation_input_tokens", "cache_read_input_tokens"})
+_KEPT_BLOCKS = frozenset({"text", "tool_use", "thinking", "redacted_thinking"})
+_EVENT_END = re.compile(rb"\r?\n\r?\n")
+
+
+@dataclass
+class Parsed:
+    """What an answer's events say: usage, content, and whether the stream was whole."""
+
+    usage: dict[str, int] | None = None
+    content: list[dict[str, Any]] = field(default_factory=list)
+    # Blocks of a type not kept, and events that were not JSON.
+    unparsed: int = 0
+    # A `message_stop` arrived.
+    complete: bool = False
+    stop_reason: str | None = None
+    message_id: str | None = None
+    model: str | None = None
+    error_type: str | None = None
+
+    @property
+    def tokens(self) -> int | None:
+        """The answer's tokens, or None when its usage is not known."""
+        if self.usage is None or not self.complete:
+            return None
+        return sum(self.usage[name] for name in USAGE_FIELDS)
+
+
+def _events(data: bytes) -> Iterator[dict[str, Any] | None]:
+    """The JSON data of each server-sent event. None for one whose data is not JSON."""
+    for raw in _EVENT_END.split(data):
+        lines = [
+            line[5:].removeprefix(b" ") for line in raw.splitlines() if line.startswith(b"data:")
+        ]
+        if not lines:
+            continue
+        try:
+            event = json.loads(b"\n".join(lines))
+        except ValueError, RecursionError:
+            yield None
+            continue
+        yield event if isinstance(event, dict) else None
+
+
+def _usage(raw: dict[str, Any]) -> dict[str, int] | None:
+    usage: dict[str, int] = {}
+    for name in USAGE_FIELDS:
+        value = raw.get(name)
+        if value is None and name in _CACHE_FIELDS:
+            value = 0
+        if not _is_count(value):
+            return None
+        usage[name] = value
+    return usage
+
+
+def parse_stream(data: bytes) -> Parsed:
+    """Read an answer's events as the provider sends them.
+
+    Usage comes from `message_start` and the last `message_delta`: the
+    delta's output count is the running total, and an input or cache count
+    it carries replaces the one before. Each count is a plain int from 0 to
+    MAX_TOKEN_COUNT, or the usage is not known.
+    """
+    parsed = Parsed()
+    raw_usage: dict[str, Any] = {}
+    blocks: dict[int, dict[str, Any]] = {}
+    partial: dict[int, list[str]] = {}
+    for event in _events(data):
+        if event is None:
+            parsed.unparsed += 1
+            continue
+        kind = event.get("type")
+        if kind == "message_start":
+            message = event.get("message")
+            if isinstance(message, dict):
+                parsed.message_id = _short(message.get("id"))
+                parsed.model = _short(message.get("model"))
+                if isinstance(message.get("usage"), dict):
+                    raw_usage = dict(message["usage"])
+        elif kind == "content_block_start":
+            index, block = event.get("index"), event.get("content_block")
+            if not isinstance(index, int) or not isinstance(block, dict):
+                parsed.unparsed += 1
+            elif block.get("type") in _KEPT_BLOCKS:
+                blocks[index] = dict(block)
+                partial[index] = []
+            else:
+                parsed.unparsed += 1
+        elif kind == "content_block_delta":
+            _delta(blocks, partial, event)
+        elif kind == "message_delta":
+            delta = event.get("delta")
+            if isinstance(delta, dict) and "stop_reason" in delta:
+                parsed.stop_reason = _short(delta["stop_reason"])
+            if isinstance(event.get("usage"), dict):
+                raw_usage.update(event["usage"])
+        elif kind == "message_stop":
+            parsed.complete = True
+        elif kind == "error":
+            error = event.get("error")
+            parsed.error_type = _short(error.get("type")) if isinstance(error, dict) else None
+    for index, block in blocks.items():
+        if block.get("type") == "tool_use" and partial[index]:
+            text = "".join(partial[index])
+            try:
+                block["input"] = json.loads(text)
+            except ValueError, RecursionError:
+                block["input"] = None
+                block["partial_json"] = text
+    parsed.content = [blocks[index] for index in sorted(blocks)]
+    parsed.usage = _usage(raw_usage)
+    return parsed
+
+
+def _delta(
+    blocks: dict[int, dict[str, Any]], partial: dict[int, list[str]], event: dict[str, Any]
+) -> None:
+    index, delta = event.get("index"), event.get("delta")
+    if not isinstance(index, int) or index not in blocks or not isinstance(delta, dict):
+        return
+    block = blocks[index]
+    kind = delta.get("type")
+    for name, key, into in (
+        ("text_delta", "text", "text"),
+        ("thinking_delta", "thinking", "thinking"),
+        ("signature_delta", "signature", "signature"),
+    ):
+        if kind == name and isinstance(delta.get(key), str):
+            block[into] = str(block.get(into) or "") + delta[key]
+    if kind == "input_json_delta" and isinstance(delta.get("partial_json"), str):
+        partial[index].append(delta["partial_json"])
+
+
+def _parsed_and_stored(data: bytes) -> tuple[Parsed, bool]:
+    """The parsed answer, and whether its content can be stored as it is."""
+    parsed = parse_stream(data)
+    try:
+        check_json(parsed.content)
+    except InvalidPayload:
+        return parsed, False
+    return parsed, True
+
+
+# The claims
+
+
+def unanswered(steps: list[Step]) -> int:
+    """The reservations of earlier claims' calls that have no `model_response`.
+
+    Such a call may have been answered and billed with nothing recorded: a
+    worker that died or lost its lease mid-call. Its reservation counts.
+    """
+    answered = {
+        step.payload.get("request") for step in steps if step.kind is StepKind.MODEL_RESPONSE
+    }
+    total = 0
+    for step in steps:
+        if step.kind is not StepKind.MODEL_REQUEST or step.seq in answered:
+            continue
+        bound, sent = step.payload.get("input_bound"), step.payload.get("max_tokens")
+        if _is_count(bound) and _is_count(sent):
+            total += bound + sent
+    return total
+
+
+@dataclass(frozen=True, slots=True)
+class Reply:
+    """What the client gets, unless the answer is a held 200.
+
+    For a held 200, only `body`: the events, or None when they are not
+    released.
+    """
+
+    status: int
+    headers: tuple[tuple[str, str], ...] = ()
+    body: bytes | None = b""
+
+
+@dataclass(eq=False)
+class Call:
+    """One request of a claim, from its token check to its end."""
+
+    number: int = 0
+    # Tokens reserved for it: its bound plus the `max_tokens` sent.
+    reservation: int = 0
+    task: asyncio.Task[None] | None = None
+    request_write: asyncio.Future[Step] | None = None
+    response_write: asyncio.Future[Step] | None = None
+    # Its `model_response` is committed.
+    recorded: bool = False
+    # Set once upstream answered 200 with an event stream: the client gets the status.
+    opened: asyncio.Future[None] = field(
+        default_factory=lambda: asyncio.get_running_loop().create_future()
+    )
+    reply: asyncio.Future[Reply] = field(
+        default_factory=lambda: asyncio.get_running_loop().create_future()
+    )
+    finished: bool = False
+
+    def answer(self, reply: Reply) -> None:
+        if not self.reply.done():
+            self.reply.set_result(reply)
+
+    def refuse(self, refused: Refused) -> None:
+        """Answer with `refused`, or, once a 200 was sent, end the stream with nothing released."""
+        self.answer(Reply(200, body=None) if self.opened.done() else _refusal(refused))
+
+
+class ClaimState:
+    """What the proxy keeps for one claim while its container runs."""
+
+    def __init__(self, running: HeldJob, model: str, token: str) -> None:
+        self.running = running
+        self.model = model
+        self.token = token
+        self.unanswered = unanswered(running.steps)
+        # Tokens of this claim's calls that ended without a `model_response`.
+        self.unrecorded = 0
+        # The reservations of this claim's calls in flight.
+        self.reserved = 0
+        self.in_flight = 0
+        self.refusals = 0
+        self.calls = 0
+        self.tasks: set[asyncio.Task[None]] = set()
+        # The first error of a call's task: the run ends the claim with it.
+        self.failed: asyncio.Future[BaseException] = asyncio.get_running_loop().create_future()
+        self.closing = False
+        self._settled = asyncio.Event()
+
+    def used(self) -> int:
+        """Tokens counted against the budget, besides the reservations in flight."""
+        job, writer = self.running.job, self.running.writer
+        return job.tokens_used + writer.tokens_added + self.unanswered + self.unrecorded
+
+    def fail(self, error: BaseException) -> None:
+        if not self.failed.done():
+            self.failed.set_result(error)
+
+    def failure(self) -> BaseException | None:
+        return self.failed.result() if self.failed.done() else None
+
+    def refused(self) -> None:
+        """Count one answer that was not 200. The cap ends the claim."""
+        self.refusals += 1
+        if self.refusals >= REFUSAL_CAP:
+            self.fail(JobFailed(REFUSAL_CAP_TEXT))
+
+    def ended(self) -> Refused | None:
+        """The refusal for a claim that cannot call the model any more, or None."""
+        running = self.running
+        if running.lease.lost or running.lease.remaining() <= 0:
+            return Refused(401, "authentication_error", "the claim is over", counted=False)
+        if running.halt.reason is not None:
+            text = DEADLINE_TEXT if running.halt.reason is HaltReason.DEADLINE else CANCEL_TEXT
+            return _invalid(text)
+        if running.stop.is_set() or self.closing:
+            return Refused(503, "api_error", "the worker is ending the claim", counted=False)
+        return None
+
+    def open(self) -> Call:
+        self.in_flight += 1
+        return Call()
+
+    def reserve(self, call: Call, tokens: int) -> None:
+        call.reservation = tokens
+        self.reserved += tokens
+
+    def release(self, call: Call) -> None:
+        """Remove the call's reservation: counted by its `model_response`, or as unrecorded."""
+        if call.reservation:
+            self.reserved -= call.reservation
+            if not call.recorded:
+                self.unrecorded += call.reservation
+            call.reservation = 0
+        self._wake()
+
+    def finish(self, call: Call) -> None:
+        """The call's task ended: it no longer counts in flight, and its reservation goes."""
+        if call.finished:
+            return
+        call.finished = True
+        self.in_flight -= 1
+        self.release(call)
+
+    def drop(self, call: Call) -> None:
+        """A call that ended before it had a task: it reserved nothing.
+
+        A reservation is only taken with its task in one synchronous
+        segment, and only the task removes it.
+        """
+        if not call.finished:
+            call.finished = True
+            self.in_flight -= 1
+
+    def _wake(self) -> None:
+        self._settled.set()
+        self._settled = asyncio.Event()
+
+    async def settled(self) -> None:
+        """Return once a call settles, the claim ends, or it is halted, stopped or lost."""
+        running = self.running
+        waits = [
+            asyncio.ensure_future(self._settled.wait()),
+            asyncio.ensure_future(running.halt.wait()),
+            asyncio.ensure_future(running.stop.wait()),
+            asyncio.ensure_future(running.lease.wait_lost()),
+        ]
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in waits:
+                wait.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+
+    async def until_ended(self) -> None:
+        """Return once the claim is halted, stopped or its lease is lost."""
+        running = self.running
+        waits = [
+            asyncio.ensure_future(running.halt.wait()),
+            asyncio.ensure_future(running.stop.wait()),
+            asyncio.ensure_future(running.lease.wait_lost()),
+        ]
+        try:
+            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for wait in waits:
+                wait.cancel()
+            await asyncio.gather(*waits, return_exceptions=True)
+
+    def spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
+        task = asyncio.ensure_future(work)
+        self.tasks.add(task)
+        task.add_done_callback(self._done)
+        return task
+
+    def _done(self, task: asyncio.Task[None]) -> None:
+        self.tasks.discard(task)
+        if not task.cancelled() and (error := task.exception()) is not None:
+            self.fail(error)
+
+    async def close(self, within: float = END_WAIT_SECONDS) -> None:
+        """End the claim's calls: wait for them up to `within` seconds, then cancel the rest.
+
+        A cancelled call records its reservation as its tokens, while the
+        lease holds. No new call starts.
+        """
+        self.closing = True
+        self._wake()
+        tasks = set(self.tasks)
+        try:
+            if tasks:
+                _, pending = await asyncio.wait(tasks, timeout=within)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+        except asyncio.CancelledError:
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            raise
+
+
+async def _settled(task: asyncio.Future[Any]) -> None:
+    """Cancel `task` if it still runs, and wait for its end.
+
+    A cancel of this wait does not cut it short: it is raised once the task
+    has ended.
+    """
+    if not task.done():
+        task.cancel()
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError:
+            cancelled = True
+    if cancelled:
+        if not task.cancelled():
+            task.exception()
+        raise asyncio.CancelledError
+
+
+async def watching[T](work: Callable[[], Coroutine[Any, Any, T]], state: ClaimState) -> T:
+    """Await `work()` unless a call of the claim fails first: then cancel it, wait for
+    its end, and raise ProxyFailed.
+
+    A complete result is kept, also when a call failed at the same moment.
+    The work is made here: a watch closed before its start leaves none behind.
+    """
+    task = asyncio.ensure_future(work())
+    try:
+        either: set[asyncio.Future[Any]] = {task, state.failed}
+        await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        # The work removes its containers when cancelled.
+        await _settled(task)
+    if task.cancelled():
+        raise ProxyFailed(state.failed.result())
+    return task.result()
+
+
+def agent_env(token: str, address: IPv4Address, port: int, model: str) -> list[str]:
+    """The container's model settings: the proxy's address, the claim's token, the held
+    stream's idle limit, and the job's model for the coding agent's side calls."""
+    return [
+        f"ANTHROPIC_BASE_URL=http://{address}:{port}",
+        f"ANTHROPIC_API_KEY={token}",
+        f"CLAUDE_STREAM_IDLE_TIMEOUT_MS={STREAM_IDLE_MS}",
+        # The coding agent's model for background work (2.1.332 reads both).
+        f"ANTHROPIC_DEFAULT_HAIKU_MODEL={model}",
+        f"ANTHROPIC_SMALL_FAST_MODEL={model}",
+    ]
+
+
+# ASGI
+
+type Send = Callable[[dict[str, Any]], Awaitable[None]]
+type Receive = Callable[[], Awaitable[dict[str, Any]]]
+
+
+def _error_body(kind: str, message: str) -> bytes:
+    return json.dumps({"type": "error", "error": {"type": kind, "message": message}}).encode()
+
+
+def _stream_error(message: str) -> bytes:
+    """An `error` event: the stream ends with no answer, and the coding agent may retry."""
+    data = json.dumps({"type": "error", "error": {"type": "api_error", "message": message}})
+    return f"event: error\ndata: {data}\n\n".encode()
+
+
+async def _send_reply(send: Send, reply: Reply) -> None:
+    body = reply.body or b""
+    headers = [(name.encode("latin-1"), value.encode("latin-1")) for name, value in reply.headers]
+    if not any(name == b"content-type" for name, _ in headers):
+        headers.append((b"content-type", b"application/json"))
+    headers.append((b"content-length", str(len(body)).encode()))
+    await send({"type": "http.response.start", "status": reply.status, "headers": headers})
+    await send({"type": "http.response.body", "body": body})
+
+
+def _refusal(refused: Refused) -> Reply:
+    return Reply(refused.status, refused.headers, _error_body(refused.kind, refused.message))
+
+
+class _Gone(Exception):
+    """The client closed the connection."""
+
+
+def _token(headers: dict[str, str]) -> str | None:
+    if key := headers.get("x-api-key"):
+        return key
+    scheme, _, value = headers.get("authorization", "").partition(" ")
+    return value if scheme.lower() == "bearer" and value else None
+
+
+async def _read_body(receive: Receive, headers: dict[str, str]) -> bytes:
+    """The request body, up to MAX_BODY, within READ_SECONDS. Raises Refused or _Gone."""
+    too_large = Refused(413, "request_too_large", f"the request body is over {MAX_BODY // MIB} MiB")
+    length = headers.get("content-length", "")
+    if length.isdigit() and int(length) > MAX_BODY:
+        raise too_large
+    body = bytearray()
+    try:
+        async with asyncio.timeout(READ_SECONDS):
+            while True:
+                message = await receive()
+                if message["type"] == "http.disconnect":
+                    raise _Gone
+                body += message.get("body", b"")
+                if len(body) > MAX_BODY:
+                    raise too_large
+                if not message.get("more_body", False):
+                    return bytes(body)
+    except TimeoutError:
+        raise Refused(
+            408, "timeout_error", f"the request body took over {READ_SECONDS:g} s"
+        ) from None
+
+
+async def _until_gone(receive: Receive) -> None:
+    while (await receive())["type"] != "http.disconnect":
+        pass
+
+
+class ModelProxy:
+    """The worker's model endpoint for its `claude_code` claims, as an ASGI app.
+
+    `provider` gives the upstream key and base URL. The key never leaves
+    this object.
+    """
+
+    def __init__(
+        self,
+        provider: ProviderConfig,
+        *,
+        client: httpx2.AsyncClient | None = None,
+        ping_seconds: float = PING_SECONDS,
+    ) -> None:
+        base = (provider.base_url or CLAUDE_API_URL).rstrip("/")
+        self.url = base + ROUTE
+        self._key = provider.api_key
+        # No proxy or certificate settings from the environment: the
+        # configuration alone decides where the key goes.
+        self.client = client or httpx2.AsyncClient(
+            timeout=UPSTREAM_TIMEOUT, follow_redirects=False, trust_env=False
+        )
+        self.ping_seconds = ping_seconds
+        self.claims: dict[str, ClaimState] = {}
+
+    def register(self, running: HeldJob, model: str) -> ClaimState:
+        """A claim's state under a new token. The token is never logged."""
+        token = secrets.token_urlsafe(32)
+        state = ClaimState(running, model, token)
+        self.claims[token] = state
+        return state
+
+    def unregister(self, state: ClaimState) -> None:
+        self.claims.pop(state.token, None)
+
+    async def aclose(self) -> None:
+        await self.client.aclose()
+
+    def server(self) -> Server:
+        return Server(
+            uvicorn.Config(
+                self,
+                interface="asgi3",
+                http="h11",
+                ws="none",
+                lifespan="off",
+                # The worker's own JSON log; no line per request.
+                log_config=None,
+                access_log=False,
+                proxy_headers=False,
+                server_header=False,
+                limit_concurrency=CONCURRENCY,
+                timeout_keep_alive=KEEP_ALIVE_SECONDS,
+                timeout_graceful_shutdown=int(MODEL_PROXY_SHUTDOWN_SECONDS),
+            )
+        )
+
+    async def __call__(self, scope: dict[str, Any], receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            return
+        if scope["method"] != "POST" or scope["path"] != ROUTE:
+            await _send_reply(send, Reply(404, (("content-type", "text/plain"),), b"not found"))
+            return
+        headers = {
+            name.decode("latin-1").lower(): value.decode("latin-1")
+            for name, value in scope["headers"]
+        }
+        # The token before the body: an unknown peer gets nothing read.
+        state = self.claims.get(_token(headers) or "")
+        if state is None:
+            await _send_reply(send, _refusal(Refused(401, "authentication_error", "unknown key")))
+            return
+        try:
+            if (refused := state.ended()) is not None and refused.status == 401:
+                raise refused
+            if state.in_flight >= IN_FLIGHT:
+                raise Refused(
+                    429,
+                    "rate_limit_error",
+                    "too many calls at once",
+                    headers=(("retry-after", "1"),),
+                )
+        except Refused as refused:
+            if refused.counted:
+                state.refused()
+            await _send_reply(send, _refusal(refused))
+            return
+        call = state.open()
+        try:
+            try:
+                raw = await _read_body(receive, headers)
+            except Refused as refused:
+                if refused.counted:
+                    state.refused()
+                await _send_reply(send, _refusal(refused))
+                return
+            except _Gone:
+                return
+            query = scope.get("query_string", b"").decode("latin-1")
+            answering = asyncio.ensure_future(self._answer(state, call, raw, headers, query, send))
+            gone = asyncio.ensure_future(_until_gone(receive))
+            try:
+                await asyncio.wait({answering, gone}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                # A client that went away stops only the relay. Its call's
+                # task, once made, belongs to the claim and goes on.
+                for part in (answering, gone):
+                    part.cancel()
+                await asyncio.gather(answering, gone, return_exceptions=True)
+            if not answering.cancelled() and (error := answering.exception()) is not None:
+                log.error(
+                    "model call relay failed",
+                    extra={"job_id": state.running.job.id, "error": repr(error)},
+                )
+        finally:
+            if call.task is None:
+                state.drop(call)
+
+    async def _answer(
+        self,
+        state: ClaimState,
+        call: Call,
+        raw: bytes,
+        headers: dict[str, str],
+        query: str,
+        send: Send,
+    ) -> None:
+        try:
+            checked = await asyncio.to_thread(check_body, raw, state.model)
+            await self._reserve(state, call, checked, headers, query)
+        except Refused as refused:
+            if refused.counted:
+                state.refused()
+            await _send_reply(send, _refusal(refused))
+            return
+        await self._relay(call, send)
+
+    async def _reserve(
+        self,
+        state: ClaimState,
+        call: Call,
+        checked: Checked,
+        headers: dict[str, str],
+        query: str,
+    ) -> None:
+        """Reserve the call's tokens and start its task. Raises Refused.
+
+        A call that only does not fit beside others in flight waits until
+        one settles. The check, the reservation and the task's start run
+        with no `await` between them.
+        """
+        budget = state.running.job.token_budget
+        while True:
+            if (refused := state.ended()) is not None:
+                raise refused
+            used = state.used()
+            others = state.reserved
+            sent = max_tokens_within(budget, used + others, checked.bound, checked.max_tokens)
+            if sent is None and others > 0:
+                await state.settled()
+                continue
+            if sent is None:
+                raise _invalid(BUDGET_TEXT)
+            if (
+                sent < checked.max_tokens
+                and checked.thinking_budget is not None
+                and checked.thinking_budget >= sent
+            ):
+                raise _invalid(BUDGET_TEXT)
+            state.reserve(call, checked.bound + sent)
+            state.calls += 1
+            call.number = state.calls
+            call.task = state.spawn(
+                self._call(state, call, checked, sent, used, others, headers, query)
+            )
+            return
+
+    async def _relay(self, call: Call, send: Send) -> None:
+        """Pass the call's answer to the client: held, with pings, for a 200."""
+        either: set[asyncio.Future[Any]] = {call.opened, call.reply}
+        await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        if not call.opened.done():
+            await _send_reply(send, call.reply.result())
+            return
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"text/event-stream"),
+                    (b"cache-control", b"no-cache"),
+                ],
+            }
+        )
+        while not call.reply.done():
+            done, _ = await asyncio.wait({call.reply}, timeout=self.ping_seconds)
+            if not done:
+                await send({"type": "http.response.body", "body": PING, "more_body": True})
+        body = call.reply.result().body
+        if body is None:
+            body = _stream_error("the answer could not be recorded")
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+
+    # The call, in a task the claim owns
+
+    async def _write(
+        self, state: ClaimState, call: Call, kind: StepKind, payload: dict[str, Any], tokens: int
+    ) -> Step:
+        """A fenced step, written to its end even when the call is cancelled meanwhile.
+
+        A `model_response` releases the call's reservation in the same
+        synchronous segment that adds its tokens.
+        """
+
+        async def write() -> Step:
+            step = await state.running.writer.append(kind, payload, tokens=tokens)
+            if kind is StepKind.MODEL_RESPONSE:
+                call.recorded = True
+                state.release(call)
+            return step
+
+        writing = asyncio.ensure_future(write())
+        if kind is StepKind.MODEL_REQUEST:
+            call.request_write = writing
+        else:
+            call.response_write = writing
+        return await asyncio.shield(writing)
+
+    async def _call(
+        self,
+        state: ClaimState,
+        call: Call,
+        checked: Checked,
+        sent: int,
+        used: int,
+        others: int,
+        headers: dict[str, str],
+        query: str,
+    ) -> None:
+        """The call's task: its steps and the upstream call. The relay waits on `call`.
+
+        An error that ends the claim (a lost lease, the store out of reach, a
+        write the store refused) is raised to the claim's run.
+        """
+        try:
+            await self._calling(state, call, checked, sent, used, others, headers, query)
+        except asyncio.CancelledError:
+            await self._cut(state, call)
+            call.refuse(Refused(503, "api_error", "the worker ended the call", counted=False))
+            raise
+        except Refused as refused:
+            if refused.counted:
+                state.refused()
+            call.refuse(refused)
+        except LeaseLost:
+            call.refuse(Refused(401, "authentication_error", "the claim is over", counted=False))
+            raise
+        except BaseException:
+            call.refuse(Refused(503, "api_error", "the call could not be recorded", counted=False))
+            raise
+        finally:
+            call.refuse(
+                Refused(502, "api_error", "the call ended without an answer", counted=False)
+            )
+            state.finish(call)
+
+    async def _calling(
+        self,
+        state: ClaimState,
+        call: Call,
+        checked: Checked,
+        sent: int,
+        used: int,
+        others: int,
+        headers: dict[str, str],
+        query: str,
+    ) -> None:
+        data = upstream_body(checked, sent)
+        digest = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+        step = await self._write(
+            state,
+            call,
+            StepKind.MODEL_REQUEST,
+            {
+                "request": call.number,
+                "model": state.model,
+                "max_tokens_asked": checked.max_tokens,
+                "max_tokens": sent,
+                "input_bound": checked.bound,
+                "tokens_used": used,
+                "reserved": others,
+                "body_bytes": len(data),
+                "body_sha256": digest,
+                "session_id": _short(headers.get(SESSION_HEADER)),
+            },
+            0,
+        )
+        state.running.lease.check()
+        if (refused := state.ended()) is not None:
+            await self._record_error(state, call, step.seq, None, "not_sent")
+            raise refused
+        exchange = asyncio.ensure_future(
+            self._exchange(state, call, step.seq, data, headers, query)
+        )
+        ending = asyncio.ensure_future(state.until_ended())
+        try:
+            await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            ending.cancel()
+            await asyncio.gather(ending, return_exceptions=True)
+            await _settled(exchange)
+        if exchange.cancelled():
+            # Halted, stopped or lost while upstream: the call is cut.
+            await self._cut(state, call)
+            raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
+        exchange.result()
+
+    async def _cut(self, state: ClaimState, call: Call) -> None:
+        """Record a call cut short: its reservation as its tokens, while the lease holds.
+
+        A write already under way is waited for first. A write that cannot be
+        made leaves the reservation as unrecorded.
+        """
+        for writing in (call.request_write, call.response_write):
+            if writing is not None and not writing.done():
+                await asyncio.wait({writing})
+        request = call.request_write
+        if request is None or request.cancelled() or request.exception() is not None:
+            return
+        if call.response_write is not None and not call.response_write.cancelled():
+            call.response_write.exception()
+        if call.recorded:
+            return
+        lease = state.running.lease
+        if lease.lost or lease.remaining() <= 0:
+            return
+        tokens = call.reservation
+        payload = {"request": request.result().seq, "status": None, "cut": True, "tokens": tokens}
+        try:
+            await self._write(state, call, StepKind.MODEL_RESPONSE, payload, tokens)
+        except Exception as error:
+            # Counted as unrecorded in this claim, and as unanswered in the next.
+            log.warning(
+                "cut model call not recorded",
+                extra={"job_id": state.running.job.id, "error": repr(error)},
+            )
+
+    def _upstream_headers(self, headers: dict[str, str]) -> dict[str, str]:
+        kept = {
+            name: value
+            for name, value in headers.items()
+            if name not in DROPPED_HEADERS and not name.startswith("proxy-")
+        }
+        kept.update(
+            {
+                "x-api-key": self._key,
+                "content-type": "application/json",
+                "accept-encoding": "identity",
+            }
+        )
+        return kept
+
+    async def _exchange(
+        self,
+        state: ClaimState,
+        call: Call,
+        request_seq: int,
+        data: bytes,
+        headers: dict[str, str],
+        query: str,
+    ) -> None:
+        """Call upstream, record its answer, and hand the answer to the relay."""
+        params = {"beta": "true"} if ("beta", "true") in parse_qsl(query) else {}
+        request = self.client.build_request(
+            "POST", self.url, params=params, headers=self._upstream_headers(headers), content=data
+        )
+        try:
+            response = await self.client.send(request, stream=True)
+        except httpx2.HTTPError as error:
+            await self._record_error(state, call, request_seq, None, type(error).__name__)
+            call.refuse(
+                Refused(502, "api_error", "the provider could not be reached", counted=False)
+            )
+            return
+        try:
+            status = response.status_code
+            if status != 200:
+                body = await _read_capped(response, MAX_ERROR_BODY)
+                kind = _error_type(body)
+                await self._record_error(state, call, request_seq, status, kind)
+                if 400 <= status < 500 and status != 429:
+                    state.refused()
+                passed = tuple(
+                    (name, value)
+                    for name, value in response.headers.items()
+                    if name.lower() in PASSED_HEADERS
+                    or name.lower().startswith("anthropic-ratelimit-")
+                )
+                call.answer(Reply(status, passed, body))
+                return
+            content_type = response.headers.get("content-type", "")
+            if content_type.split(";", 1)[0].strip().lower() != "text/event-stream":
+                await self._record_error(state, call, request_seq, 200, "not_an_event_stream")
+                call.refuse(
+                    Refused(
+                        502, "api_error", "the provider's answer is not a stream", counted=False
+                    )
+                )
+                return
+            call.opened.set_result(None)
+            answer = bytearray()
+            try:
+                async for chunk in response.aiter_raw():
+                    answer += chunk
+                    if len(answer) > MAX_ANSWER:
+                        # Not recorded: the reservation stays counted.
+                        log.warning(
+                            "model answer over its limit",
+                            extra={"job_id": state.running.job.id, "request": request_seq},
+                        )
+                        call.answer(Reply(200, body=None))
+                        return
+            except httpx2.HTTPError:
+                # Cut: what arrived is recorded, at the reservation's tokens.
+                pass
+            data = bytes(answer)
+            parsed, storable_content = await asyncio.to_thread(_parsed_and_stored, data)
+            tokens = parsed.tokens
+            payload: dict[str, Any] = {
+                "request": request_seq,
+                "status": 200,
+                "id": parsed.message_id,
+                "model": parsed.model,
+                "stop_reason": parsed.stop_reason,
+                "usage": parsed.usage,
+                "tokens": call.reservation if tokens is None else tokens,
+                "cut": tokens is None,
+                "unparsed": parsed.unparsed,
+            }
+            if parsed.error_type is not None:
+                payload["error_type"] = parsed.error_type
+            if storable_content:
+                payload["content"] = parsed.content
+            else:
+                payload["content_dropped"] = True
+            await self._write(state, call, StepKind.MODEL_RESPONSE, payload, payload["tokens"])
+            log.info(
+                "model call answered",
+                extra={
+                    "job_id": state.running.job.id,
+                    "request": request_seq,
+                    "tokens": payload["tokens"],
+                },
+            )
+            call.answer(Reply(200, body=data))
+        finally:
+            await response.aclose()
+
+    async def _record_error(
+        self, state: ClaimState, call: Call, request_seq: int, status: int | None, kind: str | None
+    ) -> None:
+        payload = {
+            "request": request_seq,
+            "status": status,
+            "error_type": _short(kind),
+            "tokens": 0,
+        }
+        await self._write(state, call, StepKind.MODEL_RESPONSE, payload, 0)
+        log.info(
+            "model call refused upstream",
+            extra={"job_id": state.running.job.id, "request": request_seq, "status": status},
+        )
+
+
+async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
+    body = bytearray()
+    try:
+        async for chunk in response.aiter_raw():
+            body += chunk
+            if len(body) >= limit:
+                break
+    except httpx2.HTTPError:
+        pass
+    return bytes(body[:limit])
+
+
+def _error_type(body: bytes) -> str | None:
+    try:
+        parsed = json.loads(body)
+    except ValueError, RecursionError:
+        return None
+    error = parsed.get("error") if isinstance(parsed, dict) else None
+    return error.get("type") if isinstance(error, dict) else None
+
+
+# The server
+
+
+class Server(uvicorn.Server):
+    """uvicorn's server, without its signal handlers.
+
+    uvicorn sets its own SIGTERM and SIGINT handlers while it serves. On a
+    stop they would end the server at once, beside the worker's own stop, and
+    raise the signal again when it ends. Only the worker ends this server.
+    """
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+
+def bind(address: IPv4Address, port: int) -> socket.socket:
+    """The proxy's listening socket, on the worker's models address only. Raises OSError."""
+    return socket.create_server((str(address), port))
+
+
+async def start(server: Server, sock: socket.socket) -> asyncio.Task[None]:
+    """Serve on `sock`. Returns the serving task once the server listens."""
+    serving = asyncio.create_task(server.serve(sockets=[sock]))
+    while not server.started:
+        if serving.done():
+            serving.result()
+            raise RuntimeError("the model proxy did not start")
+        await asyncio.sleep(0.01)
+    return serving
+
+
+async def watch(serving: asyncio.Task[None], working: asyncio.Future[Any]) -> None:
+    """Raise if the server ends while the worker still works: the worker ends with it."""
+    await asyncio.wait({serving, working}, return_when=asyncio.FIRST_COMPLETED)
+    if serving.done() and not working.done():
+        error = None if serving.cancelled() else serving.exception()
+        raise RuntimeError("the model proxy stopped serving") from error
+
+
+async def shut(server: Server, serving: asyncio.Task[None]) -> None:
+    """Stop serving: open connections get MODEL_PROXY_SHUTDOWN_SECONDS, then a cancel."""
+    server.should_exit = True
+    await asyncio.wait({serving}, timeout=MODEL_PROXY_SHUTDOWN_SECONDS + 1)
+    serving.cancel()
+    await asyncio.gather(serving, return_exceptions=True)

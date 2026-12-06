@@ -10,7 +10,8 @@ into the workspace without following a link.
 The container reaches one TCP port on its own worker and nothing else
 (ADR 0049). It runs in the network namespace of a guard, a container of the
 claim whose rules the coding agent cannot change, set up before the
-container is made.
+container is made. On that port the worker's model proxy serves the coding
+agent's model calls, under a token of the claim (ADR 0048).
 
 The worker removes its own container, then the guard, on cancel, deadline,
 stop, a lost lease and at the end. Without a worker, `timeout` in the
@@ -84,6 +85,7 @@ from runtime.worker.held_job import (
     stored,
 )
 from runtime.worker.lease import Lease
+from runtime.worker.model_proxy import ClaimState, ModelProxy, ProxyFailed, agent_env, watching
 from runtime.worker.workspace import (
     holds_regular_file,
     open_workspace,
@@ -442,13 +444,22 @@ class ClaudeCode:
     """Runs the containers of `claude_code` jobs. One per worker; it shares its Docker client."""
 
     def __init__(
-        self, docker: Docker, config: ClaudeCodeConfig, *, volume: str, user: str, path: ModelPath
+        self,
+        docker: Docker,
+        config: ClaudeCodeConfig,
+        *,
+        volume: str,
+        user: str,
+        path: ModelPath,
+        proxy: ModelProxy,
     ) -> None:
         self.docker = docker
         self.config = config
         self.volume = volume
         self.user = user
         self.path = path
+        # The model endpoint its containers reach on `path`.
+        self.proxy = proxy
         # Containers this worker started and has not seen removed: their
         # removal failed, or is still under way.
         self._unconfirmed: set[str] = set()
@@ -680,6 +691,34 @@ class ClaudeCode:
             # returns, and must not be walked beside a container still there.
             await _settled(task)
 
+    async def _raced(
+        self,
+        workspace: Path,
+        container: Callable[[], Coroutine[Any, Any, tuple[int, bool]]],
+        running: HeldJob,
+        state: ClaimState,
+    ) -> tuple[bool, tuple[int, bool] | str | None]:
+        """Race the container's run, then end the claim's model calls.
+
+        The calls end before the run's end is written: waited for up to
+        their limit, then cancelled. Raises ProxyFailed when a call failed
+        in a way that ends the claim.
+        """
+        try:
+            done, ran = await race(
+                watching(partial(self._watched, workspace, container), state),
+                lease=running.lease,
+                halt=running.halt,
+                stop=running.stop,
+            )
+        except BaseException:
+            await state.close()
+            raise
+        await state.close()
+        if (error := state.failure()) is not None:
+            raise ProxyFailed(error)
+        return done, ran
+
     async def run(
         self,
         engine: AsyncEngine,
@@ -690,8 +729,8 @@ class ClaudeCode:
         """One claim of the job: one container, from the checks before it to its end.
 
         Returns the outcome to store: succeeded, or queued when the worker
-        was stopped. Raises JobFailed, Halted, LeaseLost, or Dropped when
-        Docker failed in a way that may pass.
+        was stopped. Raises JobFailed, Halted, LeaseLost, StoreUnreachable,
+        or Dropped when Docker failed in a way that may pass.
         """
         job, lease, halt, stop, writer = (
             running.job,
@@ -768,6 +807,9 @@ class ClaudeCode:
             halt.set(HaltReason.DEADLINE)
         halt.check()
         model = spec.model or settings.default_model
+        # The claim's token exists before the container's body names it.
+        state = self.proxy.register(running, model)
+        env = agent_env(state.token, self.path.address, self.path.port, model)
 
         async def body() -> dict[str, Any]:
             # Read again once the guard is ready, so its setup is not taken
@@ -777,7 +819,7 @@ class ClaudeCode:
                 halt.set(HaltReason.DEADLINE)
             halt.check()
             cmd = command(left, model, session_id, resume=resume)
-            return self.container_config(job.id, lease.epoch, cmd, guard=guard)
+            return self.container_config(job.id, lease.epoch, cmd, guard=guard, env=env)
 
         transcript = Transcript()
 
@@ -808,12 +850,12 @@ class ClaudeCode:
             self._container, name, guard, guard_lifetime(left), running, transcript, body
         )
         try:
-            done, ran = await race(
-                self._watched(workspace, container),
-                lease=lease,
-                halt=halt,
-                stop=stop,
-            )
+            done, ran = await self._raced(workspace, container, running, state)
+        except ProxyFailed as failed:
+            if isinstance(failed.error, JobFailed | Dropped):
+                await ended("proxy")
+            # A lost lease or store: nothing more is written.
+            raise failed.error from None
         except Halted as halted:
             await ended(halted.reason.value)
             raise
@@ -831,6 +873,8 @@ class ClaudeCode:
                     f"Docker refused the job's container (status {error.status})"
                 ) from error
             raise Dropped(f"Docker failed during the job's container: {error}") from error
+        finally:
+            self.proxy.unregister(state)
         if not done or ran is None:
             await ended("stopped")
             return Outcome(JobStatus.QUEUED)

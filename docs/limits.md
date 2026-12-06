@@ -1,6 +1,6 @@
 # Known limits
 
-What the design accepts, and what is not built. Reasons: [ADRs](adr/). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits).
+What the design accepts, and what is not built. Reasons: [ADRs](adr/). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits) and [the model proxy's](model-proxy.md#limits).
 
 ## The main one: fencing protects the database, not the outside world
 

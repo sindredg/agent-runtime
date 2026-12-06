@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="600" height="730" viewBox="0 0 600 730" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="600" height="758" viewBox="0 0 600 758" role="img" aria-labelledby="title desc">
   <title id="title">The container of a claude_code job, one claim</title>
-  <desc id="desc">A claim at epoch n removes the job's containers of a lower epoch, looks for the session file, writes the prompt, measures the workspace and appends container_started. Then it makes the claim's guard, creates, attaches and starts one container in it, and reads its output to the end. At the end, and at a stop, a cancel, the deadline, a lost lease or a workspace over its limits, the worker removes the container, then the guard, by name. What it writes after the removal depends on why the container ended.</desc>
-  <rect width="600" height="730" rx="8" fill="#0d1117"/>
+  <desc id="desc">A claim at epoch n removes the job's containers of a lower epoch, looks for the session file, writes the prompt, measures the workspace and appends container_started. Then it makes the claim's guard, creates, attaches and starts one container in it, and reads its output to the end. At the end, and at a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, or a workspace over its limits, the worker removes the container, then the guard, by name. What it writes after the removal depends on why the container ended.</desc>
+  <rect width="600" height="758" rx="8" fill="#0d1117"/>
   <defs>
     <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -42,8 +42,8 @@
     <text x="170" y="392">Read stdout, wait, inspect</text>
     <text x="170" y="450" fill="#ffb991" font-weight="600">Remove the container and guard</text>
     <g font-size="15">
-      <text x="480" y="344">Stop, cancel,</text>
-      <text x="480" y="364">deadline, lost lease,</text>
+      <text x="480" y="344">Stop, cancel, deadline,</text>
+      <text x="480" y="364">lost lease, a model call,</text>
       <text x="480" y="384">workspace limit</text>
     </g>
     <text x="480" y="310" font-size="14" fill="#d6dfe9">at any time here</text>
@@ -59,6 +59,7 @@
       <text x="22" y="652">Lost lease</text>
       <text x="22" y="680">Docker failed</text>
       <text x="22" y="708">Workspace limit</text>
+      <text x="22" y="736">Model calls</text>
     </g>
     <text x="190" y="540">container_ended, then the result decides</text>
     <text x="190" y="568">container_ended, the job back to queued</text>
@@ -67,5 +68,6 @@
     <text x="190" y="652">no step: the new holder goes on</text>
     <text x="190" y="680">no step: the next claim tries again</text>
     <text x="190" y="708">container_ended, the job fails</text>
+    <text x="190" y="736">container_ended, the job fails or is dropped</text>
   </g>
 </svg>

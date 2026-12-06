@@ -95,8 +95,8 @@ compare the CHECK constraints or the WHERE clauses of the partial indexes.
 
 | Kind | Written | Main fields |
 |---|---|---|
-| `model_request` | Before each model call | `model`, `max_tokens`, `messages` (a count), `input_bound`, `tokens_used`, `summary_trigger`, `tools` (names) |
-| `model_response` | After each model call, with the `tokens_used` update | `id`, `content`, `stop_reason`, `usage`. A refused call adds `refusal`. |
+| `model_request` | Before each model call | `model`, `max_tokens`, `messages` (a count), `input_bound`, `tokens_used`, `summary_trigger`, `tools` (names). [For `claude_code`](model-proxy.md#the-steps). |
+| `model_response` | After each model call, with the `tokens_used` update | `id`, `content`, `stop_reason`, `usage`, and `refusal` for a refused call. [For `claude_code`](model-proxy.md#the-steps). |
 | `summary` | After a summary request, with the `tokens_used` update ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)) | As `model_response`, plus `message`: the user message the next window starts from |
 | `tool_intent` | Before every run of a tool. A call that runs again gets a new one. | `tool_use_id`, `name`, `input` |
 | `tool_result` | After a tool ran, could not run, or was denied | `tool_use_id`, `content`, `is_error` |
