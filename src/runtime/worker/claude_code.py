@@ -345,7 +345,7 @@ class ModelPath:
     changed later is not in it until the worker restarts. The subnet of
     `network` is not in it, since it holds the worker's address; the
     guards' rules keep the claims on it apart: each drops what it does not
-    let out, and what comes in.
+    let out. The rules also drop new input.
     """
 
     guard_image: str
@@ -475,8 +475,8 @@ class ClaudeCode:
         worker's address and port and nothing else, and this kind's label.
 
         The deny list comes first in the rules. It holds every runtime network
-        but the guards' own, so the final drop and the input chain's are what
-        keep one claim from another on it. No name is pinned: the container gets the worker's
+        but the guards' own, so the final drop is what keeps one claim from
+        another on it. No name is pinned: the container gets the worker's
         address, not a name, and has no resolver.
         """
         path = self.path

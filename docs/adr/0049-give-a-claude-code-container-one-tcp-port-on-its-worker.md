@@ -8,7 +8,7 @@ address and port; 0009 keeps its text.
 
 ## Context
 
-A `claude_code` container has no network. Its coding agent needs one model
+A `claude_code` container had no network. Its coding agent needs one model
 endpoint, which the worker will serve, and nothing else.
 
 Docker keeps one bridge network from another with firewall rules it writes
@@ -42,7 +42,10 @@ So the path is never a bare network.
 - The worker's port is a trust boundary: whatever listens there must check
   every request from a container.
 - Claims are kept apart by the guards' rules, not by the network: each guard
-  drops what it does not let out, and what comes in.
+  drops what it does not let out.
 - A claim makes two containers. A guard that ends early should cut the
   network, never open it: not tested yet ([issue 406](https://github.com/sindredg/agent-runtime/issues/406)).
 - The worker's address and the deny list are read once, at its start.
+- A dead worker's guards keep its old address open until their containers are
+  removed (deadline, takeover or sweep). Docker may give that address to
+  another container: the listener's check of each claim is what holds then.

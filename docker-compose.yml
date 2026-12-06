@@ -246,10 +246,9 @@ networks:
   sandbox:
     name: agent-runtime_sandbox
   # Where the guards of claude_code containers and the worker meet. Internal:
-  # no route out. Each guard lets out only TCP to the worker's port, and
-  # takes nothing in, so one job's container cannot reach another's. Every
-  # worker with a guard denies networks with this label to scoped calls
-  # (ADR 0049).
+  # no route out. Each guard lets out only TCP to the worker's port, so one
+  # job's container cannot reach another's. Every worker with a guard denies
+  # networks with this label to scoped calls (ADR 0049).
   models:
     name: agent-runtime_models
     internal: true
