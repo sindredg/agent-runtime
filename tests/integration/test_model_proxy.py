@@ -232,8 +232,8 @@ def test_a_stale_token_gets_401_and_nothing_goes_upstream(database_url: str) -> 
         return first.status_code, second.status_code, await on.sent_upstream(), await on.steps()
 
     first, second, upstream, steps = proxied(database_url, body)
-    assert (first, second) == (200, 401)
     assert len(upstream) == 1
+    assert (first, second) == (200, 401)
     assert [step.kind for step in steps] == [StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE]
 
 
@@ -250,9 +250,9 @@ def test_a_halted_claims_call_is_refused_and_nothing_goes_upstream(
         return answer, await on.sent_upstream(), await on.steps()
 
     answer, upstream, steps = proxied(database_url, body)
+    assert upstream == []
     assert answer.status_code == 400
     assert answer.json()["error"]["message"] == text
-    assert upstream == []
     assert steps == []
 
 
@@ -365,8 +365,8 @@ def test_a_client_that_goes_away_mid_hold_still_gets_its_call_recorded(
         return response, upstream, job
 
     response, upstream, job = proxied(database_url, body, delay=2)
-    assert response["status"] == 200
     assert response["cut"] is False
+    assert response["status"] == 200
     assert response["tokens"] == billed(upstream[0])
     assert job is not None
     assert job.tokens_used == response["tokens"]
