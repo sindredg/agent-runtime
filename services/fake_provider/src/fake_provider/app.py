@@ -6,10 +6,10 @@ marker. A scenario with `turn_from` `last_call` picks the turn after the last
 tool call the fake issued for it instead. System messages inside `messages`
 count for neither. A request with `tool_choice` `none` gets the scenario's summary
 (`fake_provider.summary`). A request over the scenario's context window is
-refused with 400, before any turn is picked, and so is a turn whose cache
-tokens are more than the request's input estimate. It answers as a stream of
-server-sent events when the request sets `stream`, otherwise as one JSON
-message. Every request is kept in a log that tests read back as the record
+refused with 400, before any turn is picked. A request whose turn has more
+cache tokens than the request's input estimate is refused with 400 too. It
+answers as a stream of server-sent events when the request sets `stream`,
+otherwise as one JSON message. Every request is kept in a log that tests read back as the record
 of what the provider was really asked.
 
 `PUT /_fake/busy` makes it answer every request for one model, or for all,

@@ -17,7 +17,7 @@ A scenario with a `context_window` refuses a request whose input is over it,
 so a job can be played that outgrows its window.
 
 A turn may report prompt-cache tokens. They come out of the request's input
-estimate, so a turn whose cache tokens are more than that is refused.
+estimate, so a request whose turn has more than that is refused.
 """
 
 import math
