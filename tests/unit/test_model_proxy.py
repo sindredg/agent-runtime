@@ -8,6 +8,7 @@ the fake provider and the database, is in
 
 import asyncio
 import json
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -934,10 +935,11 @@ def test_an_upstream_error_passes_through_with_its_status_and_retry_headers() ->
     for name, value in [
         ("retry-after", "7"),
         ("x-should-retry", "true"),
-        ("anthropic-ratelimit-unified-status", "allowed"),
         ("request-id", "req_1"),
     ]:
         assert answered.headers[name] == value
+    # The account's rate-limit state stays in the worker.
+    assert "anthropic-ratelimit-unified-status" not in answered.headers
     assert "set-cookie" not in answered.headers
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
     assert recorded == {
@@ -979,6 +981,167 @@ def test_an_upstream_200_that_is_not_an_event_stream_gets_502() -> None:
     assert answered.status == 502
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
     assert (recorded["status"], recorded["tokens"]) == (200, 0)
+
+
+def iterated(top: dict[str, Any], iterations: Any) -> bytes:
+    """A stream whose last usage holds `iterations`, as a call that ran more than one pass."""
+    return b"".join(
+        [
+            event(
+                "message_start",
+                {"type": "message_start", "message": {**a_message(), "content": []}},
+            ),
+            event(
+                "content_block_start",
+                {
+                    "type": "content_block_start",
+                    "index": 0,
+                    "content_block": {"type": "text", "text": "Done."},
+                },
+            ),
+            event("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            event(
+                "message_delta",
+                {
+                    "type": "message_delta",
+                    "delta": {"stop_reason": "end_turn"},
+                    "usage": {**top, "iterations": iterations},
+                },
+            ),
+            event("message_stop", {"type": "message_stop"}),
+        ]
+    )
+
+
+ITERATIONS = [
+    {"input_tokens": 5000, "output_tokens": 800},
+    {
+        "input_tokens": 100,
+        "output_tokens": 20,
+        "cache_creation_input_tokens": 30,
+        "cache_read_input_tokens": 40,
+    },
+]
+TOP = {
+    "input_tokens": 100,
+    "output_tokens": 20,
+    "cache_creation_input_tokens": 30,
+    "cache_read_input_tokens": 40,
+}
+
+
+def test_a_call_is_recorded_at_its_iterations_when_they_sum_above_the_top_level() -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(iterated(TOP, ITERATIONS))))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["tokens"] == 5800 + 190
+    assert recorded["usage"]["iterations"] == 5990
+    assert claim.writer.tokens_added == 5990
+
+
+def test_iterations_below_the_top_level_leave_the_top_level() -> None:
+    parsed = parse_stream(iterated(TOP, [{"input_tokens": 10, "output_tokens": 1}]))
+    assert parsed.tokens == 190
+
+
+@pytest.mark.parametrize(
+    "iterations",
+    [
+        "many",
+        [{"input_tokens": -1, "output_tokens": 1}],
+        [{"input_tokens": 10}],
+        [{"input_tokens": 10, "output_tokens": True}],
+        ["pass"],
+    ],
+)
+def test_iterations_that_cannot_be_read_make_the_usage_unknown(iterations: Any) -> None:
+    parsed = parse_stream(iterated(TOP, iterations))
+    assert parsed.usage is None
+    assert parsed.tokens is None
+
+
+def test_iterations_in_message_start_are_read_too() -> None:
+    message = {**a_message(), "usage": {**TOP, "iterations": ITERATIONS}}
+    assert parse_stream(sse(message)).tokens == 5990
+
+
+@pytest.mark.parametrize(
+    ("error", "tokens", "cut"),
+    [
+        (httpx2.ConnectTimeout, 0, None),
+        (httpx2.PoolTimeout, 0, None),
+        (httpx2.ReadError, "reservation", True),
+        (httpx2.RemoteProtocolError, "reservation", True),
+        (httpx2.WriteError, "reservation", True),
+        (httpx2.ReadTimeout, "reservation", True),
+    ],
+)
+def test_a_transport_error_counts_the_reservation_unless_nothing_was_sent(
+    error: type[httpx2.TransportError], tokens: Any, cut: bool | None
+) -> None:
+    async def failing(request: httpx2.Request) -> httpx2.Response:
+        raise error("failed", request=request)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(failing))
+        answered = await ask(claim, raw(a_body(max_tokens=500)))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 502
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    expected = bound_of(a_body()) + 500 if tokens == "reservation" else tokens
+    assert recorded["tokens"] == expected
+    assert recorded.get("cut") is cut
+    assert recorded["error_type"] == error.__name__
+    assert claim.writer.tokens_added == expected
+    assert (claim.state.reserved, claim.state.unrecorded) == (0, 0)
+
+
+def test_an_answer_over_its_limit_is_not_released_and_counts_its_reservation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(model_proxy, "MAX_ANSWER", 100)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(sse(a_message()))))
+        answered = await ask(claim, raw(a_body(max_tokens=500)))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    assert b"event: error" in answered.body
+    assert b"Done." not in answered.body
+    assert claim.writer.of(StepKind.MODEL_RESPONSE) == []
+    assert claim.state.unrecorded == bound_of(a_body()) + 500
+
+
+def test_the_server_has_its_stated_limits() -> None:
+    config = ModelProxy(PROVIDER).server().config
+    assert (config.limit_concurrency, config.timeout_keep_alive) == (16, 75)
+    assert config.timeout_graceful_shutdown == 5
+    assert (config.access_log, config.proxy_headers, config.lifespan) == (False, False, "off")
+
+
+def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    assert caplog.records
+    for record in caplog.records:
+        assert claim.state.token not in repr(record.__dict__)
+        assert claim.state.token not in record.getMessage()
 
 
 def test_a_cut_answer_counts_its_reservation_and_is_released_as_it_came() -> None:
@@ -1307,6 +1470,108 @@ def test_a_body_outside_the_allowlist_gets_400_and_no_step_and_no_call(body: byt
     assert claim.state.refusals == 1
 
 
+@pytest.mark.parametrize(
+    "key", ["compaction", "speed", "service_tier", "inference_geo", "mcp_servers", "container"]
+)
+def test_a_body_key_outside_the_allowlist_gets_400_and_no_step_and_no_call(key: str) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(a_body(**{key: "x"})))
+
+    claim, answered = in_loop(scenario)
+    assert claim.upstream.sent == []
+    assert answered.status == 400
+    assert key in answered.error["message"]
+    assert claim.writer.steps == []
+    assert claim.state.refusals == 1
+
+
+@pytest.mark.parametrize(
+    "management",
+    [
+        {"edits": [{"type": "compact_20260112"}]},
+        {"edits": [{"type": "clear_thinking_20251015"}, {"type": "compact_20260112"}]},
+        {"edits": [{"keep": "all"}]},
+        {"edits": ["clear_thinking_20251015"]},
+        {"edits": {"type": "clear_thinking_20251015"}},
+        {"edits": [], "compaction": True},
+        "clear",
+        None,
+    ],
+)
+def test_context_management_other_than_clearing_edits_gets_400_and_no_call(
+    management: Any,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(a_body(context_management=management)))
+
+    claim, answered = in_loop(scenario)
+    assert claim.upstream.sent == []
+    assert answered.status == 400
+    assert "context management" in answered.error["message"]
+    assert claim.state.refusals == 1
+
+
+def test_a_clearing_context_edit_goes_upstream() -> None:
+    management = {"edits": [{"type": "clear_thinking_20251015", "keep": "all"}]}
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(a_body(context_management=management)))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    (sent,) = claim.upstream.sent
+    assert json.loads(sent.content)["context_management"] == management
+
+
+@pytest.mark.parametrize("literal", [b"1e999", b"-1e999", b"1" * 101, b"0." + b"1" * 99])
+def test_a_number_out_of_range_or_too_long_gets_400(literal: bytes) -> None:
+    body = raw(a_body(temperature=0.5)).replace(b'"temperature": 0.5', b'"temperature": ' + literal)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, body)
+
+    claim, answered = in_loop(scenario)
+    assert claim.upstream.sent == []
+    assert answered.status == 400
+    assert claim.state.refusals == 1
+
+
+def test_a_number_of_100_characters_is_read() -> None:
+    body = raw(a_body(temperature=0.5)).replace(
+        b'"temperature": 0.5', b'"temperature": 0.' + b"1" * 98
+    )
+    assert check_body(body, MODEL).max_tokens == 32000
+
+
+def test_tool_results_nested_3000_deep_get_400_counted() -> None:
+    content: Any = "ok"
+    for _ in range(3000):
+        content = [{"type": "tool_result", "tool_use_id": "t", "content": content}]
+    body = a_body(messages=[{"role": "user", "content": content}])
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        return claim, await ask(claim, raw(body))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "a message nests tool results more than 64 deep"
+    assert claim.upstream.sent == []
+    assert claim.state.refusals == 1
+
+
+def test_tool_results_nested_64_deep_are_read() -> None:
+    content: Any = "ok"
+    for _ in range(64):
+        content = [{"type": "tool_result", "tool_use_id": "t", "content": content}]
+    body = a_body(messages=[{"role": "user", "content": content}])
+    assert check_body(raw(body), MODEL).max_tokens == 32000
+
+
 # The refusal cap (pass line)
 
 
@@ -1345,11 +1610,27 @@ def test_the_hundredth_counted_refusal_ends_the_claim_and_429_and_5xx_do_not_cou
 # The event loop (pass line)
 
 
-def test_a_hostile_32_mib_body_does_not_hold_the_event_loop() -> None:
-    """Parsed, walked and bounded, it takes over a second of work here: in a thread,
-    a 0.1 s ticker never lags more than 1 s."""
+def hostile_floats() -> bytes:
+    """A million long floats in one tool input: about 31 MiB, all to parse and bound."""
     floats = b"[" + b"0.12345678901234567890123456789," * (MAX_COMMAS - 20) + b"0.5]"
-    tool = b'{"type": "tool_use", "id": "t", "name": "Bash", "input": {"v": ' + floats + b"}}"
+    return floats
+
+
+def hostile_integers() -> bytes:
+    """7,801 integers of 4,300 digits: each is slow to convert, and few commas."""
+    return b"[" + b",".join([b"7" * 4300] * 7801) + b"]"
+
+
+@pytest.mark.parametrize(
+    ("numbers", "refusal"),
+    [(hostile_floats, BUDGET_TEXT), (hostile_integers, "not JSON the runtime reads")],
+)
+def test_a_hostile_32_mib_body_does_not_hold_the_event_loop(
+    numbers: Callable[[], bytes], refusal: str
+) -> None:
+    """Parsed, walked and bounded, or refused at its first long number: in a thread,
+    a 0.1 s ticker never lags more than 1 s."""
+    tool = b'{"type": "tool_use", "id": "t", "name": "Bash", "input": {"v": ' + numbers() + b"}}"
     body = (
         b'{"model": "claude-code-test", "stream": true, "max_tokens": 1, "messages": '
         b'[{"role": "assistant", "content": [' + tool + b"]}]}"
@@ -1369,9 +1650,9 @@ def test_a_hostile_32_mib_body_does_not_hold_the_event_loop() -> None:
         return worst, await asking
 
     worst, answered = in_loop(scenario)
-    # Checked to its end: the budget refuses it.
-    assert (answered.status, answered.error["message"]) == (400, BUDGET_TEXT)
     assert worst < 1.0
+    assert answered.status == 400
+    assert refusal in answered.error["message"]
 
 
 # The end of a claim

@@ -25,6 +25,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import math
 import re
 import secrets
 import socket
@@ -59,6 +60,36 @@ READ_SECONDS = 30.0
 # million commas stays far below that, and far above a real request: the
 # provider refuses any body near 32 MiB by its context window.
 MAX_COMMAS = 1_000_000
+# The keys a request body may hold; any other is refused. The coding agent's
+# CLI 2.1.332 sends ten: model, messages, max_tokens, stream, system, tools,
+# thinking, metadata, context_management and output_config.
+BODY_KEYS = frozenset(
+    {
+        "model",
+        "messages",
+        "max_tokens",
+        "stream",
+        "system",
+        "tools",
+        "tool_choice",
+        "thinking",
+        "metadata",
+        "context_management",
+        "output_config",
+        "temperature",
+        "top_p",
+        "top_k",
+        "stop_sequences",
+    }
+)
+# The context edits a request may ask for: those that clear old content.
+EDIT_PREFIX = "clear_"
+# The longest number literal read. A longer one is refused before it is
+# converted: converting long literals costs time that grows faster than
+# their length.
+MAX_NUMBER_LENGTH = 100
+# The deepest a `tool_result` may hold another.
+MAX_DEPTH = 64
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
 # The largest answer read, and the largest error body passed on.
@@ -109,9 +140,13 @@ DROPPED_HEADERS = frozenset(
         "expect",
     }
 )
-# Response headers of an upstream error passed on to the client.
+# Response headers of an upstream error passed on to the client. Rate-limit
+# headers describe the key's whole account and stay in the worker.
 PASSED_HEADERS = frozenset({"content-type", "retry-after", "x-should-retry", "request-id"})
 SESSION_HEADER = "x-claude-code-session-id"
+# Transport errors that show the request never reached the provider: such a
+# call costs nothing. After any other, the provider may have taken it.
+UNSENT_ERRORS = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
 # Seconds to connect upstream and to send the body. Reading has no limit of
 # its own: the call is bounded by the job's deadline, halt and stop.
 UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=None)
@@ -200,9 +235,28 @@ def _no_constant(name: str) -> Any:
     raise ValueError(f"{name} is not a JSON number")
 
 
-def _images(blocks: Any, where: str) -> int:
+def _literal(text: str) -> str:
+    if len(text) > MAX_NUMBER_LENGTH:
+        raise ValueError("a number literal is too long")
+    return text
+
+
+def _int(text: str) -> int:
+    return int(_literal(text))
+
+
+def _float(text: str) -> float:
+    value = float(_literal(text))
+    if not math.isfinite(value):
+        raise ValueError("a number is out of range")
+    return value
+
+
+def _images(blocks: Any, where: str, depth: int = 0) -> int:
     """Walk content blocks against the allowlist. Returns the tokens their images may
     cost beyond their bytes. Raises Refused."""
+    if depth > MAX_DEPTH:
+        raise _invalid(f"{where} nests tool results more than {MAX_DEPTH} deep")
     if isinstance(blocks, str):
         return 0
     if not isinstance(blocks, list):
@@ -224,7 +278,7 @@ def _images(blocks: Any, where: str) -> int:
             # already in the byte count.
             extra += max(0, IMAGE_BOUND - len(data))
         elif kind == "tool_result" and "content" in block:
-            extra += _images(block["content"], where)
+            extra += _images(block["content"], where, depth + 1)
     return extra
 
 
@@ -239,12 +293,22 @@ def check_body(raw: bytes, model: str) -> Checked:
     if raw.count(b",") > MAX_COMMAS:
         raise _invalid(f"the request body holds more than {MAX_COMMAS} commas")
     try:
-        body = json.loads(raw, object_pairs_hook=_no_duplicates, parse_constant=_no_constant)
+        body = json.loads(
+            raw,
+            object_pairs_hook=_no_duplicates,
+            parse_constant=_no_constant,
+            parse_int=_int,
+            parse_float=_float,
+        )
     # UnicodeDecodeError is a ValueError. RecursionError: nesting past the parser's limit.
     except ValueError, RecursionError:
         raise _invalid("the request body is not JSON the runtime reads") from None
     if not isinstance(body, dict):
         raise _invalid("the request body is not a JSON object")
+    for key in body:
+        if key not in BODY_KEYS:
+            name = _short(key) or "a key"
+            raise _invalid(f"the request sets {name}, which the runtime does not pass on")
     if body.get("stream") is not True:
         raise _invalid("the request must set stream to true")
     if body.get("model") != model:
@@ -252,9 +316,8 @@ def check_body(raw: bytes, model: str) -> Checked:
     wanted = body.get("max_tokens")
     if not _is_count(wanted) or wanted < 1:
         raise _invalid("the request's output limit is not a positive whole number")
-    for key in ("mcp_servers", "container"):
-        if key in body:
-            raise _invalid(f"the request sets {key}, which the runtime does not pass on")
+    if "context_management" in body:
+        _context_edits(body["context_management"])
     tools = body.get("tools", [])
     if not isinstance(tools, list):
         raise _invalid("the request's tools are not a list")
@@ -262,26 +325,45 @@ def check_body(raw: bytes, model: str) -> Checked:
         # A server tool would reach the network, or bill, outside the budget.
         if not isinstance(tool, dict) or tool.get("type", "custom") != "custom":
             raise _invalid("the request holds a tool the runtime does not pass on")
-    extra = 0
-    if "system" in body:
-        extra += _images(body["system"], "system")
     messages = body.get("messages")
     if not isinstance(messages, list):
         raise _invalid("the request's messages are not a list")
-    for message in messages:
-        if not isinstance(message, dict):
-            raise _invalid("a message is not an object")
-        extra += _images(message.get("content", ""), "a message")
+    try:
+        extra = _images(body["system"], "system") if "system" in body else 0
+        for message in messages:
+            if not isinstance(message, dict):
+                raise _invalid("a message is not an object")
+            extra += _images(message.get("content", ""), "a message")
+    except RecursionError:
+        raise _invalid("the request body nests too deep") from None
     thinking = body.get("thinking")
     budget = thinking.get("budget_tokens") if isinstance(thinking, dict) else None
     rest = {key: value for key, value in body.items() if key != "max_tokens"}
     try:
         bound = _bytes(rest) + extra + ALLOWANCE
-        text = json.dumps(rest, separators=(",", ":"))
+        text = json.dumps(rest, separators=(",", ":"), allow_nan=False)
     # A lone surrogate from a `\ud800` escape has no UTF-8 bytes to count.
-    except UnicodeEncodeError, RecursionError:
+    # ValueError: a number JSON cannot write; the parse refuses one already.
+    except UnicodeEncodeError, ValueError, RecursionError:
         raise _invalid("the request body holds text the runtime cannot count") from None
     return Checked(wanted, bound, text.encode("ascii"), budget if _is_count(budget) else None)
+
+
+def _context_edits(management: Any) -> None:
+    """Refuse context management other than edits that clear old content."""
+    edits = management.get("edits", []) if isinstance(management, dict) else None
+    if (
+        not isinstance(management, dict)
+        or set(management) - {"edits"}
+        or not isinstance(edits, list)
+        or not all(
+            isinstance(edit, dict)
+            and isinstance(edit.get("type"), str)
+            and edit["type"].startswith(EDIT_PREFIX)
+            for edit in edits
+        )
+    ):
+        raise _invalid("the request asks for context management the runtime does not pass on")
 
 
 def upstream_body(checked: Checked, max_tokens: int) -> bytes:
@@ -320,10 +402,14 @@ class Parsed:
 
     @property
     def tokens(self) -> int | None:
-        """The answer's tokens, or None when its usage is not known."""
+        """The answer's tokens, or None when its usage is not known.
+
+        The larger of the top-level counts and the sum over `iterations`: a
+        call that ran more than one pass may report only its last at the top.
+        """
         if self.usage is None or not self.complete:
             return None
-        return sum(self.usage[name] for name in USAGE_FIELDS)
+        return max(sum(self.usage[name] for name in USAGE_FIELDS), self.usage.get("iterations", 0))
 
 
 def _events(data: bytes) -> Iterator[dict[str, Any] | None]:
@@ -342,7 +428,10 @@ def _events(data: bytes) -> Iterator[dict[str, Any] | None]:
         yield event if isinstance(event, dict) else None
 
 
-def _usage(raw: dict[str, Any]) -> dict[str, int] | None:
+def _counts(raw: Any) -> dict[str, int] | None:
+    """The four counts of a usage object, or None when one is not a plain count."""
+    if not isinstance(raw, dict):
+        return None
     usage: dict[str, int] = {}
     for name in USAGE_FIELDS:
         value = raw.get(name)
@@ -351,6 +440,27 @@ def _usage(raw: dict[str, Any]) -> dict[str, int] | None:
         if not _is_count(value):
             return None
         usage[name] = value
+    return usage
+
+
+def _usage(raw: dict[str, Any]) -> dict[str, int] | None:
+    """The answer's usage, with `iterations` as the sum over its passes when sent.
+
+    An iteration whose counts cannot be read makes the usage unknown.
+    """
+    usage = _counts(raw)
+    iterations = raw.get("iterations")
+    if usage is None or iterations is None:
+        return usage
+    if not isinstance(iterations, list):
+        return None
+    total = 0
+    for iteration in iterations:
+        counts = _counts(iteration)
+        if counts is None:
+            return None
+        total += sum(counts.values())
+    usage["iterations"] = total
     return usage
 
 
@@ -1162,7 +1272,11 @@ class ModelProxy:
         try:
             response = await self.client.send(request, stream=True)
         except httpx2.HTTPError as error:
-            await self._record_error(state, call, request_seq, None, type(error).__name__)
+            if isinstance(error, UNSENT_ERRORS):
+                await self._record_error(state, call, request_seq, None, type(error).__name__)
+            else:
+                # The body may have reached the provider: the call counts its reservation.
+                await self._record_cut(state, call, request_seq, type(error).__name__)
             call.refuse(
                 Refused(502, "api_error", "the provider could not be reached", counted=False)
             )
@@ -1179,7 +1293,6 @@ class ModelProxy:
                     (name, value)
                     for name, value in response.headers.items()
                     if name.lower() in PASSED_HEADERS
-                    or name.lower().startswith("anthropic-ratelimit-")
                 )
                 call.answer(Reply(status, passed, body))
                 return
@@ -1240,6 +1353,20 @@ class ModelProxy:
             call.answer(Reply(200, body=data))
         finally:
             await response.aclose()
+
+    async def _record_cut(self, state: ClaimState, call: Call, request_seq: int, kind: str) -> None:
+        payload = {
+            "request": request_seq,
+            "status": None,
+            "error_type": _short(kind),
+            "cut": True,
+            "tokens": call.reservation,
+        }
+        await self._write(state, call, StepKind.MODEL_RESPONSE, payload, call.reservation)
+        log.info(
+            "model call cut before its answer",
+            extra={"job_id": state.running.job.id, "request": request_seq},
+        )
 
     async def _record_error(
         self, state: ClaimState, call: Call, request_seq: int, status: int | None, kind: str | None
