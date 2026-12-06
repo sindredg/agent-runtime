@@ -40,8 +40,8 @@ The CLI takes a gateway by URL and key ([gateway protocol](https://code.claude.c
 
 ## Consequences
 
-- The bound is a few times the real input: a budget is spent early, never
-  passed. An answer the agent never got still counts.
+- The bound is a few times the real input: a budget is spent early. An
+  answer the agent never got still counts.
 - The bound assumes the provider's rendering adds at most one token per
   separator. Not verified against the provider.
 - No PDFs and no media the provider would fetch.

@@ -95,14 +95,15 @@ not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
 | 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
-| Upstream's | Any status but 200: its error type, a fixed text (400 and 413: the provider's), `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
+| Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 model calls were refused 100 times". Refusals cost no tokens, so the budget
 alone would not end a loop of them.
 
 None of the texts names `max_tokens` or the context length: the CLI would
-retry such a call with changed values.
+retry such a call with changed values. Only an upstream 400 or 413 whose
+text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## The steps
 
@@ -111,10 +112,11 @@ retry such a call with changed values.
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
 | `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
+- `session_id` is the container's own header, as sent.
 - An error answer, or a call that never reached the provider, is recorded
   with `error_type` and 0 tokens.
-- Any other transport error, a 200 that is not an event stream, a cut
-  answer or unknown usage counts the reservation, with `cut: true`.
+- Any other transport error, a 200 not an event stream, a cut answer or
+  unknown usage (no final output count) counts the reservation, `cut: true`.
 - Content that cannot be stored is replaced by `content_dropped: true`.
 - An answer over 64 MiB, or a write that fails, releases nothing: the stream
   ends with an `error` event, and the reservation counts as unrecorded.
@@ -134,7 +136,7 @@ retry such a call with changed values.
   later claim's container too, is closed until one of them ends.
 - A container whose removal failed still reaches the port until the next
   claim or the sweep removes it. The worker goes on claiming meanwhile, so
-  that container can hold 8 connections and use the check processes.
+  that container can hold 8 connections. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in
   flight bound its calls on the shared key.
