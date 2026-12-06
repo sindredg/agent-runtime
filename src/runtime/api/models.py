@@ -24,7 +24,8 @@ UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
     JobKind.CLAUDE_CODE: {
         "system": "the coding agent writes its own system prompt",
         "needs_approval": "the runtime does not gate the coding agent's built-in tools",
-        "scope": "the coding agent's container has no network",
+        "scope": "the coding agent's container reaches only its worker's model port: a scope has"
+        " nothing to open",
     },
 }
 # Top-level names in the workspace a kind keeps for itself. A `files` path
