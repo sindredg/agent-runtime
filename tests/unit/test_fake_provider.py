@@ -539,6 +539,8 @@ def test_the_request_log_has_the_usage_of_each_answer() -> None:
     assert entry["usage"] == {
         "input_tokens": message["usage"]["input_tokens"],
         "output_tokens": message["usage"]["output_tokens"],
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
     }
 
 
@@ -909,3 +911,116 @@ def test_a_scenario_without_a_window_answers_any_size() -> None:
     response = client().post("/v1/messages", json=body, headers=HEADERS)
     assert response.status_code == 200
     assert response.json()["usage"]["input_tokens"] > 25_000
+
+
+# Prompt-cache tokens
+
+CACHED = parse_scenario(
+    json.dumps(
+        {
+            "turns": [
+                {
+                    "content": [{"type": "text", "text": "From the cache."}],
+                    "cache_read_tokens": 300,
+                    "cache_creation_tokens": 200,
+                }
+            ]
+        }
+    )
+)
+# About 1000 tokens by the fake's estimate.
+LONG_SYSTEM = "x" * 4000
+
+
+def cached(**changes: Any) -> dict[str, Any]:
+    return request(model="cached", system=LONG_SYSTEM, **changes)
+
+
+def reading(tokens: int) -> Scenario:
+    """CACHED with another `cache_read_tokens`, checked as a scenario file is."""
+    turn = CACHED.turns[0].model_dump(exclude_defaults=True) | {"cache_read_tokens": tokens}
+    return parse_scenario(json.dumps({"turns": [turn]}))
+
+
+def estimate_of(body: dict[str, Any]) -> int:
+    return estimate_tokens({key: body.get(key) for key in ("system", "tools", "messages")})
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_turn_with_cache_tokens_reports_them_and_lowers_input_tokens(stream: bool) -> None:
+    body = cached(stream=stream)
+    answer = client({"cached": CACHED}).post("/v1/messages", json=body, headers=HEADERS)
+
+    message = reassemble(parse_sse(answer.text)) if stream else answer.json()
+
+    assert answer.status_code == 200
+    assert message["usage"]["input_tokens"] == estimate_of(body) - 500
+    assert message["usage"]["cache_read_input_tokens"] == 300
+    assert message["usage"]["cache_creation_input_tokens"] == 200
+
+
+def test_the_real_sdk_reads_the_cache_tokens() -> None:
+    async def run() -> anthropic.types.Message:
+        transport = httpx2.ASGITransport(app=create_app({"cached": CACHED}))
+        async with httpx2.AsyncClient(transport=transport) as http:
+            sdk = anthropic.AsyncAnthropic(
+                api_key="k", base_url=LOCAL, http_client=http, max_retries=0
+            )
+            return await sdk.messages.create(
+                model="cached",
+                max_tokens=100,
+                system=LONG_SYSTEM,
+                messages=[{"role": "user", "content": "go"}],
+            )
+
+    usage = asyncio.run(run()).usage
+
+    assert (usage.cache_read_input_tokens, usage.cache_creation_input_tokens) == (300, 200)
+
+
+def test_a_turn_whose_cache_tokens_pass_the_estimate_is_refused_naming_the_scenario() -> None:
+    body = cached()
+    size = estimate_of(body)
+    api = client({"cached": reading(size - 199)})
+
+    response = api.post("/v1/messages", json=body, headers=HEADERS)
+
+    assert error_of(response) == (400, "invalid_request_error")
+    message = (
+        f"scenario cached turn 1 reports {size + 1} cache tokens;"
+        f" the request's input estimate is {size}"
+    )
+    assert response.json()["error"]["message"] == message
+    (entry,) = api.get("/_fake/requests").json()
+    assert (entry["status"], entry["error"], entry["input_estimate"]) == (400, message, size)
+    assert "usage" not in entry
+
+
+def test_a_turn_whose_cache_tokens_equal_the_estimate_reports_no_other_input() -> None:
+    body = cached()
+    api = client({"cached": reading(estimate_of(body) - 200)})
+
+    response = api.post("/v1/messages", json=body, headers=HEADERS)
+
+    assert response.status_code == 200
+    assert response.json()["usage"]["input_tokens"] == 0
+
+
+def test_the_request_log_keeps_the_cache_tokens_and_the_session_id() -> None:
+    api = client({"cached": CACHED, "two": TWO_TURNS})
+    session = {**HEADERS, "x-claude-code-session-id": "3f1c0d2e-session"}
+    message = api.post("/v1/messages", json=cached(), headers=session).json()
+    api.post("/v1/messages", json=cached(stream=True), headers=session)
+    api.post("/v1/messages", json=request(model="nope"), headers=session)
+    api.post("/v1/messages", json=request(), headers=HEADERS)
+
+    log = api.get("/_fake/requests").json()
+
+    assert [entry["session_id"] for entry in log] == ["3f1c0d2e-session"] * 3 + [None]
+    assert log[0]["usage"] == log[1]["usage"] == message["usage"]
+    assert log[0]["usage"] == {
+        "input_tokens": estimate_of(cached()) - 500,
+        "output_tokens": message["usage"]["output_tokens"],
+        "cache_creation_input_tokens": 200,
+        "cache_read_input_tokens": 300,
+    }

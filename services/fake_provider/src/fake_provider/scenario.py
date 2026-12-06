@@ -15,6 +15,9 @@ A scenario with a `summary` section answers a request with `tool_choice`
 
 A scenario with a `context_window` refuses a request whose input is over it,
 so a job can be played that outgrows its window.
+
+A turn may report prompt-cache tokens. They come out of the request's input
+estimate, so a request whose turn has more than that is refused.
 """
 
 import math
@@ -26,8 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # A scenario's name is its file name without `.json`, and the model id that selects it.
 NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
-# The longest wait a turn may ask for.
-MAX_DELAY_SECONDS = 300
+# The longest wait a turn may ask for. It can hold a stream past a client's
+# 300 s idle timeout.
+MAX_DELAY_SECONDS = 900
 
 
 class _Strict(BaseModel):
@@ -89,6 +93,14 @@ class Turn(_Strict):
     # Seconds to wait before the answer's content is sent. It makes a job
     # slow enough to be interrupted in the middle of a model call.
     delay_seconds: float = Field(default=0, ge=0, le=MAX_DELAY_SECONDS, allow_inf_nan=False)
+    # Reported as `cache_read_input_tokens` and `cache_creation_input_tokens`.
+    # The answer's `input_tokens` is the input estimate less both.
+    cache_read_tokens: int = Field(default=0, ge=0, strict=True)
+    cache_creation_tokens: int = Field(default=0, ge=0, strict=True)
+
+    @property
+    def cache_tokens(self) -> int:
+        return self.cache_read_tokens + self.cache_creation_tokens
 
     @property
     def calls_tool(self) -> bool:

@@ -136,7 +136,13 @@ def test_a_turn_can_ask_for_a_delay() -> None:
     assert scenario.turns[0].delay_seconds == 0.5
 
 
-@pytest.mark.parametrize("delay", ["-1", "301", '"soon"', "NaN", "Infinity", "null"])
+@pytest.mark.parametrize("delay", ["330", "900"])
+def test_a_delay_can_hold_a_stream_past_a_300_second_idle_timeout(delay: str) -> None:
+    turn = '{"delay_seconds": ' + delay + ', "content": [{"type": "text", "text": "hi"}]}'
+    assert parse_scenario('{"turns": [' + turn + "]}").turns[0].delay_seconds == int(delay)
+
+
+@pytest.mark.parametrize("delay", ["-1", "901", '"soon"', "NaN", "Infinity", "null"])
 def test_a_delay_that_is_not_a_sensible_number_of_seconds_is_refused(delay: str) -> None:
     turn = '{"delay_seconds": ' + delay + ', "content": [{"type": "text", "text": "hi"}]}'
     text = '{"turns": [' + turn + "]}"
@@ -206,3 +212,23 @@ def test_a_scenario_directory_that_is_a_file_stops_the_fake(
     monkeypatch.setenv("FAKE_SCENARIO_DIR", str(path))
     with pytest.raises(NotADirectoryError):
         default_scenarios()
+
+
+def test_a_turn_reports_no_cache_tokens_unless_it_says_so() -> None:
+    (turn,) = parse_scenario(scenario({"content": [TEXT]})).turns
+    counts = (turn.cache_read_tokens, turn.cache_creation_tokens, turn.cache_tokens)
+    assert counts == (0, 0, 0)
+
+
+def test_a_turn_can_report_cache_tokens() -> None:
+    text = scenario({"content": [TEXT], "cache_read_tokens": 300, "cache_creation_tokens": 200})
+    (turn,) = parse_scenario(text).turns
+    counts = (turn.cache_read_tokens, turn.cache_creation_tokens, turn.cache_tokens)
+    assert counts == (300, 200, 500)
+
+
+@pytest.mark.parametrize("field", ["cache_read_tokens", "cache_creation_tokens"])
+@pytest.mark.parametrize("value", [-1, 1.5, "10", None, True])
+def test_a_cache_count_that_is_not_a_whole_number_is_refused(field: str, value: Any) -> None:
+    with pytest.raises(ValueError, match=field):
+        parse_scenario(scenario({"content": [TEXT], field: value}))

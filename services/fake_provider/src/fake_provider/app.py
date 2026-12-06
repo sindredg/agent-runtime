@@ -6,9 +6,10 @@ marker. A scenario with `turn_from` `last_call` picks the turn after the last
 tool call the fake issued for it instead. System messages inside `messages`
 count for neither. A request with `tool_choice` `none` gets the scenario's summary
 (`fake_provider.summary`). A request over the scenario's context window is
-refused with 400, before any turn is picked. It answers as a stream of
-server-sent events when the request sets `stream`, otherwise as one JSON
-message. Every request is kept in a log that tests read back as the record
+refused with 400, before any turn is picked. A request whose turn has more
+cache tokens than the request's input estimate is refused with 400 too. It
+answers as a stream of server-sent events when the request sets `stream`,
+otherwise as one JSON message. Every request is kept in a log that tests read back as the record
 of what the provider was really asked.
 
 `PUT /_fake/busy` makes it answer every request for one model, or for all,
@@ -58,6 +59,14 @@ MAX_BUSY_SECONDS = 3600
 HOSTS = ("fake-provider", "localhost", "127.0.0.1")
 # The error type the Claude API sends with each busy status.
 BUSY_ERRORS = {429: "rate_limit_error", 529: "overloaded_error"}
+# The usage fields of an answer the log keeps, so a test can add up a job's
+# tokens from the provider's side.
+LOGGED_USAGE = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
 
 
 class Busy(BaseModel):
@@ -266,6 +275,14 @@ def create_app(
                 f"scenario {name} has {len(scenario.turns)} turns;"
                 f" the request asks for turn {turn + 1}",
             )
+        cache = scenario.turns[turn].cache_tokens
+        if cache > estimate:
+            raise RequestError(
+                400,
+                "invalid_request_error",
+                f"scenario {name} turn {turn + 1} reports {cache} cache tokens;"
+                f" the request's input estimate is {estimate}",
+            )
         message = build_message(
             name,
             scenario,
@@ -298,6 +315,8 @@ def create_app(
             "received_at": datetime.now(UTC).isoformat(),
             "user_id": metadata.get("user_id") if isinstance(metadata, dict) else None,
             "anthropic_version": request.headers.get("anthropic-version"),
+            # The coding agent's CLI sends it on every request of a session.
+            "session_id": request.headers.get("x-claude-code-session-id"),
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
             # The hash of the bytes received, so a test can show that a request
@@ -321,14 +340,12 @@ def create_app(
         except RequestError as refused:
             entry.update(status=refused.status, error=refused.message)
             return error(refused.status, refused.kind, refused.message, request_id)
-        # What the answer counts, so a test can add up a job's tokens from
-        # the provider's side.
         entry.update(
             status=200,
             scenario=name,
             **place_of,
             response_id=message["id"],
-            usage={key: message["usage"][key] for key in ("input_tokens", "output_tokens")},
+            usage={key: message["usage"][key] for key in LOGGED_USAGE},
         )
 
         if not body.get("stream"):

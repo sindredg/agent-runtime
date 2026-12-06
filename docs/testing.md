@@ -34,9 +34,8 @@ flowchart LR
 | `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 
-- The integration and chaos suites never mock Postgres.
-- Integration tests run store and worker code as `runtime_app`, as the
-  stack does, so a missing right fails a test. The owner builds and
+- The integration and chaos suites never mock Postgres. Integration tests run store and worker code
+  as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
   migrates the test databases ([Database roles](database-roles.md)).
 - They stop before the first test unless every worker is on the fake
   provider ([The Claude API](claude-api.md)). The kill runs
@@ -58,8 +57,8 @@ flowchart LR
 A test that checks what happened outside a job does not read the job's own
 step log. It reads:
 
-- The request logs of the fake provider and the fake receiver, and the
-  fake tracker's or Gitea's list of issues.
+- The request logs of the fake provider (an answer's four token counts, and each request's `x-claude-code-session-id`
+  header as `session_id`) and the fake receiver, and the fake tracker's or Gitea's list of issues.
 - The `crash_worker` tool's log file, and a worker's container log.
 - The records of a stand-in provider or tool, and Docker's list of containers.
 - The Postgres log, and a canary file on the host in the escape suite.
@@ -98,7 +97,7 @@ and do nothing unless switched on.
 | `FAILPOINT_TOOL` | Limits the three tool failpoints to calls of one tool |
 | `FAILPOINT_SUMMARY=1` | Limits `after_model_request` to a summary request |
 | `CHAOS_TOOLS=1` | Offers the `crash_worker` tool, which logs a line and then ends the process |
-| `delay_seconds` in a scenario turn | The fake provider waits that long inside the stream |
+| `delay_seconds` in a scenario turn or summary | The fake provider waits that long inside the stream, up to 900 s |
 
 - The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,
   `after_tool_intent`, `after_tool_ran`, `after_tool_result`, `after_summary`.
@@ -132,6 +131,7 @@ result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void`
   from `system`, `tools` and `messages`, output from the answer's content.
   Output never passes `max_tokens`: a longer turn is cut, with that stop reason.
 - A request over the scenario's `context_window` gets 400 before any turn is picked.
+- A turn's `cache_read_tokens` and `cache_creation_tokens` (default 0) are reported and taken off `input_tokens`. A request whose turn has more than its input estimate gets 400.
 - `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
   ([Backoff](backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
 - The fake tracker stores up to 100,000 issues in memory and never merges
