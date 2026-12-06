@@ -10,7 +10,8 @@ upstream: the token before the body, then the body's size, read time,
 model, tools and content blocks. Its tokens are reserved before the call
 (ADR 0010): the request's byte bound plus its `max_tokens`, against the
 job's budget less what is spent, what is reserved by calls in flight, and
-what calls without a recorded answer may have cost.
+what calls without a recorded answer may have cost. A call that does not
+fit is refused, and the claim ends with the job failed.
 
 Every call is a fenced `model_request` step and a fenced `model_response`
 step. The upstream call runs in a task the claim owns, so a client that
@@ -48,7 +49,7 @@ from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENG
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
-from runtime.worker.budget import ALLOWANCE, max_tokens_within
+from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, max_tokens_within, over_budget
 from runtime.worker.halt import HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed
 
@@ -204,6 +205,14 @@ class ProxyFailed(Exception):
     def __init__(self, error: BaseException) -> None:
         super().__init__(str(error))
         self.error = error
+
+
+class OverBudget(Exception):
+    """A call of the claim was refused for the token budget: the job fails with `reason`."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
 
 
 def _is_count(value: Any) -> TypeIs[int]:
@@ -709,6 +718,9 @@ class ClaimState:
         self.tasks: set[asyncio.Task[None]] = set()
         # The first error of a call's task: the run ends the claim with it.
         self.failed: asyncio.Future[BaseException] = asyncio.get_running_loop().create_future()
+        # Set by the first budget refusal, before its 400 is sent, with the
+        # job's error: the run ends the claim and fails the job.
+        self.over_budget: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self.closing = False
         self._settled = asyncio.Event()
 
@@ -723,6 +735,21 @@ class ClaimState:
 
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
+
+    def out_of_budget(self, reason: str) -> Refused:
+        """The budget refusal. The claim ends, and the job fails with `reason`.
+
+        Logged each time: a coding agent that sends the call again shows.
+        At most REFUSAL_CAP such lines per claim, as each is counted.
+        """
+        if not self.over_budget.done():
+            self.over_budget.set_result(reason)
+        log.info("model call refused for the token budget", extra={"job_id": self.running.job.id})
+        return _invalid(BUDGET_TEXT)
+
+    def budget_failure(self) -> str | None:
+        """The job's error once a call was refused for the budget, else None."""
+        return self.over_budget.result() if self.over_budget.done() else None
 
     def refused(self) -> None:
         """Count one answer that was not 200. The cap ends the claim."""
@@ -866,21 +893,24 @@ async def _settled(task: asyncio.Future[Any]) -> None:
 
 
 async def watching[T](work: Callable[[], Coroutine[Any, Any, T]], state: ClaimState) -> T:
-    """Await `work()` unless a call of the claim fails first: then cancel it, wait for
-    its end, and raise ProxyFailed.
+    """Await `work()` unless a call of the claim fails or is refused for the budget first:
+    then cancel it, wait for its end, and raise ProxyFailed or OverBudget.
 
-    A complete result is kept, also when a call failed at the same moment.
-    The work is made here: a watch closed before its start leaves none behind.
+    A complete result is kept, also when a call ended the claim at the same
+    moment. The work is made here: a watch closed before its start leaves
+    none behind.
     """
     task = asyncio.ensure_future(work())
     try:
-        either: set[asyncio.Future[Any]] = {task, state.failed}
-        await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        ending: set[asyncio.Future[Any]] = {task, state.failed, state.over_budget}
+        await asyncio.wait(ending, return_when=asyncio.FIRST_COMPLETED)
     finally:
         # The work removes its containers when cancelled.
         await _settled(task)
     if task.cancelled():
-        raise ProxyFailed(state.failed.result())
+        if state.failed.done():
+            raise ProxyFailed(state.failed.result())
+        raise OverBudget(state.over_budget.result())
     return task.result()
 
 
@@ -1193,13 +1223,17 @@ class ModelProxy:
                 await state.settled()
                 continue
             if sent is None:
-                raise _invalid(BUDGET_TEXT)
+                raise state.out_of_budget(over_budget(used, budget, checked.bound))
             if (
                 sent < checked.max_tokens
                 and checked.thinking_budget is not None
                 and checked.thinking_budget >= sent
             ):
-                raise _invalid(BUDGET_TEXT)
+                raise state.out_of_budget(
+                    f"{BUDGET_FAILURE}: {used + others} of {budget} tokens used, and its"
+                    f" thinking budget of {checked.thinking_budget} is not below the {sent}"
+                    " output tokens left"
+                )
             state.reserve(call, checked.bound + sent)
             state.calls += 1
             call.number = state.calls

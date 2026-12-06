@@ -21,6 +21,8 @@ from typing import Any
 # Tokens the provider may add beyond the bytes it is sent: the system prompt
 # it builds around tool definitions, and the markers around each message.
 ALLOWANCE = 1024
+# How the error of a job whose next model call does not fit its budget begins.
+BUDGET_FAILURE = "the token budget does not cover the next model call"
 
 
 def _bytes(value: Any) -> int:
@@ -68,3 +70,8 @@ def max_tokens_within(budget: int, used: int, bound: int, wanted: int) -> int | 
     if left < 1:
         return None
     return min(wanted, left)
+
+
+def over_budget(used: int, budget: int, bound: int) -> str:
+    """The job's error when its next model call does not fit its token budget."""
+    return f"{BUDGET_FAILURE}: {used} of {budget} tokens used, and its input can take up to {bound}"

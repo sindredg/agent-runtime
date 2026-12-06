@@ -1092,6 +1092,146 @@ def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 
+# A budget refusal ends the claim, whatever else ends it at the same moment
+
+OVER = "the token budget does not cover the next model call: 990 of 1000 tokens used"
+# What the coding agent prints after the refusal's 400.
+REFUSED = INIT + b"\n" + result_line(is_error=True, text="API Error: 400") + b"\n"
+
+
+def refuse_for_the_budget(run: Run) -> None:
+    claim_of(run).out_of_budget(OVER)
+
+
+def failed_for_the_budget(run: Run, during: Any = None, **go: Any) -> None:
+    with pytest.raises(JobFailed) as failed:
+        run.go(during=during, **go)
+    assert str(failed.value) == OVER
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "budget"
+    assert run.proxy.claims == {}
+
+
+def test_a_budget_refusal_while_the_container_runs_removes_it_and_fails_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+
+    failed_for_the_budget(run, refused)
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
+
+
+class EndsAsItIsRefused(ClaudeCode):
+    """The coding agent exits on the refusal: its run ends in the step that refuses."""
+
+    async def _watched(self, workspace: Path, run: Any) -> Any:
+        ran = await super()._watched(workspace, run)
+        (state,) = self.proxy.claims.values()
+        state.out_of_budget(OVER)
+        return ran
+
+
+@pytest.mark.parametrize("stdout", [GOOD, REFUSED])
+def test_a_container_that_ends_as_its_call_is_refused_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str], stdout: bytes
+) -> None:
+    """Its own result, a success or the coding agent's error, does not decide."""
+    run = a_run(tmp_path, events, kind=EndsAsItIsRefused, stdout=stdout)
+    failed_for_the_budget(run)
+
+
+def test_a_stop_at_the_moment_of_a_budget_refusal_fails_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.stop.set()
+
+    failed_for_the_budget(run, both)
+
+
+@pytest.mark.parametrize("reason", list(HaltReason))
+def test_a_halt_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str], reason: HaltReason
+) -> None:
+    """A halted claim refuses every later call: the budget's refusal came first."""
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.halt.set(reason)
+
+    failed_for_the_budget(run, both)
+
+
+def test_a_call_failure_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        claim_of(run).fail(JobFailed("the coding agent's model calls were refused 100 times"))
+
+    failed_for_the_budget(run, both)
+
+
+class FailsAsItIsRefused(ClaudeCode):
+    """Docker fails the run in the step that refuses its call."""
+
+    async def _watched(self, workspace: Path, run: Any) -> Any:
+        await super()._watched(workspace, run)
+        (state,) = self.proxy.claims.values()
+        state.out_of_budget(OVER)
+        raise DockerError(409, "conflict")
+
+
+def test_a_docker_refusal_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, kind=FailsAsItIsRefused)
+    failed_for_the_budget(run)
+
+
+@pytest.mark.parametrize("error", [LeaseLost(JOB, 3), StoreUnreachable("the store")])
+def test_a_lost_lease_or_store_beside_a_budget_refusal_writes_no_end(
+    tmp_path: Path, events: list[str], error: Exception
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(type(error)):
+        run.go(during=both)
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_lease_lost_after_a_budget_refusal_writes_no_end(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.lease.mark_lost()
+
+    with pytest.raises(LeaseLost):
+        run.go(during=both)
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
 def test_the_claims_model_calls_end_before_its_end_is_written(
     tmp_path: Path, events: list[str]
 ) -> None:

@@ -31,7 +31,7 @@ from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.worker import model_proxy
-from runtime.worker.budget import ALLOWANCE
+from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, over_budget
 from runtime.worker.halt import Halt, HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
 from runtime.worker.lease import Lease
@@ -1432,7 +1432,7 @@ def test_an_answer_whose_content_cannot_be_stored_keeps_its_tokens() -> None:
 # The budget
 
 
-def test_a_call_that_does_not_fit_with_nothing_in_flight_is_refused_and_the_claim_goes_on() -> None:
+def test_a_call_that_does_not_fit_with_nothing_in_flight_is_refused_and_ends_the_claim() -> None:
     body = a_body()
     bound = bound_of(body)
 
@@ -1446,7 +1446,50 @@ def test_a_call_that_does_not_fit_with_nothing_in_flight_is_refused_and_the_clai
     assert not any(word in answered.error["message"] for word in RETRY_WORDS)
     assert claim.upstream.sent == []
     assert claim.writer.steps == []
+    # The job's error, as the agent kind words it. Not a failed call.
+    assert claim.state.budget_failure() == over_budget(50, bound + 50, bound)
     assert claim.state.failure() is None
+
+
+def test_each_budget_refusal_is_logged_with_its_job(caplog: pytest.LogCaptureFixture) -> None:
+    body = a_body()
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream(), budget=bound_of(body))
+        await ask(claim, raw(body))
+        await ask(claim, raw(body))
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        in_loop(scenario)
+    line = "model call refused for the token budget"
+    refused = [record for record in caplog.records if record.getMessage() == line]
+    assert [getattr(record, "job_id", None) for record in refused] == [JOB, JOB]
+
+
+def test_the_claim_is_ended_for_the_budget_before_the_refusal_is_sent() -> None:
+    body = a_body()
+    bound = bound_of(body)
+    seen: list[str | None] = []
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream(), budget=bound)
+        real = claim.proxy
+
+        async def app(scope: dict[str, Any], receive: Any, send: Any) -> None:
+            async def sending(message: dict[str, Any]) -> None:
+                if message["type"] == "http.response.start":
+                    seen.append(claim.state.budget_failure())
+                await send(message)
+
+            await real(scope, receive, sending)
+
+        claim.proxy = app  # type: ignore[assignment]
+        await ask(claim, raw(body))
+
+    in_loop(scenario)
+    (reason,) = seen
+    assert reason is not None
+    assert reason.startswith(BUDGET_FAILURE)
 
 
 def test_the_output_limit_is_lowered_to_what_is_left() -> None:
@@ -1468,12 +1511,16 @@ def test_a_thinking_budget_not_below_the_lowered_limit_is_refused() -> None:
     body = a_body(thinking={"type": "enabled", "budget_tokens": 600})
     bound = bound_of(body)
 
-    async def scenario() -> Answered:
+    async def scenario() -> tuple[Answered, Claim]:
         claim = a_claim(Upstream(), budget=bound + 1000, tokens_used=400)
-        return await ask(claim, raw(body))
+        return await ask(claim, raw(body)), claim
 
-    answered = in_loop(scenario)
+    answered, claim = in_loop(scenario)
     assert (answered.status, answered.error["message"]) == (400, BUDGET_TEXT)
+    assert claim.state.budget_failure() == (
+        f"{BUDGET_FAILURE}: 400 of {bound + 1000} tokens used, and its thinking budget of"
+        " 600 is not below the 600 output tokens left"
+    )
 
 
 def test_cache_tokens_count_against_the_budget() -> None:

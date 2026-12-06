@@ -49,7 +49,7 @@ from runtime.tools.base import AnyTool, Tool, ToolCall, ToolRegistry, ToolResult
 from runtime.tools.sandboxed import SandboxTool
 from runtime.worker import backoff
 from runtime.worker.approval import DENIED, DENIED_RERUN, gate_reason, not_offered
-from runtime.worker.budget import input_bound, max_tokens_within
+from runtime.worker.budget import input_bound, max_tokens_within, over_budget
 from runtime.worker.halt import Halt
 from runtime.worker.held_job import (
     CUT,
@@ -661,10 +661,7 @@ async def _loop(
             max_tokens = max_tokens_within(job.token_budget, used, bound, settings.max_tokens)
             if max_tokens is None:
                 # Before the request step: a call that is not made leaves none.
-                raise JobFailed(
-                    f"the token budget does not cover the next model call: {used} of"
-                    f" {job.token_budget} tokens used, and its input can take up to {bound}"
-                )
+                raise JobFailed(over_budget(used, job.token_budget, bound))
             request = ModelRequest(
                 model=model,
                 max_tokens=max_tokens,

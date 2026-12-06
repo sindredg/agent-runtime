@@ -14,10 +14,11 @@ container is made. On that port the worker's model proxy serves the coding
 agent's model calls, under a token of the claim (ADR 0048).
 
 The worker removes its own container, then the guard, on cancel, deadline,
-stop, a lost lease and at the end. Without a worker, `timeout` in the
-container ends it at the job's deadline, and the guard ends by itself
-soon after. `timeout` is the container's PID 1: the coding agent cannot stop
-it with a signal (ADR 0044), nor slow it with a scheduling call (ADR 0045).
+stop, a lost lease, a model call refused for the token budget and at the
+end. Without a worker, `timeout` in the container ends it at the job's
+deadline, and the guard ends by itself soon after. `timeout` is the
+container's PID 1: the coding agent cannot stop it with a signal (ADR 0044),
+nor slow it with a scheduling call (ADR 0045).
 
 The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
@@ -64,6 +65,7 @@ from runtime.sandbox.runner import (
 from runtime.scope import Allowed, Network, Resolved
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
+from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES, JobStatus
@@ -76,6 +78,7 @@ from runtime.worker.held_job import (
     HeldJob,
     JobFailed,
     Outcome,
+    StoreUnreachable,
     cut,
     hold,
     race,
@@ -85,7 +88,14 @@ from runtime.worker.held_job import (
     stored,
 )
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import ClaimState, ModelProxy, ProxyFailed, agent_env, watching
+from runtime.worker.model_proxy import (
+    ClaimState,
+    ModelProxy,
+    OverBudget,
+    ProxyFailed,
+    agent_env,
+    watching,
+)
 from runtime.worker.workspace import (
     holds_regular_file,
     open_workspace,
@@ -435,6 +445,16 @@ async def _settled(task: asyncio.Future[Any]) -> None:
         raise asyncio.CancelledError
 
 
+def _lost(error: BaseException | None, state: ClaimState) -> bool:
+    """Whether the claim lost its lease or the store: by `error`, or by a call's failure."""
+    errors = [error, state.failure()]
+    if isinstance(error, ProxyFailed):
+        errors.append(error.error)
+    return state.running.lease.lost or any(
+        isinstance(each, LeaseLost | StoreUnreachable) for each in errors
+    )
+
+
 def _oom_killed(info: dict[str, Any]) -> bool:
     state = info.get("State")
     return isinstance(state, dict) and state.get("OOMKilled") is True
@@ -703,18 +723,29 @@ class ClaudeCode:
         The calls end before the run's end is written: waited for up to
         their limit, then cancelled. Raises ProxyFailed when a call failed
         in a way that ends the claim.
+
+        A budget refusal raises OverBudget, whatever else ended the claim:
+        the container's own end, a stop, a halt, a Docker error or another
+        call's failure. Only a lost lease or store comes before it, as
+        nothing can be written then. A halt, a stop or a lost lease refuses
+        every later call, so a refusal for the budget came before them.
         """
         try:
-            done, ran = await race(
-                watching(partial(self._watched, workspace, container), state),
-                lease=running.lease,
-                halt=running.halt,
-                stop=running.stop,
-            )
-        except BaseException:
-            await state.close()
+            try:
+                done, ran = await race(
+                    watching(partial(self._watched, workspace, container), state),
+                    lease=running.lease,
+                    halt=running.halt,
+                    stop=running.stop,
+                )
+            finally:
+                await state.close()
+        except Exception as raised:
+            if (reason := state.budget_failure()) is not None and not _lost(raised, state):
+                raise OverBudget(reason) from raised
             raise
-        await state.close()
+        if (reason := state.budget_failure()) is not None and not _lost(None, state):
+            raise OverBudget(reason)
         if (error := state.failure()) is not None:
             raise ProxyFailed(error)
         return done, ran
@@ -851,6 +882,9 @@ class ClaudeCode:
         )
         try:
             done, ran = await self._raced(workspace, container, running, state)
+        except OverBudget as refused:
+            await ended("budget")
+            raise JobFailed(refused.reason) from None
         except ProxyFailed as failed:
             if isinstance(failed.error, JobFailed | Dropped):
                 await ended("proxy")
