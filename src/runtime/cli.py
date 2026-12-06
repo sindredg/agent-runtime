@@ -153,7 +153,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="print a succeeded job's final answer in full",
         description=(
             "Prints the text of the job's last model response, the answer it ended with,"
-            " whole and with its line breaks. Characters a terminal would act on are shown"
+            " whole and with its line breaks. For a claude_code job, the coding agent's"
+            " result. Characters a terminal would act on are shown"
             " as ?. A job that has not succeeded has no final answer: exit status 2."
         ),
     )
@@ -521,12 +522,19 @@ def _logs(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int:
 
 def _answer(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int:
     """The text of the last model response. A job succeeds only on a response
-    that ends its turn, so for a succeeded job that response is the answer."""
-    status = _job(client, args.job_id)["status"]
+    that ends its turn, so for a succeeded job that response is the answer.
+
+    A `claude_code` job's answer is the coding agent's result, from the
+    last `container_ended` step: its model responses include side calls.
+    """
+    job = _job(client, args.job_id)
+    status = job["status"]
     if status != "succeeded":
         raise CommandError(
             f"the job is {one_line(str(status))}: only a succeeded job has an answer"
         )
+    if job.get("kind") == "claude_code":
+        return _agent_result(client, args.job_id, out)
     final = None
     for step in _steps(client, args.job_id):
         if step["kind"] == "model_response":
@@ -540,6 +548,18 @@ def _answer(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int
     if not text:
         raise CommandError("the job's last model response has no text")
     print(_text(text), file=out)
+    return 0
+
+
+def _agent_result(client: httpx2.Client, job_id: str, out: TextIO) -> int:
+    ended = None
+    for step in _steps(client, job_id):
+        if step["kind"] == "container_ended":
+            ended = step
+    result = ended["payload"].get("result") if ended is not None else None
+    if not isinstance(result, str) or not result:
+        raise CommandError("the job's log has no result of the coding agent")
+    print(_text(result), file=out)
     return 0
 
 

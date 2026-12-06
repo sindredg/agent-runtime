@@ -4,18 +4,28 @@ import asyncio
 import dataclasses
 import ipaddress
 import os
+import signal
 import socket
+import time
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from runtime.config import WorkerConfig
+from runtime.config import CLAUDE_CODE_STOP_SECONDS, STOP_MARGIN_SECONDS, WorkerConfig
 from runtime.sandbox.docker import SandboxError
 from runtime.scope import FIXED_DENY
+from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step
 from runtime.worker import __main__ as worker_main
 from runtime.worker.claude_code import ClaudeCode, ModelPath
+from runtime.worker.halt import Halt
+from runtime.worker.held_job import HeldJob
+from runtime.worker.lease import Lease
 
 ENV = {"DATABASE_URL": "postgresql://u:p@127.0.0.1:9/none", "MODEL": "m", "ANTHROPIC_API_KEY": "k"}
 
@@ -63,6 +73,11 @@ def test_a_worker_without_a_sandbox_needs_no_docker_socket(
 class Engine:
     async def dispose(self) -> None:
         return None
+
+
+def local_port(address: Any, port: int) -> socket.socket:
+    """The proxy's socket on a free local port, in place of the models address."""
+    return socket.create_server(("127.0.0.1", 0))
 
 
 @pytest.mark.parametrize(("trigger", "asked"), [("3000", True), ("", False)])
@@ -205,6 +220,7 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
     monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
     monkeypatch.setattr(worker_main, "model_path", path)
+    monkeypatch.setattr(worker_main, "bind", local_port)
     monkeypatch.setattr(worker_main, "keep_sweeping", sweeping)
     monkeypatch.setattr(worker_main, "work", working)
     monkeypatch.setattr(worker_main, "keep_alive", idle)
@@ -323,3 +339,174 @@ def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
     started = worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE}))
     with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
         asyncio.run(asyncio.wait_for(started, 30))
+
+
+# The model proxy of a `claude_code` worker (ADR 0048)
+
+
+def a_claude_code_start(monkeypatch: pytest.MonkeyPatch, **replaced: Any) -> None:
+    """Patch the start of a claude_code worker so that it runs without Docker or a database."""
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    async def idle(*args: Any, **named: Any) -> None:
+        return None
+
+    async def path(docker: Any, **named: Any) -> ModelPath:
+        return ModelPath("guard:dev", "models", ipaddress.IPv4Address("10.9.0.2"), 8081, FIXED_DENY)
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "model_path", path)
+    for name in ("keep_sweeping", "work", "keep_alive", "keep_failing_overdue"):
+        monkeypatch.setattr(worker_main, name, idle)
+    for name, value in replaced.items():
+        monkeypatch.setattr(worker_main, name, value)
+
+
+def test_a_model_port_that_cannot_be_bound_stops_the_start_before_any_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    claimed: list[bool] = []
+
+    def taken(address: Any, port: int) -> socket.socket:
+        raise OSError(98, "Address already in use")
+
+    async def working(*args: Any, **named: Any) -> None:
+        claimed.append(True)
+
+    a_claude_code_start(monkeypatch, bind=taken, work=working)
+    with pytest.raises(OSError, match="Address already in use"):
+        asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+    assert claimed == []
+
+
+def test_the_model_proxy_serves_before_the_first_claim_and_stops_after_the_work(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: dict[str, Any] = {}
+    bound: list[socket.socket] = []
+
+    def local(address: Any, port: int) -> socket.socket:
+        bound.append(local_port(address, port))
+        return bound[0]
+
+    async def working(*args: Any, claude_code: Any = None, **named: Any) -> None:
+        port = bound[0].getsockname()[1]
+        reader, writer = await asyncio.open_connection("127.0.0.1", port)
+        writer.write(b"GET /v1/models HTTP/1.1\r\nhost: x\r\n\r\n")
+        await writer.drain()
+        seen["answer"] = await reader.readline()
+        writer.close()
+        await writer.wait_closed()
+
+    a_claude_code_start(monkeypatch, bind=local, work=working)
+    asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+
+    assert seen["answer"] == b"HTTP/1.1 404 Not Found\r\n"
+    # Closed at the end: the port is free again.
+    assert bound[0].fileno() == -1
+
+
+def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """uvicorn's own handlers would take SIGTERM from the worker. The worker then stops
+    within its stop time, the held call ended."""
+    seen: dict[str, Any] = {}
+    bound: list[socket.socket] = []
+
+    def local(address: Any, port: int) -> socket.socket:
+        bound.append(local_port(address, port))
+        return bound[0]
+
+    async def scenario() -> float:
+        called = asyncio.Event()
+
+        async def hang(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+            # The provider takes the call and never answers.
+            called.set()
+            await reader.read()
+            writer.close()
+
+        upstream = await asyncio.start_server(hang, "127.0.0.1", 0)
+        url = f"http://127.0.0.1:{upstream.sockets[0].getsockname()[1]}"
+
+        async def working(*args: Any, stop: asyncio.Event, claude_code: Any, **named: Any) -> None:
+            proxy = claude_code.proxy
+            lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=time.monotonic())
+            running = HeldJob(a_job(), lease, Halt(JOB), stop, Steps(), [])  # type: ignore[arg-type]
+            state = proxy.register(running, "m")
+            body = b'{"model": "m", "max_tokens": 10, "stream": true, "messages": []}'
+            reader, writer = await asyncio.open_connection("127.0.0.1", bound[0].getsockname()[1])
+            writer.write(
+                b"POST /v1/messages HTTP/1.1\r\nhost: x\r\ncontent-type: application/json\r\n"
+                b"x-api-key: " + state.token.encode() + b"\r\n"
+                b"content-length: " + str(len(body)).encode() + b"\r\n\r\n" + body
+            )
+            await writer.drain()
+            async with asyncio.timeout(10):
+                await called.wait()
+            seen["signalled"] = time.monotonic()
+            os.kill(os.getpid(), signal.SIGTERM)
+            async with asyncio.timeout(5):
+                await stop.wait()
+            seen["stopped"] = time.monotonic()
+            # As the claim's run does once it sees the stop.
+            await state.close()
+            proxy.unregister(state)
+            async with asyncio.timeout(10):
+                seen["answer"] = await reader.readline()
+            writer.close()
+
+        a_claude_code_start(monkeypatch, bind=local, work=working)
+        env = {**ENV, **CLAUDE_CODE, "ANTHROPIC_BASE_URL": url}
+        try:
+            await worker_main.run(WorkerConfig.from_env(env))
+        finally:
+            upstream.close()
+        return time.monotonic()
+
+    ended = asyncio.run(scenario())
+
+    assert seen["stopped"] - seen["signalled"] < 1
+    # The held call was cut: no 200 was ever sent, so it gets the stop's refusal.
+    assert seen["answer"] == b"HTTP/1.1 503 Service Unavailable\r\n"
+    assert ended - seen["signalled"] < CLAUDE_CODE_STOP_SECONDS + STOP_MARGIN_SECONDS
+
+
+class Steps:
+    """Takes the claim's steps and keeps none."""
+
+    tokens_added = 0
+
+    async def append(self, kind: Any, payload: Any, *, tokens: int = 0) -> Any:
+        return Step(JOB, 1, kind, payload, 3, datetime.now(UTC))
+
+
+JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
+
+
+def a_job() -> Job:
+    now = datetime.now(UTC)
+    return Job(
+        id=JOB,
+        status=JobStatus.RUNNING,
+        spec={"prompt": "Build it."},
+        token_budget=100_000,
+        tokens_used=0,
+        deadline=now + timedelta(hours=1),
+        not_before=None,
+        lease_owner="w",
+        lease_expires_at=None,
+        lease_epoch=3,
+        takeovers=0,
+        cancel_requested=False,
+        error=None,
+        created_at=now,
+    )

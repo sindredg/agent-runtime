@@ -27,6 +27,7 @@ from runtime.config import (
     MODEL_PROXY_PORT,
     STOP_MARGIN_SECONDS,
     ClaudeCodeConfig,
+    ProviderConfig,
     SandboxConfig,
 )
 from runtime.provider.messages import AnthropicProvider
@@ -48,6 +49,7 @@ from runtime.worker.claude_code import (
     run_claude_code_job,
 )
 from runtime.worker.loop import work
+from runtime.worker.model_proxy import ModelProxy
 
 from .conftest import REPO_ROOT, Stack, database_now, expire_lease
 from .test_sandbox import SOCKET, docker_cli, our_containers, running
@@ -57,6 +59,8 @@ STUB = "agent-runtime-claude-stub:test"
 TASK = "Build it."
 SESSIONS = Path(".home/.claude/projects/-workspace")
 GUARD_IMAGE = os.environ.get("GUARD_IMAGE", "agent-runtime-guard:dev")
+# The model proxy's upstream. The stub makes no model call.
+UNCALLED = ProviderConfig(api_key="not-a-key", base_url=None, model="stub-model", max_tokens=1)
 # The worker's ports in the stand-in: the one the path opens, and one more.
 OTHER_PORT = MODEL_PROXY_PORT + 1
 LISTEN = (
@@ -198,7 +202,14 @@ class Claude:
     ) -> ClaudeCode:
         config = ClaudeCodeConfig(image=image, memory=memory_mib * MIB, **limits)
         user = f"{os.getuid()}:{os.getgid()}"
-        return kind(docker, config, volume=self.volume, user=user, path=self.worker_path)
+        return kind(
+            docker,
+            config,
+            volume=self.volume,
+            user=user,
+            path=self.worker_path,
+            proxy=ModelProxy(UNCALLED),
+        )
 
     def settings(self, **changes: Any) -> AgentSettings:
         return self.stack.settings("stub-model", **changes)

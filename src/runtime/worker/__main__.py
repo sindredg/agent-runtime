@@ -24,6 +24,7 @@ from runtime.tools.trackers import tracker_for
 from runtime.worker.agent import AgentSettings
 from runtime.worker.claude_code import ClaudeCode, check_same_user, model_path
 from runtime.worker.loop import keep_alive, keep_failing_overdue, work
+from runtime.worker.model_proxy import ModelProxy, Server, bind, shut, start, watch
 from runtime.worker.notify import keep_notifying
 from runtime.worker.sweep import keep_sweeping
 
@@ -117,6 +118,8 @@ async def run(config: WorkerConfig) -> None:
             )
         sandbox = Sandbox(docker, sandbox_settings)
     claude_code: ClaudeCode | None = None
+    proxy: ModelProxy | None = None
+    listening: socket.socket | None = None
     if (
         JobKind.CLAUDE_CODE in config.kinds
         and docker is not None
@@ -139,6 +142,11 @@ async def run(config: WorkerConfig) -> None:
             "claude_code path set",
             extra={"address": str(path.address), "port": path.port, "network": path.network},
         )
+        # Bound here, before any claim: a port that cannot be bound stops the
+        # worker's start as an ordinary error (ADR 0048).
+        listening = bind(path.address, path.port)
+        # The provider's key goes to the proxy, never to a container.
+        proxy = ModelProxy(config.provider)
         # The same client: one Docker daemon for the tool calls and the jobs' containers.
         claude_code = ClaudeCode(
             docker,
@@ -146,13 +154,21 @@ async def run(config: WorkerConfig) -> None:
             volume=config.sandbox.settings.volume,
             user=config.sandbox.settings.user,
             path=path,
+            proxy=proxy,
         )
     if config.failpoint or config.chaos_log_dir:
         log.warning(
             "chaos settings are on; this worker is for failure tests",
             extra={"failpoint": config.failpoint, "chaos_tools": bool(config.chaos_log_dir)},
         )
+    server: Server | None = None
+    serving: asyncio.Task[None] | None = None
     try:
+        if proxy is not None and listening is not None:
+            # Outside the task group: it serves until the work has ended,
+            # and the claims' calls with it.
+            server = proxy.server()
+            serving = await start(server, listening)
         async with asyncio.TaskGroup() as tasks:
             tasks.create_task(keep_alive(config.alive_file, stop, ALIVE_INTERVAL_SECONDS))
             tasks.create_task(
@@ -163,7 +179,7 @@ async def run(config: WorkerConfig) -> None:
             tasks.create_task(keep_failing_overdue(engine, stop))
             if config.notify_url is not None:
                 tasks.create_task(keep_notifying(engine, config.notify_url, stop))
-            tasks.create_task(
+            working = tasks.create_task(
                 work(
                     engine,
                     provider,
@@ -180,7 +196,16 @@ async def run(config: WorkerConfig) -> None:
                     claude_code=claude_code,
                 )
             )
+            if serving is not None:
+                # A proxy that stops serving ends the worker.
+                tasks.create_task(watch(serving, working))
     finally:
+        if server is not None and serving is not None:
+            await shut(server, serving)
+        if proxy is not None:
+            await proxy.aclose()
+        if listening is not None:
+            listening.close()
         if docker is not None:
             await docker.aclose()
         await provider.aclose()

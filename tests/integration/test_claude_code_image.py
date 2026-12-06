@@ -49,10 +49,11 @@ from runtime.worker.claude_code import (
     container_name,
     prepare_start,
 )
+from runtime.worker.model_proxy import ModelProxy
 from runtime.worker.workspace import prepare_workspace
 
 from .conftest import REPO_ROOT
-from .test_claude_code_job import compose_service
+from .test_claude_code_job import UNCALLED, compose_service
 from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import stub_image as stub_image
 from .test_claude_code_job import worker_path as worker_path
@@ -204,7 +205,14 @@ class Real:
     def runner(self, docker: Docker, image: str | None = None, **limits: Any) -> ClaudeCode:
         config = ClaudeCodeConfig(image=image or self.image, **limits)
         user = f"{os.getuid()}:{os.getgid()}"
-        return ClaudeCode(docker, config, volume=self.volume, user=user, path=self.worker_path)
+        return ClaudeCode(
+            docker,
+            config,
+            volume=self.volume,
+            user=user,
+            path=self.worker_path,
+            proxy=ModelProxy(UNCALLED),
+        )
 
     def workspace(self, files: dict[str, str] | None = None) -> uuid.UUID:
         job_id = uuid.uuid4()

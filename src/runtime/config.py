@@ -26,10 +26,13 @@ from runtime.store.kinds import DEFAULT_KINDS, JobKind
 # stop, but the intent before the call, the result after it and the release
 # of the job are written in that time.
 STOP_MARGIN_SECONDS = 5.0
+# Seconds the worker's model proxy gives its open connections at a stop,
+# once the claim's calls have ended (ADR 0048).
+MODEL_PROXY_SHUTDOWN_SECONDS = 5.0
 # Seconds a stop of a `claude_code` job needs for its containers, besides the
 # steps: a create in flight is waited for, then the container is removed,
-# then its guard.
-CLAUDE_CODE_STOP_SECONDS = 3 * REQUEST_TIMEOUT
+# then its guard. Then the model proxy shuts down.
+CLAUDE_CODE_STOP_SECONDS = 3 * REQUEST_TIMEOUT + MODEL_PROXY_SHUTDOWN_SECONDS
 
 
 class ConfigError(Exception):
@@ -415,7 +418,8 @@ def _check_claude_code(
         # and the job released.
         raise ConfigError(
             f"a stop of a claude_code job can take {CLAUDE_CODE_STOP_SECONDS:g} s for its"
-            f" containers and {STOP_MARGIN_SECONDS:g} s for the steps: more than"
+            f" containers and the model proxy, and {STOP_MARGIN_SECONDS:g} s for the steps:"
+            " more than"
             f" STOP_GRACE_SECONDS ({stop_grace_seconds:g})"
         )
 
