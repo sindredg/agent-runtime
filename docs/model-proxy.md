@@ -16,14 +16,13 @@ is made until the claim's calls end. The real key is in no part of its body.
 
 ## One call, in order
 
-1. Only `POST /v1/messages`. Anything else gets 404.
-2. The token from `x-api-key` or `Authorization: Bearer`, before the body is read.
-3. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-4. In one of the worker's 4 check processes: parse, check, bound, and build the
+1. Only `POST /v1/messages` (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
+3. In one of the worker's 4 check processes: parse, check, bound, and build the
    bytes sent upstream. The slot is held until the check ends, client gone or not.
-5. Reserve the call's tokens, or wait for a call in flight, or refuse.
-6. In a task the claim owns: the `model_request` step, then the provider.
-7. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
+4. Reserve the call's tokens, or wait for a call in flight, or refuse.
+5. In a task the claim owns: the `model_request` step, then the provider.
+6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
    answer read (up to 64 MiB), the `model_response` step, then the events.
 
 A body is refused (400) for:
@@ -50,6 +49,7 @@ A header value outside printable ASCII is a counted 400. Upstream go only
 | Open connections in all | 32. A new one is closed at once. |
 | Request headers complete | 10 s from the connection's start, or from a later request's first byte |
 | An idle connection between requests | 75 s |
+| An answer sent before the body was read | Closes the connection |
 
 ## The budget
 
@@ -71,14 +71,14 @@ reserved = bound + max_tokens of each call in flight
   sum over its `usage.iterations` when that is larger.
 - `max_tokens` is lowered to what fits. A call that fits only once a call in
   flight settles waits for it. With nothing in flight it is refused.
-- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it is refused.
+- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it waits the same way.
 - Unanswered: a `model_request` with no `model_response` naming it, counted
   at its bound and `max_tokens`. The agent may send that call again itself.
 - Unrecorded: a call of this claim whose `model_response` was not written.
 
-A budget refusal ends the claim: the container goes, `container_ended` says
-`budget`, and the job fails with the budget reason. Whatever else ends the
-claim at that moment, the budget decides, unless the lease or store is lost.
+A budget refusal ends the claim: every later call is refused, the container goes,
+`container_ended` says `budget`, and the job fails with the budget reason. Whatever
+else ends the claim at that moment, the budget decides, unless the lease or store is lost.
 
 ## Refusals
 
@@ -107,6 +107,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
 | `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
+- `session_id` is the container's own header, as sent.
 - An error answer, or a call that never reached the provider, is recorded
   with `error_type` and 0 tokens.
 - Any other transport error, a 200 not an event stream, a cut answer or
@@ -126,8 +127,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## End to end
 
-`tests/integration/test_claude_code_limits.py` runs the real image on the fake
-through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record yet.
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record yet.
 
 - Over the budget: the fake's tokens within it and equal to `tokens_used`; one call refused; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
@@ -145,6 +145,6 @@ through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record y
 - The bound is a few times the real input: a budget is spent early.
 - No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
-- Whether the real CLI sends the job's model name unchanged is not verified.
+- The real CLI ran only on the fake's model names: a real name sent unchanged is not verified.
 - The proxy is a listening surface in the worker, reached only through the
   [guard](claude-code-jobs.md#the-network).

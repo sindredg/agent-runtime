@@ -38,6 +38,7 @@ from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from typing import Any, TypeIs
 from urllib.parse import parse_qsl
+from uuid import UUID
 
 import httpx2
 import uvicorn
@@ -700,6 +701,10 @@ class Call:
         self.answer(Reply(200, body=None) if self.opened.done() else _refusal(refused))
 
 
+def _log_budget_refusal(job_id: UUID) -> None:
+    log.info("model call refused for the token budget", extra={"job_id": job_id})
+
+
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
@@ -744,7 +749,7 @@ class ClaimState:
         """
         if not self.over_budget.done():
             self.over_budget.set_result(reason)
-        log.info("model call refused for the token budget", extra={"job_id": self.running.job.id})
+        _log_budget_refusal(self.running.job.id)
         return _invalid(BUDGET_TEXT)
 
     def budget_failure(self) -> str | None:
@@ -765,6 +770,9 @@ class ClaimState:
         if running.halt.reason is not None:
             text = DEADLINE_TEXT if running.halt.reason is HaltReason.DEADLINE else CANCEL_TEXT
             return _invalid(text)
+        if self.over_budget.done():
+            # Refused for the budget: the claim is ending.
+            return _invalid(BUDGET_TEXT)
         if running.stop.is_set() or self.closing:
             return Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return None
@@ -1215,24 +1223,30 @@ class ModelProxy:
         budget = state.running.job.token_budget
         while True:
             if (refused := state.ended()) is not None:
+                if str(refused) == BUDGET_TEXT:
+                    # A call sent again after the refusal shows in the log.
+                    _log_budget_refusal(state.running.job.id)
                 raise refused
             used = state.used()
             others = state.reserved
             sent = max_tokens_within(budget, used + others, checked.bound, checked.max_tokens)
-            if sent is None and others > 0:
+            # When `max_tokens` was lowered, its thinking budget must stay below it.
+            thinking = (
+                sent is not None
+                and sent < checked.max_tokens
+                and checked.thinking_budget is not None
+                and checked.thinking_budget >= sent
+            )
+            if (sent is None or thinking) and others > 0:
                 await state.settled()
                 continue
             if sent is None:
                 raise state.out_of_budget(over_budget(used, budget, checked.bound))
-            if (
-                sent < checked.max_tokens
-                and checked.thinking_budget is not None
-                and checked.thinking_budget >= sent
-            ):
+            if thinking:
                 raise state.out_of_budget(
-                    f"{BUDGET_FAILURE}: {used + others} of {budget} tokens used, and its"
-                    f" thinking budget of {checked.thinking_budget} is not below the {sent}"
-                    " output tokens left"
+                    f"{BUDGET_FAILURE}: {used} of {budget} tokens used, and its thinking"
+                    f" budget of {checked.thinking_budget} is not below the {sent} output"
+                    " tokens left"
                 )
             state.reserve(call, checked.bound + sent)
             state.calls += 1

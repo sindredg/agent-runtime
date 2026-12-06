@@ -1523,6 +1523,51 @@ def test_a_thinking_budget_not_below_the_lowered_limit_is_refused() -> None:
     )
 
 
+def test_a_thinking_budget_that_fits_once_a_call_in_flight_settles_waits_then_goes() -> None:
+    """Lowered only by the first call's reservation: the second waits, the claim goes on."""
+    first_body = a_body()
+    second_body = a_body(thinking={"type": "enabled", "budget_tokens": 1000})
+    budget = bound_of(first_body) + 32000 + bound_of(second_body) + 500
+    gate = asyncio.Event()
+    small = sse(a_message(input_tokens=50, output_tokens=10, cache_creation=0, cache_read=0))
+
+    async def scenario() -> tuple[Claim, Answered, Answered]:
+        claim = a_claim(Upstream(streamed(small, gate), streamed(small)), budget=budget)
+        first = asyncio.ensure_future(ask(claim, raw(first_body)))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        second = asyncio.ensure_future(ask(claim, raw(second_body)))
+        await asyncio.sleep(0.2)
+        # Beside the first, 500 output tokens are left: not above its thinking budget.
+        assert not second.done()
+        assert claim.state.budget_failure() is None
+        gate.set()
+        return claim, await first, await second
+
+    claim, first, second = in_loop(scenario)
+    assert (first.status, second.status) == (200, 200)
+    assert claim.state.budget_failure() is None
+    _, two = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert (two["tokens_used"], two["max_tokens"]) == (60, 32000)
+
+
+def test_every_call_after_a_budget_refusal_is_refused_and_not_sent() -> None:
+    """The claim is ending: a call that would fit is refused too, and counted."""
+    thinking = a_body(thinking={"type": "enabled", "budget_tokens": 600})
+
+    async def scenario() -> tuple[Claim, Answered, Answered]:
+        claim = a_claim(Upstream(), budget=bound_of(thinking) + 1000, tokens_used=400)
+        refused = await ask(claim, raw(thinking))
+        later = await ask(claim, raw(a_body()))
+        return claim, refused, later
+
+    claim, refused, later = in_loop(scenario)
+    assert (refused.status, later.status) == (400, 400)
+    assert later.error == {"type": "invalid_request_error", "message": BUDGET_TEXT}
+    assert claim.upstream.sent == []
+    assert claim.writer.steps == []
+    assert claim.state.refusals == 2
+
+
 def test_cache_tokens_count_against_the_budget() -> None:
     data = sse(a_message(input_tokens=100, output_tokens=20, cache_creation=3000, cache_read=4000))
 
