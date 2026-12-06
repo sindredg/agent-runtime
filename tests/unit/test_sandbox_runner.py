@@ -3,6 +3,7 @@
 import asyncio
 import dataclasses
 import ipaddress
+import math
 import socket
 import threading
 import time
@@ -60,6 +61,7 @@ class FakeDocker:
         self.calls: list[tuple[str, Any]] = []
         # A guard's token, by container name: its stream says it is ready.
         self.ready: dict[str, str] = {}
+        self.bodies: dict[str, dict[str, Any]] = {}
 
     async def _answer(self, request: str) -> None:
         if request in self.late:
@@ -71,6 +73,7 @@ class FakeDocker:
 
     async def create(self, name: str, config: dict[str, Any]) -> None:
         self.calls.append(("create", name))
+        self.bodies[name] = config
         for entry in config.get("Env", []):
             if entry.startswith("READY="):
                 self.ready[name] = entry.removeprefix("READY=")
@@ -391,6 +394,18 @@ def test_a_scoped_call_whose_removal_is_late_keeps_its_result_and_loses_only_the
     assert [name.split("-")[2] for name in started] == ["guard", "sandbox"]
     assert isinstance(outcome, Run), outcome
     assert (outcome.exit_code, outcome.dropped) == (0, None)
+
+
+def test_a_scoped_calls_guard_lives_until_its_command_must_have_ended() -> None:
+    scoped = settings(guard_image="guard:test", network="sandbox-net", timeout=30.4)
+    docker = FakeDocker()
+
+    asyncio.run(Sandbox(docker, scoped).run(JOB, 1, ["true"], Resolved(allowed=(), hosts=())))  # type: ignore[arg-type]
+
+    (guard,) = [body for name, body in docker.bodies.items() if "-guard-" in name]
+    # 15 + 10 + 30.4 + 2, rounded up.
+    assert f"LIFETIME={math.ceil(ends_within(scoped))}" in guard["Env"]
+    assert "LIFETIME=58" in guard["Env"]
 
 
 @pytest.mark.parametrize("value", ["1\n", "2\n", "3\n"])

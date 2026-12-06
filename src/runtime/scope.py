@@ -118,13 +118,26 @@ class Target(BaseModel):
         return tuple(sorted(ports))
 
 
+# The protocols a target's ports open: a scope's open both.
+PROTOCOLS = ("tcp", "udp")
+
+
 @dataclass(frozen=True, slots=True)
 class Allowed:
-    """One target as the rules see it: addresses, and the ports, None for all."""
+    """One target as the rules see it: addresses, the ports, None for all, and the
+    protocols those ports open."""
 
     host: str
     networks: tuple[Network, ...]
     ports: tuple[int, ...] | None
+    protocols: tuple[str, ...] = PROTOCOLS
+
+    def __post_init__(self) -> None:
+        if not self.protocols or not set(self.protocols) <= set(PROTOCOLS):
+            raise ValueError(f"protocols must be some of {', '.join(PROTOCOLS)}")
+        if self.ports is None and set(self.protocols) != set(PROTOCOLS):
+            # A rule without ports opens every protocol.
+            raise ValueError("protocols can be narrowed only with ports")
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,8 +235,10 @@ def ruleset(scope: Resolved, deny: Sequence[Network]) -> str:
                 output.append(f"{match} accept")
             else:
                 ports = ", ".join(str(port) for port in allowed.ports)
-                output.append(f"{match} tcp dport {{ {ports} }} accept")
-                output.append(f"{match} udp dport {{ {ports} }} accept")
+                output += [
+                    f"{match} {protocol} dport {{ {ports} }} accept"
+                    for protocol in allowed.protocols
+                ]
     output.append("counter name dropped drop")
     lines = [
         "table inet guard {",

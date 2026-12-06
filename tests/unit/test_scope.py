@@ -13,6 +13,7 @@ from runtime import scope as scope_module
 from runtime.sandbox.runner import LABEL, SandboxSettings, container_config, guard_config
 from runtime.scope import (
     FIXED_DENY,
+    Allowed,
     Resolved,
     ScopeRefused,
     Target,
@@ -173,6 +174,24 @@ def test_a_target_without_ports_allows_every_port() -> None:
     assert "ip daddr { 203.0.113.9/32 } accept" in rules
 
 
+def test_a_target_narrowed_to_tcp_opens_no_udp() -> None:
+    worker = Allowed("worker", (ipaddress.ip_network("10.9.0.2/32"),), (8081,), ("tcp",))
+    rules = [line.strip() for line in ruleset(Resolved((worker,), ()), DENY).splitlines()]
+
+    assert "ip daddr { 10.9.0.2/32 } tcp dport { 8081 } accept" in rules
+    assert not [rule for rule in rules if "udp" in rule]
+
+
+@pytest.mark.parametrize(
+    ("ports", "protocols"), [((80,), ()), ((80,), ("icmp",)), (None, ("tcp",))]
+)
+def test_protocols_that_cannot_be_ruled_are_refused(
+    ports: tuple[int, ...] | None, protocols: tuple[str, ...]
+) -> None:
+    with pytest.raises(ValueError, match="protocols"):
+        Allowed("x", (ipaddress.ip_network("10.9.0.2/32"),), ports, protocols)
+
+
 @pytest.mark.parametrize(
     "host",
     [
@@ -221,7 +240,7 @@ def test_the_count_of_dropped_packets_is_read_from_the_guard() -> None:
 def test_the_guard_has_net_admin_only_and_pins_the_names() -> None:
     resolved = Resolved(allowed=(), hosts=(("lab.example", ("203.0.113.7",)),))
 
-    config = guard_config(SETTINGS, JOB, 3, resolved, "token-1")
+    config = guard_config(SETTINGS, JOB, 3, resolved, "token-1", lifetime=95)
     host = config["HostConfig"]
 
     assert config["Image"] == "guard:test"
@@ -235,6 +254,7 @@ def test_the_guard_has_net_admin_only_and_pins_the_names() -> None:
     assert config["Labels"][LABEL] == "1"
     assert any(entry.startswith("RULES=table inet guard {") for entry in config["Env"])
     assert "READY=token-1" in config["Env"]
+    assert "LIFETIME=95" in config["Env"]
 
 
 def test_a_scoped_command_joins_its_guard_and_nothing_else_changes() -> None:
