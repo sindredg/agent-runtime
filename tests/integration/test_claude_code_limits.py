@@ -382,22 +382,21 @@ LARGE_BUDGET = 10_000_000
 def test_a_late_jobs_containers_are_gone_within_5_s_of_its_deadline(
     workers: Workers, run: int
 ) -> None:
-    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, Watch, Job | None]:
+    async def body(engine: AsyncEngine, docker: Docker) -> Job:
         job = await submit(engine, WAITS_MODEL, LARGE_BUDGET, DEADLINE_IN)
         try:
             seen = Watch(time.monotonic() + DEADLINE_IN + POLL_PAST)
             await watch(docker, engine, job.id, seen)
-            final = None if seen.gone_at is None else await until_final(engine, job.id, 60)
-            return job, seen, final
+            # Before the cleanup, whose wait would otherwise fail first.
+            assert seen.both_at is not None
+            assert seen.both_at < job.deadline
+            assert seen.gone_at is not None, f"still listed {POLL_PAST:g} s after the deadline"
+            assert (seen.gone_at - job.deadline).total_seconds() <= GONE_WITHIN
+            return await until_final(engine, job.id, 60)
         finally:
             await cancel_and_clear(engine, job.id)
 
-    job, seen, final = on_workers(workers, body)
-    assert seen.both_at is not None
-    assert seen.both_at < job.deadline
-    assert seen.gone_at is not None, f"still listed {POLL_PAST:g} s after the deadline"
-    assert (seen.gone_at - job.deadline).total_seconds() <= GONE_WITHIN
-    assert final is not None
+    final = on_workers(workers, body)
     assert (final.status, final.error) == (JobStatus.FAILED, DEADLINE_ERROR)
 
 
@@ -405,7 +404,7 @@ def test_a_late_jobs_containers_are_gone_within_5_s_of_its_deadline(
 def test_a_cancelled_jobs_containers_are_gone_within_5_s_of_the_cancel(
     workers: Workers, run: int
 ) -> None:
-    async def body(engine: AsyncEngine, docker: Docker) -> tuple[datetime, Watch, Job | None]:
+    async def body(engine: AsyncEngine, docker: Docker) -> Job:
         job = await submit(engine, WAITS_MODEL, LARGE_BUDGET, 600)
         try:
             seen = Watch(time.monotonic() + 300)
@@ -421,17 +420,15 @@ def test_a_cancelled_jobs_containers_are_gone_within_5_s_of_the_cancel(
                 asked_at = await database_now(conn)
             seen.until = time.monotonic() + POLL_PAST
             await watching
-            final = None if seen.gone_at is None else await until_final(engine, job.id, 60)
-            return asked_at, seen, final
+            # Before the cleanup, whose wait would otherwise fail first.
+            assert seen.both_at < asked_at
+            assert seen.gone_at is not None, f"still listed {POLL_PAST:g} s after the cancel"
+            assert (seen.gone_at - asked_at).total_seconds() <= GONE_WITHIN
+            return await until_final(engine, job.id, 60)
         finally:
             await cancel_and_clear(engine, job.id)
 
-    asked_at, seen, final = on_workers(workers, body)
-    assert seen.both_at is not None
-    assert seen.both_at < asked_at
-    assert seen.gone_at is not None, f"still listed {POLL_PAST:g} s after the cancel"
-    assert (seen.gone_at - asked_at).total_seconds() <= GONE_WITHIN
-    assert final is not None
+    final = on_workers(workers, body)
     assert final.status is JobStatus.CANCELLED
 
 
