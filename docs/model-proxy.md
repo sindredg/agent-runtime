@@ -1,10 +1,9 @@
 # The model proxy
 
 A worker of `claude_code` jobs serves its containers' model calls at
-`MODEL_PROXY_PORT` on its models address. It checks each call, keeps the
-job's token budget, records each call as fenced steps, and calls the
-provider with the real key ([ADR 0048](adr/0048-serve-a-claude-code-jobs-model-calls-from-its-worker.md)).
-The code is `worker/model_proxy.py`.
+`MODEL_PROXY_PORT` on its models address, in `worker/model_proxy.py`. It
+checks each call, keeps the job's budget, records fenced steps, and calls
+the provider with the real key ([ADR 0048](adr/0048-serve-a-claude-code-jobs-model-calls-from-its-worker.md)).
 
 ![The coding agent posts a call. The proxy checks the token, the body and the budget, writes model_request, and calls the provider. On a 200 the agent gets the status and pings. The proxy reads the whole answer, writes model_response, then sends the events.](diagrams/model-proxy-call.svg)
 
