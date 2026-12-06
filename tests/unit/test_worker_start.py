@@ -22,6 +22,7 @@ from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step
 from runtime.worker import __main__ as worker_main
+from runtime.worker import model_proxy
 from runtime.worker.claude_code import ClaudeCode, ModelPath
 from runtime.worker.halt import Halt
 from runtime.worker.held_job import HeldJob
@@ -411,6 +412,36 @@ def test_the_model_proxy_serves_before_the_first_claim_and_stops_after_the_work(
     assert seen["answer"] == b"HTTP/1.1 404 Not Found\r\n"
     # Closed at the end: the port is free again.
     assert bound[0].fileno() == -1
+
+
+def test_the_model_proxy_binds_the_address_and_port_of_the_models_path(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The values `model_path` found, not the configured port or any other address."""
+    asked: list[tuple[Any, int]] = []
+
+    async def path(docker: Any, **named: Any) -> ModelPath:
+        address = ipaddress.IPv4Address("10.9.0.77")
+        return ModelPath("guard:dev", "models", address, 18082, FIXED_DENY)
+
+    def local(address: Any, port: int) -> socket.socket:
+        asked.append((address, port))
+        return local_port(address, port)
+
+    a_claude_code_start(monkeypatch, bind=local, model_path=path)
+    asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+    assert asked == [(ipaddress.IPv4Address("10.9.0.77"), 18082)]
+
+
+def test_the_proxys_socket_listens_on_the_address_it_is_given_only() -> None:
+    sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+    try:
+        address, port = sock.getsockname()
+        assert address == "127.0.0.1"
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection(("127.0.0.2", port), timeout=2).close()
+    finally:
+        sock.close()
 
 
 def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(

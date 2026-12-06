@@ -150,9 +150,11 @@ FORWARDED_PREFIX = "x-stainless-"
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
 PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
-# Upstream statuses about the request itself: their message reaches the
-# client. Any other gets a fixed text.
+# Upstream statuses about the request itself, and the one message of theirs
+# that reaches the client: the coding agent acts on it. Any other gets a
+# fixed text, as others may name the account's state.
 REQUEST_ERRORS = frozenset({400, 413})
+PASSED_MESSAGE = "prompt is too long"
 SESSION_HEADER = "x-claude-code-session-id"
 # Transport errors that show the request never reached the provider: such a
 # call costs nothing. After any other, the provider may have taken it.
@@ -452,7 +454,7 @@ class Parsed:
     content: list[dict[str, Any]] = field(default_factory=list)
     # Blocks of a type not kept, and events that were not JSON.
     unparsed: int = 0
-    # A `message_stop` arrived.
+    # A `message_stop` arrived, after a `message_delta` with the output count.
     complete: bool = False
     stop_reason: str | None = None
     message_id: str | None = None
@@ -533,6 +535,8 @@ def parse_stream(data: bytes) -> Parsed:
     """
     parsed = Parsed()
     raw_usage: dict[str, Any] = {}
+    # The answer's output count is in its last `message_delta` only.
+    counted = False
     blocks: dict[int, dict[str, Any]] = {}
     partial: dict[int, list[str]] = {}
     for event in _events(data):
@@ -547,6 +551,7 @@ def parse_stream(data: bytes) -> Parsed:
                 parsed.model = _short(message.get("model"))
                 if isinstance(message.get("usage"), dict):
                     raw_usage = dict(message["usage"])
+            counted = False
         elif kind == "content_block_start":
             index, block = event.get("index"), event.get("content_block")
             if not isinstance(index, int) or not isinstance(block, dict):
@@ -571,8 +576,9 @@ def parse_stream(data: bytes) -> Parsed:
                     for name, value in event["usage"].items()
                     if value is not None or name == "output_tokens"
                 )
+                counted = counted or "output_tokens" in event["usage"]
         elif kind == "message_stop":
-            parsed.complete = True
+            parsed.complete = counted
         elif kind == "error":
             error = event.get("error")
             parsed.error_type = _short(error.get("type")) if isinstance(error, dict) else None
@@ -1022,8 +1028,10 @@ class ModelProxy:
                 http=Connection,
                 ws="none",
                 lifespan="off",
-                # The worker's own JSON log; no line per request.
+                # The worker's own JSON log; no line per request. A peer's
+                # malformed request is not worth a warning line: errors only.
                 log_config=None,
+                log_level=logging.ERROR,
                 access_log=False,
                 proxy_headers=False,
                 server_header=False,
@@ -1420,16 +1428,20 @@ class ModelProxy:
                 if 400 <= status < 500 and status != 429:
                     state.refused()
                 # The provider's text stays in the worker, as it may name the
-                # account; but for an error about the request itself, which
-                # the coding agent acts on ("prompt is too long").
+                # account, but for PASSED_MESSAGE.
                 passed = tuple(
                     (name, value)
                     for name, value in response.headers.items()
                     if name.lower() in PASSED_HEADERS
                 )
                 text = f"the provider refused the call (status {status})"
-                if status in REQUEST_ERRORS:
-                    text = _error_message(body) or text
+                message = _error_message(body)
+                if (
+                    status in REQUEST_ERRORS
+                    and message is not None
+                    and message.lower().startswith(PASSED_MESSAGE)
+                ):
+                    text = message
                 body = _error_body(_short(kind) or "api_error", text)
                 call.answer(Reply(status, (("content-type", "application/json"), *passed), body))
                 return

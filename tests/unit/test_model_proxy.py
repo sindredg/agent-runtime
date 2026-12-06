@@ -7,6 +7,7 @@ the fake provider and the database, is in
 """
 
 import asyncio
+import ipaddress
 import json
 import logging
 import threading
@@ -186,9 +187,9 @@ def streamed(data: bytes, gate: asyncio.Event | None = None) -> Answer:
     return answer
 
 
-def status(code: int, kind: str, **headers: str) -> Answer:
+def status(code: int, kind: str, message: str = "upstream says no", **headers: str) -> Answer:
     async def answer(request: httpx2.Request) -> httpx2.Response:
-        body = {"type": "error", "error": {"type": kind, "message": "upstream says no"}}
+        body = {"type": "error", "error": {"type": kind, "message": message}}
 
         async def chunks() -> AsyncIterator[bytes]:
             yield json.dumps(body).encode()
@@ -808,6 +809,39 @@ def test_a_null_input_count_in_the_last_delta_keeps_the_count_read_at_the_start(
     assert parse_stream(data).tokens == 50030
 
 
+def without_final_count(data: bytes, how: str) -> bytes:
+    """`data` with its last `message_delta` gone, or holding no output count."""
+    events = data.split(b"event: ")
+    (index,) = [i for i, part in enumerate(events) if part.startswith(b"message_delta")]
+    if how == "no delta":
+        del events[index]
+    else:
+        events[index] = events[index].replace(b'"usage": {"output_tokens": 20}', b'"usage": {}')
+    return b"event: ".join(events)
+
+
+@pytest.mark.parametrize("how", ["no delta", "no output count"])
+def test_a_stream_without_its_final_output_count_has_unknown_tokens(how: str) -> None:
+    data = without_final_count(sse(a_message()), how)
+    assert b"message_stop" in data
+    parsed = parse_stream(data)
+    assert not parsed.complete
+    assert parsed.tokens is None
+
+
+def test_a_call_whose_stream_has_no_final_output_count_counts_its_reservation() -> None:
+    data = without_final_count(sse(a_message()), "no delta")
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(data)))
+        await ask(claim, raw(a_body(max_tokens=100)))
+        return claim
+
+    claim = in_loop(scenario)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
+
+
 def test_a_missing_or_null_cache_count_is_0() -> None:
     message = a_message()
     del message["usage"]["cache_read_input_tokens"]
@@ -1049,21 +1083,28 @@ def test_a_call_is_a_request_step_then_a_response_step_then_the_answer_unchanged
     assert (claim.state.reserved, claim.state.in_flight, claim.state.unrecorded) == (0, 0, 0)
 
 
+TOO_LONG = "prompt is too long: 210000 tokens > 200000 maximum"
+CREDIT = "Your credit balance is too low to access the Anthropic API."
+
+
 @pytest.mark.parametrize(
-    ("code", "kind", "message"),
+    ("code", "kind", "sent", "message"),
     [
-        (400, "invalid_request_error", "upstream says no"),
-        (413, "request_too_large", "upstream says no"),
-        (429, "rate_limit_error", "the provider refused the call (status 429)"),
-        (529, "overloaded_error", "the provider refused the call (status 529)"),
-        (500, "api_error", "the provider refused the call (status 500)"),
+        (400, "invalid_request_error", TOO_LONG, TOO_LONG),
+        (400, "invalid_request_error", "Prompt Is Too Long", "Prompt Is Too Long"),
+        (413, "request_too_large", TOO_LONG, TOO_LONG),
+        (400, "invalid_request_error", CREDIT, "the provider refused the call (status 400)"),
+        (413, "request_too_large", "too big", "the provider refused the call (status 413)"),
+        (429, "rate_limit_error", TOO_LONG, "the provider refused the call (status 429)"),
+        (529, "overloaded_error", "busy", "the provider refused the call (status 529)"),
+        (500, "api_error", TOO_LONG, "the provider refused the call (status 500)"),
     ],
 )
-def test_only_an_error_about_the_request_keeps_the_providers_message(
-    code: int, kind: str, message: str
+def test_only_a_prompt_too_long_error_keeps_the_providers_message(
+    code: int, kind: str, sent: str, message: str
 ) -> None:
     async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(Upstream(status(code, kind)))
+        claim = a_claim(Upstream(status(code, kind, sent)))
         return claim, await ask(claim, raw(a_body()))
 
     claim, answered = in_loop(scenario)
@@ -1303,6 +1344,46 @@ def test_the_server_has_its_stated_limits() -> None:
     assert (config.limit_concurrency, config.timeout_keep_alive) == (None, 75)
     assert config.timeout_graceful_shutdown == 5
     assert (config.access_log, config.proxy_headers, config.lifespan) == (False, False, "off")
+
+
+def test_the_check_processes_start_by_forkserver() -> None:
+    pool = check_processes()
+    try:
+        context = pool._mp_context
+        assert context is not None
+        assert context.get_start_method() == "forkserver"
+    finally:
+        pool.shutdown()
+
+
+def test_a_tokenless_malformed_request_logs_no_warning(caplog: pytest.LogCaptureFixture) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    async def scenario() -> list[bytes]:
+        proxy = ModelProxy(PROVIDER, checks=checks())
+        server = proxy.server()
+        sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+        serving = await model_proxy.start(server, sock)
+        answers = []
+        try:
+            for request in [
+                b"NOT HTTP AT ALL\r\n\r\n",
+                b"GET / HTTP/1.1\r\nhost: x\r\nconnection: upgrade\r\nupgrade: h2c\r\n\r\n",
+            ]:
+                reader, writer = await asyncio.open_connection(*sock.getsockname())
+                writer.write(request)
+                answers.append(await reader.read(1000))
+                writer.close()
+                await writer.wait_closed()
+        finally:
+            await model_proxy.shut(server, serving)
+            sock.close()
+        return answers
+
+    answers = in_loop(scenario)
+    assert answers[0].startswith(b"HTTP/1.1 400")
+    assert answers[1].startswith(b"HTTP/1.1 404")
+    assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
 def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptureFixture) -> None:
