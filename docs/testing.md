@@ -98,7 +98,7 @@ and do nothing unless switched on.
 | `FAILPOINT_TOOL` | Limits the three tool failpoints to calls of one tool |
 | `FAILPOINT_SUMMARY=1` | Limits `after_model_request` to a summary request |
 | `CHAOS_TOOLS=1` | Offers the `crash_worker` tool, which logs a line and then ends the process |
-| `delay_seconds` in a scenario turn | The fake provider waits that long inside the stream |
+| `delay_seconds` in a scenario turn | The fake provider waits that long inside the stream, up to 900 s |
 
 - The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,
   `after_tool_intent`, `after_tool_ran`, `after_tool_result`, `after_summary`.
@@ -120,18 +120,18 @@ result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void`
 
 ## The fakes
 
-- The fake provider keeps the newest 10,000 requests. It picks a scenario by
-  `model` and a turn by the assistant messages, counted on from a summary's
-  `[turn N]` marker. A turn's ids carry that job-wide turn, so none repeats
-  across windows: `msg_fake_<scenario>_<turn>`, `toolu_fake_<scenario>_<turn>_<block>`.
-- A scenario with `turn_from: last_call` picks the turn after the last call
-  id it issued, so an assistant message a client adds on resume moves nothing
-  ([ADR 0041](adr/0041-let-the-fake-pick-a-turn-by-its-last-call.md)).
+- The fake provider keeps the newest 10,000 requests, each with its answer's usage
+  and its `x-claude-code-session-id` header as `session_id`.
+- It picks a scenario by `model` and a turn by the assistant messages, counted on from a summary's
+  `[turn N]` marker. A turn's ids carry that job-wide turn, so none repeats across windows:
+  `msg_fake_<scenario>_<turn>`, `toolu_fake_<scenario>_<turn>_<block>`.
+- A scenario with `turn_from: last_call` picks the turn after the last call id it issued, so an
+  assistant message a client adds on resume moves nothing ([ADR 0041](adr/0041-let-the-fake-pick-a-turn-by-its-last-call.md)).
   Messages with the role `system` hold text only and count for neither rule.
-- It counts tokens as a quarter of the characters of JSON, at least 1: input
-  from `system`, `tools` and `messages`, output from the answer's content.
-  Output never passes `max_tokens`: a longer turn is cut, with that stop reason.
-- A request over the scenario's `context_window` gets 400 before any turn is picked.
+- It counts tokens as a quarter of the characters of JSON, at least 1: input from `system`, `tools`
+  and `messages`, output from the content. Output never passes `max_tokens`: a longer turn is cut, with that stop reason.
+- A turn's `cache_read_tokens` and `cache_creation_tokens` (default 0) are reported and taken off
+  `input_tokens`. More than the input estimate gets 400, as does a request over the `context_window`.
 - `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
   ([Backoff](backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
 - The fake tracker stores up to 100,000 issues in memory and never merges
