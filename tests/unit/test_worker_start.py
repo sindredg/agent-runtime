@@ -253,5 +253,7 @@ def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
     monkeypatch.setattr(worker_main, "Docker", Inspected)
 
+    # Bounded: a worker that starts anyway runs until it is stopped.
+    started = worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE}))
     with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
-        asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+        asyncio.run(asyncio.wait_for(started, 30))
