@@ -1,0 +1,41 @@
+# Workers of `claude_code` jobs for tests/integration/test_claude_code_limits.py:
+# the stack's worker service, claiming only that kind, with the coding
+# agent's real image, on the stack's networks. The test gives it a project
+# name, a database and a workspace volume of its own: it claims only that
+# test's jobs, and no stack worker sweeps its workspaces as unknown. Its
+# model calls go to the stack's fake provider with a made-up key, set here
+# and not inherited, so no file on top of the stack's can change them.
+name: agent-runtime-claude-code-worker
+
+services:
+  worker:
+    extends:
+      file: ../../docker-compose.yml
+      service: worker
+    # A test may run another build of the worker's image.
+    image: ${CLAUDE_CODE_WORKER_IMAGE:-agent-runtime:dev}
+    environment:
+      # yamllint disable-line rule:line-length
+      DATABASE_URL: postgresql://runtime_app:${APP_DATABASE_PASSWORD:-runtime-app-dev}@postgres:5432/${CLAUDE_CODE_WORKER_DATABASE:?}
+      ANTHROPIC_BASE_URL: http://fake-provider:8000
+      ANTHROPIC_API_KEY: not-a-real-key
+      WORKER_KINDS: claude_code
+      CLAUDE_CODE_IMAGE: ${CLAUDE_CODE_TEST_IMAGE:?}
+      # A killed worker's claim is taken over sooner.
+      LEASE_SECONDS: "15"
+      HEARTBEAT_SECONDS: "5"
+      SANDBOX_VOLUME: ${CLAUDE_CODE_WORKER_VOLUME:?}
+    depends_on: !reset {}
+
+networks:
+  default:
+    name: agent-runtime_default
+    external: true
+  models:
+    name: agent-runtime_models
+    external: true
+
+volumes:
+  workspaces:
+    name: ${CLAUDE_CODE_WORKER_VOLUME:?}
+    external: true
