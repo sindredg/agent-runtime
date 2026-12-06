@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="356" viewBox="0 0 760 356" role="img" aria-labelledby="model-proxy-place-title model-proxy-place-desc">
+  <title id="model-proxy-place-title">Where a claude_code job's model calls go</title>
+  <desc id="model-proxy-place-desc">The coding agent in a claude_code container sends its model calls with the claim's token to the model proxy in its worker. The proxy checks each call, reserves its tokens, writes fenced steps to Postgres, and calls the provider with the real key, which never enters the container.</desc>
+  <defs>
+    <marker id="model-proxy-place-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+    <marker id="model-proxy-place-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="356" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke-width="1.5">
+    <path d="M200 104H268" stroke="#f3a579" marker-end="url(#model-proxy-place-accent)"/>
+    <path d="M490 104H558" stroke="#bdc8d6" marker-end="url(#model-proxy-place-arrow)"/>
+    <path d="M380 140V186" stroke="#bdc8d6" marker-end="url(#model-proxy-place-arrow)"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="180" height="120" rx="6" fill="none" stroke-dasharray="5 4"/>
+    <rect x="36" y="68" width="148" height="72" rx="6"/>
+    <rect x="270" y="68" width="220" height="72" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="560" y="68" width="180" height="72" rx="6"/>
+    <rect x="270" y="188" width="220" height="72" rx="6"/>
+  </g>
+  <g fill="#0d1117">
+    <rect x="204" y="80" width="60" height="16"/>
+    <rect x="494" y="80" width="60" height="16"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <text x="20" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">ONE CLAIM'S CONTAINER</text>
+    <text x="270" y="28" font-size="13" fill="#d6dfe9" letter-spacing="1">ITS WORKER</text>
+    <g font-size="16" font-weight="600">
+      <text x="52" y="98">Coding agent</text>
+      <text x="286" y="98" fill="#ffb991">Model proxy</text>
+      <text x="576" y="98">Provider</text>
+      <text x="286" y="218">Postgres</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="52" y="120">the claim's token</text>
+      <text x="286" y="120">checks, reserves, holds</text>
+      <text x="576" y="120">the real key</text>
+      <text x="286" y="240">fenced model steps</text>
+      <text x="392" y="168">BEFORE AND AFTER</text>
+    </g>
+    <g font-size="12" fill="#d6dfe9" letter-spacing="1" text-anchor="middle">
+      <text x="234" y="92">TOKEN</text>
+      <text x="524" y="92">KEY</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="292">A call goes upstream only after its token, its body and the budget are checked.</text>
+      <text x="20" y="314">Its model_request step is written first; the answer reaches the agent after its model_response.</text>
+      <text x="20" y="336">The token is known only while the claim's container runs. The real key stays in the worker.</text>
+    </g>
+  </g>
+</svg>

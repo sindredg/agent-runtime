@@ -22,6 +22,7 @@
 | Tools | `src/runtime/tools/` | `run_shell` and `list_dir` run in a container per call. `read_file` and `create_issue` run in the worker; `trackers.py` holds the two trackers. |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
 | Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code-jobs.md) in one container per claim, behind a guard of its own, and removes both at every end. |
+| Model proxy | `src/runtime/worker/model_proxy.py` | Serves a `claude_code` container's [model calls](model-proxy.md), checked and within the budget. |
 | CLI | `src/runtime/cli.py`, `src/runtime/verify.py` | `runtime submit`, `list`, `status`, `logs`, `answer`, `approve`, `deny`, `cancel` talk to the API. `runtime verify` reads the database. |
 
 The API has no authentication, so the stack publishes it on localhost only.
@@ -127,6 +128,7 @@ Only a tool call with an intent and no result needs more: see
 | [Interrupted tool calls](interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](sandbox.md) | The container of a tool call and its time bounds |
 | [claude_code jobs](claude-code-jobs.md) | A coding agent's container per claim, its network, its ends and its cleanup |
+| [The model proxy](model-proxy.md) | A `claude_code` container's model calls: checks, the budget, steps, refusals |
 | [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [The coding agent's image](claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
 | [Scope](scope.md) | What a tool can reach on the network |
