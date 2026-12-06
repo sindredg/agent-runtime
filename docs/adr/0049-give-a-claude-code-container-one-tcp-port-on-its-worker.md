@@ -40,6 +40,6 @@ stack's Postgres, API and fake. The path can never be a bare network.
 - The worker's port is a trust boundary: whatever listens there must check
   every request from a container.
 - Claims are kept apart by the guard's final drop, not by the network.
-- A claim makes two containers. A guard that dies early cuts the network; it
-  never opens it.
+- A claim makes two containers. A guard that ends early should cut the
+  network, never open it: not tested yet ([issue 406](https://github.com/sindredg/agent-runtime/issues/406)).
 - The worker's address and the deny list are read once, at its start.
