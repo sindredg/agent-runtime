@@ -24,7 +24,8 @@ claim's calls have ended. The real key is in no part of the container's create b
 1. Only `POST /v1/messages`. Anything else gets 404.
 2. The token from `x-api-key` or `Authorization: Bearer`, before the body is read.
 3. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-4. In a thread: parse, check, bound, and build the bytes sent upstream.
+4. In one of the worker's 4 check processes: parse, check, bound, and build the
+   bytes sent upstream. The slot is held until the check ends, client gone or not.
 5. Reserve the call's tokens, or wait for a call in flight, or refuse.
 6. In a task the claim owns: the `model_request` step, then the provider.
 7. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
@@ -33,29 +34,45 @@ claim's calls have ended. The real key is in no part of the container's create b
 A body is refused (400) for:
 
 - a duplicate key, NaN or Infinity, a number literal over 100 characters or out of
-  range, nesting past Python's limit, or over a million commas (before the parse);
+  range, nesting over 32 deep, text with no UTF-8 form, or over a million commas;
 - a key not in `BODY_KEYS` (the code's allowlist), context management other
   than edits whose type starts with `clear_`, or a tool not of type `custom`;
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
-  `redacted_thinking`, or `image` with a `base64` source, or `tool_result` nested over 64 deep.
+  `redacted_thinking`, or `image` with a `base64` source;
+- any other error in the check, logged with its type and not the body.
 
-Request headers go upstream but the key, hop-by-hop and encoding headers.
-`anthropic-beta` passes unchanged, and of the query only `beta=true`.
+A header value outside printable ASCII is a counted 400. Upstream go only
+`accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
+`x-claude-code-session-id` and `x-stainless-*`, unchanged, and the proxy's own
+`x-api-key`, `content-type` and `accept-encoding`. Of the query only `beta=true`.
+
+## The server
+
+| Limit | Value |
+|---|---|
+| Open connections from one address | 8. A new one is closed at once. |
+| Open connections in all | 32. A new one is closed at once. |
+| Request headers complete | 10 s from the connection's start, or from a later request's first byte |
+| An idle connection between requests | 75 s |
+| An answer sent before the body was read | Closes the connection |
 
 ## The budget
 
 The reservation is the bound of [ADR 0010](adr/0010-one-halt-path-and-a-budget-bound.md):
 
 ```text
-bound    = bytes of the body without max_tokens and image data
-           + max(image bytes, IMAGE_BOUND) per image + 1024
+bound    = length of the compact JSON sent upstream, without max_tokens,
+           with text outside ASCII escaped + 1 per `,` and `:` in it
+           + (IMAGE_BOUND - image bytes) per smaller image + 1024
 used     = the job's tokens_used + tokens this claim added
            + unanswered (earlier claims) + unrecorded (this claim)
 reserved = bound + max_tokens of each call in flight
 ```
 
 - `IMAGE_BOUND` is 4784, the most tokens one image costs on the current models.
+- The bound assumes the provider's rendering adds at most one token per
+  separator. Not verified against the provider.
 - A call's tokens are `input + cache_creation + cache_read + output`, or the
   sum over its `usage.iterations` when that is larger.
 - `max_tokens` is lowered to what fits. A call that fits only once a call in
@@ -78,7 +95,7 @@ not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
 | 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
-| Upstream's | Any status but 200, with its body, `retry-after`, `x-should-retry` and `request-id` | 4xx but 429 |
+| Upstream's | Any status but 200: its error type and status, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 model calls were refused 100 times". Refusals cost no tokens, so the budget
@@ -96,8 +113,8 @@ retry such a call with changed values.
 
 - An error answer, or a call that never reached the provider, is recorded
   with `error_type` and 0 tokens.
-- Any other transport error, a cut answer or unknown usage counts the
-  reservation, with `cut: true`.
+- Any other transport error, a 200 that is not an event stream, a cut
+  answer or unknown usage counts the reservation, with `cut: true`.
 - Content that cannot be stored is replaced by `content_dropped: true`.
 - An answer over 64 MiB, or a write that fails, releases nothing: the stream
   ends with an `error` event, and the reservation counts as unrecorded.
@@ -113,14 +130,19 @@ retry such a call with changed values.
 
 ## Limits
 
-- Connections that never finish their headers fill the server's 16 places,
-  and the calls after them get 503. The claim's own container can do that.
+- Four addresses can hold the server's 32 connections. A new one, from a
+  later claim's container too, is closed until one of them ends.
 - A container whose removal failed still reaches the port until the next
   claim or the sweep removes it. The worker goes on claiming meanwhile, so
-  that container can fill the places a later job's calls need.
+  that container can hold 8 connections and use the check processes.
+- A claim's checks can delay another claim's by their run time.
+- No request rate per claim: its budget, the refusal cap and two calls in
+  flight bound its calls on the shared key.
+- The agent gets an upstream error's type and status, not the provider's
+  text, so the CLI's handling of a prompt that is too long does not see it.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries
   them. A long busy window holds the job until its deadline.
-- The byte bound is a few times the real input: a budget is spent early.
+- The bound is a few times the real input: a budget is spent early.
 - No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
 - Whether the real CLI sends the job's model name unchanged is not verified.
