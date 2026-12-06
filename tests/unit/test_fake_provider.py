@@ -539,6 +539,8 @@ def test_the_request_log_has_the_usage_of_each_answer() -> None:
     assert entry["usage"] == {
         "input_tokens": message["usage"]["input_tokens"],
         "output_tokens": message["usage"]["output_tokens"],
+        "cache_creation_input_tokens": 0,
+        "cache_read_input_tokens": 0,
     }
 
 
@@ -1002,3 +1004,23 @@ def test_a_turn_whose_cache_tokens_equal_the_estimate_reports_no_other_input() -
 
     assert response.status_code == 200
     assert response.json()["usage"]["input_tokens"] == 0
+
+
+def test_the_request_log_keeps_the_cache_tokens_and_the_session_id() -> None:
+    api = client({"cached": CACHED, "two": TWO_TURNS})
+    session = {**HEADERS, "x-claude-code-session-id": "3f1c0d2e-session"}
+    message = api.post("/v1/messages", json=cached(), headers=session).json()
+    api.post("/v1/messages", json=cached(stream=True), headers=session)
+    api.post("/v1/messages", json=request(model="nope"), headers=session)
+    api.post("/v1/messages", json=request(), headers=HEADERS)
+
+    log = api.get("/_fake/requests").json()
+
+    assert [entry["session_id"] for entry in log] == ["3f1c0d2e-session"] * 3 + [None]
+    assert log[0]["usage"] == log[1]["usage"] == message["usage"]
+    assert log[0]["usage"] == {
+        "input_tokens": estimate_of(cached()) - 500,
+        "output_tokens": message["usage"]["output_tokens"],
+        "cache_creation_input_tokens": 200,
+        "cache_read_input_tokens": 300,
+    }

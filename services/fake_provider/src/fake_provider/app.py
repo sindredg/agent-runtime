@@ -59,6 +59,14 @@ MAX_BUSY_SECONDS = 3600
 HOSTS = ("fake-provider", "localhost", "127.0.0.1")
 # The error type the Claude API sends with each busy status.
 BUSY_ERRORS = {429: "rate_limit_error", 529: "overloaded_error"}
+# The usage fields of an answer the log keeps, so a test can add up a job's
+# tokens from the provider's side.
+LOGGED_USAGE = (
+    "input_tokens",
+    "output_tokens",
+    "cache_creation_input_tokens",
+    "cache_read_input_tokens",
+)
 
 
 class Busy(BaseModel):
@@ -307,6 +315,8 @@ def create_app(
             "received_at": datetime.now(UTC).isoformat(),
             "user_id": metadata.get("user_id") if isinstance(metadata, dict) else None,
             "anthropic_version": request.headers.get("anthropic-version"),
+            # The coding agent's CLI sends it on every request of a session.
+            "session_id": request.headers.get("x-claude-code-session-id"),
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
             # The hash of the bytes received, so a test can show that a request
@@ -330,14 +340,12 @@ def create_app(
         except RequestError as refused:
             entry.update(status=refused.status, error=refused.message)
             return error(refused.status, refused.kind, refused.message, request_id)
-        # What the answer counts, so a test can add up a job's tokens from
-        # the provider's side.
         entry.update(
             status=200,
             scenario=name,
             **place_of,
             response_id=message["id"],
-            usage={key: message["usage"][key] for key in ("input_tokens", "output_tokens")},
+            usage={key: message["usage"][key] for key in LOGGED_USAGE},
         )
 
         if not body.get("stream"):
