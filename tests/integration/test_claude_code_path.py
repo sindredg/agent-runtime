@@ -21,7 +21,7 @@ from pathlib import Path
 
 from runtime.config import MODEL_PROXY_PORT, ClaudeCodeConfig
 from runtime.sandbox.docker import Docker
-from runtime.sandbox.runner import SandboxSettings, deny_list, guard_ready, under_timeout
+from runtime.sandbox.runner import WORKDIR, SandboxSettings, deny_list, guard_ready, under_timeout
 from runtime.store.steps import StepKind
 from runtime.worker.claude_code import ClaudeCode, ModelPath, container_name, guard_name
 
@@ -49,12 +49,15 @@ try() {
   esac
 }
 """
-# Another claim's container: it listens on the model port behind its own guard.
+# Another claim's container: it listens on the model port behind its own guard,
+# and says so with a file in its workspace.
 LISTENER = (
     "$| = 1; $s = IO::Socket::INET->new(LocalPort => %d, Listen => 5, ReuseAddr => 1)"
-    ' or die; print "listening\\n"; while ($c = $s->accept) { print $c "other claim\\n";'
-    " close $c }"
+    ' or die; open($f, ">", "%s/listening") or die; close $f;'
+    ' while ($c = $s->accept) { print $c "other claim\\n"; close $c }'
 )
+# How long the other claim's container may take to listen.
+LISTEN_WITHIN = 60.0
 
 
 def address(container: str, network: str) -> str:
@@ -150,9 +153,14 @@ def test_a_containers_guard_lets_it_reach_its_workers_port_and_nothing_else(
             first, other = job_directory(root), job_directory(root)
             async with claim_guard(runner, other, 1) as other_guard:
                 # Another claim, listening on the model port behind its own guard.
-                listen = LISTENER % MODEL_PROXY_PORT
+                listen = LISTENER % (MODEL_PROXY_PORT, WORKDIR)
                 argv = ["perl", "-MIO::Socket::INET", "-e", listen]
                 listening = asyncio.ensure_future(in_guard(runner, other, 1, other_guard, argv))
+                # Listening before the attempts: a target not reached is then blocked.
+                async with asyncio.timeout(LISTEN_WITHIN):
+                    while not (root / str(other) / "listening").exists():
+                        assert not listening.done(), listening.result()
+                        await asyncio.sleep(0.1)
                 other_address = address(other_guard, models)
                 async with claim_guard(runner, first, 1) as guard:
                     # The rules cannot be changed from the body, with the guard's own nft.
