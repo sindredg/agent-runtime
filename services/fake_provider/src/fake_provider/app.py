@@ -67,6 +67,8 @@ LOGGED_USAGE = (
     "cache_creation_input_tokens",
     "cache_read_input_tokens",
 )
+# Request headers the log leaves out: they carry a key.
+SECRET_HEADERS = frozenset({"x-api-key", "authorization"})
 
 
 class Busy(BaseModel):
@@ -317,6 +319,10 @@ def create_app(
             "anthropic_version": request.headers.get("anthropic-version"),
             # The coding agent's CLI sends it on every request of a session.
             "session_id": request.headers.get("x-claude-code-session-id"),
+            # What a client sent besides its key, so a test can show what came through.
+            "headers": {
+                name: value for name, value in request.headers.items() if name not in SECRET_HEADERS
+            },
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
             # The hash of the bytes received, so a test can show that a request

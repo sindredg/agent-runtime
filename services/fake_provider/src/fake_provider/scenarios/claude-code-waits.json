@@ -1,0 +1,27 @@
+{
+  "description": "For the coding agent through its worker's proxy: the first answer is held 600 s, so its container still runs when the deadline, a cancel or a worker's kill comes.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "echo held",
+            "description": "Held"
+          }
+        }
+      ],
+      "delay_seconds": 600
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The job is done."
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,14 @@
+{
+  "description": "For the coding agent through its worker's proxy: one answer held 330 s, past the command line's 300 s watchdog.",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The held answer arrived. The job is done."
+        }
+      ],
+      "delay_seconds": 330
+    }
+  ]
+}
