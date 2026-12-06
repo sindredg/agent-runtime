@@ -206,3 +206,23 @@ def test_a_scenario_directory_that_is_a_file_stops_the_fake(
     monkeypatch.setenv("FAKE_SCENARIO_DIR", str(path))
     with pytest.raises(NotADirectoryError):
         default_scenarios()
+
+
+def test_a_turn_reports_no_cache_tokens_unless_it_says_so() -> None:
+    (turn,) = parse_scenario(scenario({"content": [TEXT]})).turns
+    counts = (turn.cache_read_tokens, turn.cache_creation_tokens, turn.cache_tokens)
+    assert counts == (0, 0, 0)
+
+
+def test_a_turn_can_report_cache_tokens() -> None:
+    text = scenario({"content": [TEXT], "cache_read_tokens": 300, "cache_creation_tokens": 200})
+    (turn,) = parse_scenario(text).turns
+    counts = (turn.cache_read_tokens, turn.cache_creation_tokens, turn.cache_tokens)
+    assert counts == (300, 200, 500)
+
+
+@pytest.mark.parametrize("field", ["cache_read_tokens", "cache_creation_tokens"])
+@pytest.mark.parametrize("value", [-1, 1.5, "10", None, True])
+def test_a_cache_count_that_is_not_a_whole_number_is_refused(field: str, value: Any) -> None:
+    with pytest.raises(ValueError, match=field):
+        parse_scenario(scenario({"content": [TEXT], field: value}))

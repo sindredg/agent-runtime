@@ -40,6 +40,7 @@ def build_message(
 
     Like the API, it never has more than `max_tokens` output tokens: a turn
     that would need more is cut off, with the stop reason `max_tokens`.
+    The turn's cache tokens come out of `input_tokens`, which must hold them.
     """
     turn = scenario.turns[turn_index]
     content: list[dict[str, Any]] = []
@@ -72,10 +73,10 @@ def build_message(
         "stop_reason": stop_reason,
         "stop_sequence": None,
         "usage": {
-            "input_tokens": input_tokens,
+            "input_tokens": input_tokens - turn.cache_tokens,
             "output_tokens": output_tokens,
-            "cache_creation_input_tokens": 0,
-            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": turn.cache_creation_tokens,
+            "cache_read_input_tokens": turn.cache_read_tokens,
         },
     }
     # Only for a turn that sets them, so an ordinary answer is unchanged.

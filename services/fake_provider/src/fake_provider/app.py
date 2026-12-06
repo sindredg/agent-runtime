@@ -6,7 +6,8 @@ marker. A scenario with `turn_from` `last_call` picks the turn after the last
 tool call the fake issued for it instead. System messages inside `messages`
 count for neither. A request with `tool_choice` `none` gets the scenario's summary
 (`fake_provider.summary`). A request over the scenario's context window is
-refused with 400, before any turn is picked. It answers as a stream of
+refused with 400, before any turn is picked, and so is a turn whose cache
+tokens are more than the request's input estimate. It answers as a stream of
 server-sent events when the request sets `stream`, otherwise as one JSON
 message. Every request is kept in a log that tests read back as the record
 of what the provider was really asked.
@@ -265,6 +266,14 @@ def create_app(
                 "invalid_request_error",
                 f"scenario {name} has {len(scenario.turns)} turns;"
                 f" the request asks for turn {turn + 1}",
+            )
+        cache = scenario.turns[turn].cache_tokens
+        if cache > estimate:
+            raise RequestError(
+                400,
+                "invalid_request_error",
+                f"scenario {name} turn {turn + 1} reports {cache} cache tokens;"
+                f" the request's input estimate is {estimate}",
             )
         message = build_message(
             name,
