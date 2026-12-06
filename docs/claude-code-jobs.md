@@ -1,8 +1,8 @@
 # claude_code jobs
 
-A `claude_code` job runs a coding agent in one container per claim. The
-worker removes the container at every end, so a stop takes seconds and the
-next claim resumes the session
+A `claude_code` job runs a coding agent in one container per claim, behind a
+guard of its own. The worker removes both at every end, so a stop takes
+seconds and the next claim resumes the session
 ([ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
@@ -62,21 +62,21 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 
 The container reaches one TCP port, `MODEL_PROXY_PORT`, on the worker's address
 on `MODEL_PROXY_NETWORK`, and nothing else: [ADR 0049](adr/0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md).
-It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list).
-Nothing listens on the port yet.
+It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list). Nothing listens on the port yet.
 
-- A guard not ready within 15 s drops the job. The time left is read once it is.
+- A guard not ready within 15 s drops the job.
+- The worker reads its address at its start: restart it after reattaching it to the network.
 
 ## Cleanup
 
-![Four removers take a claude_code job's container away: its own worker, the next claim, a claim that ends the job, and the sweep on workers of the kind. The workspace goes only once the containers are gone. Until then the timeout in the container ends the agent at the deadline.](diagrams/claude-code-removers.svg)
+![Four removers take a claude_code job's container and guard away: its own worker, the next claim, a claim that ends the job, and the sweep on workers of the kind. The workspace goes only once the containers are gone. Until then the timeout in the container ends the agent at the deadline.](diagrams/claude-code-removers.svg)
 
 | Who | Removes | When |
 |---|---|---|
-| The claim's worker | Its own container | At every end below |
-| The next claim | The job's containers of a lower epoch | Before its own starts |
-| A claim that ends a job | Every container of the job, then its workspace | Beside the job it claimed. A cancel, a deadline or the takeover limit ends a job there. |
-| The sweep, on workers of the kind | Containers of final jobs and of lower epochs, then workspaces | Every `SWEEP_INTERVAL_SECONDS` |
+| The claim's worker | Its own container and guard | At every end below |
+| The next claim | The job's containers and guards of a lower epoch | Before its own starts |
+| A claim that ends a job | Every container and guard of the job, then its workspace | Beside the job it claimed. A cancel, a deadline or the takeover limit ends a job there. |
+| The sweep, on workers of the kind | Containers and guards of final jobs and of lower epochs, then workspaces | Every `SWEEP_INTERVAL_SECONDS` |
 
 - A workspace is removed only once its job's containers are gone. A failed
   removal, or a container the sweep leaves, keeps it for a later sweep.
@@ -85,6 +85,8 @@ Nothing listens on the port yet.
 - A failed container list skips that pass of the workspace sweep.
 - A worker without the kind sees no containers. Its sweep keeps the
   workspace of every `claude_code` job.
+- A removal sent while another removal of the same container is under way
+  gets Docker's 409. It then waits until the container is gone, up to 10 s.
 
 ## How it ends
 
@@ -143,8 +145,6 @@ be removed drop the job the same way.
   the next claim or its `timeout`.
 - After a database reset with the volume kept, the sweep of a worker without
   the kind can remove a workspace beside a running container.
-- The workspace can pass a limit by what is written in one interval plus one
-  walk: [its size](claude-code-workspace.md#its-size).
 - A paused worker can start a container after the next claim's removal, or
   after the sweep looked for one: see [ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences)
   and [ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md#consequences).

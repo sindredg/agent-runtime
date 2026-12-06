@@ -59,7 +59,8 @@ linked line holds the same text as when its row was written. Other frameworks:
 
 The deny list holds link-local (with the metadata address) and Docker's DNS
 server. Other production networks are on it only if listed in
-`SANDBOX_DENY_NETWORKS`. Details: [Scope](scope.md#the-deny-list).
+`SANDBOX_DENY_NETWORKS`, or labelled as a network where `claude_code`
+containers reach their worker. Details: [Scope](scope.md#the-deny-list).
 
 ## Sandbox and tools
 

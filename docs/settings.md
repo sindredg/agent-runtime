@@ -98,7 +98,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_FILE_LIMIT` | 500000 | Files and directories the job's workspace may hold |
 | `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace may take |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
-| `MODEL_PROXY_NETWORK` | unset | The internal network of the container's [one path](claude-code-jobs.md#the-network). The worker needs an IPv4 address on it, and it must be in `SANDBOX_DENY_NETWORKS`. |
+| `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
@@ -107,8 +107,8 @@ random one each run) from the shell. Compose reads the port from `.env` too.
   one-CPU host every job's container is refused: set 1 there (not tested).
 - The coding agent's scripted sessions pass at a quarter of the memory,
   process and CPU defaults: [the limits](claude-code-image.md#the-limits).
-- The workspace limits are the sandbox's raised for a coding job's dependencies:
-  [the workspace's size](claude-code-workspace.md#its-size).
+- The workspace limits are the sandbox's, raised for a coding job's dependencies: [its size](claude-code-workspace.md#its-size).
+- The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 
 ## API, CLI and the fakes
