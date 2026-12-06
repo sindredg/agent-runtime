@@ -9,15 +9,10 @@ the provider with the real key ([ADR 0048](adr/0048-serve-a-claude-code-jobs-mod
 
 ## The container's settings
 
-| Variable | Value |
-|---|---|
-| `ANTHROPIC_BASE_URL` | `http://<worker's models address>:<MODEL_PROXY_PORT>` |
-| `ANTHROPIC_API_KEY` | The claim's token: 32 random bytes, never logged |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` | The job's model, so side calls pass the model check |
-| `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | 1800000, the CLI's highest |
-
-The proxy knows the token from just before the container is made until the
-claim's calls have ended. The real key is in no part of the container's create body.
+`agent_env` sets the proxy's address, the claim's token as the key (32
+random bytes, never logged), the job's model for side calls, and the CLI's
+highest stream idle limit. The token is known from just before the container
+is made until the claim's calls end. The real key is in no part of its body.
 
 ## One call, in order
 
@@ -55,7 +50,6 @@ A header value outside printable ASCII is a counted 400. Upstream go only
 | Open connections in all | 32. A new one is closed at once. |
 | Request headers complete | 10 s from the connection's start, or from a later request's first byte |
 | An idle connection between requests | 75 s |
-| An answer sent before the body was read | Closes the connection |
 
 ## The budget
 
@@ -82,8 +76,9 @@ reserved = bound + max_tokens of each call in flight
   at its bound and `max_tokens`. The agent may send that call again itself.
 - Unrecorded: a call of this claim whose `model_response` was not written.
 
-The budget refusal ends the call, not the claim. The claim ending on it is
-not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
+A budget refusal ends the claim: the container goes, `container_ended` says
+`budget`, and the job fails with the budget reason. Whatever else ends the
+claim at that moment, the budget decides, unless the lease or store is lost.
 
 ## Refusals
 
@@ -112,7 +107,6 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
 | `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
-- `session_id` is the container's own header, as sent.
 - An error answer, or a call that never reached the provider, is recorded
   with `error_type` and 0 tokens.
 - Any other transport error, a 200 not an event stream, a cut answer or
@@ -130,18 +124,24 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 - A worker stop cuts the calls. The server then gets 5 s for open
   connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
 
+## End to end
+
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake
+through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record yet.
+
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; one call refused; the job failed.
+- The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
+- A worker killed mid-call: the next claim counts the call it never answered.
+- An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
+
 ## Limits
 
-- Four addresses can hold the server's 32 connections. A new one, from a
-  later claim's container too, is closed until one of them ends.
-- A container whose removal failed still reaches the port until the next
-  claim or the sweep removes it. The worker goes on claiming meanwhile, so
-  that container can hold 8 connections. Its token is gone: 401 before any body.
+- Four addresses can hold the server's 32 connections. A new one, from a later claim's container too, is closed.
+- A container whose removal failed reaches the port, and can hold 8 connections, until the next
+  claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
-- No request rate per claim: its budget, the refusal cap and two calls in
-  flight bound its calls on the shared key.
-- The provider's 429 and 5xx pass through uncounted, and the CLI retries
-  them. A long busy window holds the job until its deadline.
+- No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
+- The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
