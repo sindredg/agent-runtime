@@ -25,8 +25,9 @@ The CLI takes a gateway by URL and key ([gateway protocol](https://code.claude.c
 - The worker serves `POST /v1/messages` on its models address. Each claim
   gets a random token in the container's `ANTHROPIC_API_KEY`.
 - The token is checked before the body. The body is parsed and checked off
-  the event loop: the job's model, streaming, custom tools only, and an
-  allowlist of content blocks. A `url` or `file` source and a `document` are refused.
+  the event loop: an allowlist of keys, the job's model, streaming, custom
+  tools only, context edits that clear only, and an allowlist of content
+  blocks. A `url` or `file` source and a `document` are refused.
 - Before a call its tokens are reserved: the body's bytes as its input
   bound, images at `IMAGE_BOUND` tokens each, plus `max_tokens`. Spent
   tokens count cache tokens, calls in flight, and calls with no recorded answer.

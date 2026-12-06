@@ -32,15 +32,16 @@ claim's calls have ended. The real key is in no part of the container's create b
 
 A body is refused (400) for:
 
-- a duplicate key, NaN or Infinity, nesting past Python's limit, or over a
-  million commas (checked before the parse);
+- a duplicate key, NaN or Infinity, a number literal over 100 characters or out of
+  range, nesting past Python's limit, or over a million commas (before the parse);
+- a key not in `BODY_KEYS` (the code's allowlist), context management other
+  than edits whose type starts with `clear_`, or a tool not of type `custom`;
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
-- `mcp_servers`, `container`, or a tool with a `type` other than `custom`;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
-  `redacted_thinking`, or `image` with a `base64` source.
+  `redacted_thinking`, or `image` with a `base64` source, or `tool_result` nested over 64 deep.
 
-Headers go upstream as sent, except the key, hop-by-hop and encoding
-headers. `anthropic-beta` passes unchanged, and of the query only `beta=true`.
+Request headers go upstream but the key, hop-by-hop and encoding headers.
+`anthropic-beta` passes unchanged, and of the query only `beta=true`.
 
 ## The budget
 
@@ -55,10 +56,11 @@ reserved = bound + max_tokens of each call in flight
 ```
 
 - `IMAGE_BOUND` is 4784, the most tokens one image costs on the current models.
-- A call's tokens are `input + cache_creation + cache_read + output`.
+- A call's tokens are `input + cache_creation + cache_read + output`, or the
+  sum over its `usage.iterations` when that is larger.
 - `max_tokens` is lowered to what fits. A call that fits only once a call in
   flight settles waits for it. With nothing in flight it is refused.
-- A `thinking.budget_tokens` not below the lowered `max_tokens` is refused.
+- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it is refused.
 - Unanswered: a `model_request` with no `model_response` naming it, counted
   at its bound and `max_tokens`. The agent may send that call again itself.
 - Unrecorded: a call of this claim whose `model_response` was not written.
@@ -74,9 +76,9 @@ not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
 | 400 | A body check, the budget, the deadline, a cancel | Yes |
 | 413, 408 | Body over 32 MiB, or not read within 30 s | Yes |
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
-| 503 | The worker stops, or the claim's container has ended | No |
-| 502 | The provider unreachable, or its 200 not an event stream | No |
-| Upstream's | Any status but 200, passed through with its body | 4xx but 429 |
+| 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
+| 502 | A transport error, or the provider's 200 not an event stream | No |
+| Upstream's | Any status but 200, with its body, `retry-after`, `x-should-retry` and `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 model calls were refused 100 times". Refusals cost no tokens, so the budget
@@ -90,12 +92,15 @@ retry such a call with changed values.
 | Step | Fields |
 |---|---|
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
-| `model_response` | `request` (its request's seq), `status`, `tokens`, `cut`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`. |
+| `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
-- An error answer is recorded with `error_type` and 0 tokens.
+- An error answer, or a call that never reached the provider, is recorded
+  with `error_type` and 0 tokens.
+- Any other transport error, a cut answer or unknown usage counts the
+  reservation, with `cut: true`.
 - Content that cannot be stored is replaced by `content_dropped: true`.
-- An answer cut short or with unknown usage counts its reservation, with `cut: true`.
-- A write that fails releases nothing: the stream ends with an `error` event.
+- An answer over 64 MiB, or a write that fails, releases nothing: the stream
+  ends with an `error` event, and the reservation counts as unrecorded.
 
 ## The claim's end
 
@@ -108,8 +113,11 @@ retry such a call with changed values.
 
 ## Limits
 
-- Connections that never finish their headers fill the server's 16 places.
-  A hostile container can do that; then only its own job's calls get 503.
+- Connections that never finish their headers fill the server's 16 places,
+  and the calls after them get 503. The claim's own container can do that.
+- A container whose removal failed still reaches the port until the next
+  claim or the sweep removes it. The worker goes on claiming meanwhile, so
+  that container can fill the places a later job's calls need.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries
   them. A long busy window holds the job until its deadline.
 - The byte bound is a few times the real input: a budget is spent early.
