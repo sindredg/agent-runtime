@@ -93,7 +93,7 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 |---|---|---|
 | Finished | `container_ended` (`finished`) | Succeeded or failed: see below |
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
-| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a failed run that ends past it, as by its `timeout`. |
+| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a run that fails at or past it, unless out of memory. |
 | Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
 | A model call [ends the claim](model-proxy.md#the-claims-end) | `container_ended` (`proxy`) | Failed, or dropped |
 | A call refused for the [token budget](model-proxy.md#the-budget) | `container_ended` (`budget`) | Failed with the budget reason, whatever else ended the claim then |

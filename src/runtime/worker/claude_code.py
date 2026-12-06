@@ -65,6 +65,7 @@ from runtime.sandbox.runner import (
 from runtime.scope import Allowed, Network, Resolved
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
+from runtime.store.errors import log_failure
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
@@ -455,6 +456,14 @@ def _lost(error: BaseException | None, state: ClaimState) -> bool:
     )
 
 
+def _loss(state: ClaimState) -> Exception:
+    """The error of a claim that lost its lease or the store: a call's, else the lease's."""
+    failure = state.failure()
+    if isinstance(failure, LeaseLost | StoreUnreachable):
+        return failure
+    return LeaseLost(state.running.job.id, state.running.lease.epoch)
+
+
 def _oom_killed(info: dict[str, Any]) -> bool:
     state = info.get("State")
     return isinstance(state, dict) and state.get("OOMKilled") is True
@@ -614,9 +623,11 @@ class ClaudeCode:
         running: HeldJob,
         transcript: Transcript,
         body: Callable[[], Awaitable[dict[str, Any]]],
+        at_end: Callable[[int, bool], Awaitable[None]],
     ) -> tuple[int, bool]:
         """Set up the guard, then create, attach, start and follow the container to its end.
-        Returns its exit status and whether it ran out of memory.
+        Returns its exit status and whether it ran out of memory. `at_end` is
+        awaited with both as the run ends, before the removals.
 
         The guard is ready within GUARD_START_WITHIN, or the claim is
         dropped. `body` is called once it is: the time it reads is not
@@ -651,7 +662,9 @@ class ClaudeCode:
                     transcript.feed(chunk)
                 transcript.close()
                 exit_code = await self.docker.wait(name)
-            return exit_code, _oom_killed(await self.docker.inspect(name))
+            oom = _oom_killed(await self.docker.inspect(name))
+            await at_end(exit_code, oom)
+            return exit_code, oom
         finally:
             # Nothing was sent for these: nothing can be left of them.
             self._unconfirmed -= {guard, name} - {made_name for made_name, _ in made}
@@ -741,8 +754,13 @@ class ClaudeCode:
             finally:
                 await state.close()
         except Exception as raised:
-            if (reason := state.budget_failure()) is not None and not _lost(raised, state):
+            if (reason := state.budget_failure()) is None:
+                raise
+            if not _lost(raised, state):
                 raise OverBudget(reason) from raised
+            if isinstance(raised, OverBudget):
+                # Lost after the refusal, while the calls ended: nothing is written.
+                raise _loss(state) from None
             raise
         if (reason := state.budget_failure()) is not None and not _lost(None, state):
             raise OverBudget(reason)
@@ -875,10 +893,27 @@ class ClaudeCode:
                 },
             )
 
+        # Whether a failed run ended at or past the deadline.
+        past_deadline = False
+
+        async def at_end(exit_code: int, oom: bool) -> None:
+            """Read the database clock, as the halt does, when a run fails. Read as it
+            ends: the calls' close and the removals can take seconds. A run that ran out
+            of memory keeps that reason. A failed read keeps the run's own reason."""
+            nonlocal past_deadline
+            if oom or failure(exit_code, oom, transcript) is None:
+                return
+            try:
+                past_deadline = await time_left(engine, job.deadline) <= 0
+            except Exception as error:
+                log_failure(
+                    log, "the time left was not read at the run's end", error, job_id=job.id
+                )
+
         # Until the removals succeed, the workspace stays for the sweep.
         self._unconfirmed |= {name, guard}
         container = partial(
-            self._container, name, guard, guard_lifetime(left), running, transcript, body
+            self._container, name, guard, guard_lifetime(left), running, transcript, body, at_end
         )
         try:
             done, ran = await self._raced(workspace, container, running, state)
@@ -920,10 +955,10 @@ class ClaudeCode:
         if (reason := failure(exit_code, oom, transcript)) is None:
             await ended("finished", exit_code, oom)
             return Outcome(JobStatus.SUCCEEDED)
-        # A failed run that ended at or after the deadline, by the database
-        # clock as the halt reads it: the container's own timeout ended it
-        # when the halt did not. The job fails for its deadline.
-        if await stored(time_left(engine, job.deadline)) <= 0:
+        # A failed run that ended at or after the deadline: its container's
+        # `timeout` may have ended it before the halt did. The job fails for
+        # its deadline.
+        if past_deadline:
             await ended(HaltReason.DEADLINE.value, exit_code, oom)
             raise Halted(HaltReason.DEADLINE)
         await ended("finished", exit_code, oom)
