@@ -25,7 +25,7 @@ What the second worker does depends on where the log ends:
 
 | The log ends with | The worker |
 |---|---|
-| A `model_request` without a `model_response` | Sends the request again. What arrived of the first answer is gone. |
+| A `model_request` without a `model_response` | Sends the request again; what arrived of the answer is gone. For `claude_code`, the next claim counts it and the CLI may send its own retry. |
 | A complete step | Does what comes next |
 | A `tool_intent` without a `tool_result` | Decides by the rules in [Interrupted tool calls](interrupted-calls.md) |
 

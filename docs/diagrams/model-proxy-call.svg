@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="492" viewBox="0 0 760 492" role="img" aria-labelledby="model-proxy-call-title model-proxy-call-desc">
+  <title id="model-proxy-call-title">One model call through the proxy</title>
+  <desc id="model-proxy-call-desc">The coding agent posts a call. The proxy checks the token, the body and the budget, writes model_request, and calls the provider. Once the provider answers 200 the agent gets the status and a ping every 10 s. The proxy reads the whole answer, writes model_response, and only then sends the events.</desc>
+  <defs>
+    <marker id="model-proxy-call-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+    <marker id="model-proxy-call-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="492" rx="8" fill="#0d1117"/>
+  <g stroke="#657382" stroke-dasharray="3 5" fill="none">
+    <path d="M100 54V412 M300 54V412 M480 54V412 M660 54V412"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="30" y="16" width="140" height="38" rx="5"/>
+    <rect x="230" y="16" width="140" height="38" rx="5" fill="#322722" stroke="#f3a579"/>
+    <rect x="410" y="16" width="140" height="38" rx="5"/>
+    <rect x="590" y="16" width="140" height="38" rx="5"/>
+  </g>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#model-proxy-call-arrow)">
+    <path d="M100 92H298"/>
+    <path d="M300 172H478"/>
+    <path d="M300 210H658"/>
+    <path d="M660 248H302"/>
+    <path d="M300 286H102" stroke-dasharray="5 4"/>
+    <path d="M660 324H302"/>
+    <path d="M300 362H478"/>
+  </g>
+  <path d="M300 400H102" fill="none" stroke="#f3a579" stroke-width="1.5" marker-end="url(#model-proxy-call-accent)"/>
+  <rect x="200" y="114" width="200" height="30" rx="4" fill="#28313d"/>
+  <g font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="#eef2f6">
+    <g font-size="16" font-weight="600">
+      <text x="100" y="41">Coding agent</text>
+      <text x="300" y="41" fill="#ffb991">Model proxy</text>
+      <text x="480" y="41">Postgres</text>
+      <text x="660" y="41">Provider</text>
+    </g>
+    <text x="200" y="84">POST /v1/messages</text>
+    <text x="300" y="134">Token, body, budget</text>
+    <text x="390" y="164">model_request</text>
+    <text x="570" y="202">The call, real key</text>
+    <text x="570" y="240">200, event stream</text>
+    <text x="200" y="278">200, then pings</text>
+    <text x="570" y="316">The answer ends</text>
+    <text x="390" y="354">model_response</text>
+    <text x="200" y="392" fill="#ffb991" font-weight="600">The events</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#d6dfe9">
+    <text x="20" y="444">A ping every 10 s keeps the agent's stream alive while the answer is held.</text>
+    <text x="20" y="466">The call runs in a task the claim owns: an agent that goes away changes nothing.</text>
+  </g>
+</svg>

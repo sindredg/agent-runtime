@@ -600,13 +600,15 @@ def test_claude_code_is_refused_while_a_scoped_call_could_reach_its_network(deny
 
 
 def test_a_stop_grace_period_a_claude_code_container_does_not_fit_in_is_refused() -> None:
-    # 10 s for a create in flight, 10 s for each of two removals, 5 s for the steps.
-    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "STOP_GRACE_SECONDS": "34"}
+    # 10 s for a create in flight, 10 s for each of two removals, 5 s for the
+    # model proxy's open connections, 5 s for the steps.
+    env = {**CLAUDE_CODE_ENV, "WORKER_KINDS": "claude_code", "STOP_GRACE_SECONDS": "39"}
     with pytest.raises(
         ConfigError,
-        match=r"stop of a claude_code job can take 30 s .* more than STOP_GRACE_SECONDS \(34\)",
+        match=r"stop of a claude_code job can take 35 s .* the model proxy, .*"
+        r" more than STOP_GRACE_SECONDS \(39\)",
     ):
         WorkerConfig.from_env(env)
-    # At 35 s it fits: the next check is the sandboxed call's.
+    # At 40 s it fits: the next check is the sandboxed call's.
     with pytest.raises(ConfigError, match=r"a sandboxed call can take"):
-        WorkerConfig.from_env({**env, "STOP_GRACE_SECONDS": "35"})
+        WorkerConfig.from_env({**env, "STOP_GRACE_SECONDS": "40"})

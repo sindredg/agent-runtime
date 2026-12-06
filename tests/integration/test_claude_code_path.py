@@ -24,11 +24,12 @@ from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import WORKDIR, SandboxSettings, deny_list, guard_ready, under_timeout
 from runtime.store.steps import StepKind
 from runtime.worker.claude_code import ClaudeCode, ModelPath, container_name, guard_name
+from runtime.worker.model_proxy import ModelProxy
 
 from .conftest import Stack
 from .test_claude_code_image import Ran, run_container
 from .test_claude_code_image import real_image as real_image
-from .test_claude_code_job import GUARD_IMAGE, OTHER_PORT, worker_networks
+from .test_claude_code_job import GUARD_IMAGE, OTHER_PORT, UNCALLED, worker_networks
 from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import worker_path as worker_path
 from .test_sandbox import SOCKET, docker_cli, scoped_job
@@ -149,7 +150,14 @@ def test_a_containers_guard_lets_it_reach_its_workers_port_and_nothing_else(
     async def body() -> tuple[tuple[str, dict[str, str]], Ran, str]:
         docker = Docker(SOCKET)
         try:
-            runner = ClaudeCode(docker, config, volume=volume, user=USER, path=worker_path)
+            runner = ClaudeCode(
+                docker,
+                config,
+                volume=volume,
+                user=USER,
+                path=worker_path,
+                proxy=ModelProxy(UNCALLED),
+            )
             first, other = job_directory(root), job_directory(root)
             async with claim_guard(runner, other, 1) as other_guard:
                 # Another claim, listening on the model port behind its own guard.

@@ -23,7 +23,7 @@ dependencies = [
     "pydantic==2.14.3",
     # The asyncio extra adds greenlet, which SQLAlchemy needs to drive asyncpg.
     "sqlalchemy[asyncio]==2.1.8",
-    # The ASGI server that runs the FastAPI apps.
+    # The ASGI server that runs the FastAPI apps and the worker's model proxy.
     "uvicorn==0.54.0",
 ]
 

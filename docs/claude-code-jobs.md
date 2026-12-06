@@ -7,7 +7,7 @@ seconds and the next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then makes a guard and starts one container in it. The worker removes both by name at the end, a stop, a cancel, the deadline, a lost lease or a workspace over its limits.](diagrams/claude-code-claim.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then makes a guard and starts one container in it. The worker removes both by name at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim or a workspace over its limits.](diagrams/claude-code-claim.svg)
 
 The code is `worker/claude_code.py`. The workspace, its limits, the session
 and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
@@ -18,8 +18,8 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
   its guard and the [network](#the-network) are set. The variables are in
   [Settings](settings.md#worker-claude_code-jobs).
 - The sandbox user's uid is the worker's own: both write the workspace.
-- `STOP_GRACE_SECONDS` leaves 35 s for a stop: 30 s for the container and
-  its guard, 5 s for the steps. Each check above refuses the worker's start.
+- `STOP_GRACE_SECONDS` leaves 40 s for a stop: 30 s for the container and
+  its guard, 5 s for the [model proxy](model-proxy.md), 5 s for the steps. Each check above refuses the start.
 
 ## One claim
 
@@ -62,10 +62,10 @@ and the worker's writes: [a claude_code job's workspace](claude-code-workspace.m
 
 The container reaches one TCP port, `MODEL_PROXY_PORT`, on the worker's address
 on `MODEL_PROXY_NETWORK`, and nothing else: [ADR 0049](adr/0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md).
-It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list). Nothing listens on the port yet.
+It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list). The worker's [model proxy](model-proxy.md) listens there.
 
-- A guard not ready within 15 s drops the job.
-- The worker reads its address at its start: restart it after reattaching it to the network.
+- A guard not ready within 15 s drops the job. The worker reads its address
+  at its start: restart it after reattaching it to the network.
 
 ## Cleanup
 
@@ -96,11 +96,11 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
 | Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed |
 | Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
+| A model call [ends the claim](model-proxy.md#the-claims-end) | `container_ended` (`proxy`) | Failed, or dropped |
 | Workspace over a limit, or not measurable in time | `container_ended` (`workspace`) | Failed with the reason |
 | Lost lease | No step | Held by the next worker |
 | Docker fails otherwise | No step | Dropped: see below |
 
-- A stop does not wait for the coding agent.
 - A removal that fails is logged, and the outcome is written anyway. The
   workspace then stays for the sweep, which removes the container first.
 - A cancel or the deadline at the same moment as a workspace end fails the

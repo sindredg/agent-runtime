@@ -11,6 +11,7 @@ import gc
 import ipaddress
 import json
 import logging
+import re
 import struct
 import time
 import uuid
@@ -23,7 +24,7 @@ from typing import Any
 
 import pytest
 
-from runtime.config import ClaudeCodeConfig
+from runtime.config import ClaudeCodeConfig, ProviderConfig
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB, MODELS_LABEL
 from runtime.sandbox.seccomp import SECURITY_OPT
@@ -48,8 +49,17 @@ from runtime.worker.claude_code import (
     run_claude_code_job,
 )
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import Dropped, HeldJob, JobFailed, Outcome, hold, run_held
+from runtime.worker.held_job import (
+    Dropped,
+    HeldJob,
+    JobFailed,
+    Outcome,
+    StoreUnreachable,
+    hold,
+    run_held,
+)
 from runtime.worker.lease import Lease
+from runtime.worker.model_proxy import ClaimState, ModelProxy
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 SESSION = uuid.UUID("11111111-2222-4333-8444-555555555555")
@@ -63,6 +73,11 @@ PATH = ModelPath(
     ipaddress.IPv4Address("10.9.0.2"),
     8081,
     (*FIXED_DENY, ipaddress.ip_network("172.21.0.0/16")),
+)
+# The worker's model endpoint. No test here calls it: the stand-in for
+# Docker runs no coding agent.
+PROVIDER = ProviderConfig(
+    api_key="sk-provider-key-never-in-a-container", base_url=None, model="m", max_tokens=1
 )
 # What a claim asks Docker for its guard, before the container.
 GUARD_SET_UP = ["time", "guard create", "guard created", "guard attach", "guard start", "time"]
@@ -264,7 +279,15 @@ class Run:
         self.root = tmp_path / "workspaces"
         self.docker = docker
         self.events = events
-        self.runner = kind(docker, config, volume="workspaces", user="10001:10001", path=PATH)  # type: ignore[arg-type]
+        self.proxy = ModelProxy(PROVIDER)
+        self.runner = kind(
+            docker,  # type: ignore[arg-type]
+            config,
+            volume="workspaces",
+            user="10001:10001",
+            path=PATH,
+            proxy=self.proxy,
+        )
         self.writer = Writer(events)
         self.stop = asyncio.Event()
         self.lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
@@ -398,11 +421,21 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     assert body["Image"] == "claude-code:test"
     assert body["User"] == "10001:10001"
     assert body["WorkingDir"] == "/workspace"
-    assert body["Env"] == [
+    *fixed, key, idle, haiku, small = body["Env"]
+    assert fixed == [
         "HOME=/workspace/.home",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
         "DISABLE_AUTOUPDATER=1",
+        # The worker's model proxy, at its address on the models network.
+        "ANTHROPIC_BASE_URL=http://10.9.0.2:8081",
     ]
+    # The claim's own token, 32 random bytes.
+    assert re.fullmatch(r"ANTHROPIC_API_KEY=[A-Za-z0-9_-]{43}", key)
+    assert idle == "CLAUDE_STREAM_IDLE_TIMEOUT_MS=1800000"
+    assert (haiku, small) == (
+        "ANTHROPIC_DEFAULT_HAIKU_MODEL=opus-ish",
+        "ANTHROPIC_SMALL_FAST_MODEL=opus-ish",
+    )
     assert body["Labels"] == {
         LABEL: "1",
         JOB_LABEL: str(JOB),
@@ -463,6 +496,36 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     ]
     # The prompt is a file on stdin, never an argument.
     assert run.prompt == "--dangerously-do-anything"
+
+
+def test_the_providers_key_is_in_no_part_of_the_containers_body(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The container is untrusted: it gets the claim's token, and the proxy holds the key."""
+    run = a_run(tmp_path, events)
+    run.go()
+
+    body = json.dumps(run.docker.body)
+    assert "ANTHROPIC_API_KEY=" in body
+    assert PROVIDER.api_key not in body
+    assert PROVIDER.api_key not in json.dumps(run.docker.guard_body)
+
+
+def test_a_claims_token_is_known_to_the_proxy_only_while_its_container_runs(
+    tmp_path: Path, events: list[str]
+) -> None:
+    seen: list[set[str]] = []
+
+    async def during(run: Run) -> None:
+        await run.docker.removed.wait()
+        seen.append(set(run.proxy.claims))
+
+    run = a_run(tmp_path, events)
+    run.go(during=during)
+
+    (token,) = seen[0]
+    assert f"ANTHROPIC_API_KEY={token}" in run.docker.body["Env"]
+    assert run.proxy.claims == {}
 
 
 def test_the_timeout_is_whole_seconds_also_for_a_long_job() -> None:
@@ -801,7 +864,14 @@ def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
 
     labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
     docker = FakeDocker(events, found=[{"Id": "older", "Labels": labels}])
-    runner = ClaudeCode(docker, CONFIG, volume="workspaces", user="10001:10001", path=PATH)  # type: ignore[arg-type]
+    runner = ClaudeCode(
+        docker,  # type: ignore[arg-type]
+        CONFIG,
+        volume="workspaces",
+        user="10001:10001",
+        path=PATH,
+        proxy=ModelProxy(PROVIDER),
+    )
 
     async def held(engine: Any, job: Job, run: Any, **named: Any) -> JobStatus | None:
         halt = Halt(JOB)
@@ -974,6 +1044,101 @@ def test_a_lost_lease_removes_the_container_and_writes_no_end(
 
     assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+# The claim's model calls (ADR 0048)
+
+
+def claim_of(run: Run) -> Any:
+    (state,) = run.proxy.claims.values()
+    return state
+
+
+@pytest.mark.parametrize(
+    "error",
+    [JobFailed("the coding agent's model calls were refused 100 times"), Dropped("gone")],
+)
+def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
+    tmp_path: Path, events: list[str], error: Exception
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(type(error), match=str(error)):
+        run.go(during=refused)
+
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "proxy"
+    assert run.proxy.claims == {}
+
+
+@pytest.mark.parametrize("error", [LeaseLost(JOB, 3), StoreUnreachable("the store")])
+def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
+    tmp_path: Path, events: list[str], error: Exception
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def lost(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(type(error)):
+        run.go(during=lost)
+
+    assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_the_claims_model_calls_end_before_its_end_is_written(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def a_call() -> None:
+        await asyncio.sleep(0.2)
+        events.append("call ended")
+
+    async def halted(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).spawn(a_call())
+        run.halt.set(HaltReason.CANCELLED)
+
+    with pytest.raises(Halted):
+        run.go(during=halted)
+
+    assert events[-4:] == [
+        f"remove {NAME}",
+        f"remove {GUARD}",
+        "call ended",
+        "step container_ended",
+    ]
+
+
+def test_a_finished_claims_model_calls_end_before_its_end_is_written(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    async def a_call() -> None:
+        await asyncio.sleep(0.2)
+        events.append("call ended")
+
+    register = run.proxy.register
+
+    def calling(running: HeldJob, model: str) -> ClaimState:
+        # A call starts as soon as the claim is known to the proxy.
+        state = register(running, model)
+        state.spawn(a_call())
+        return state
+
+    run.proxy.register = calling  # type: ignore[method-assign]
+    outcome = run.go()
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert events.index("call ended") < events.index("step container_ended")
 
 
 def test_a_lease_lost_just_before_the_container_leaves_no_run_behind(
@@ -1221,6 +1386,7 @@ def test_a_measurement_that_fails_as_the_run_ends_is_not_reported_as_unread(
         volume="workspaces",
         user="10001:10001",
         path=PATH,
+        proxy=ModelProxy(PROVIDER),
     )
 
     with caplog.at_level(logging.ERROR):
@@ -1257,6 +1423,7 @@ def test_a_run_that_ends_during_a_measurement_is_returned_at_once(
         volume="workspaces",
         user="10001:10001",
         path=PATH,
+        proxy=ModelProxy(PROVIDER),
     )
 
     async def scenario() -> tuple[tuple[int, bool] | str, list[bool]]:
