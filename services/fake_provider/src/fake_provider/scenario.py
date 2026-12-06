@@ -29,8 +29,9 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # A scenario's name is its file name without `.json`, and the model id that selects it.
 NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9-]*")
-# The longest wait a turn may ask for.
-MAX_DELAY_SECONDS = 300
+# The longest wait a turn may ask for. It can hold a stream past a client's
+# 300 s idle timeout.
+MAX_DELAY_SECONDS = 900
 
 
 class _Strict(BaseModel):

@@ -136,7 +136,13 @@ def test_a_turn_can_ask_for_a_delay() -> None:
     assert scenario.turns[0].delay_seconds == 0.5
 
 
-@pytest.mark.parametrize("delay", ["-1", "301", '"soon"', "NaN", "Infinity", "null"])
+@pytest.mark.parametrize("delay", ["330", "900"])
+def test_a_delay_can_hold_a_stream_past_a_300_second_idle_timeout(delay: str) -> None:
+    turn = '{"delay_seconds": ' + delay + ', "content": [{"type": "text", "text": "hi"}]}'
+    assert parse_scenario('{"turns": [' + turn + "]}").turns[0].delay_seconds == int(delay)
+
+
+@pytest.mark.parametrize("delay", ["-1", "901", '"soon"', "NaN", "Infinity", "null"])
 def test_a_delay_that_is_not_a_sensible_number_of_seconds_is_refused(delay: str) -> None:
     turn = '{"delay_seconds": ' + delay + ', "content": [{"type": "text", "text": "hi"}]}'
     text = '{"turns": [' + turn + "]}"
