@@ -235,12 +235,14 @@ class Checked:
     """A request body that passed the checks, ready to send but for its `max_tokens`.
 
     `rest` is the JSON of the body without `max_tokens`, as it goes upstream.
+    `received_sha256` is the digest of the body as received.
     """
 
     max_tokens: int
     bound: int
     rest: bytes
     thinking_budget: int | None
+    received_sha256: str
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -387,7 +389,8 @@ def check_body(raw: bytes, model: str) -> Checked:
     except ValueError:
         raise _invalid("the request body holds a number the runtime cannot write") from None
     bound = len(text) + text.count(b",") + text.count(b":") + extra + ALLOWANCE
-    return Checked(wanted, bound, text, budget if _is_count(budget) else None)
+    thinking = budget if _is_count(budget) else None
+    return Checked(wanted, bound, text, thinking, hashlib.sha256(raw).hexdigest())
 
 
 def _check(raw: bytes, model: str) -> Checked | tuple[str, str]:
@@ -701,8 +704,17 @@ class Call:
         self.answer(Reply(200, body=None) if self.opened.done() else _refusal(refused))
 
 
-def _log_budget_refusal(job_id: UUID) -> None:
-    log.info("model call refused for the token budget", extra={"job_id": job_id})
+# Why a call was refused for the budget: it did not fit, or the claim was already ending.
+BUDGET_REFUSAL = "budget"
+ENDING_REFUSAL = "claim_ending"
+
+
+def _log_budget_refusal(job_id: UUID, refusal: str, digest: str | None) -> None:
+    """One line per refused call. The digest of its body shows a call sent again."""
+    log.info(
+        "model call refused for the token budget",
+        extra={"job_id": job_id, "refusal": refusal, "body_sha256": digest},
+    )
 
 
 class ClaimState:
@@ -741,15 +753,16 @@ class ClaimState:
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
 
-    def out_of_budget(self, reason: str) -> Refused:
+    def out_of_budget(self, reason: str, digest: str | None = None) -> Refused:
         """The budget refusal. The claim ends, and the job fails with `reason`.
 
-        Logged each time: a coding agent that sends the call again shows.
-        At most REFUSAL_CAP such lines per claim, as each is counted.
+        Logged each time, with the digest of the refused body: a coding agent
+        that sends the call again shows. At most REFUSAL_CAP such lines per
+        claim, as each is counted.
         """
         if not self.over_budget.done():
             self.over_budget.set_result(reason)
-        _log_budget_refusal(self.running.job.id)
+        _log_budget_refusal(self.running.job.id, BUDGET_REFUSAL, digest)
         return _invalid(BUDGET_TEXT)
 
     def budget_failure(self) -> str | None:
@@ -1225,7 +1238,9 @@ class ModelProxy:
             if (refused := state.ended()) is not None:
                 if str(refused) == BUDGET_TEXT:
                     # A call sent again after the refusal shows in the log.
-                    _log_budget_refusal(state.running.job.id)
+                    _log_budget_refusal(
+                        state.running.job.id, ENDING_REFUSAL, checked.received_sha256
+                    )
                 raise refused
             used = state.used()
             others = state.reserved
@@ -1241,12 +1256,15 @@ class ModelProxy:
                 await state.settled()
                 continue
             if sent is None:
-                raise state.out_of_budget(over_budget(used, budget, checked.bound))
+                raise state.out_of_budget(
+                    over_budget(used, budget, checked.bound), checked.received_sha256
+                )
             if thinking:
                 raise state.out_of_budget(
                     f"{BUDGET_FAILURE}: {used} of {budget} tokens used, and its thinking"
                     f" budget of {checked.thinking_budget} is not below the {sent} output"
-                    " tokens left"
+                    " tokens left",
+                    checked.received_sha256,
                 )
             state.reserve(call, checked.bound + sent)
             state.calls += 1

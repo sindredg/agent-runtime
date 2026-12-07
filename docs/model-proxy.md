@@ -129,7 +129,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 `tests/integration/test_claude_code_limits.py` runs the real image on the fake through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record yet.
 
-- Over the budget: the fake's tokens within it and equal to `tokens_used`; one call refused; the job failed.
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; no call refused twice; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
 - A worker killed mid-call: the next claim counts the call it never answered.
 - An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.

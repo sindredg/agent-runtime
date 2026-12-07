@@ -353,15 +353,21 @@ def test_an_over_budget_job_spends_at_most_its_budget_and_fails_for_it(
     assert ended.payload["ended"] == "budget"
     # (d)
     assert listed == []
-    # One call refused, and not sent again: the fake got only the calls
-    # that fit, and the worker refused one.
+    # The fake got only the calls that fit.
     assert len(ran.requests) == len(ran.of(StepKind.MODEL_REQUEST)) == len(answered)
+    # The first refusal is the budget's. A later one is a call refused as the
+    # claim ends, such as a side call of the coding agent. None is a call
+    # sent again: no body is refused twice.
     refused = [
         line
         for line in workers.log()
         if line.get("message") == REFUSED_LINE and line.get("job_id") == str(ran.job.id)
     ]
-    assert len(refused) == 1
+    assert [line["refusal"] for line in refused] == ["budget"] + ["claim_ending"] * (
+        len(refused) - 1
+    )
+    digests = [line["body_sha256"] for line in refused]
+    assert len(set(digests)) == len(digests), digests
 
 
 def calling(steps: list[Step]) -> bool:
