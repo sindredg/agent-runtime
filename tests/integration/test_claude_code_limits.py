@@ -356,8 +356,10 @@ def test_an_over_budget_job_spends_at_most_its_budget_and_fails_for_it(
     # The fake got only the calls that fit.
     assert len(ran.requests) == len(ran.of(StepKind.MODEL_REQUEST)) == len(answered)
     # The first refusal is the budget's. A later one is a call refused as the
-    # claim ends, such as a side call of the coding agent. None is a call
-    # sent again: no body is refused twice, `max_tokens` aside.
+    # claim ends, at once and spending nothing: a side call of the coding
+    # agent, or the refused call sent again unchanged, which the coding agent
+    # may do. A body sent again with another `max_tokens` would mean the
+    # refusal's text invited a smaller retry.
     refused = [
         line
         for line in workers.log()
@@ -366,8 +368,11 @@ def test_an_over_budget_job_spends_at_most_its_budget_and_fails_for_it(
     assert [line["refusal"] for line in refused] == ["budget"] + ["claim_ending"] * (
         len(refused) - 1
     )
-    digests = [line["body_sha256"] for line in refused]
-    assert len(set(digests)) == len(digests), digests
+    first: dict[str, int] = {}
+    for line in refused:
+        first.setdefault(line["body_sha256"], line["max_tokens"])
+    asked = [(line["body_sha256"], line["max_tokens"]) for line in refused]
+    assert all(tokens == first[digest] for digest, tokens in asked), asked
 
 
 def calling(steps: list[Step]) -> bool:

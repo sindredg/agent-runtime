@@ -127,10 +127,9 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## End to end
 
-`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5.
-At `3d1669f` all passed on x86-64 in [CI run 47772683850](https://github.com/sindredg/agent-runtime/actions/runs/47772683850), and 5 of 5 each on arm64 locally.
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5. At `3d1669f` all passed on x86-64 in [CI run 47772683850](https://github.com/sindredg/agent-runtime/actions/runs/47772683850), and 5 of 5 each on arm64 locally.
 
-- Over the budget: the fake's tokens within it and equal to `tokens_used`; no call refused twice; the job failed.
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; no refused call sent again with a changed `max_tokens`; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
 - A worker killed mid-call: the next claim counts the call it never answered.
 - An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
@@ -142,6 +141,7 @@ At `3d1669f` all passed on x86-64 in [CI run 47772683850](https://github.com/sin
   claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
+- The coding agent may send a call refused for the budget again, unchanged. The proxy refuses it at once; it costs nothing.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - No PDFs, and no image or file the provider would fetch.

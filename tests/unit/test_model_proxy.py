@@ -1452,29 +1452,30 @@ def test_a_call_that_does_not_fit_with_nothing_in_flight_is_refused_and_ends_the
     assert claim.state.failure() is None
 
 
-def test_each_budget_refusal_is_logged_with_its_job_and_the_digest_of_its_body(
+def test_each_budget_refusal_is_logged_with_its_job_its_digest_and_its_max_tokens(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """A call sent again shows by its digest: the first is the budget's, the next the end's."""
-    body = a_body()
-    sent = raw(body)
+    """A call sent again shows by its digest, and a changed `max_tokens` by the number:
+    the first is the budget's, the next the end's."""
+    body = a_body(max_tokens=32000)
+    sent, lower = raw(body), raw({**body, "max_tokens": 1000})
 
     async def scenario() -> None:
         claim = a_claim(Upstream(), budget=bound_of(body))
         await ask(claim, sent)
-        await ask(claim, sent)
+        await ask(claim, lower)
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
         in_loop(scenario)
     line = "model call refused for the token budget"
     refused = [
-        (record.job_id, record.refusal, record.body_sha256)  # type: ignore[attr-defined]
+        (record.job_id, record.refusal, record.body_sha256, record.max_tokens)  # type: ignore[attr-defined]
         for record in caplog.records
         if record.getMessage() == line
     ]
     # Of the body without `max_tokens`: a call sent again with a lower one has the same.
     digest = hashlib.sha256(check_body(sent, MODEL).rest).hexdigest()
-    assert refused == [(JOB, "budget", digest), (JOB, "claim_ending", digest)]
+    assert refused == [(JOB, "budget", digest, 32000), (JOB, "claim_ending", digest, 1000)]
 
 
 def test_the_claim_is_ended_for_the_budget_before_the_refusal_is_sent() -> None:

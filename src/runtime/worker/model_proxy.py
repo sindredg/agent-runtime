@@ -709,12 +709,19 @@ BUDGET_REFUSAL = "budget"
 ENDING_REFUSAL = "claim_ending"
 
 
-def _log_budget_refusal(job_id: UUID, refusal: str, digest: str | None) -> None:
+def _log_budget_refusal(
+    job_id: UUID, refusal: str, digest: str | None, max_tokens: int | None
+) -> None:
     """One line per refused call. The digest of its body without `max_tokens` shows a call
-    sent again."""
+    sent again, and the `max_tokens` it asked for whether that changed."""
     log.info(
         "model call refused for the token budget",
-        extra={"job_id": job_id, "refusal": refusal, "body_sha256": digest},
+        extra={
+            "job_id": job_id,
+            "refusal": refusal,
+            "body_sha256": digest,
+            "max_tokens": max_tokens,
+        },
     )
 
 
@@ -754,16 +761,19 @@ class ClaimState:
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
 
-    def out_of_budget(self, reason: str, digest: str | None = None) -> Refused:
+    def out_of_budget(
+        self, reason: str, digest: str | None = None, max_tokens: int | None = None
+    ) -> Refused:
         """The budget refusal. The claim ends, and the job fails with `reason`.
 
-        Logged each time, with the digest of the refused body: a coding agent
-        that sends the call again shows. At most REFUSAL_CAP such lines per
-        claim, as each is counted.
+        Logged each time, with the digest of the refused body and the
+        `max_tokens` it asked for: a coding agent that sends the call again
+        shows, and so does a changed `max_tokens`. At most REFUSAL_CAP such
+        lines per claim, as each is counted.
         """
         if not self.over_budget.done():
             self.over_budget.set_result(reason)
-        _log_budget_refusal(self.running.job.id, BUDGET_REFUSAL, digest)
+        _log_budget_refusal(self.running.job.id, BUDGET_REFUSAL, digest, max_tokens)
         return _invalid(BUDGET_TEXT)
 
     def budget_failure(self) -> str | None:
@@ -1239,7 +1249,12 @@ class ModelProxy:
             if (refused := state.ended()) is not None:
                 if str(refused) == BUDGET_TEXT:
                     # A call sent again after the refusal shows in the log.
-                    _log_budget_refusal(state.running.job.id, ENDING_REFUSAL, checked.rest_sha256)
+                    _log_budget_refusal(
+                        state.running.job.id,
+                        ENDING_REFUSAL,
+                        checked.rest_sha256,
+                        checked.max_tokens,
+                    )
                 raise refused
             used = state.used()
             others = state.reserved
@@ -1256,7 +1271,9 @@ class ModelProxy:
                 continue
             if sent is None:
                 raise state.out_of_budget(
-                    over_budget(used, budget, checked.bound), checked.rest_sha256
+                    over_budget(used, budget, checked.bound),
+                    checked.rest_sha256,
+                    checked.max_tokens,
                 )
             if thinking:
                 raise state.out_of_budget(
@@ -1264,6 +1281,7 @@ class ModelProxy:
                     f" budget of {checked.thinking_budget} is not below the {sent} output"
                     " tokens left",
                     checked.rest_sha256,
+                    checked.max_tokens,
                 )
             state.reserve(call, checked.bound + sent)
             state.calls += 1
