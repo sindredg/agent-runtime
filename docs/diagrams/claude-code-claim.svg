@@ -43,8 +43,8 @@
     <text x="170" y="450" fill="#ffb991" font-weight="600">Remove the container and guard</text>
     <g font-size="15">
       <text x="480" y="344">Stop, cancel, deadline,</text>
-      <text x="480" y="364">lost lease, a model call,</text>
-      <text x="480" y="384">the budget, the workspace</text>
+      <text x="480" y="364">lost lease, model call,</text>
+      <text x="480" y="384">budget, workspace limit</text>
     </g>
     <text x="480" y="310" font-size="14" fill="#d6dfe9">at any time here</text>
   </g>

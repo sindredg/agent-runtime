@@ -108,8 +108,8 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 
 ## The outcome
 
-The job succeeds only when the container exits 0 and its last `result` line
-has `is_error` set to `false`. Otherwise it fails with the first that holds:
+The job succeeds only when the container exits 0 and its last `result` line has `is_error` set to `false`.
+A run that fails at or past the deadline fails for it, unless out of memory. Otherwise the first that holds:
 
 1. The result's text, when `is_error` is `true`.
 2. "the coding agent's container ran out of memory".

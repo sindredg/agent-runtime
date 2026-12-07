@@ -127,7 +127,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## End to end
 
-`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through one worker of its own: the held answer once, the other four 5 times each.
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5.
 At `3d1669f` all passed on x86-64 in [CI run 47772683850](https://github.com/sindredg/agent-runtime/actions/runs/47772683850), and 5 of 5 each on arm64 locally.
 
 - Over the budget: the fake's tokens within it and equal to `tokens_used`; no call refused twice; the job failed.
