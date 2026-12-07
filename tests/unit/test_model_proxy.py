@@ -1472,7 +1472,8 @@ def test_each_budget_refusal_is_logged_with_its_job_and_the_digest_of_its_body(
         for record in caplog.records
         if record.getMessage() == line
     ]
-    digest = hashlib.sha256(sent).hexdigest()
+    # Of the body without `max_tokens`: a call sent again with a lower one has the same.
+    digest = hashlib.sha256(check_body(sent, MODEL).rest).hexdigest()
     assert refused == [(JOB, "budget", digest), (JOB, "claim_ending", digest)]
 
 

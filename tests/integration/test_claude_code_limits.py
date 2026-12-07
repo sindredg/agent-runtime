@@ -357,7 +357,7 @@ def test_an_over_budget_job_spends_at_most_its_budget_and_fails_for_it(
     assert len(ran.requests) == len(ran.of(StepKind.MODEL_REQUEST)) == len(answered)
     # The first refusal is the budget's. A later one is a call refused as the
     # claim ends, such as a side call of the coding agent. None is a call
-    # sent again: no body is refused twice.
+    # sent again: no body is refused twice, `max_tokens` aside.
     refused = [
         line
         for line in workers.log()
