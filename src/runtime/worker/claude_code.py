@@ -14,10 +14,11 @@ container is made. On that port the worker's model proxy serves the coding
 agent's model calls, under a token of the claim (ADR 0048).
 
 The worker removes its own container, then the guard, on cancel, deadline,
-stop, a lost lease and at the end. Without a worker, `timeout` in the
-container ends it at the job's deadline, and the guard ends by itself
-soon after. `timeout` is the container's PID 1: the coding agent cannot stop
-it with a signal (ADR 0044), nor slow it with a scheduling call (ADR 0045).
+stop, a lost lease, a model call refused for the token budget and at the
+end. Without a worker, `timeout` in the container ends it at the job's
+deadline, and the guard ends by itself soon after. `timeout` is the
+container's PID 1: the coding agent cannot stop it with a signal (ADR 0044),
+nor slow it with a scheduling call (ADR 0045).
 
 The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
@@ -64,6 +65,8 @@ from runtime.sandbox.runner import (
 from runtime.scope import Allowed, Network, Resolved
 from runtime.spec import JobSpec
 from runtime.store.clock import seconds_until
+from runtime.store.errors import log_failure
+from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES, JobStatus
@@ -76,6 +79,7 @@ from runtime.worker.held_job import (
     HeldJob,
     JobFailed,
     Outcome,
+    StoreUnreachable,
     cut,
     hold,
     race,
@@ -85,7 +89,14 @@ from runtime.worker.held_job import (
     stored,
 )
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import ClaimState, ModelProxy, ProxyFailed, agent_env, watching
+from runtime.worker.model_proxy import (
+    ClaimState,
+    ModelProxy,
+    OverBudget,
+    ProxyFailed,
+    agent_env,
+    watching,
+)
 from runtime.worker.workspace import (
     holds_regular_file,
     open_workspace,
@@ -435,6 +446,24 @@ async def _settled(task: asyncio.Future[Any]) -> None:
         raise asyncio.CancelledError
 
 
+def _lost(error: BaseException | None, state: ClaimState) -> bool:
+    """Whether the claim lost its lease or the store: by `error`, or by a call's failure."""
+    errors = [error, state.failure()]
+    if isinstance(error, ProxyFailed):
+        errors.append(error.error)
+    return state.running.lease.lost or any(
+        isinstance(each, LeaseLost | StoreUnreachable) for each in errors
+    )
+
+
+def _loss(state: ClaimState) -> Exception:
+    """The error of a claim that lost its lease or the store: a call's, else the lease's."""
+    failure = state.failure()
+    if isinstance(failure, LeaseLost | StoreUnreachable):
+        return failure
+    return LeaseLost(state.running.job.id, state.running.lease.epoch)
+
+
 def _oom_killed(info: dict[str, Any]) -> bool:
     state = info.get("State")
     return isinstance(state, dict) and state.get("OOMKilled") is True
@@ -594,9 +623,11 @@ class ClaudeCode:
         running: HeldJob,
         transcript: Transcript,
         body: Callable[[], Awaitable[dict[str, Any]]],
+        at_end: Callable[[int, bool], Awaitable[None]],
     ) -> tuple[int, bool]:
         """Set up the guard, then create, attach, start and follow the container to its end.
-        Returns its exit status and whether it ran out of memory.
+        Returns its exit status and whether it ran out of memory. `at_end` is
+        awaited with both as the run ends, before the removals.
 
         The guard is ready within GUARD_START_WITHIN, or the claim is
         dropped. `body` is called once it is: the time it reads is not
@@ -631,7 +662,9 @@ class ClaudeCode:
                     transcript.feed(chunk)
                 transcript.close()
                 exit_code = await self.docker.wait(name)
-            return exit_code, _oom_killed(await self.docker.inspect(name))
+            oom = _oom_killed(await self.docker.inspect(name))
+            await at_end(exit_code, oom)
+            return exit_code, oom
         finally:
             # Nothing was sent for these: nothing can be left of them.
             self._unconfirmed -= {guard, name} - {made_name for made_name, _ in made}
@@ -703,18 +736,34 @@ class ClaudeCode:
         The calls end before the run's end is written: waited for up to
         their limit, then cancelled. Raises ProxyFailed when a call failed
         in a way that ends the claim.
+
+        A budget refusal raises OverBudget, whatever else ended the claim:
+        the container's own end, a stop, a halt, a Docker error or another
+        call's failure. Only a lost lease or store comes before it, as
+        nothing can be written then. A halt, a stop or a lost lease refuses
+        every later call, so a refusal for the budget came before them.
         """
         try:
-            done, ran = await race(
-                watching(partial(self._watched, workspace, container), state),
-                lease=running.lease,
-                halt=running.halt,
-                stop=running.stop,
-            )
-        except BaseException:
-            await state.close()
+            try:
+                done, ran = await race(
+                    watching(partial(self._watched, workspace, container), state),
+                    lease=running.lease,
+                    halt=running.halt,
+                    stop=running.stop,
+                )
+            finally:
+                await state.close()
+        except Exception as raised:
+            if (reason := state.budget_failure()) is None:
+                raise
+            if not _lost(raised, state):
+                raise OverBudget(reason) from raised
+            if isinstance(raised, OverBudget):
+                # Lost after the refusal, while the calls ended: nothing is written.
+                raise _loss(state) from None
             raise
-        await state.close()
+        if (reason := state.budget_failure()) is not None and not _lost(None, state):
+            raise OverBudget(reason)
         if (error := state.failure()) is not None:
             raise ProxyFailed(error)
         return done, ran
@@ -844,13 +893,33 @@ class ClaudeCode:
                 },
             )
 
+        # Whether a failed run ended at or past the deadline.
+        past_deadline = False
+
+        async def at_end(exit_code: int, oom: bool) -> None:
+            """Read the database clock, as the halt does, when a run fails. Read as it
+            ends: the calls' close and the removals can take seconds. A run that ran out
+            of memory keeps that reason. A failed read keeps the run's own reason."""
+            nonlocal past_deadline
+            if oom or failure(exit_code, oom, transcript) is None:
+                return
+            try:
+                past_deadline = await time_left(engine, job.deadline) <= 0
+            except Exception as error:
+                log_failure(
+                    log, "the time left was not read at the run's end", error, job_id=job.id
+                )
+
         # Until the removals succeed, the workspace stays for the sweep.
         self._unconfirmed |= {name, guard}
         container = partial(
-            self._container, name, guard, guard_lifetime(left), running, transcript, body
+            self._container, name, guard, guard_lifetime(left), running, transcript, body, at_end
         )
         try:
             done, ran = await self._raced(workspace, container, running, state)
+        except OverBudget as refused:
+            await ended("budget")
+            raise JobFailed(refused.reason) from None
         except ProxyFailed as failed:
             if isinstance(failed.error, JobFailed | Dropped):
                 await ended("proxy")
@@ -883,10 +952,17 @@ class ClaudeCode:
             await ended("workspace")
             raise JobFailed(ran)
         exit_code, oom = ran
+        if (reason := failure(exit_code, oom, transcript)) is None:
+            await ended("finished", exit_code, oom)
+            return Outcome(JobStatus.SUCCEEDED)
+        # A failed run that ended at or after the deadline: its container's
+        # `timeout` may have ended it before the halt did. The job fails for
+        # its deadline.
+        if past_deadline:
+            await ended(HaltReason.DEADLINE.value, exit_code, oom)
+            raise Halted(HaltReason.DEADLINE)
         await ended("finished", exit_code, oom)
-        if (reason := failure(exit_code, oom, transcript)) is not None:
-            raise JobFailed(reason)
-        return Outcome(JobStatus.SUCCEEDED)
+        raise JobFailed(reason)
 
 
 async def remove_ended(runner: ClaudeCode, root: Path, job_id: UUID) -> None:

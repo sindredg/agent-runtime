@@ -10,7 +10,8 @@ upstream: the token before the body, then the body's size, read time,
 model, tools and content blocks. Its tokens are reserved before the call
 (ADR 0010): the request's byte bound plus its `max_tokens`, against the
 job's budget less what is spent, what is reserved by calls in flight, and
-what calls without a recorded answer may have cost.
+what calls without a recorded answer may have cost. A call that does not
+fit is refused, and the claim ends with the job failed.
 
 Every call is a fenced `model_request` step and a fenced `model_response`
 step. The upstream call runs in a task the claim owns, so a client that
@@ -37,6 +38,7 @@ from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from typing import Any, TypeIs
 from urllib.parse import parse_qsl
+from uuid import UUID
 
 import httpx2
 import uvicorn
@@ -48,7 +50,7 @@ from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENG
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
-from runtime.worker.budget import ALLOWANCE, max_tokens_within
+from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, max_tokens_within, over_budget
 from runtime.worker.halt import HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed
 
@@ -206,6 +208,14 @@ class ProxyFailed(Exception):
         self.error = error
 
 
+class OverBudget(Exception):
+    """A call of the claim was refused for the token budget: the job fails with `reason`."""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
 def _is_count(value: Any) -> TypeIs[int]:
     return isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= MAX_TOKEN_COUNT
 
@@ -225,12 +235,14 @@ class Checked:
     """A request body that passed the checks, ready to send but for its `max_tokens`.
 
     `rest` is the JSON of the body without `max_tokens`, as it goes upstream.
+    `rest_sha256` is its digest: a call sent again with only `max_tokens` changed has the same.
     """
 
     max_tokens: int
     bound: int
     rest: bytes
     thinking_budget: int | None
+    rest_sha256: str
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -377,7 +389,8 @@ def check_body(raw: bytes, model: str) -> Checked:
     except ValueError:
         raise _invalid("the request body holds a number the runtime cannot write") from None
     bound = len(text) + text.count(b",") + text.count(b":") + extra + ALLOWANCE
-    return Checked(wanted, bound, text, budget if _is_count(budget) else None)
+    thinking = budget if _is_count(budget) else None
+    return Checked(wanted, bound, text, thinking, hashlib.sha256(text).hexdigest())
 
 
 def _check(raw: bytes, model: str) -> Checked | tuple[str, str]:
@@ -691,6 +704,27 @@ class Call:
         self.answer(Reply(200, body=None) if self.opened.done() else _refusal(refused))
 
 
+# Why a call was refused for the budget: it did not fit, or the claim was already ending.
+BUDGET_REFUSAL = "budget"
+ENDING_REFUSAL = "claim_ending"
+
+
+def _log_budget_refusal(
+    job_id: UUID, refusal: str, digest: str | None, max_tokens: int | None
+) -> None:
+    """One line per refused call. The digest of its body without `max_tokens` shows a call
+    sent again, and the `max_tokens` it asked for whether that changed."""
+    log.info(
+        "model call refused for the token budget",
+        extra={
+            "job_id": job_id,
+            "refusal": refusal,
+            "body_sha256": digest,
+            "max_tokens": max_tokens,
+        },
+    )
+
+
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
@@ -709,6 +743,9 @@ class ClaimState:
         self.tasks: set[asyncio.Task[None]] = set()
         # The first error of a call's task: the run ends the claim with it.
         self.failed: asyncio.Future[BaseException] = asyncio.get_running_loop().create_future()
+        # Set by the first budget refusal, before its 400 is sent, with the
+        # job's error: the run ends the claim and fails the job.
+        self.over_budget: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self.closing = False
         self._settled = asyncio.Event()
 
@@ -724,6 +761,25 @@ class ClaimState:
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
 
+    def out_of_budget(
+        self, reason: str, digest: str | None = None, max_tokens: int | None = None
+    ) -> Refused:
+        """The budget refusal. The claim ends, and the job fails with `reason`.
+
+        Logged each time, with the digest of the refused body and the
+        `max_tokens` it asked for: a coding agent that sends the call again
+        shows, and so does a changed `max_tokens`. At most REFUSAL_CAP such
+        lines per claim, as each is counted.
+        """
+        if not self.over_budget.done():
+            self.over_budget.set_result(reason)
+        _log_budget_refusal(self.running.job.id, BUDGET_REFUSAL, digest, max_tokens)
+        return _invalid(BUDGET_TEXT)
+
+    def budget_failure(self) -> str | None:
+        """The job's error once a call was refused for the budget, else None."""
+        return self.over_budget.result() if self.over_budget.done() else None
+
     def refused(self) -> None:
         """Count one answer that was not 200. The cap ends the claim."""
         self.refusals += 1
@@ -738,6 +794,9 @@ class ClaimState:
         if running.halt.reason is not None:
             text = DEADLINE_TEXT if running.halt.reason is HaltReason.DEADLINE else CANCEL_TEXT
             return _invalid(text)
+        if self.over_budget.done():
+            # Refused for the budget: the claim is ending.
+            return _invalid(BUDGET_TEXT)
         if running.stop.is_set() or self.closing:
             return Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return None
@@ -866,21 +925,24 @@ async def _settled(task: asyncio.Future[Any]) -> None:
 
 
 async def watching[T](work: Callable[[], Coroutine[Any, Any, T]], state: ClaimState) -> T:
-    """Await `work()` unless a call of the claim fails first: then cancel it, wait for
-    its end, and raise ProxyFailed.
+    """Await `work()` unless a call of the claim fails or is refused for the budget first:
+    then cancel it, wait for its end, and raise ProxyFailed or OverBudget.
 
-    A complete result is kept, also when a call failed at the same moment.
-    The work is made here: a watch closed before its start leaves none behind.
+    A complete result is kept, also when a call ended the claim at the same
+    moment. The work is made here: a watch closed before its start leaves
+    none behind.
     """
     task = asyncio.ensure_future(work())
     try:
-        either: set[asyncio.Future[Any]] = {task, state.failed}
-        await asyncio.wait(either, return_when=asyncio.FIRST_COMPLETED)
+        ending: set[asyncio.Future[Any]] = {task, state.failed, state.over_budget}
+        await asyncio.wait(ending, return_when=asyncio.FIRST_COMPLETED)
     finally:
         # The work removes its containers when cancelled.
         await _settled(task)
     if task.cancelled():
-        raise ProxyFailed(state.failed.result())
+        if state.failed.done():
+            raise ProxyFailed(state.failed.result())
+        raise OverBudget(state.over_budget.result())
     return task.result()
 
 
@@ -1185,21 +1247,42 @@ class ModelProxy:
         budget = state.running.job.token_budget
         while True:
             if (refused := state.ended()) is not None:
+                if str(refused) == BUDGET_TEXT:
+                    # A call sent again after the refusal shows in the log.
+                    _log_budget_refusal(
+                        state.running.job.id,
+                        ENDING_REFUSAL,
+                        checked.rest_sha256,
+                        checked.max_tokens,
+                    )
                 raise refused
             used = state.used()
             others = state.reserved
             sent = max_tokens_within(budget, used + others, checked.bound, checked.max_tokens)
-            if sent is None and others > 0:
+            # When `max_tokens` was lowered, its thinking budget must stay below it.
+            thinking = (
+                sent is not None
+                and sent < checked.max_tokens
+                and checked.thinking_budget is not None
+                and checked.thinking_budget >= sent
+            )
+            if (sent is None or thinking) and others > 0:
                 await state.settled()
                 continue
             if sent is None:
-                raise _invalid(BUDGET_TEXT)
-            if (
-                sent < checked.max_tokens
-                and checked.thinking_budget is not None
-                and checked.thinking_budget >= sent
-            ):
-                raise _invalid(BUDGET_TEXT)
+                raise state.out_of_budget(
+                    over_budget(used, budget, checked.bound),
+                    checked.rest_sha256,
+                    checked.max_tokens,
+                )
+            if thinking:
+                raise state.out_of_budget(
+                    f"{BUDGET_FAILURE}: {used} of {budget} tokens used, and its thinking"
+                    f" budget of {checked.thinking_budget} is not below the {sent} output"
+                    " tokens left",
+                    checked.rest_sha256,
+                    checked.max_tokens,
+                )
             state.reserve(call, checked.bound + sent)
             state.calls += 1
             call.number = state.calls

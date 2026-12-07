@@ -57,8 +57,8 @@ flowchart LR
 A test that checks what happened outside a job does not read the job's own
 step log. It reads:
 
-- The request logs of the fake provider (an answer's four token counts, and each request's `x-claude-code-session-id`
-  header as `session_id`) and the fake receiver, and the fake tracker's or Gitea's list of issues.
+- The request logs of the fake provider (an answer's four token counts, each request's headers from an allowlist without the key,
+  and `x-claude-code-session-id` as `session_id`) and the fake receiver, and the fake tracker's or Gitea's list of issues.
 - The `crash_worker` tool's log file, and a worker's container log.
 - The records of a stand-in provider or tool, and Docker's list of containers.
 - The Postgres log, and a canary file on the host in the escape suite.

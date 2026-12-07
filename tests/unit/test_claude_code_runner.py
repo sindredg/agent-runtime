@@ -118,8 +118,10 @@ class FakeDocker:
         found: list[dict[str, Any]] | None = None,
         guard_create_takes: float = 0.0,
         guard_silent: bool = False,
+        remove_takes: float = 0.0,
     ) -> None:
         self.events = events
+        self.remove_takes = remove_takes
         self.stdout = stdout
         self.stderr = stderr
         self.exit_code = exit_code
@@ -155,6 +157,7 @@ class FakeDocker:
             if "remove guard" in self.refuse:
                 raise self.refuse["remove guard"]
             return
+        await asyncio.sleep(self.remove_takes)
         self.removed.set()
         for queue in self._attached:
             queue.put_nowait(None)
@@ -630,6 +633,94 @@ def test_a_deadline_that_passes_while_the_guard_is_set_up_starts_no_container(
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "deadline"
 
 
+def test_a_run_that_fails_past_the_deadline_fails_the_job_for_the_deadline(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Its own timeout killed it: the halt did not come first."""
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
+
+    with pytest.raises(Halted) as halted:
+        asyncio.run(with_reads(run, iter([600.0, 100.0, 0.0])))
+
+    assert halted.value.reason is HaltReason.DEADLINE
+    ended = run.writer.payload(StepKind.CONTAINER_ENDED)
+    assert (ended["ended"], ended["exit_code"]) == ("deadline", 137)
+
+
+def test_a_run_that_fails_before_the_deadline_fails_the_job_for_its_exit(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
+
+    with pytest.raises(JobFailed) as failed:
+        asyncio.run(with_reads(run, iter([600.0, 100.0, 0.5])))
+
+    assert str(failed.value) == "the coding agent ended without a result (exit status 137)"
+    ended = run.writer.payload(StepKind.CONTAINER_ENDED)
+    assert (ended["ended"], ended["exit_code"]) == ("finished", 137)
+
+
+def test_the_deadline_of_a_failed_run_is_read_as_it_ends_before_the_removals(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """It failed 0.5 s before the deadline; its removal took 1 s: not the deadline."""
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"", remove_takes=1.0)
+
+    async def claim() -> Outcome:
+        deadline = asyncio.get_running_loop().time() + 0.5
+
+        async def time_left(engine: Any, at: datetime) -> float:
+            run.events.append("time")
+            return deadline - asyncio.get_running_loop().time()
+
+        running = HeldJob(job(), run.lease, run.halt, run.stop, run.writer, [])  # type: ignore[arg-type]
+        settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=run.root)
+        return await run.runner.run(None, running, settings, time_left)  # type: ignore[arg-type]
+
+    with pytest.raises(JobFailed) as failed:
+        asyncio.run(claim())
+
+    assert str(failed.value) == "the coding agent ended without a result (exit status 137)"
+    assert events.index("time", events.index("inspect")) < events.index(f"remove {NAME}")
+
+
+def test_a_failed_read_at_the_runs_end_keeps_its_own_reason(
+    tmp_path: Path, events: list[str], caplog: pytest.LogCaptureFixture
+) -> None:
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
+
+    def reads() -> Iterator[float]:
+        yield 600.0
+        yield 100.0
+        raise OSError("the store is gone")
+
+    with caplog.at_level(logging.ERROR), pytest.raises(JobFailed) as failed:
+        asyncio.run(with_reads(run, reads()))
+
+    assert str(failed.value) == "the coding agent ended without a result (exit status 137)"
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "finished"
+    assert "the time left was not read at the run's end" in caplog.messages
+
+
+def test_an_out_of_memory_end_keeps_its_reason_past_the_deadline(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, exit_code=137, oom=True, stdout=b"")
+
+    with pytest.raises(JobFailed) as failed:
+        asyncio.run(with_reads(run, iter([600.0, 100.0, 0.0])))
+
+    assert str(failed.value) == "the coding agent's container ran out of memory"
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "finished"
+
+
+def test_a_run_that_succeeds_reads_no_time_after_its_end(tmp_path: Path, events: list[str]) -> None:
+    run = a_run(tmp_path, events)
+
+    assert asyncio.run(with_reads(run, iter([600.0, 100.0]))) == Outcome(JobStatus.SUCCEEDED)
+    assert events.count("time") == 2
+
+
 def test_a_stop_during_the_guards_create_removes_the_guard_once_it_is_made(
     tmp_path: Path, events: list[str]
 ) -> None:
@@ -1089,6 +1180,169 @@ def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
         run.go(during=lost)
 
     assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+# A budget refusal ends the claim, whatever else ends it at the same moment
+
+OVER = "the token budget does not cover the next model call: 990 of 1000 tokens used"
+# What the coding agent prints after the refusal's 400.
+REFUSED = INIT + b"\n" + result_line(is_error=True, text="API Error: 400") + b"\n"
+
+
+def refuse_for_the_budget(run: Run) -> None:
+    claim_of(run).out_of_budget(OVER)
+
+
+def failed_for_the_budget(run: Run, during: Any = None, **go: Any) -> None:
+    with pytest.raises(JobFailed) as failed:
+        run.go(during=during, **go)
+    assert str(failed.value) == OVER
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "budget"
+    assert run.proxy.claims == {}
+
+
+def test_a_budget_refusal_while_the_container_runs_removes_it_and_fails_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+
+    failed_for_the_budget(run, refused)
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
+
+
+class EndsAsItIsRefused(ClaudeCode):
+    """The coding agent exits on the refusal: its run ends in the step that refuses."""
+
+    async def _watched(self, workspace: Path, run: Any) -> Any:
+        ran = await super()._watched(workspace, run)
+        (state,) = self.proxy.claims.values()
+        state.out_of_budget(OVER)
+        return ran
+
+
+@pytest.mark.parametrize("stdout", [GOOD, REFUSED])
+def test_a_container_that_ends_as_its_call_is_refused_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str], stdout: bytes
+) -> None:
+    """Its own result, a success or the coding agent's error, does not decide."""
+    run = a_run(tmp_path, events, kind=EndsAsItIsRefused, stdout=stdout)
+    failed_for_the_budget(run)
+
+
+def test_a_stop_at_the_moment_of_a_budget_refusal_fails_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.stop.set()
+
+    failed_for_the_budget(run, both)
+
+
+@pytest.mark.parametrize("reason", list(HaltReason))
+def test_a_halt_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str], reason: HaltReason
+) -> None:
+    """A halted claim refuses every later call: the budget's refusal came first."""
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.halt.set(reason)
+
+    failed_for_the_budget(run, both)
+
+
+def test_a_call_failure_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        claim_of(run).fail(JobFailed("the coding agent's model calls were refused 100 times"))
+
+    failed_for_the_budget(run, both)
+
+
+class FailsAsItIsRefused(ClaudeCode):
+    """Docker fails the run in the step that refuses its call."""
+
+    async def _watched(self, workspace: Path, run: Any) -> Any:
+        await super()._watched(workspace, run)
+        (state,) = self.proxy.claims.values()
+        state.out_of_budget(OVER)
+        raise DockerError(409, "conflict")
+
+
+def test_a_docker_refusal_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, kind=FailsAsItIsRefused)
+    failed_for_the_budget(run)
+
+
+@pytest.mark.parametrize("error", [LeaseLost(JOB, 3), StoreUnreachable("the store")])
+def test_a_lost_lease_or_store_beside_a_budget_refusal_writes_no_end(
+    tmp_path: Path, events: list[str], error: Exception
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(type(error)):
+        run.go(during=both)
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_lease_lost_after_a_budget_refusal_writes_no_end(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def both(run: Run) -> None:
+        await when_running(run)
+        refuse_for_the_budget(run)
+        run.lease.mark_lost()
+
+    with pytest.raises(LeaseLost):
+        run.go(during=both)
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_lease_lost_while_the_calls_end_after_a_budget_refusal_writes_no_end(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The refusal ended the race; the lease is lost after it: the loss is raised."""
+    run = a_run(tmp_path, events, runs=True)
+
+    async def lost_in_the_close(run: Run) -> None:
+        await when_running(run)
+        state = claim_of(run)
+        close = state.close
+
+        async def closing() -> None:
+            run.lease.mark_lost()
+            await close()
+
+        state.close = closing
+        refuse_for_the_budget(run)
+
+    with pytest.raises(LeaseLost):
+        run.go(during=lost_in_the_close)
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
 
 

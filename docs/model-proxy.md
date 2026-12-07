@@ -9,26 +9,20 @@ the provider with the real key ([ADR 0048](adr/0048-serve-a-claude-code-jobs-mod
 
 ## The container's settings
 
-| Variable | Value |
-|---|---|
-| `ANTHROPIC_BASE_URL` | `http://<worker's models address>:<MODEL_PROXY_PORT>` |
-| `ANTHROPIC_API_KEY` | The claim's token: 32 random bytes, never logged |
-| `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` | The job's model, so side calls pass the model check |
-| `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | 1800000, the CLI's highest |
-
-The proxy knows the token from just before the container is made until the
-claim's calls have ended. The real key is in no part of the container's create body.
+`agent_env` sets the proxy's address, the claim's token as the key (32
+random bytes, never logged), the job's model for side calls, and the CLI's
+highest stream idle limit. The token is known from just before the container
+is made until the claim's calls end. The real key is in no part of its body.
 
 ## One call, in order
 
-1. Only `POST /v1/messages`. Anything else gets 404.
-2. The token from `x-api-key` or `Authorization: Bearer`, before the body is read.
-3. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-4. In one of the worker's 4 check processes: parse, check, bound, and build the
+1. Only `POST /v1/messages` (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
+3. In one of the worker's 4 check processes: parse, check, bound, and build the
    bytes sent upstream. The slot is held until the check ends, client gone or not.
-5. Reserve the call's tokens, or wait for a call in flight, or refuse.
-6. In a task the claim owns: the `model_request` step, then the provider.
-7. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
+4. Reserve the call's tokens, or wait for a call in flight, or refuse.
+5. In a task the claim owns: the `model_request` step, then the provider.
+6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
    answer read (up to 64 MiB), the `model_response` step, then the events.
 
 A body is refused (400) for:
@@ -77,13 +71,14 @@ reserved = bound + max_tokens of each call in flight
   sum over its `usage.iterations` when that is larger.
 - `max_tokens` is lowered to what fits. A call that fits only once a call in
   flight settles waits for it. With nothing in flight it is refused.
-- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it is refused.
+- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it waits the same way.
 - Unanswered: a `model_request` with no `model_response` naming it, counted
   at its bound and `max_tokens`. The agent may send that call again itself.
 - Unrecorded: a call of this claim whose `model_response` was not written.
 
-The budget refusal ends the call, not the claim. The claim ending on it is
-not built: [issue 410](https://github.com/sindredg/agent-runtime/issues/410).
+A budget refusal ends the claim: every later call is refused, the container goes,
+`container_ended` says `budget`, and the job fails with the budget reason. Whatever
+else ends the claim at that moment, the budget decides, unless the lease or store is lost.
 
 ## Refusals
 
@@ -130,21 +125,26 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 - A worker stop cuts the calls. The server then gets 5 s for open
   connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
 
+## End to end
+
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5. At `e12d881` all passed on x86-64 in [CI run 47928272853](https://github.com/sindredg/agent-runtime/actions/runs/47928272853).
+
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; no refused call sent again with a changed `max_tokens`; the job failed.
+- The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
+- A worker killed mid-call: the next claim counts the call it never answered.
+- An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
+
 ## Limits
 
-- Four addresses can hold the server's 32 connections. A new one, from a
-  later claim's container too, is closed until one of them ends.
-- A container whose removal failed still reaches the port until the next
-  claim or the sweep removes it. The worker goes on claiming meanwhile, so
-  that container can hold 8 connections. Its token is gone: 401 before any body.
+- Four addresses can hold the server's 32 connections. A new one, from a later claim's container too, is closed.
+- A container whose removal failed reaches the port, and can hold 8 connections, until the next
+  claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
-- No request rate per claim: its budget, the refusal cap and two calls in
-  flight bound its calls on the shared key.
-- The provider's 429 and 5xx pass through uncounted, and the CLI retries
-  them. A long busy window holds the job until its deadline.
+- No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
+- The coding agent may send a call refused for the budget again, unchanged. The proxy refuses it at once; it costs nothing.
+- The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
-- Whether the real CLI sends the job's model name unchanged is not verified.
-- The proxy is a listening surface in the worker, reached only through the
-  [guard](claude-code-jobs.md#the-network).
+- The real CLI ran only on the fake's model names: a real name sent unchanged is not verified.
+- The proxy is a listening surface in the worker, reached only through the [guard](claude-code-jobs.md#the-network).

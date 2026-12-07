@@ -7,10 +7,9 @@ seconds and the next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then makes a guard and starts one container in it. The worker removes both by name at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim or a workspace over its limits.](diagrams/claude-code-claim.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then starts a guard and one container in it. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
 
-The code is `worker/claude_code.py`. The workspace, its limits, the session
-and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
+The workspace, its limits, the session and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
 ## A worker that runs them
 
@@ -94,9 +93,10 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 |---|---|---|
 | Finished | `container_ended` (`finished`) | Succeeded or failed: see below |
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
-| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed |
+| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a failed run the worker sees end at or past it, unless out of memory. |
 | Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
 | A model call [ends the claim](model-proxy.md#the-claims-end) | `container_ended` (`proxy`) | Failed, or dropped |
+| A call refused for the [token budget](model-proxy.md#the-budget) | `container_ended` (`budget`) | Failed with the budget reason, whatever else ended the claim then |
 | Workspace over a limit, or not measurable in time | `container_ended` (`workspace`) | Failed with the reason |
 | Lost lease | No step | Held by the next worker |
 | Docker fails otherwise | No step | Dropped: see below |
@@ -108,8 +108,8 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 
 ## The outcome
 
-The job succeeds only when the container exits 0 and its last `result` line
-has `is_error` set to `false`. Otherwise it fails with the first that holds:
+The job succeeds only when the container exits 0 and its last `result` line has `is_error` set to `false`.
+A failed run the worker sees end at or past the deadline fails for it, unless out of memory. Otherwise the first that holds:
 
 1. The result's text, when `is_error` is `true`.
 2. "the coding agent's container ran out of memory".
