@@ -127,7 +127,8 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## End to end
 
-`tests/integration/test_claude_code_limits.py` runs the real image on the fake through its own worker, 5 times each in CI. 5 of 5 each on arm64; no CI record yet.
+`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through one worker of its own: the held answer once, the other four 5 times each.
+At `3d1669f` all passed on x86-64 in [CI run 47772683850](https://github.com/sindredg/agent-runtime/actions/runs/47772683850), and 5 of 5 each on arm64 locally.
 
 - Over the budget: the fake's tokens within it and equal to `tokens_used`; no call refused twice; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
@@ -146,5 +147,4 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 - No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
 - The real CLI ran only on the fake's model names: a real name sent unchanged is not verified.
-- The proxy is a listening surface in the worker, reached only through the
-  [guard](claude-code-jobs.md#the-network).
+- The proxy is a listening surface in the worker, reached only through the [guard](claude-code-jobs.md#the-network).
