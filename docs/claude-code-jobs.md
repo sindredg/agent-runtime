@@ -93,7 +93,7 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 |---|---|---|
 | Finished | `container_ended` (`finished`) | Succeeded or failed: see below |
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
-| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a run that fails at or past it, unless out of memory. |
+| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a failed run the worker sees end at or past it, unless out of memory. |
 | Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
 | A model call [ends the claim](model-proxy.md#the-claims-end) | `container_ended` (`proxy`) | Failed, or dropped |
 | A call refused for the [token budget](model-proxy.md#the-budget) | `container_ended` (`budget`) | Failed with the budget reason, whatever else ended the claim then |
@@ -109,7 +109,7 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 ## The outcome
 
 The job succeeds only when the container exits 0 and its last `result` line has `is_error` set to `false`.
-A run that fails at or past the deadline fails for it, unless out of memory. Otherwise the first that holds:
+A failed run the worker sees end at or past the deadline fails for it, unless out of memory. Otherwise the first that holds:
 
 1. The result's text, when `is_error` is `true`.
 2. "the coding agent's container ran out of memory".
