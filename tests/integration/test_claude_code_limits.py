@@ -372,6 +372,7 @@ def test_an_over_budget_job_spends_at_most_its_budget_and_fails_for_it(
     for line in refused:
         first.setdefault(line["body_sha256"], line["max_tokens"])
     asked = [(line["body_sha256"], line["max_tokens"]) for line in refused]
+    assert all(isinstance(tokens, int) for _, tokens in asked), asked
     assert all(tokens == first[digest] for digest, tokens in asked), asked
 
 
