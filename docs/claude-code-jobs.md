@@ -45,7 +45,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 ```sh
 /bin/sh -c <script> <seconds> /usr/bin/tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
   sh claude -p --output-format stream-json --verbose --permission-mode bypassPermissions \
-  --tools Bash,Edit,Read,Write,Glob,Grep,Skill --strict-mcp-config --model <model> --session-id <id>
+  --tools Bash,Edit,Read,Write,Glob,Grep[,Skill] --strict-mcp-config --model <model> --session-id <id>
 ```
 
 - `<script>` runs the rest under `timeout --signal=KILL`, with timeout's own
@@ -53,7 +53,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 - `<seconds>` is the time to the deadline plus 2, rounded up. With no time
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
-- `<model>` is the spec's `model`, else `DEFAULT_MODEL`.
+- `<model>` is the spec's `model`, else `DEFAULT_MODEL`. `Skill` is for a job with [skills](skills.md).
 - The guard's [network](#the-network), this kind's limits, and `timeout` as PID 1. The agent cannot
   stop it with a signal, and the scheduling calls the tests try do not slow
   it: [the coding agent's image](claude-code-image.md).

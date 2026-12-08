@@ -495,7 +495,7 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
         "--permission-mode",
         "bypassPermissions",
         "--tools",
-        "Bash,Edit,Read,Write,Glob,Grep,Skill",
+        "Bash,Edit,Read,Write,Glob,Grep",
         "--strict-mcp-config",
         "--model",
         "opus-ish",
@@ -2011,15 +2011,16 @@ def test_each_named_skill_is_mounted_read_only_beside_the_workspace_and_nothing_
     assert tools(body) == "Bash,Edit,Read,Write,Glob,Grep,Skill"
 
 
-def test_a_job_without_skills_mounts_only_its_workspace_and_has_the_skill_tool(
+def test_a_job_without_skills_mounts_only_its_workspace_and_has_no_skill_tool(
     tmp_path: Path, events: list[str]
 ) -> None:
+    """Its command is the one of a worker without skills."""
     run = with_skills(tmp_path, events, "hello")
 
     run.go()
 
     assert run.docker.body["HostConfig"]["Mounts"] == [WORKSPACE_MOUNT]
-    assert tools(run.docker.body) == "Bash,Edit,Read,Write,Glob,Grep,Skill"
+    assert tools(run.docker.body) == "Bash,Edit,Read,Write,Glob,Grep"
     assert run.writer.payload(StepKind.CONTAINER_STARTED)["skills"] == {}
 
 

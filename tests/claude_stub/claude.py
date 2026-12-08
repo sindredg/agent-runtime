@@ -40,7 +40,7 @@ SWITCHES = Path("stub.json")
 # What the worker passes on every start, flags and environment.
 REQUIRED = {
     "--permission-mode": "bypassPermissions",
-    "--tools": "Bash,Edit,Read,Write,Glob,Grep,Skill",
+    "--tools": "Bash,Edit,Read,Write,Glob,Grep",
     "--strict-mcp-config": "",
 }
 REQUIRED_ENV = {"CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1", "DISABLE_AUTOUPDATER": "1"}

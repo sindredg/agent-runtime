@@ -127,9 +127,12 @@ CONTINUE = "The session was interrupted. Continue the task."
 TINI_PROGRAM = "/usr/bin/tini"
 # The coding agent uses its own tools without asking, inside the container
 # (ADR 0040), and takes no MCP server from a settings file. The tool list is
-# one argument. `Skill` runs the skills the job names (ADR 0050).
+# one argument.
 PERMISSION_MODE = "bypassPermissions"
-TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep", "Skill")
+TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep")
+# Added to TOOLS only for a job that names a skill: it runs the job's skills,
+# and it adds the coding agent's skill list to every request (ADR 0050).
+SKILL_TOOL = "Skill"
 # Where each skill the job names is mounted, read-only, as `<this>/<name>`:
 # the coding agent's managed skills directory. It loads skills from there
 # before those of $HOME and the project, so a same-named skill the job writes
@@ -291,11 +294,20 @@ def prepare_start(root: Path, job_id: UUID, session_id: UUID, prompt: str) -> bo
     return present
 
 
-def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> list[str]:
+def command(
+    seconds: float,
+    model: str,
+    session_id: UUID,
+    *,
+    resume: bool,
+    skills: Sequence[str] = (),
+) -> list[str]:
     """What the container runs: the coding agent, the prompt on stdin, ended at the deadline.
 
     `timeout` is PID 1 and `tini` its child, which starts the coding agent.
+    SKILL_TOOL is in its tools only when `skills` names one.
     """
+    tools = (*TOOLS, SKILL_TOOL) if skills else TOOLS
     return under_timeout(
         # Whole seconds: `:g` would write a large number with an exponent.
         str(math.ceil(seconds + KILL_MARGIN)),
@@ -315,7 +327,7 @@ def command(seconds: float, model: str, session_id: UUID, *, resume: bool) -> li
             "--permission-mode",
             PERMISSION_MODE,
             "--tools",
-            ",".join(TOOLS),
+            ",".join(tools),
             "--strict-mcp-config",
             "--model",
             model,
@@ -926,7 +938,7 @@ class ClaudeCode:
             if left <= 0:
                 halt.set(HaltReason.DEADLINE)
             halt.check()
-            cmd = command(left, model, session_id, resume=resume)
+            cmd = command(left, model, session_id, resume=resume, skills=names)
             return self.container_config(
                 job.id, lease.epoch, cmd, guard=guard, env=env, skills=names
             )

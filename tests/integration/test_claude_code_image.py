@@ -63,7 +63,7 @@ from .test_sandbox import workspace_volume as workspace_volume
 MODEL = "claude-code-test"
 # What the command line says without a key (2.1.332).
 NOT_LOGGED_IN = "Not logged in"
-TOOLS = ["Bash", "Edit", "Glob", "Grep", "Read", "Skill", "Write"]
+TOOLS = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
 
 
 @dataclass

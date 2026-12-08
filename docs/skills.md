@@ -85,7 +85,7 @@ Each named skill is a read-only mount of its folder (`Subpath`) at
 directory. It is outside the workspace, on the read-only root, and its mount
 points are root-owned: the job cannot add a skill or setting there.
 
-- `--tools` holds `Skill` for every job ([the command](claude-code-jobs.md#the-command)).
+- `--tools` holds `Skill` when the job names a skill ([the command](claude-code-jobs.md#the-command)).
 - The coding agent offers a managed skill before one in `$HOME` or the
   project. A same-named skill the job writes is not offered.
 - It sees only the folders the job names, not the rest of the volume.
@@ -112,4 +112,5 @@ points are root-owned: the job cannot add a skill or setting there.
   runtime does not check it against the folder's name.
 - The managed location's precedence is the coding agent's. The end-to-end
   test pins it for the CLI version in the image.
-- The coding agent's own bundled skills are offered too.
+- Naming a skill adds the coding agent's skill list, its own bundled skills
+  included, to every request: about 8,700 tokens per call on the fake.

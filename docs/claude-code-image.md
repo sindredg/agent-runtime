@@ -62,7 +62,7 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 | Flag or variable | Why |
 |---|---|
 | `--permission-mode bypassPermissions` | Without it the agent in `-p` refuses its own Bash and Write (not tested). |
-| `--tools Bash,Edit,Read,Write,Glob,Grep,Skill` | These seven, against a seeded `.mcp.json` (tested). `Skill` runs the job's [skills](skills.md); settings files and plugins: [issue 391](https://github.com/sindredg/agent-runtime/issues/391). |
+| `--tools Bash,Edit,Read,Write,Glob,Grep` | These six, against a seeded `.mcp.json` (tested), and `Skill` for a job with [skills](skills.md). Settings files and plugins: [issue 391](https://github.com/sindredg/agent-runtime/issues/391). |
 | `--strict-mcp-config` | No MCP server from a settings file, such as a seeded `.mcp.json` |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | No telemetry or error reports. Without it, failed reports filled the home (not tested). |
 | `DISABLE_AUTOUPDATER=1` | No update of its own binary |
@@ -85,7 +85,7 @@ worker's own container body and command, without a key or a network:
   resume adds the continue prompt to that file.
 - It refuses a reused session id and an unknown one to resume. The
   stand-in gives the same texts and a result line of the same subtype.
-- Its first line lists the seven tools, the permission mode, no MCP server
+- Its first line lists the six tools, the permission mode, no MCP server
   from a seeded `.mcp.json`, and analytics off.
 - The container ends within its bound after a hook sent SIGSTOP to every
   `timeout` it saw and to PID 1. It does after a hook's pin and idle of

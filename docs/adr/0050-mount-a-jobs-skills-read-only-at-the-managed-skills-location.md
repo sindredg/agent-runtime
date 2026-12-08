@@ -32,7 +32,8 @@ the skill the job named. The record of a job should say which folder it ran.
   and hashes it, and writes the hashes in `container_started`. A failed check
   fails the job before its container.
 - Each folder is a read-only `Subpath` mount at
-  `/etc/claude-code/.claude/skills/<name>`. `Skill` is on for every job.
+  `/etc/claude-code/.claude/skills/<name>`. `Skill` is in `--tools` only
+  for a job that names a skill: a job without one runs as before.
 - No image or OCI artifact carries the skills. Docker's volume and one `cp`
   are the existing part (rule 5 of 0046). An artifact store would add a
   registry and a pull to every start for one folder of text.
@@ -43,6 +44,8 @@ the skill the job named. The record of a job should say which folder it ran.
   points as root: the job cannot add a managed skill or setting there.
 - The hash is taken before Docker mounts: a load in between is not caught. A
   load while a job runs changes what it sees. Both are stated limits.
+- `Skill` adds the coding agent's skill list to every request, about 8,700
+  tokens per call on the fake.
 - The coding agent's precedence and its bundled skills are its own. An
   end-to-end test on the fake pins the plain name for the image's version.
 - Details and limits: [Skills](../skills.md).
