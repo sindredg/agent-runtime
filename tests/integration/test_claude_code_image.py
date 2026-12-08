@@ -30,6 +30,7 @@ from typing import Any
 
 import pytest
 
+from claude_code_workers import real_image as real_image
 from runtime.config import (
     CLAUDE_CODE_CPUS,
     CLAUDE_CODE_MEMORY_MIB,
@@ -52,7 +53,6 @@ from runtime.worker.claude_code import (
 from runtime.worker.model_proxy import ModelProxy
 from runtime.worker.workspace import prepare_workspace
 
-from .conftest import REPO_ROOT
 from .test_claude_code_job import UNCALLED, compose_service
 from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import stub_image as stub_image
@@ -60,28 +60,10 @@ from .test_claude_code_job import worker_path as worker_path
 from .test_sandbox import REFUSED, SOCKET, docker_cli
 from .test_sandbox import workspace_volume as workspace_volume
 
-IMAGE = os.environ.get("CLAUDE_CODE_TEST_IMAGE", "agent-runtime-claude-code:test")
-# The download is about 185 MB.
-BUILD_SECONDS = 900
 MODEL = "claude-code-test"
 # What the command line says without a key (2.1.332).
 NOT_LOGGED_IN = "Not logged in"
 TOOLS = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
-
-
-@pytest.fixture(scope="session")
-def real_image() -> Iterator[str]:
-    inspect = ["docker", "image", "inspect", IMAGE]
-    build = ["docker", "build", "--quiet", "--tag", IMAGE, str(REPO_ROOT / "images/claude-code")]
-    # The docker CLI from PATH, as in the other tests; the tag from the environment.
-    present = subprocess.run(inspect, capture_output=True, check=False, timeout=60).returncode == 0  # noqa: S603
-    if not present:
-        subprocess.run(build, capture_output=True, check=True, timeout=BUILD_SECONDS)  # noqa: S603
-    try:
-        yield IMAGE
-    finally:
-        if not present:
-            docker_cli("image", "rm", "--force", IMAGE)
 
 
 @dataclass

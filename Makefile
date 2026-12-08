@@ -1,5 +1,6 @@
 .PHONY: all up up-claude down clean logs test integration escape chaos lab kills kills-claude
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
+.PHONY: claude-code-check claude-code-check-claude
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -18,6 +19,10 @@ endif
 # And for the model of `make switched-off`.
 ifdef SWITCHED_OFF_MODEL
 override export SWITCHED_OFF_MODEL := $(value SWITCHED_OFF_MODEL)
+endif
+# And for the model of `make claude-code-check-claude`.
+ifdef CLAUDE_CODE_CHECK_MODEL
+override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
 endif
 
 # The default target runs the unit tests.
@@ -194,3 +199,21 @@ kills-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
 	docker compose -f docker-compose.yml -f docker-compose.kills.yml -f docker-compose.claude.yml up --build --wait
 	KILLS_PROVIDER=claude uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)
+
+# One `claude_code` job through a worker of its own and its model proxy, on
+# the fake provider (tests/claude_code_keyed): the rehearsal of the keyed
+# check below. Prints a line per call, K1 to K3, and what it recorded.
+claude-code-check: up
+	CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen pytest -v -s --tb=short tests/claude_code_keyed
+
+# The same job on the Claude API: `make claude-code-check-claude
+# CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5` (or claude-sonnet-5-5). It costs
+# money: at most the job's budget of 300,000 tokens. Needs CLAUDE_API_KEY in
+# the environment, the stack of `make up` and the coding agent's image built
+# (CLAUDE_CODE_TEST_IMAGE): this target builds nothing. Only the test's own
+# worker gets the key. First the count of `make up-claude`, without the key.
+# Recorded runs start from the Manual runs workflow, from main.
+claude-code-check-claude:
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
+	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-5) ;; *) echo "Name the model: make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5 (or claude-sonnet-5-5)" >&2; exit 1;; esac
+	CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen pytest -v -s --tb=short --show-capture=no tests/claude_code_keyed

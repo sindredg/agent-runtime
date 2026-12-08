@@ -1,0 +1,341 @@
+"""Workers of `claude_code` jobs of a test's own, and the helpers that run one job on them.
+
+The limits test (`tests/integration/test_claude_code_limits.py`) and the
+keyed check (`tests/claude_code_keyed`) share them. The workers are the
+stack's worker service, claiming only that kind, with the coding agent's real
+image (`tests/integration/compose.claude-code-worker.yml`, and an overlay on
+top for another provider). They have a database and a workspace volume of
+their own.
+
+The pytest setting `pythonpath` puts `tests/` on the path, so both suites
+import this module by one name.
+"""
+
+import asyncio
+import json
+import os
+import subprocess
+import time
+import uuid
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Sequence
+from contextlib import asynccontextmanager, contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Any
+from uuid import UUID
+
+import httpx2
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+
+from integration.conftest import (
+    REPO_ROOT,
+    alembic,
+    as_app,
+    database_now,
+    temporary_database,
+)
+from integration.test_sandbox import SOCKET, docker_cli, our_containers
+from runtime.sandbox.docker import Docker
+from runtime.sandbox.runner import JOB_LABEL, LABEL
+from runtime.store.engine import sqlalchemy_url
+from runtime.store.jobs import Job, cancel_job, create_job, get_job
+from runtime.store.kinds import JobKind
+from runtime.store.status import FINAL_STATUSES
+from runtime.store.steps import Step, StepKind, read_steps
+
+COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
+PROJECT = "agent-runtime-claude-code-worker"
+FAKE_PROVIDER = "http://fake-provider:8000"
+# The poller's interval, and how long it goes on past the event.
+POLL = 0.2
+POLL_PAST = 30.0
+
+# The coding agent's image that the workers run: CLAUDE_CODE_TEST_IMAGE, which
+# CI builds before the tests. The fixture builds it when the tag is absent,
+# and removes only a tag it built.
+IMAGE = os.environ.get("CLAUDE_CODE_TEST_IMAGE", "agent-runtime-claude-code:test")
+# The download is about 185 MB.
+BUILD_SECONDS = 900
+
+
+@pytest.fixture(scope="session")
+def real_image() -> Iterator[str]:
+    inspect = ["docker", "image", "inspect", IMAGE]
+    build = ["docker", "build", "--quiet", "--tag", IMAGE, str(REPO_ROOT / "images/claude-code")]
+    # The docker CLI from PATH, as in the other tests; the tag from the environment.
+    present = subprocess.run(inspect, capture_output=True, check=False, timeout=60).returncode == 0  # noqa: S603
+    if not present:
+        subprocess.run(build, capture_output=True, check=True, timeout=BUILD_SECONDS)  # noqa: S603
+    try:
+        yield IMAGE
+    finally:
+        if not present:
+            docker_cli("image", "rm", "--force", IMAGE)
+
+
+@dataclass
+class Workers:
+    """The test's workers of `claude_code` jobs, and the database they claim from."""
+
+    database_url: str
+    # The environment of each compose command. It can hold a key: never shown.
+    env: dict[str, str] = field(repr=False)
+    fake_provider_url: str
+    # The compose files, in order.
+    files: Sequence[Path] = (COMPOSE_FILE,)
+    # The provider URL every worker must have.
+    provider_url: str = FAKE_PROVIDER
+
+    def compose(self, *args: str, timeout: float = 300) -> str:
+        named = [part for path in self.files for part in ("-f", str(path))]
+        return subprocess.run(  # noqa: S603 - fixed command, arguments from the tests
+            ["docker", "compose", "-p", PROJECT, *named, *args],  # noqa: S607
+            cwd=REPO_ROOT,
+            env=self.env,
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=timeout,
+        ).stdout
+
+    def up(self, count: int = 1) -> None:
+        self.compose("up", "--detach", "--wait", "--scale", f"worker={count}")
+        for name in self.names():
+            # Only this variable: on the Claude API the environment holds the key.
+            url = docker_cli("exec", name, "printenv", "ANTHROPIC_BASE_URL").strip()
+            assert url == self.provider_url, f"{name} calls {url}"
+
+    def names(self) -> list[str]:
+        return sorted(self.compose("ps", "--format", "{{.Names}}", "worker").split())
+
+    def kill(self) -> None:
+        self.compose("kill", "worker")
+
+    def log(self) -> list[dict[str, Any]]:
+        """Every JSON line the workers logged, in the order of each worker."""
+        lines = []
+        # Also a worker that exited: its log holds its part of the job.
+        listed = self.compose("ps", "--all", "--format", "{{.Names}}", "worker").split()
+        for name in sorted(listed):
+            # The worker logs to stderr.
+            logged = subprocess.run(  # noqa: S603 - fixed command, a name from compose
+                ["docker", "logs", name],  # noqa: S607
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                check=True,
+                timeout=60,
+            ).stdout
+            for line in logged.splitlines():
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(entry, dict):
+                    lines.append(entry)
+        return lines
+
+    def requests(self) -> list[dict[str, Any]]:
+        """The fake provider's request log. Only on the fake."""
+        log: list[dict[str, Any]] = httpx2.get(
+            f"{self.fake_provider_url}/_fake/requests", timeout=30
+        ).json()
+        return log
+
+
+@contextmanager
+def started(
+    stack_database_url: str,
+    fake_provider_url: str,
+    image: str,
+    *,
+    files: Sequence[Path] = (COMPOSE_FILE,),
+    provider_url: str = FAKE_PROVIDER,
+) -> Iterator[Workers]:
+    """One worker on a new database and volume, checked against `provider_url`.
+    Taken down, with the database and the volume, on exit."""
+    volume = f"test-workspaces-{uuid.uuid4().hex}"
+    with temporary_database(stack_database_url) as owner_url:
+        alembic(owner_url, "upgrade", "head")
+        env = {
+            **os.environ,
+            "DOCKER_GID": os.environ.get("DOCKER_GID", str(os.stat("/var/run/docker.sock").st_gid)),
+            "CLAUDE_CODE_WORKER_DATABASE": owner_url.rsplit("/", 1)[1],
+            "CLAUDE_CODE_WORKER_VOLUME": volume,
+            "CLAUDE_CODE_TEST_IMAGE": image,
+        }
+        found = Workers(as_app(owner_url), env, fake_provider_url, files, provider_url)
+        # Empty: Docker fills it from the worker image's directory, with its owner.
+        docker_cli("volume", "create", volume)
+        try:
+            found.up()
+            yield found
+        finally:
+            found.compose("down", "--timeout", "90")
+            # A failed run can leave a container that holds the volume.
+            for container in our_containers(volume):
+                docker_cli("rm", "--force", container)
+            docker_cli("volume", "rm", "--force", volume)
+
+
+# One job
+
+
+@dataclass
+class Watch:
+    """What the poller saw of one job's containers, by the database clock."""
+
+    # It stops at this monotonic time if the containers are not gone by then.
+    until: float
+    # The first list that showed both the container and its guard.
+    both_at: datetime | None = None
+    seen: set[str] = field(default_factory=set)
+    # The first list with none, after both were seen.
+    gone_at: datetime | None = None
+
+
+async def watch(docker: Docker, engine: AsyncEngine, job_id: UUID, seen: Watch) -> Watch:
+    """List the job's containers every POLL s until none is listed after both were seen,
+    or until `seen.until`."""
+    prefix = f"agent-runtime-claude-code-{job_id}-"
+    async with engine.connect() as conn:
+        while True:
+            listed = await docker.containers({LABEL: "1", JOB_LABEL: str(job_id)})
+            # Read after the list: the containers were gone by this time.
+            now = await database_now(conn)
+            await conn.rollback()
+            names = {name.lstrip("/") for each in listed for name in each.get("Names", [])}
+            seen.seen |= names
+            ours = {name for name in names if name.startswith(prefix)}
+            guards = {name for name in ours if name.endswith("-guard")}
+            if seen.both_at is None and guards and ours - guards:
+                seen.both_at = now
+            if not names and seen.both_at is not None:
+                seen.gone_at = now
+                return seen
+            if time.monotonic() >= seen.until:
+                return seen
+            await asyncio.sleep(POLL)
+
+
+@dataclass
+class Run:
+    job: Job
+    steps: list[Step]
+    # The fake's log of the job's sessions.
+    requests: list[dict[str, Any]]
+
+    def of(self, kind: StepKind) -> list[Step]:
+        return [step for step in self.steps if step.kind is kind]
+
+    @property
+    def answered(self) -> list[dict[str, Any]]:
+        """The fake's answers to the job's calls."""
+        return [entry for entry in self.requests if entry.get("status") == 200]
+
+
+@asynccontextmanager
+async def connected(workers: Workers) -> AsyncIterator[tuple[AsyncEngine, Docker]]:
+    engine = create_async_engine(sqlalchemy_url(workers.database_url), pool_size=3)
+    docker = Docker(SOCKET)
+    try:
+        yield engine, docker
+    finally:
+        await docker.aclose()
+        await engine.dispose()
+
+
+def on_workers[T](workers: Workers, body: Callable[[AsyncEngine, Docker], Awaitable[T]]) -> T:
+    async def go() -> T:
+        async with connected(workers) as (engine, docker):
+            return await body(engine, docker)
+
+    return asyncio.run(go())
+
+
+async def submit(
+    engine: AsyncEngine, prompt: str, model: str, budget: int, deadline_in: float
+) -> Job:
+    async with engine.begin() as conn:
+        now = await database_now(conn)
+        return await create_job(
+            conn,
+            spec={"prompt": prompt, "model": model},
+            token_budget=budget,
+            deadline=now + timedelta(seconds=deadline_in),
+            kind=JobKind.CLAUDE_CODE,
+        )
+
+
+async def read(engine: AsyncEngine, job_id: UUID) -> tuple[Job, list[Step]]:
+    async with engine.connect() as conn:
+        job = await get_job(conn, job_id)
+        assert job is not None
+        return job, await read_steps(conn, job_id)
+
+
+async def until_steps(
+    engine: AsyncEngine, job_id: UUID, check: Callable[[list[Step]], bool], seconds: float
+) -> list[Step]:
+    deadline = time.monotonic() + seconds
+    while True:
+        _, steps = await read(engine, job_id)
+        if check(steps):
+            return steps
+        assert time.monotonic() < deadline, f"no such steps within {seconds:g} s"
+        await asyncio.sleep(0.5)
+
+
+async def until_final(engine: AsyncEngine, job_id: UUID, seconds: float) -> Job:
+    deadline = time.monotonic() + seconds
+    while True:
+        job, _ = await read(engine, job_id)
+        if job.status in FINAL_STATUSES:
+            return job
+        assert time.monotonic() < deadline, f"job still {job.status} after {seconds:g} s"
+        await asyncio.sleep(0.5)
+
+
+async def finish(workers: Workers, engine: AsyncEngine, job_id: UUID) -> Run:
+    """Read back the job, its steps and the fake's log of its sessions."""
+    job, steps = await read(engine, job_id)
+    sessions = {s.payload["session_id"] for s in steps if s.kind is StepKind.CONTAINER_STARTED}
+    log = [entry for entry in workers.requests() if entry.get("session_id") in sessions]
+    return Run(job, steps, log)
+
+
+def remove_containers(job_id: UUID) -> None:
+    """Remove what a failed run left of the job: its containers, by name."""
+    listed = docker_cli(
+        "ps", "--all", "--format", "{{.Names}}", "--filter", f"label={JOB_LABEL}={job_id}"
+    )
+    prefix = f"agent-runtime-claude-code-{job_id}-"
+    for name in listed.split():
+        if name.startswith(prefix):
+            docker_cli("rm", "--force", name)
+
+
+async def cancel_and_clear(engine: AsyncEngine, job_id: UUID) -> None:
+    """End a job a failed run left, so that the worker takes the next one."""
+    job, _ = await read(engine, job_id)
+    if job.status not in FINAL_STATUSES:
+        async with engine.begin() as conn:
+            await cancel_job(conn, job_id)
+        await until_final(engine, job_id, 120)
+    remove_containers(job_id)
+
+
+def tokens(entry: dict[str, Any]) -> int:
+    """A call's tokens by the fake's count: input, both cache counts and output."""
+    usage = entry["usage"]
+    return sum(
+        usage[name]
+        for name in (
+            "input_tokens",
+            "cache_creation_input_tokens",
+            "cache_read_input_tokens",
+            "output_tokens",
+        )
+    )

@@ -1,7 +1,7 @@
 # Testing
 
-Nine suites, each with its own needs. Nothing here calls a paid API except
-the contract test, `make kills-claude`, `make long-job-claude` and a
+Ten suites, each with its own needs. Nothing here calls a paid API except the contract test,
+`make kills-claude`, `make long-job-claude`, `make claude-code-check-claude` and a
 switched-off entry of the Claude API, which are started by hand ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
 ```mermaid
@@ -15,9 +15,9 @@ flowchart LR
     R -.->|make kills-claude| KEY
     G[tests/long, tests/long_job] --> GS[make long, make long-job:<br/>two workers, no sandbox,<br/>a context window]
     G -.->|make long-job-claude| KEY
-    T[tests/notify_timing] --> S
-    K[tests/contract] --> S
+    T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] --> S
     K --> KEY[a Claude API key]
+    CC -.->|make claude-code-check-claude| KEY
 ```
 
 ## Suites
@@ -33,6 +33,7 @@ flowchart LR
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
 | `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
+| `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](claude-api.md#the-check-of-a-claude_code-job) |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
@@ -42,11 +43,9 @@ flowchart LR
   stop unless every worker is on the provider they were started for.
 - `make chaos`, `make kills` and `make long` replace the normal stack:
   run `make up` afterwards. `make lab` puts it back itself.
-- `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills.
-  `CHAOS_NOTIFY_JOBS` sets the jobs of each G12 run (default 20).
-- `NOTIFY_TIMING_JOBS` sets the jobs of the timed run (default 50).
-  Recorded timed runs start from the Manual runs workflow, `suite: notify-timing`.
-- CI runs every suite above on the fake provider but the contract test and the timed run;
+- `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
+  and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
+- CI runs every suite above on the fake provider but the contract test, the timed run and the keyed check;
   a docs-only pull request into main runs lint and unit tests only. It sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
 - A workflow step that runs tests or the stack, or prints service logs or
   results, stops workflow commands while it runs. Printers of stored text

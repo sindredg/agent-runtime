@@ -45,8 +45,7 @@ A header value outside printable ASCII is a counted 400. Upstream go only
 
 | Limit | Value |
 |---|---|
-| Open connections from one address | 8. A new one is closed at once. |
-| Open connections in all | 32. A new one is closed at once. |
+| Open connections | 8 from one address, 32 in all. A new one is closed at once. |
 | Request headers complete | 10 s from the connection's start, or from a later request's first byte |
 | An idle connection between requests | 75 s |
 | An answer sent before the body was read | Closes the connection |
@@ -94,7 +93,8 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 model calls were refused 100 times". Refusals cost no tokens, so the budget
-alone would not end a loop of them.
+alone would not end a loop of them. Each call of a claim that the proxy refuses
+itself logs one line, `model call refused`, with the job, status and error type.
 
 None of the texts names `max_tokens` or the context length: the CLI would
 retry such a call with changed values. Only an upstream 400 or 413 whose

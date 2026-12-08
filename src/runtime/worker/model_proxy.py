@@ -18,7 +18,8 @@ step. The upstream call runs in a task the claim owns, so a client that
 goes away does not lose the record. A 200 answer is held: the client gets
 the status and a `ping` event every 10 s, and the answer's events only
 once its step is committed. Any other status waits for upstream's own and
-is passed on.
+is passed on. Every call the proxy refuses itself logs one line with its
+job, status and error type, and nothing of the request.
 """
 
 import asyncio
@@ -676,6 +677,8 @@ class Reply:
 class Call:
     """One request of a claim, from its token check to its end."""
 
+    # The claim's job, for the refusal's log line.
+    job_id: UUID | None = None
     number: int = 0
     # Tokens reserved for it: its bound plus the `max_tokens` sent.
     reservation: int = 0
@@ -700,8 +703,40 @@ class Call:
             self.reply.set_result(reply)
 
     def refuse(self, refused: Refused) -> None:
-        """Answer with `refused`, or, once a 200 was sent, end the stream with nothing released."""
-        self.answer(Reply(200, body=None) if self.opened.done() else _refusal(refused))
+        """Answer with `refused`, or, once a 200 was sent, end the stream with nothing released.
+
+        Logged only when it is the call's answer.
+        """
+        if self.reply.done():
+            return
+        if self.opened.done():
+            self.withhold()
+        else:
+            _log_refusal(self.job_id, refused.status, refused.kind)
+            self.answer(_refusal(refused))
+
+    def withhold(self) -> None:
+        """Once the 200 was sent: end the stream with an `api_error` event, nothing released.
+
+        Logged as a refusal with status 200, only when it is the call's answer.
+        """
+        if self.reply.done():
+            return
+        _log_refusal(self.job_id, 200, "api_error")
+        self.answer(Reply(200, body=None))
+
+
+# The line of each call the proxy refuses itself.
+REFUSED_LINE = "model call refused"
+
+
+def _log_refusal(job_id: UUID | None, status: int, kind: str) -> None:
+    """One line per call the proxy refuses: its job, the status and the error type sent.
+
+    Nothing of the request: no body, no header. Not for an unknown token,
+    which has no job.
+    """
+    log.info(REFUSED_LINE, extra={"job_id": job_id, "status": status, "error_type": kind})
 
 
 # Why a call was refused for the budget: it did not fit, or the claim was already ending.
@@ -803,7 +838,7 @@ class ClaimState:
 
     def open(self) -> Call:
         self.in_flight += 1
-        return Call()
+        return Call(self.running.job.id)
 
     def reserve(self, call: Call, tokens: int) -> None:
         call.reservation = tokens
@@ -1132,6 +1167,7 @@ class ModelProxy:
         except Refused as refused:
             if refused.counted:
                 state.refused()
+            _log_refusal(state.running.job.id, refused.status, refused.kind)
             await _send_reply(send, _refusal(refused))
             return
         call = state.open()
@@ -1141,6 +1177,7 @@ class ModelProxy:
             except Refused as refused:
                 if refused.counted:
                     state.refused()
+                _log_refusal(state.running.job.id, refused.status, refused.kind)
                 await _send_reply(send, _refusal(refused))
                 return
             except _Gone:
@@ -1185,6 +1222,7 @@ class ModelProxy:
         except Refused as refused:
             if refused.counted:
                 state.refused()
+            _log_refusal(state.running.job.id, refused.status, refused.kind)
             await _send_reply(send, _refusal(refused))
             return
         await self._relay(call, send)
@@ -1549,7 +1587,8 @@ class ModelProxy:
                             "model answer over its limit",
                             extra={"job_id": state.running.job.id, "request": request_seq},
                         )
-                        call.answer(Reply(200, body=None))
+                        # The 200 was sent when the stream began.
+                        call.withhold()
                         return
             except httpx2.HTTPError:
                 # Cut: what arrived is recorded, at the reservation's tokens.

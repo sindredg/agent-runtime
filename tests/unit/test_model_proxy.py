@@ -1478,6 +1478,131 @@ def test_each_budget_refusal_is_logged_with_its_job_its_digest_and_its_max_token
     assert refused == [(JOB, "budget", digest, 32000), (JOB, "claim_ending", digest, 1000)]
 
 
+# The refusal line: one per call the proxy refuses itself
+
+
+def refusal_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[Any, int, str]]:
+    return [
+        (record.job_id, record.status, record.error_type)  # type: ignore[attr-defined]
+        for record in caplog.records
+        if record.getMessage() == model_proxy.REFUSED_LINE
+    ]
+
+
+async def refused_by_check(claim: Claim) -> list[Answered]:
+    return [await ask(claim, raw(a_body(model="claude-other")))]
+
+
+async def refused_for_the_budget(claim: Claim) -> list[Answered]:
+    # Its input bound alone is over the claim's budget of 100,000.
+    large = [{"role": "user", "content": [{"type": "text", "text": "x" * 120_000}]}]
+    return [await ask(claim, raw(a_body(messages=large)))]
+
+
+async def refused_as_halted(claim: Claim) -> list[Answered]:
+    claim.running.halt.set(HaltReason.DEADLINE)
+    return [await ask(claim, raw(a_body()))]
+
+
+async def refused_as_lost(claim: Claim) -> list[Answered]:
+    claim.running.lease.mark_lost()
+    return [await ask(claim, raw(a_body()))]
+
+
+async def refused_in_flight(claim: Claim) -> list[Answered]:
+    gate = asyncio.Event()
+    claim.upstream.answers = [streamed(sse(a_message()), gate), streamed(sse(a_message()), gate)]
+    held = [asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=10)))) for _ in range(2)]
+    await until(lambda: len(claim.upstream.sent) == 2)
+    third = await ask(claim, raw(a_body()))
+    gate.set()
+    return [*(await asyncio.gather(*held)), third]
+
+
+async def refused_as_unreachable(claim: Claim) -> list[Answered]:
+    async def unreachable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route", request=request)
+
+    claim.upstream.answers = [unreachable]
+    return [await ask(claim, raw(a_body()))]
+
+
+@pytest.mark.parametrize(
+    ("refuse", "line"),
+    [
+        (refused_by_check, (400, "invalid_request_error")),
+        (refused_for_the_budget, (400, "invalid_request_error")),
+        (refused_as_halted, (400, "invalid_request_error")),
+        (refused_as_lost, (401, "authentication_error")),
+        (refused_in_flight, (429, "rate_limit_error")),
+        (refused_as_unreachable, (502, "api_error")),
+    ],
+    ids=["check", "budget", "halted", "lease-lost", "in-flight", "unreachable"],
+)
+def test_each_call_the_proxy_refuses_logs_one_line_with_its_job_status_and_error_type(
+    refuse: Callable[[Claim], Awaitable[list[Answered]]],
+    line: tuple[int, str],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(Upstream(), budget=100_000)
+        answered = await refuse(claim)
+        await settle(claim)
+        return claim, answered
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        claim, answered = in_loop(scenario)
+    refused = [each for each in answered if each.status != 200]
+    assert [(each.status, each.error["type"]) for each in refused] == [line]
+    assert refusal_lines(caplog) == [(JOB, *line)]
+    # Nothing of the request: no body, no header, no token.
+    (record,) = [r for r in caplog.records if r.getMessage() == model_proxy.REFUSED_LINE]
+    plain = {*logging.makeLogRecord({}).__dict__, "message", "asctime"}
+    assert set(record.__dict__) - plain == {
+        "job_id",
+        "status",
+        "error_type",
+    }
+    assert claim.state.token not in repr(record.__dict__)
+
+
+def test_an_answer_withheld_after_its_200_logs_a_refusal(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The client has the status; the stream ends with an error event."""
+    monkeypatch.setattr(model_proxy, "MAX_ANSWER", 100)
+
+    async def scenario() -> Answered:
+        claim = a_claim(Upstream(streamed(sse(a_message()))))
+        answered = await ask(claim, raw(a_body(max_tokens=500)))
+        await settle(claim)
+        return answered
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        answered = in_loop(scenario)
+    assert answered.status == 200
+    assert refusal_lines(caplog) == [(JOB, 200, "api_error")]
+
+
+def test_answered_calls_an_unknown_token_and_an_upstream_error_log_no_refusal_line(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """An unknown token has no job. An upstream error is the provider's, in its step."""
+
+    async def scenario() -> list[int]:
+        claim = a_claim(Upstream(streamed(sse(a_message())), status(404, "not_found_error")))
+        answered = [await ask(claim, raw(a_body())), await ask(claim, raw(a_body()))]
+        unknown = "not-a-claims-token"
+        answered.append(await ask(claim, raw(a_body()), token=unknown))
+        await settle(claim)
+        return [each.status for each in answered]
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        statuses = in_loop(scenario)
+    assert statuses == [200, 404, 401]
+    assert refusal_lines(caplog) == []
+
+
 def test_the_claim_is_ended_for_the_budget_before_the_refusal_is_sent() -> None:
     body = a_body()
     bound = bound_of(body)

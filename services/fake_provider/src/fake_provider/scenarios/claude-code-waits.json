@@ -1,5 +1,5 @@
 {
-  "description": "For the coding agent through its worker's proxy: the first answer is held 600 s, so its container still runs when the deadline, a cancel or a worker's kill comes.",
+  "description": "For the coding agent through its worker's proxy: the first answer is held 900 s, so its container still runs when the deadline, a cancel or a worker's kill comes, also 60 s past a 600 s deadline.",
   "turn_from": "last_call",
   "turns": [
     {
@@ -13,7 +13,7 @@
           }
         }
       ],
-      "delay_seconds": 600
+      "delay_seconds": 900
     },
     {
       "content": [
