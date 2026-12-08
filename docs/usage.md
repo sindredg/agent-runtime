@@ -94,6 +94,7 @@ listed here is refused.
 | `files` | Text files for the job's workspace: relative path to content. 8 MiB in total, paths included; at most 10,000 files and directories, 32 levels deep. |
 | `scope` | What `run_shell` may reach on the network. Left out: no network. |
 | `needs_approval` | Names of tools whose calls wait for a person, at most 100 |
+| `skills` | `claude_code` only: 1 to 16 [skill folders](skills.md) the job runs with. `prompt` is their input. |
 | `token_budget` | At least 1. Default: the API's `DEFAULT_TOKEN_BUDGET`. |
 | `timeout_seconds` | 1 to 604800 (one week). Sets the job's deadline. |
 

@@ -7,7 +7,7 @@ seconds and the next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then starts a guard and one container in it. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, checks the skills, appends container_started, then starts a guard and one container in it. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a failed model call, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
 
 The workspace, its limits, the session and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
@@ -26,12 +26,13 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 2. Make the workspace from the spec's files, at the first claim.
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
-5. Append `container_started`.
-6. Make the [guard](#the-network), then create the container, attach, and start
+5. Check and hash the job's [skills](skills.md#the-check). One refused, the job fails here.
+6. Append `container_started`.
+7. Make the [guard](#the-network), then create the container, attach, and start
    it. Attached first, no output is lost.
-7. Read stdout to the end, wait for the exit status, and inspect the
+8. Read stdout to the end, wait for the exit status, and inspect the
    container for an out-of-memory kill. The workspace is measured meanwhile.
-8. Remove the container, then its guard, then append `container_ended`.
+9. Remove the container, then its guard, then append `container_ended`.
 
 - The lease, a stop and a halt are checked between the steps.
 - A spec with `scope`, `system`, `needs_approval`, a `model` that starts with
@@ -44,7 +45,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 ```sh
 /bin/sh -c <script> <seconds> /usr/bin/tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
   sh claude -p --output-format stream-json --verbose --permission-mode bypassPermissions \
-  --tools Bash,Edit,Read,Write,Glob,Grep --strict-mcp-config --model <model> --session-id <id>
+  --tools Bash,Edit,Read,Write,Glob,Grep,Skill --strict-mcp-config --model <model> --session-id <id>
 ```
 
 - `<script>` runs the rest under `timeout --signal=KILL`, with timeout's own
@@ -141,8 +142,7 @@ be removed drop the job the same way.
 - A container whose worker died runs until the next claim removes it, or
   the sweep once the job is final. With no worker of the kind running, it
   runs until its `timeout`, up to 3 s past the job's deadline.
-- A queued job's container, after a stop whose removal failed, waits for
-  the next claim or its `timeout`.
+- After a stop whose removal failed, a queued job's container waits for the next claim or its `timeout`.
 - After a database reset with the volume kept, the sweep of a worker without
   the kind can remove a workspace beside a running container.
 - A paused worker can start a container after the next claim's removal, or

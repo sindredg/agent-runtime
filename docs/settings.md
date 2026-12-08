@@ -100,11 +100,11 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
+| `SKILLS_VOLUME` | unset | The Docker volume of [skill folders](skills.md) a job can name. Set with `SKILLS_ROOT`; used only with `CLAUDE_CODE_IMAGE`. |
+| `SKILLS_ROOT` | unset | Where the worker mounts that volume, read-only, to check and hash the skills. Set with `SKILLS_VOLUME`. |
 
-- The deadline rests on GNU coreutils' `timeout`, the only one tested. The
-  worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
-- Docker refuses a container that asks for more CPUs than the host has. On a
-  one-CPU host every job's container is refused: set 1 there (not tested).
+- The deadline rests on GNU coreutils' `timeout`, the only one tested. The worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
+- Docker refuses a container that asks for more CPUs than the host has. On a one-CPU host every job's container is refused: set 1 there (not tested).
 - The coding agent's scripted sessions pass at a quarter of the memory,
   process and CPU defaults: [the limits](claude-code-image.md#the-limits).
 - The workspace limits are the sandbox's, raised for a coding job's dependencies: [its size](claude-code-workspace.md#its-size).

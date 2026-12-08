@@ -110,8 +110,7 @@ Only a tool call with an intent and no result needs more: see
   (`worker/sweep.py`). It removes the directories of jobs that are final or
   that the database does not know, and leaves those of open jobs.
 - A `claude_code` job's workspace goes only once its containers are gone.
-  Workers of the kind sweep those first; other workers keep such workspaces
-  ([Cleanup](claude-code-jobs.md#cleanup)).
+  Workers of the kind sweep those first; other workers keep such workspaces ([Cleanup](claude-code-jobs.md#cleanup)).
 - `read_file` refuses absolute paths, `..`, and symlinks that lead out.
 
 ## Pages
@@ -131,6 +130,7 @@ Only a tool call with an intent and no result needs more: see
 | [The model proxy](model-proxy.md) | A `claude_code` container's model calls: checks, the budget, steps, refusals |
 | [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [The coding agent's image](claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
+| [Skills](skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
