@@ -4,8 +4,9 @@ The limits test (`tests/integration/test_claude_code_limits.py`) and the
 keyed check (`tests/claude_code_keyed`) share them. The workers are the
 stack's worker service, claiming only that kind, with the coding agent's real
 image (`tests/integration/compose.claude-code-worker.yml`, and an overlay on
-top for another provider). They have a database and a workspace volume of
-their own.
+top for another provider). They have a database, a workspace volume and a
+skills volume of their own. `make skills-load` fills the skills volume, from
+the repository's `skills/` or a directory the test gives.
 
 The pytest setting `pythonpath` puts `tests/` on the path, so both suites
 import this module by one name.
@@ -58,6 +59,7 @@ POLL_PAST = 30.0
 IMAGE = os.environ.get("CLAUDE_CODE_TEST_IMAGE", "agent-runtime-claude-code:test")
 # The download is about 185 MB.
 BUILD_SECONDS = 900
+SKILLS = REPO_ROOT / "skills"
 
 
 @pytest.fixture(scope="session")
@@ -87,6 +89,8 @@ class Workers:
     files: Sequence[Path] = (COMPOSE_FILE,)
     # The provider URL every worker must have.
     provider_url: str = FAKE_PROVIDER
+    # The skills volume the workers mount.
+    skills_volume: str = ""
 
     def compose(self, *args: str, timeout: float = 300) -> str:
         named = [part for path in self.files for part in ("-f", str(path))]
@@ -137,12 +141,34 @@ class Workers:
                     lines.append(entry)
         return lines
 
+    def load_skills(self, source: Path) -> None:
+        """Fill the skills volume from `source`, replacing what it held."""
+        load_skills(self.skills_volume, source)
+
     def requests(self) -> list[dict[str, Any]]:
         """The fake provider's request log. Only on the fake."""
         log: list[dict[str, Any]] = httpx2.get(
             f"{self.fake_provider_url}/_fake/requests", timeout=30
         ).json()
         return log
+
+
+def load_skills(volume: str, source: Path) -> None:
+    """`make skills-load` into `volume` from `source`."""
+    subprocess.run(  # noqa: S603 - fixed command, arguments from the tests
+        [  # noqa: S607
+            "make",
+            "--no-print-directory",
+            "skills-load",
+            f"SKILLS_VOLUME={volume}",
+            f"SKILLS_DIR={source}",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=120,
+    )
 
 
 @contextmanager
@@ -153,10 +179,13 @@ def started(
     *,
     files: Sequence[Path] = (COMPOSE_FILE,),
     provider_url: str = FAKE_PROVIDER,
+    skills: Path = SKILLS,
 ) -> Iterator[Workers]:
-    """One worker on a new database and volume, checked against `provider_url`.
-    Taken down, with the database and the volume, on exit."""
+    """One worker on a new database and volumes, checked against `provider_url`, its
+    skills volume filled from `skills`. Taken down, with the database and the volumes,
+    on exit."""
     volume = f"test-workspaces-{uuid.uuid4().hex}"
+    skills_volume = f"test-skills-{uuid.uuid4().hex}"
     with temporary_database(stack_database_url) as owner_url:
         alembic(owner_url, "upgrade", "head")
         env = {
@@ -164,20 +193,26 @@ def started(
             "DOCKER_GID": os.environ.get("DOCKER_GID", str(os.stat("/var/run/docker.sock").st_gid)),
             "CLAUDE_CODE_WORKER_DATABASE": owner_url.rsplit("/", 1)[1],
             "CLAUDE_CODE_WORKER_VOLUME": volume,
+            "CLAUDE_CODE_SKILLS_VOLUME": skills_volume,
             "CLAUDE_CODE_TEST_IMAGE": image,
         }
-        found = Workers(as_app(owner_url), env, fake_provider_url, files, provider_url)
+        found = Workers(
+            as_app(owner_url), env, fake_provider_url, files, provider_url, skills_volume
+        )
         # Empty: Docker fills it from the worker image's directory, with its owner.
         docker_cli("volume", "create", volume)
+        docker_cli("volume", "create", skills_volume)
         try:
+            # Filled before the worker starts.
+            found.load_skills(skills)
             found.up()
             yield found
         finally:
             found.compose("down", "--timeout", "90")
-            # A failed run can leave a container that holds the volume.
-            for container in our_containers(volume):
+            # A failed run can leave a container that holds a volume.
+            for container in our_containers(volume) + our_containers(skills_volume):
                 docker_cli("rm", "--force", container)
-            docker_cli("volume", "rm", "--force", volume)
+            docker_cli("volume", "rm", "--force", volume, skills_volume)
 
 
 # One job
@@ -256,13 +291,19 @@ def on_workers[T](workers: Workers, body: Callable[[AsyncEngine, Docker], Awaita
 
 
 async def submit(
-    engine: AsyncEngine, prompt: str, model: str, budget: int, deadline_in: float
+    engine: AsyncEngine,
+    prompt: str,
+    model: str,
+    budget: int,
+    deadline_in: float,
+    **more: Any,
 ) -> Job:
+    """A `claude_code` job of `prompt` on `model`, with `more` in its spec."""
     async with engine.begin() as conn:
         now = await database_now(conn)
         return await create_job(
             conn,
-            spec={"prompt": prompt, "model": model},
+            spec={"prompt": prompt, "model": model, **more},
             token_budget=budget,
             deadline=now + timedelta(seconds=deadline_in),
             kind=JobKind.CLAUDE_CODE,

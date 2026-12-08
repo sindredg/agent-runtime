@@ -94,6 +94,17 @@ def test_what_a_reader_does_not_see_is_not_counted(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
 
 
+def test_a_skills_instructions_need_no_diagram_but_keep_the_other_limits(
+    tmp_path: Path,
+) -> None:
+    skill = page(tmp_path, "# Hello\n\nWrite hello.txt.\n", "skills/hello/SKILL.md")
+    assert lint(skill).returncode == 0
+    long = page(tmp_path, "# Hello\n\n" + LONG + "\n", "skills/long/SKILL.md")
+    assert "a paragraph of" in lint(long).stderr
+    other = page(tmp_path, "# Hello\n\nWrite hello.txt.\n", "skills/hello/NOTES.md")
+    assert "no Mermaid diagram" in lint(other).stderr
+
+
 def test_an_accepted_record_keeps_its_text_but_needs_its_diagram(tmp_path: Path) -> None:
     kept = page(tmp_path, GOOD + "\n" + LONG + "\n", "docs/adr/0004-a-record.md")
     assert lint(kept).returncode == 0

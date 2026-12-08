@@ -13,6 +13,7 @@ import json
 import logging
 import re
 import struct
+import threading
 import time
 import uuid
 import warnings
@@ -23,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from pydantic import ValidationError
 
 from runtime.config import ClaudeCodeConfig, ProviderConfig
 from runtime.sandbox.docker import DockerError, SandboxError
@@ -36,6 +38,7 @@ from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.tools import sandboxed
+from runtime.worker import skills
 from runtime.worker.agent import AgentSettings
 from runtime.worker.claude_code import (
     CONTINUE,
@@ -60,6 +63,7 @@ from runtime.worker.held_job import (
 )
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import ClaimState, ModelProxy
+from skill_hash import skill_hash
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 SESSION = uuid.UUID("11111111-2222-4333-8444-555555555555")
@@ -401,6 +405,7 @@ def test_the_steps_say_what_was_started_and_how_it_ended(tmp_path: Path, events:
         "epoch": 3,
         "image": "claude-code:test",
         "resume": False,
+        "skills": {},
     }
     assert run.writer.payload(StepKind.CONTAINER_ENDED) == {
         "container": NAME,
@@ -1947,3 +1952,252 @@ def test_a_final_job_whose_container_may_still_be_there_keeps_its_workspace(
     assert status is JobStatus.SUCCEEDED
     assert workspace.is_dir()
     assert any("left for the sweep" in r.getMessage() for r in caplog.records)
+
+
+# Skills (ADR 0050)
+
+SKILLS_VOLUME = "skills-volume"
+WORKSPACE_MOUNT = {
+    "Type": "volume",
+    "Source": "workspaces",
+    "Target": "/workspace",
+    "ReadOnly": False,
+    "VolumeOptions": {"NoCopy": True, "Subpath": str(JOB)},
+}
+
+
+def skill_mount(name: str) -> dict[str, Any]:
+    return {
+        "Type": "volume",
+        "Source": SKILLS_VOLUME,
+        "Target": f"/etc/claude-code/.claude/skills/{name}",
+        "ReadOnly": True,
+        "VolumeOptions": {"NoCopy": True, "Subpath": name},
+    }
+
+
+def with_skills(
+    tmp_path: Path, events: list[str], *names: str, config: ClaudeCodeConfig = CONFIG
+) -> Run:
+    """A run on a worker with a skills volume that holds `names`, each with a SKILL.md."""
+    root = tmp_path / "skills"
+    root.mkdir()
+    for name in names:
+        (root / name).mkdir()
+        (root / name / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {name}.\n---\n")
+    config = dataclasses.replace(config, skills_volume=SKILLS_VOLUME, skills_root=root)
+    return a_run(tmp_path, events, config=config)
+
+
+def tools(body: dict[str, Any]) -> str:
+    cmd: list[str] = body["Cmd"]
+    return cmd[cmd.index("--tools") + 1]
+
+
+def test_each_named_skill_is_mounted_read_only_beside_the_workspace_and_nothing_else(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = with_skills(tmp_path, events, "hello", "other", "unnamed")
+
+    run.go({"prompt": "x", "skills": ["other", "hello"]})
+
+    body = run.docker.body
+    assert body["HostConfig"]["Mounts"] == [
+        WORKSPACE_MOUNT,
+        skill_mount("other"),
+        skill_mount("hello"),
+    ]
+    assert body["HostConfig"]["ReadonlyRootfs"] is True
+    assert tools(body) == "Bash,Edit,Read,Write,Glob,Grep,Skill"
+
+
+def test_a_job_without_skills_mounts_only_its_workspace_and_has_no_skill_tool(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Its command is the one of a worker without skills."""
+    run = with_skills(tmp_path, events, "hello")
+
+    run.go()
+
+    assert run.docker.body["HostConfig"]["Mounts"] == [WORKSPACE_MOUNT]
+    assert tools(run.docker.body) == "Bash,Edit,Read,Write,Glob,Grep"
+    assert run.writer.payload(StepKind.CONTAINER_STARTED)["skills"] == {}
+
+
+def test_container_started_holds_each_skills_hash_on_a_first_and_a_resumed_start(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = with_skills(tmp_path, events, "hello", "other")
+    root = tmp_path / "skills"
+    (root / "hello" / "run.sh").write_text("echo hello\n")
+    spec = {"prompt": "x", "skills": ["hello", "other"]}
+    hashes = {"hello": skill_hash(root / "hello"), "other": skill_hash(root / "other")}
+
+    run.go(spec)
+    first = run.writer.payload(StepKind.CONTAINER_STARTED)
+    session = uuid.UUID(first["session_id"])
+    session_file(run, session)
+    again = Run(tmp_path, FakeDocker(events), events, run.runner.config)
+    again.go(spec, steps=[started(session)])
+    resumed = again.writer.payload(StepKind.CONTAINER_STARTED)
+
+    assert (first["resume"], resumed["resume"]) == (False, True)
+    assert first["skills"] == resumed["skills"] == hashes
+
+
+def test_a_skill_changed_between_two_starts_has_its_new_hash_and_the_job_goes_on(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = with_skills(tmp_path, events, "hello")
+    spec = {"prompt": "x", "skills": ["hello"]}
+    run.go(spec)
+    before = run.writer.payload(StepKind.CONTAINER_STARTED)["skills"]["hello"]
+    (tmp_path / "skills" / "hello" / "more.md").write_text("more")
+
+    again = Run(tmp_path, FakeDocker(events), events, run.runner.config)
+    outcome = again.go(spec, steps=[started()])
+
+    after = again.writer.payload(StepKind.CONTAINER_STARTED)["skills"]["hello"]
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert after != before
+    assert after == skill_hash(tmp_path / "skills" / "hello")
+
+
+def no_skill_md(root: Path) -> None:
+    (root / "hello" / "SKILL.md").unlink()
+
+
+def a_link(root: Path) -> None:
+    (root / "hello" / "out").symlink_to("/etc/passwd")
+
+
+def a_link_as_the_skill(root: Path) -> None:
+    (root / "linked").symlink_to(root / "hello")
+
+
+@pytest.mark.parametrize(
+    ("names", "change", "reason"),
+    [
+        (["hello", "gone"], None, "the skill 'gone' is missing"),
+        (["hello"], no_skill_md, "the skill 'hello' has no SKILL.md"),
+        (["hello"], a_link, "the skill 'hello' holds a link at 'out'"),
+        (["linked"], a_link_as_the_skill, "the skill 'linked' is a link"),
+    ],
+)
+def test_a_skill_that_fails_its_check_fails_the_job_after_older_containers_went_and_before_any(
+    tmp_path: Path, events: list[str], names: list[str], change: Any, reason: str
+) -> None:
+    run = with_skills(tmp_path, events, "hello")
+    if change is not None:
+        change(tmp_path / "skills")
+
+    with pytest.raises(JobFailed) as failed:
+        run.go({"prompt": "x", "skills": names})
+
+    assert str(failed.value) == reason
+    # The older containers' removal, then nothing: no step, no guard, no container.
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def test_a_job_with_skills_fails_on_a_worker_without_a_skills_volume(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    with pytest.raises(JobFailed, match=r"names skills \(hello\), and this worker has no SKILLS_V"):
+        run.go({"prompt": "x", "skills": ["hello"]})
+
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+@pytest.mark.parametrize("name", ["../x", "a/b", ".."])
+def test_a_stored_spec_with_a_skill_name_out_of_form_is_refused_before_anything(
+    tmp_path: Path, events: list[str], name: str
+) -> None:
+    """A row the API did not write is checked again by the worker."""
+    run = with_skills(tmp_path, events, "hello")
+
+    with pytest.raises(ValidationError, match="skills"):
+        run.go({"prompt": "x", "skills": [name]})
+
+    assert events == []
+
+
+def test_a_skills_volume_that_cannot_be_read_drops_the_job(
+    tmp_path: Path, events: list[str]
+) -> None:
+    config = dataclasses.replace(
+        CONFIG, skills_volume=SKILLS_VOLUME, skills_root=tmp_path / "not-mounted"
+    )
+    run = a_run(tmp_path, events, config=config)
+
+    with pytest.raises(Dropped, match="the job's skills could not be read"):
+        run.go({"prompt": "x", "skills": ["hello"]})
+
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def test_a_skill_that_changes_during_its_check_drops_the_job(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load in progress is not the skill's fault: the next claim checks it again."""
+    run = with_skills(tmp_path, events, "hello")
+    listing = skills._Walk.list
+
+    def list_then_grow(walk: skills._Walk, name: str, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, name, fd, parts, found)
+        if parts == ():
+            with (tmp_path / "skills" / "hello" / "SKILL.md").open("a") as file:
+                file.write("more\n")
+
+    monkeypatch.setattr(skills._Walk, "list", list_then_grow)
+
+    with pytest.raises(Dropped, match=r"the job's skills could not be read: .*changed"):
+        run.go({"prompt": "x", "skills": ["hello"]})
+
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def blocks_until_stopped(seen: list[float]) -> Any:
+    def walk(root: Path, names: Any, *, deadline: float, stop: threading.Event) -> None:
+        seen.append(time.monotonic())
+        stop.wait(10)
+        raise OSError("the check was stopped")
+
+    return walk
+
+
+def test_a_check_of_the_skills_that_takes_too_long_drops_the_job(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(skills, "skill_hashes", blocks_until_stopped(seen))
+    run = with_skills(tmp_path, events, "hello", config=limits(measure_within=0.2))
+
+    started_at = time.monotonic()
+    with pytest.raises(Dropped, match="the job's skills could not be read"):
+        run.go({"prompt": "x", "skills": ["hello"]})
+
+    assert time.monotonic() - started_at < 2
+    assert seen and events == ["list"]
+
+
+def test_a_stop_during_the_check_of_the_skills_starts_nothing(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[float] = []
+    monkeypatch.setattr(skills, "skill_hashes", blocks_until_stopped(seen))
+    run = with_skills(tmp_path, events, "hello", config=limits(measure_within=5.0))
+
+    async def stop(run: Run) -> None:
+        async with asyncio.timeout(5):
+            while not seen:  # noqa: ASYNC110 - the walk runs in a thread
+                await asyncio.sleep(0.01)
+        run.stop.set()
+
+    assert run.go({"prompt": "x", "skills": ["hello"]}, during=stop) == Outcome(JobStatus.QUEUED)
+    assert "create" not in events and run.writer.steps == []

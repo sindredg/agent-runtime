@@ -97,8 +97,7 @@ Only a tool call with an intent and no result needs more: see
 
 ## Workspace
 
-- A claim that finds no workspace makes it from the spec's `files`. That is
-  normally the first claim.
+- A claim that finds no workspace, normally the first, makes it from the spec's `files`.
 - It is written under a staging name and renamed into place, so it appears
   whole or not at all.
 - A claim that finds one leaves it exactly as the tools left it.
@@ -131,6 +130,7 @@ Only a tool call with an intent and no result needs more: see
 | [The model proxy](model-proxy.md) | A `claude_code` container's model calls: checks, the budget, steps, refusals |
 | [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [The coding agent's image](claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
+| [Skills](skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |

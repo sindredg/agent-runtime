@@ -7,7 +7,7 @@ seconds and the next claim resumes the session
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, appends container_started, then starts a guard and one container in it. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
+![A claim removes older containers, writes the prompt, measures the workspace, checks the skills, appends container_started, then starts a guard and a container. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
 
 The workspace, its limits, the session and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
@@ -26,12 +26,12 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 2. Make the workspace from the spec's files, at the first claim.
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
-5. Append `container_started`.
-6. Make the [guard](#the-network), then create the container, attach, and start
-   it. Attached first, no output is lost.
-7. Read stdout to the end, wait for the exit status, and inspect the
+5. Check and hash the job's [skills](skills.md#the-check). One refused, the job fails here.
+6. Append `container_started`.
+7. Make the [guard](#the-network), then create, attach and start the container: no output is lost.
+8. Read stdout to the end, wait for the exit status, and inspect the
    container for an out-of-memory kill. The workspace is measured meanwhile.
-8. Remove the container, then its guard, then append `container_ended`.
+9. Remove the container, then its guard, then append `container_ended`.
 
 - The lease, a stop and a halt are checked between the steps.
 - A spec with `scope`, `system`, `needs_approval`, a `model` that starts with
@@ -44,7 +44,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 ```sh
 /bin/sh -c <script> <seconds> /usr/bin/tini -s -- /bin/sh -c 'exec "$@" < /workspace/.runtime/prompt' \
   sh claude -p --output-format stream-json --verbose --permission-mode bypassPermissions \
-  --tools Bash,Edit,Read,Write,Glob,Grep --strict-mcp-config --model <model> --session-id <id>
+  --tools Bash,Edit,Read,Write,Glob,Grep[,Skill] --strict-mcp-config --model <model> --session-id <id>
 ```
 
 - `<script>` runs the rest under `timeout --signal=KILL`, with timeout's own
@@ -52,7 +52,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 - `<seconds>` is the time to the deadline plus 2, rounded up. With no time
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
-- `<model>` is the spec's `model`, else `DEFAULT_MODEL`.
+- `<model>` is the spec's `model`, else `DEFAULT_MODEL`. `Skill` is for a job with [skills](skills.md).
 - The guard's [network](#the-network), this kind's limits, and `timeout` as PID 1. The agent cannot
   stop it with a signal, and the scheduling calls the tests try do not slow
   it: [the coding agent's image](claude-code-image.md).

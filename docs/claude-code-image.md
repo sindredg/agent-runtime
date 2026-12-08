@@ -62,7 +62,7 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 | Flag or variable | Why |
 |---|---|
 | `--permission-mode bypassPermissions` | Without it the agent in `-p` refuses its own Bash and Write (not tested). |
-| `--tools Bash,Edit,Read,Write,Glob,Grep` | These six, against a seeded `.mcp.json` (tested). Settings files and plugins: [issue 391](https://github.com/sindredg/agent-runtime/issues/391). |
+| `--tools Bash,Edit,Read,Write,Glob,Grep` | These six, against a seeded `.mcp.json` (tested), and `Skill` for a job with [skills](skills.md). Settings files and plugins: [issue 391](https://github.com/sindredg/agent-runtime/issues/391). |
 | `--strict-mcp-config` | No MCP server from a settings file, such as a seeded `.mcp.json` |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | No telemetry or error reports. Without it, failed reports filled the home (not tested). |
 | `DISABLE_AUTOUPDATER=1` | No update of its own binary |

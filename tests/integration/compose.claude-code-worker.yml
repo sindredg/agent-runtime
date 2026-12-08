@@ -2,7 +2,8 @@
 # the stack's worker service, claiming only that kind, with the coding
 # agent's real image, on the stack's networks. The test gives it a project
 # name, a database and a workspace volume of its own: it claims only that
-# test's jobs, and no stack worker sweeps its workspaces as unknown. Its
+# test's jobs, and no stack worker sweeps its workspaces as unknown. It
+# mounts the test's skills volume read-only (docs/skills.md). Its
 # model calls go to the stack's fake provider with a made-up key, set here
 # and not inherited, so no file on top of the stack's can change them.
 name: agent-runtime-claude-code-worker
@@ -25,6 +26,10 @@ services:
       LEASE_SECONDS: "15"
       HEARTBEAT_SECONDS: "5"
       SANDBOX_VOLUME: ${CLAUDE_CODE_WORKER_VOLUME:?}
+      SKILLS_VOLUME: ${CLAUDE_CODE_SKILLS_VOLUME:?}
+      SKILLS_ROOT: /skills
+    volumes:
+      - skills:/skills:ro
     depends_on: !reset {}
 
 networks:
@@ -38,4 +43,7 @@ networks:
 volumes:
   workspaces:
     name: ${CLAUDE_CODE_WORKER_VOLUME:?}
+    external: true
+  skills:
+    name: ${CLAUDE_CODE_SKILLS_VOLUME:?}
     external: true

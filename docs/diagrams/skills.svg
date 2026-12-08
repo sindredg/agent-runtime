@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="384" viewBox="0 0 760 384" role="img" aria-labelledby="skills-title skills-desc">
+  <title id="skills-title">Where a claude_code job's skills come from</title>
+  <desc id="skills-desc">The operator loads the repository's skills folder into a skills volume. At every start the worker reads that volume read-only, checks and hashes each skill the job names, and records the hashes in container_started. Docker mounts each named folder read-only into the job's container at the coding agent's managed skills directory, beside the read-write workspace.</desc>
+  <defs>
+    <marker id="skills-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="384" rx="8" fill="#0d1117"/>
+  <rect x="20" y="164" width="460" height="124" rx="6" fill="none" stroke="#657382" stroke-dasharray="5 4"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#skills-arrow)">
+    <path d="M180 96H298"/>
+    <path d="M470 96H558"/>
+    <path d="M366 116V198"/>
+    <path d="M650 116V198"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="44" width="160" height="72" rx="6"/>
+    <rect x="300" y="44" width="170" height="72" rx="6"/>
+    <rect x="560" y="44" width="180" height="72" rx="6" fill="#322722" stroke="#f3a579"/>
+    <rect x="560" y="200" width="180" height="72" rx="6"/>
+    <rect x="36" y="200" width="216" height="72" rx="6"/>
+    <rect x="268" y="200" width="196" height="72" rx="6" fill="#322722" stroke="#f3a579"/>
+  </g>
+  <g fill="#0d1117">
+    <rect x="192" y="72" width="96" height="16"/>
+    <rect x="474" y="72" width="80" height="16"/>
+    <rect x="376" y="132" width="92" height="16"/>
+    <rect x="660" y="148" width="64" height="16"/>
+  </g>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <g font-size="13" fill="#d6dfe9" letter-spacing="1">
+      <text x="20" y="28">LOADED BY THE OPERATOR</text>
+      <text x="560" y="28">AT EVERY START</text>
+      <text x="36" y="188">THE JOB'S CONTAINER</text>
+    </g>
+    <g font-size="16" font-weight="600">
+      <text x="36" y="74">skills/</text>
+      <text x="316" y="74">Skills volume</text>
+      <text x="576" y="74" fill="#ffb991">Worker</text>
+      <text x="576" y="230">container_started</text>
+      <text x="52" y="230">/workspace</text>
+      <text x="284" y="230" fill="#ffb991">Each named skill</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="36" y="96">in the repository</text>
+      <text x="316" y="96">root-owned folders</text>
+      <text x="576" y="96">checks and hashes</text>
+      <text x="576" y="252">skills: name to hash</text>
+      <text x="52" y="252">read-write, the job's own</text>
+      <text x="284" y="252">read-only, managed place</text>
+    </g>
+    <g font-size="12" fill="#d6dfe9" letter-spacing="1">
+      <text x="240" y="85" text-anchor="middle">SKILLS-LOAD</text>
+      <text x="514" y="85" text-anchor="middle">READ-ONLY</text>
+      <text x="380" y="145">SUBPATH NAME</text>
+      <text x="664" y="161">HASHES</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="20" y="320">Each named folder is mounted read-only at /etc/claude-code/.claude/skills/&lt;name&gt;.</text>
+      <text x="20" y="342">At every start the worker checks each one: directories and regular files only, no link,</text>
+      <text x="20" y="364">a regular SKILL.md, within the bounds. A failed check fails the job before any container.</text>
+    </g>
+  </g>
+</svg>

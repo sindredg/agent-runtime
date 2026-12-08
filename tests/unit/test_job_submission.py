@@ -141,3 +141,75 @@ def test_a_dash_inside_a_model_is_taken_and_an_agent_job_may_start_with_one() ->
 def test_the_reserved_paths_are_single_names() -> None:
     for names in RESERVED_PATHS.values():
         assert all("/" not in name and name not in (".", "..") for name in names)
+
+
+# Skills
+
+
+def claude_code_skills(skills: object) -> dict[str, Any]:
+    return {**PROMPT, "kind": "claude_code", "skills": skills}
+
+
+def test_a_claude_code_job_names_its_skills_and_keeps_the_prompt_as_its_input() -> None:
+    body = claude_code_skills(["hello", "app-builder", "a1-b2", "x" * 64])
+    assert JobSubmission.model_validate(body).spec() == {
+        "prompt": "go",
+        "files": {},
+        "skills": ("hello", "app-builder", "a1-b2", "x" * 64),
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../x",
+        "a/b",
+        ".",
+        "..",
+        "A",
+        "Hello",
+        "a--b",
+        "-a",
+        "a-",
+        "a_b",
+        "a.b",
+        "",
+        "x" * 65,
+        "hello\n",
+        "é",
+    ],
+)
+def test_a_skill_name_out_of_the_specifications_form_is_refused(name: str) -> None:
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate(claude_code_skills([name]))
+    assert {error["loc"][0] for error in refused.value.errors()} == {"skills"}
+
+
+@pytest.mark.parametrize("skills", [[], [f"s{n}" for n in range(17)], "hello", [1]])
+def test_a_list_of_skills_out_of_bounds_or_not_names_is_refused(skills: object) -> None:
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate(claude_code_skills(skills))
+    assert {error["loc"][0] for error in refused.value.errors()} == {"skills"}
+
+
+def test_sixteen_skills_are_taken() -> None:
+    names = [f"s{n}" for n in range(16)]
+    assert JobSubmission.model_validate(claude_code_skills(names)).spec()["skills"] == tuple(names)
+
+
+def test_a_skill_named_twice_is_refused() -> None:
+    with pytest.raises(ValidationError, match="skills name a skill more than once"):
+        JobSubmission.model_validate(claude_code_skills(["hello", "other", "hello"]))
+
+
+@pytest.mark.parametrize("kind", [{}, {"kind": "agent"}])
+def test_skills_are_refused_for_an_agent_job(kind: dict[str, str]) -> None:
+    with pytest.raises(ValidationError) as refused:
+        JobSubmission.model_validate({**PROMPT, **kind, "skills": ["hello"]})
+    (error,) = refused.value.errors()
+    assert "skills is refused for kind agent: a skill needs a general agent kind" in error["msg"]
+
+
+def test_a_job_without_skills_stores_no_skills() -> None:
+    for kind in ("agent", "claude_code"):
+        assert "skills" not in JobSubmission.model_validate({**PROMPT, "kind": kind}).spec()

@@ -343,6 +343,11 @@ class ClaudeCodeConfig:
     # containers share, and the worker's port on it (ADR 0049).
     proxy_network: str | None = None
     proxy_port: int = MODEL_PROXY_PORT
+    # The Docker volume of skill folders the operator fills, and where this
+    # worker mounts it, read-only (docs/skills.md). Both or neither. That
+    # both name one volume is the operator's to keep, as for the workspaces.
+    skills_volume: str | None = None
+    skills_root: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
@@ -365,6 +370,10 @@ class ClaudeCodeConfig:
         port = _positive_int(env, "MODEL_PROXY_PORT", MODEL_PROXY_PORT)
         if port > 65535:
             raise ConfigError(f"MODEL_PROXY_PORT must be a port from 1 to 65535, got {port}")
+        skills_volume = env.get("SKILLS_VOLUME") or None
+        skills_root = env.get("SKILLS_ROOT") or None
+        if (skills_volume is None) != (skills_root is None):
+            raise ConfigError("SKILLS_VOLUME and SKILLS_ROOT are set together or not at all")
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
             memory=memory * MIB,
@@ -385,6 +394,8 @@ class ClaudeCodeConfig:
             watch_interval=poll,
             proxy_network=env.get("MODEL_PROXY_NETWORK") or None,
             proxy_port=port,
+            skills_volume=skills_volume,
+            skills_root=None if skills_root is None else Path(skills_root),
         )
         return config if config.image else None
 
@@ -421,6 +432,26 @@ def _check_claude_code(
             f" containers and the model proxy, and {STOP_MARGIN_SECONDS:g} s for the steps:"
             " more than"
             f" STOP_GRACE_SECONDS ({stop_grace_seconds:g})"
+        )
+
+
+def _check_skills(
+    claude_code: ClaudeCodeConfig | None, sandbox: SandboxConfig | None, workspace_root: Path
+) -> None:
+    """Refuse a skills volume that is the workspaces' volume, or a skills root that is, holds
+    or lies inside the workspace root: a job could name another job's workspace as a skill."""
+    if claude_code is None or claude_code.skills_root is None:
+        return
+    if sandbox is not None and claude_code.skills_volume == sandbox.settings.volume:
+        raise ConfigError(
+            f"SKILLS_VOLUME ({claude_code.skills_volume}) is SANDBOX_VOLUME: a job could name"
+            " another job's workspace as a skill"
+        )
+    skills, workspaces = claude_code.skills_root.resolve(), workspace_root.resolve()
+    if skills.is_relative_to(workspaces) or workspaces.is_relative_to(skills):
+        raise ConfigError(
+            f"SKILLS_ROOT ({skills}) is, holds or lies inside WORKSPACE_ROOT ({workspaces}):"
+            " a job could name another job's workspace as a skill"
         )
 
 
@@ -498,6 +529,8 @@ class WorkerConfig:
         claude_code = ClaudeCodeConfig.from_env(env)
         if JobKind.CLAUDE_CODE in kinds:
             _check_claude_code(claude_code, sandbox, stop_grace_seconds)
+        workspace_root = Path(env.get("WORKSPACE_ROOT") or "/tmp/workspaces")  # noqa: S108
+        _check_skills(claude_code, sandbox, workspace_root)
         if sandbox is not None:
             within = call_within(sandbox.settings)
             if within + STOP_MARGIN_SECONDS > stop_grace_seconds:
@@ -514,7 +547,7 @@ class WorkerConfig:
             database_url=_required(env, "DATABASE_URL"),
             provider=ProviderConfig.from_env(env),
             worker_id=env.get("WORKER_ID") or f"{socket.gethostname()}-{os.getpid()}",
-            workspace_root=Path(env.get("WORKSPACE_ROOT") or "/tmp/workspaces"),  # noqa: S108
+            workspace_root=workspace_root,
             poll_interval=_positive_float(env, "POLL_INTERVAL_SECONDS", 1.0),
             alive_file=Path(env.get("WORKER_ALIVE_FILE") or "/tmp/worker.alive"),  # noqa: S108
             lease_seconds=lease_seconds,

@@ -1,6 +1,6 @@
 .PHONY: all up up-claude down clean logs test integration escape chaos lab kills kills-claude
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
-.PHONY: claude-code-check claude-code-check-claude
+.PHONY: claude-code-check claude-code-check-claude skills-load
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -199,6 +199,29 @@ kills-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
 	docker compose -f docker-compose.yml -f docker-compose.kills.yml -f docker-compose.claude.yml up --build --wait
 	KILLS_PROVIDER=claude uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)
+
+# Fill the Docker volume SKILLS_VOLUME with the skill folders of SKILLS_DIR
+# (docs/skills.md), replacing what it held. Run it with no claude_code job
+# running. One container of the app image, as root with only the capabilities
+# a copy needs, no network and a read-only root; the source is bound
+# read-only. `cp -a` copies a link as a link: the worker refuses it later.
+# The folders end owned by root, not writable by others, without setuid or
+# setgid. A volume name or folder that would change the mounts or the command
+# is refused first: SKILLS_UNSAFE finds a comma, a quote, `$` or a backtick.
+comma := ,
+SKILLS_UNSAFE = $(findstring $(comma),$1)$(findstring ",$1)$(findstring ',$1)$(findstring `,$1)$(findstring $$,$1)
+SKILLS_DIR ?= skills
+SKILLS_IMAGE ?= agent-runtime:dev
+SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+  --cap-add FOWNER --security-opt no-new-privileges --network none --read-only \
+  --mount type=bind,source="$(abspath $(SKILLS_DIR))",target=/from,readonly \
+  --mount type=volume,source="$(SKILLS_VOLUME)",target=/to --entrypoint /bin/sh
+SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && cp -a /from/. /to/ \
+  && chown -R root:root /to && chmod -R a+rX,go-w,ug-s /to
+skills-load:
+	$(if $(call SKILLS_UNSAFE,$(value SKILLS_VOLUME)$(value SKILLS_DIR)),$(error SKILLS_VOLUME and SKILLS_DIR take no comma or quote or $$ or backtick))
+	@case '$(SKILLS_VOLUME)' in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "Name the volume: make skills-load SKILLS_VOLUME=<name>, of letters, digits, _ . and -" >&2; exit 1;; esac
+	docker run $(SKILLS_LOAD_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_COPY)'
 
 # One `claude_code` job through a worker of its own and its model proxy, on
 # the fake provider (tests/claude_code_keyed): the rehearsal of the keyed
