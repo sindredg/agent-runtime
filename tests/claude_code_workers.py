@@ -116,7 +116,9 @@ class Workers:
     def log(self) -> list[dict[str, Any]]:
         """Every JSON line the workers logged, in the order of each worker."""
         lines = []
-        for name in self.names():
+        # Also a worker that exited: its log holds its part of the job.
+        listed = self.compose("ps", "--all", "--format", "{{.Names}}", "worker").split()
+        for name in sorted(listed):
             # The worker logs to stderr.
             logged = subprocess.run(  # noqa: S603 - fixed command, a name from compose
                 ["docker", "logs", name],  # noqa: S607

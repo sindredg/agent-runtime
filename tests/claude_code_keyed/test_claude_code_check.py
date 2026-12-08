@@ -11,16 +11,18 @@ recorded. It prints no body, no header and no key.
   step's; their sum equals `tokens_used`, within the budget; no call was cut.
   On the fake, the sum also equals what the fake answered. With no cache
   tokens anywhere, K2 is not exercised: a failure on the fake.
-- K3: the job is final, and its container and guard were listed, then gone,
-  by its deadline. A job that reaches its deadline gets the runtime's 5 s to
-  end, as in the limits test.
+- K3: the job is final by its deadline, and its container and guard were
+  listed, then gone within 5 s of its end. A job that reaches its deadline
+  gets the runtime's 5 s to end, as in the limits test.
+
+The verdicts and the printed lines are in `verdicts.py`. K4 prints counts and
+the runner's fixed labels only: the job's error is shown as its length.
 """
 
 import asyncio
 import time
 from collections import Counter
-from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -40,42 +42,28 @@ from claude_code_workers import (
     watch,
 )
 from integration.conftest import database_now
-from runtime.logs import text_safe
 from runtime.sandbox.docker import Docker
-from runtime.store.jobs import Job
 from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind
 from runtime.worker.model_proxy import REFUSED_LINE
 
 from .settings import Settings
+from .verdicts import (
+    COUNTS,
+    NOT_EXERCISED,
+    PASSED,
+    Checked,
+    ended_shown,
+    error_shown,
+    k1,
+    k2,
+    k3,
+    show,
+)
 
 PROMPT = "Create a file named hello.txt that holds the word hello. Then stop."
 BUDGET = 300_000
 DEADLINE_IN = 600.0
-# A job that reaches its deadline is final, and its containers gone, this long after it.
-GONE_WITHIN = timedelta(seconds=5)
-# The four counts of an answer's usage, in the order printed.
-COUNTS = (
-    "input_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_input_tokens",
-    "output_tokens",
-)
-PASSED = "PASS"
-NOT_EXERCISED = "NOT EXERCISED: no answer reports cache tokens"
-
-
-@dataclass
-class Checked:
-    run: Run
-    seen: Watch
-    # The database clock when the job was first read as final, or None.
-    final_at: datetime | None
-
-
-def show(text: str) -> None:
-    """Print a line of the check, with its workflow-command markers escaped."""
-    print(text_safe(text), flush=True)
 
 
 def hello_written(steps: list[Step]) -> str:
@@ -143,13 +131,6 @@ def run_job(workers: Workers, chosen: Settings) -> Checked:
     return on_workers(workers, body)
 
 
-def recomputed(usage: dict[str, Any]) -> int:
-    """An answer's tokens from its stored usage, counted here: the four counts, or
-    the sum over its iterations when that is larger."""
-    total: int = max(sum(usage[name] for name in COUNTS), usage.get("iterations", 0))
-    return total
-
-
 def most_in_flight(steps: list[Step]) -> int:
     answered = {
         step.payload.get("request")
@@ -179,60 +160,6 @@ def other_calls(requests: list[Step]) -> int:
         )
         differ += call.payload.get("max_tokens_asked") != first or smaller
     return differ
-
-
-def verdict(problems: list[str]) -> str:
-    return "FAIL: " + "; ".join(problems) if problems else PASSED
-
-
-def k1(job: Job, responses: list[dict[str, Any]], refused: list[dict[str, Any]]) -> str:
-    problems = []
-    if not [each for each in responses if each.get("status") == 200]:
-        problems.append("no call was answered")
-    if any(each.get("status") != 200 for each in responses):
-        problems.append("a call was not answered 200")
-    if any(each.get("model") != job.spec["model"] for each in responses):
-        problems.append("an answer names another model than the job's")
-    if refused:
-        problems.append("the worker refused a call of the job")
-    return verdict(problems)
-
-
-def k2(job: Job, responses: list[dict[str, Any]], fake_sum: int | None) -> str:
-    problems = []
-    if any(each.get("cut") for each in responses):
-        problems.append("a call was cut")
-    usages = [each for each in responses if isinstance(each.get("usage"), dict)]
-    if len(usages) < len(responses):
-        problems.append("an answer has no usage")
-    if any(recomputed(each["usage"]) != each.get("tokens") for each in usages):
-        problems.append("an answer's tokens differ from its usage")
-    total = sum(each.get("tokens") or 0 for each in responses)
-    if total != job.tokens_used:
-        problems.append("tokens_used differs from the answers' sum")
-    if job.tokens_used > job.token_budget:
-        problems.append("tokens_used is over the budget")
-    if fake_sum is not None and fake_sum != total:
-        problems.append("the answers' sum differs from the fake's")
-    cached = any(
-        each["usage"]["cache_creation_input_tokens"] or each["usage"]["cache_read_input_tokens"]
-        for each in usages
-    )
-    if not problems and not cached:
-        return NOT_EXERCISED
-    return verdict(problems)
-
-
-def k3(job: Job, checked: Checked) -> str:
-    problems = []
-    by = job.deadline + GONE_WITHIN
-    if checked.final_at is None or checked.final_at > by:
-        problems.append("the job was not final by its deadline")
-    if checked.seen.both_at is None:
-        problems.append("the job's container and guard were never listed")
-    elif checked.seen.gone_at is None or checked.seen.gone_at > by:
-        problems.append("a container of the job was listed past its deadline")
-    return verdict(problems)
 
 
 def test_one_claude_code_job_through_its_workers_proxy(
@@ -277,12 +204,12 @@ def test_one_claude_code_job_through_its_workers_proxy(
     ended = next(iter(checked.run.of(StepKind.CONTAINER_ENDED)), None)
     kinds = Counter(f"{line.get('status')} {line.get('error_type')}" for line in refused)
     first = requests[0].payload.get("input_bound") if requests else None
-    show(f"K4 status {job.status.value} error {job.error}")
+    show(f"K4 status {job.status.value} error {error_shown(job.error)}")
     if checked.final_at is not None:
         early = (job.deadline - checked.final_at).total_seconds()
         side = "before" if early >= 0 else "after"
         show(f"K4 final {abs(early):.1f} s {side} the deadline")
-    show(f"K4 container_ended is_error {ended.payload.get('is_error') if ended else None}")
+    show(f"K4 container_ended {ended_shown(ended.payload if ended else None)}")
     show(f"K4 hello.txt written with hello: {hello_written(steps)}")
     show(f"K4 calls {len(requests)} most in flight {most_in_flight(steps)}")
     show(f"K4 first input_bound {first} tokens_used {job.tokens_used}")

@@ -710,12 +710,20 @@ class Call:
         if self.reply.done():
             return
         if self.opened.done():
-            # The client has the 200; the stream ends with an `api_error` event.
-            _log_refusal(self.job_id, 200, "api_error")
-            self.answer(Reply(200, body=None))
+            self.withhold()
         else:
             _log_refusal(self.job_id, refused.status, refused.kind)
             self.answer(_refusal(refused))
+
+    def withhold(self) -> None:
+        """Once the 200 was sent: end the stream with an `api_error` event, nothing released.
+
+        Logged as a refusal with status 200, only when it is the call's answer.
+        """
+        if self.reply.done():
+            return
+        _log_refusal(self.job_id, 200, "api_error")
+        self.answer(Reply(200, body=None))
 
 
 # The line of each call the proxy refuses itself.
@@ -1579,9 +1587,8 @@ class ModelProxy:
                             "model answer over its limit",
                             extra={"job_id": state.running.job.id, "request": request_seq},
                         )
-                        call.refuse(
-                            Refused(502, "api_error", "the answer is too large", counted=False)
-                        )
+                        # The 200 was sent when the stream began.
+                        call.withhold()
                         return
             except httpx2.HTTPError:
                 # Cut: what arrived is recorded, at the reservation's tokens.
