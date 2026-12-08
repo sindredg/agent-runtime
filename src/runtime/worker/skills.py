@@ -19,6 +19,7 @@ import asyncio
 import errno
 import hashlib
 import os
+import re
 import stat
 import threading
 import time
@@ -27,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from runtime.sandbox.workspace import OPEN_DIRECTORY
+from runtime.spec import MAX_SKILL_NAME_LENGTH, SKILL_NAME
 
 # Bounds over all of one job's skills together, and levels below each one.
 MAX_SKILL_ENTRIES = 10_000
@@ -36,6 +38,8 @@ SKILL_FILE = "SKILL.md"
 # A file opened to read: never through a link, never a wait on a FIFO.
 _OPEN_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _CHUNK = 1024 * 1024
+# The characters of an entry's path that a refusal shows.
+SHOWN_PATH = 200
 
 
 class SkillRefused(Exception):
@@ -56,9 +60,18 @@ class Entry:
     size: int = 0
 
 
+def _cut(text: str) -> str:
+    return text if len(text) <= SHOWN_PATH else f"{text[:SHOWN_PATH]}..."
+
+
 def _shown(parts: Sequence[str]) -> str:
     # repr escapes what is not printable, also a name that is not UTF-8.
-    return repr("/".join(parts))
+    return repr(_cut("/".join(parts) or "."))
+
+
+def _unreadable(name: str, parts: Sequence[str]) -> SkillRefused:
+    # Another start would find the same: a refusal, not an error that may pass.
+    return SkillRefused(f"the skill {name!r} holds {_shown(parts)}, which the worker cannot read")
 
 
 class _Walk:
@@ -99,14 +112,20 @@ class _Walk:
                     f"the skill {name!r} is nested deeper than {MAX_SKILL_DEPTH} levels"
                     f" at {_shown(here)}"
                 )
-            info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+            try:
+                info = os.stat(child, dir_fd=fd, follow_symlinks=False)
+            except PermissionError:
+                raise _unreadable(name, parts) from None
             path = os.fsencode("/".join(here))
             if stat.S_ISLNK(info.st_mode):
                 raise SkillRefused(f"the skill {name!r} holds a link at {_shown(here)}")
             if stat.S_ISDIR(info.st_mode):
                 self._count(name, 0)
                 found.append(Entry(path, here, directory=True))
-                inner = _open(child, fd, directory=True)
+                try:
+                    inner = _open(child, fd, directory=True)
+                except PermissionError:
+                    raise _unreadable(name, here) from None
                 try:
                     self.list(name, inner, here, found)
                 finally:
@@ -185,7 +204,10 @@ def _skill(walk: _Walk, root: int, name: str) -> str:
         raise SkillRefused(f"the skill {name!r} is a link")
     if not stat.S_ISDIR(info.st_mode):
         raise SkillRefused(f"the skill {name!r} is not a directory")
-    top = _open(name, root, directory=True)
+    try:
+        top = _open(name, root, directory=True)
+    except PermissionError:
+        raise _unreadable(name, ()) from None
     try:
         found: list[Entry] = []
         walk.list(name, top, (), found)
@@ -196,7 +218,10 @@ def _skill(walk: _Walk, root: int, name: str) -> str:
             walk.tick()
             digest.update(_header(entry))
             if not entry.directory:
-                _read_into(digest.update, top, entry)
+                try:
+                    _read_into(digest.update, top, entry)
+                except PermissionError:
+                    raise _unreadable(name, entry.parts) from None
     finally:
         os.close(top)
     return f"sha256:{digest.hexdigest()}"
@@ -207,10 +232,14 @@ def skill_hashes(
 ) -> dict[str, str]:
     """Each named skill's hash, after its check. Blocks: run it in a thread.
 
-    Raises SkillRefused when a skill fails the check, and OSError when the
-    volume cannot be read, changed meanwhile, or the walk passed `deadline`
-    (time.monotonic()) or was stopped.
+    Raises SkillRefused when a name is not a skill name or a skill fails the
+    check, and OSError when the volume cannot be read, changed meanwhile, or
+    the walk passed `deadline` (time.monotonic()) or was stopped.
     """
+    for name in names:
+        # The spec checks the names; the walk does not rely on its caller.
+        if len(name) > MAX_SKILL_NAME_LENGTH or not re.fullmatch(SKILL_NAME, name):
+            raise SkillRefused(f"{_cut(name)!r} is not a skill name")
     walk = _Walk(deadline, stop)
     fd = os.open(root, OPEN_DIRECTORY)
     try:

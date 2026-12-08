@@ -512,6 +512,37 @@ def test_the_skills_volume_and_its_root_are_set_together(given: str, image: str)
         WorkerConfig.from_env(env)
 
 
+SKILLS_ENV = {
+    **SANDBOX_ENV,
+    "CLAUDE_CODE_IMAGE": "claude-code:dev",
+    "WORKSPACE_ROOT": "/workspaces",
+    "SKILLS_VOLUME": "skills",
+    "SKILLS_ROOT": "/skills",
+}
+
+
+def test_a_skills_volume_and_root_apart_from_the_workspaces_are_taken() -> None:
+    config = WorkerConfig.from_env(SKILLS_ENV).claude_code
+    assert config is not None
+    assert (config.skills_volume, config.skills_root) == ("skills", Path("/skills"))
+
+
+def test_a_skills_volume_that_is_the_sandbox_volume_is_refused() -> None:
+    """A job id is a skill name: the job could mount another job's workspace."""
+    with pytest.raises(ConfigError, match=r"SKILLS_VOLUME \(workspaces\) is SANDBOX_VOLUME"):
+        WorkerConfig.from_env({**SKILLS_ENV, "SKILLS_VOLUME": "workspaces"})
+
+
+@pytest.mark.parametrize(
+    "root", ["/workspaces", "/workspaces/../workspaces/", "/", "/workspaces/s"]
+)
+def test_a_skills_root_that_is_holds_or_lies_inside_the_workspace_root_is_refused(
+    root: str,
+) -> None:
+    with pytest.raises(ConfigError, match=r"SKILLS_ROOT \(.*\) is, holds or lies inside WORKSPACE"):
+        WorkerConfig.from_env({**SKILLS_ENV, "SKILLS_ROOT": root})
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

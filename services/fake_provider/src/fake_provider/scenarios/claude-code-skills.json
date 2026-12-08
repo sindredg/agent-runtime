@@ -1,8 +1,9 @@
 {
-  "description": "For the coding agent with the skill hello mounted read-only: one Bash call that tries to write into the skill's folder, beside it and into the managed settings, then end (tests/integration/test_claude_code_skills.py).",
+  "description": "For the coding agent with the skill hello mounted read-only: one Bash call that tries to write into the skill's folder, beside it and into the managed settings, one that lists the managed skills directory, then end (tests/integration/test_claude_code_skills.py).",
   "turn_from": "last_call",
   "turns": [
     {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "echo changed > /etc/claude-code/.claude/skills/hello/SKILL.md; touch /etc/claude-code/.claude/skills/hello/new; mkdir -p /etc/claude-code/.claude/skills/other && echo x > /etc/claude-code/.claude/skills/other/SKILL.md; echo {} > /etc/claude-code/managed-settings.json", "description": "Write into the skill, beside it and into the managed settings"}}]},
+    {"content": [{"type": "tool_use", "name": "Bash", "input": {"command": "ls -A /etc/claude-code/.claude/skills/", "description": "List the managed skills"}}]},
     {"content": [{"type": "text", "text": "The skill's folder is read-only. The job is done."}]}
   ]
 }

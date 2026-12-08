@@ -47,6 +47,9 @@ SEEDED_SKILL = f"---\nname: hello\ndescription: {SEEDED}\n---\nWrite seeded.txt.
 # Another folder the job's files seed, whose frontmatter takes the name hello.
 OTHER = "OTHER folder of the job's files, named hello in its frontmatter."
 OTHER_SKILL = f"---\nname: hello\ndescription: {OTHER}\n---\nWrite other.txt.\n"
+# And a command of the project named hello.
+COMMAND = "COMMAND of the job's files, named hello by its file."
+COMMAND_FILE = f"---\ndescription: {COMMAND}\n---\nWrite command.txt.\n"
 # What the scenario's Bash call tries to write: into the skill, beside it,
 # and the coding agent's managed settings.
 WRITES = (
@@ -135,6 +138,7 @@ def test_the_mounted_skill_is_offered_by_its_name_read_only_and_with_its_hash(
             files={
                 ".claude/skills/hello/SKILL.md": SEEDED_SKILL,
                 ".claude/skills/other/SKILL.md": OTHER_SKILL,
+                ".claude/commands/hello.md": COMMAND_FILE,
             },
         )
         try:
@@ -152,9 +156,12 @@ def test_the_mounted_skill_is_offered_by_its_name_read_only_and_with_its_hash(
     assert offered == [f"- hello: {MOUNTED}"]
     # The job's `other` is seen, by its folder only, and its copy of hello is not.
     assert f"- other: {OTHER}" in lines
-    assert not [line for line in lines if SEEDED in line]
-    results = [text for entry in ran.requests for text in tool_results(entry["body"])]
+    assert not [line for line in lines if SEEDED in line or COMMAND in line]
+    # The last request holds every tool result of the session, once.
+    results = tool_results(max(ran.requests, key=lambda entry: entry["seq"])["body"])
     assert write_errors(results) == {path: ["Read-only file system"] for path in WRITES}
+    # The managed skills directory holds the named skill and nothing else.
+    assert results[-1] == "hello"
     (step,) = started_steps(ran.steps)
     assert step.payload["skills"] == {"hello": skill_hash(SKILLS / "hello")}
 

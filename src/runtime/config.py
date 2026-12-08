@@ -435,6 +435,26 @@ def _check_claude_code(
         )
 
 
+def _check_skills(
+    claude_code: ClaudeCodeConfig | None, sandbox: SandboxConfig | None, workspace_root: Path
+) -> None:
+    """Refuse a skills volume that is the workspaces' volume, or a skills root that is, holds
+    or lies inside the workspace root: a job could name another job's workspace as a skill."""
+    if claude_code is None or claude_code.skills_root is None:
+        return
+    if sandbox is not None and claude_code.skills_volume == sandbox.settings.volume:
+        raise ConfigError(
+            f"SKILLS_VOLUME ({claude_code.skills_volume}) is SANDBOX_VOLUME: a job could name"
+            " another job's workspace as a skill"
+        )
+    skills, workspaces = claude_code.skills_root.resolve(), workspace_root.resolve()
+    if skills.is_relative_to(workspaces) or workspaces.is_relative_to(skills):
+        raise ConfigError(
+            f"SKILLS_ROOT ({skills}) is, holds or lies inside WORKSPACE_ROOT ({workspaces}):"
+            " a job could name another job's workspace as a skill"
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class WorkerConfig:
     # Holds the app role's password: left out of repr().
@@ -509,6 +529,8 @@ class WorkerConfig:
         claude_code = ClaudeCodeConfig.from_env(env)
         if JobKind.CLAUDE_CODE in kinds:
             _check_claude_code(claude_code, sandbox, stop_grace_seconds)
+        workspace_root = Path(env.get("WORKSPACE_ROOT") or "/tmp/workspaces")  # noqa: S108
+        _check_skills(claude_code, sandbox, workspace_root)
         if sandbox is not None:
             within = call_within(sandbox.settings)
             if within + STOP_MARGIN_SECONDS > stop_grace_seconds:
@@ -525,7 +547,7 @@ class WorkerConfig:
             database_url=_required(env, "DATABASE_URL"),
             provider=ProviderConfig.from_env(env),
             worker_id=env.get("WORKER_ID") or f"{socket.gethostname()}-{os.getpid()}",
-            workspace_root=Path(env.get("WORKSPACE_ROOT") or "/tmp/workspaces"),  # noqa: S108
+            workspace_root=workspace_root,
             poll_interval=_positive_float(env, "POLL_INTERVAL_SECONDS", 1.0),
             alive_file=Path(env.get("WORKER_ALIVE_FILE") or "/tmp/worker.alive"),  # noqa: S108
             lease_seconds=lease_seconds,

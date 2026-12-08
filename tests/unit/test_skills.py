@@ -241,6 +241,51 @@ def test_a_name_that_is_not_utf8_is_shown_escaped(root: Path) -> None:
     assert refused(root, "hello") == "the skill 'hello' holds a link at 'bad\\udcff'"
 
 
+@pytest.mark.parametrize("name", ["..", "a/b", "", "Hello", "a\n"])
+def test_a_name_that_is_not_a_skill_name_is_refused_before_the_volume_is_read(
+    tmp_path: Path, name: str
+) -> None:
+    """The walk does not rely on the spec's check: no volume is there to read."""
+    with pytest.raises(SkillRefused) as error:
+        hashes(tmp_path / "nothing", name)
+    assert str(error.value) == f"{name!r} is not a skill name"
+
+
+def test_a_refusal_shows_at_most_200_characters_of_the_path(root: Path) -> None:
+    folder = root / "hello" / ("d" * 150)
+    folder.mkdir()
+    (folder / ("l" * 100)).symlink_to("x")
+
+    reason = refused(root, "hello")
+
+    assert reason == f"the skill 'hello' holds a link at '{'d' * 150}/{'l' * 49}...'"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file of mode 000")
+@pytest.mark.parametrize("path", ["scripts/run.sh", "empty"])
+def test_an_entry_the_worker_cannot_read_is_refused(root: Path, path: str) -> None:
+    """Another start would find the same: the job fails with the path, not at the takeover limit."""
+    entry = root / "hello" / path
+    entry.chmod(0)
+    try:
+        reason = refused(root, "hello")
+    finally:
+        entry.chmod(0o755)
+
+    assert reason == f"the skill 'hello' holds '{path}', which the worker cannot read"
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a folder of mode 000")
+def test_a_skill_folder_the_worker_cannot_read_is_refused(root: Path) -> None:
+    (root / "hello").chmod(0)
+    try:
+        reason = refused(root, "hello")
+    finally:
+        (root / "hello").chmod(0o755)
+
+    assert reason == "the skill 'hello' holds '.', which the worker cannot read"
+
+
 # What may pass: an error that is not the skill's
 
 
