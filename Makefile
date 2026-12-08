@@ -208,14 +208,15 @@ kills-claude:
 # The folders end owned by root and not writable by others.
 SKILLS_DIR ?= skills
 SKILLS_IMAGE ?= agent-runtime:dev
+SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
+  --cap-add FOWNER --security-opt no-new-privileges:true --network none --read-only \
+  --mount type=bind,source="$(abspath $(SKILLS_DIR))",target=/from,readonly \
+  --mount type=volume,source="$(SKILLS_VOLUME)",target=/to --entrypoint /bin/sh
+SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && cp -a /from/. /to/ \
+  && chown -R root:root /to && chmod -R a+rX,go-w /to
 skills-load:
 	@test -n "$(SKILLS_VOLUME)" || { echo "Name the volume: make skills-load SKILLS_VOLUME=<name>" >&2; exit 1; }
-	docker run --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
-	  --cap-add FOWNER --security-opt no-new-privileges:true --network none --read-only \
-	  --mount type=bind,source="$(abspath $(SKILLS_DIR))",target=/from,readonly \
-	  --mount type=volume,source="$(SKILLS_VOLUME)",target=/to \
-	  --entrypoint /bin/sh $(SKILLS_IMAGE) \
-	  -c 'find /to -mindepth 1 -delete && cp -a /from/. /to/ && chown -R root:root /to && chmod -R a+rX,go-w /to'
+	docker run $(SKILLS_LOAD_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_COPY)'
 
 # One `claude_code` job through a worker of its own and its model proxy, on
 # the fake provider (tests/claude_code_keyed): the rehearsal of the keyed
