@@ -280,7 +280,8 @@ def test_one_claude_code_job_through_its_workers_proxy(
     show(f"K4 status {job.status.value} error {job.error}")
     if checked.final_at is not None:
         early = (job.deadline - checked.final_at).total_seconds()
-        show(f"K4 final {early:.1f} s before the deadline")
+        side = "before" if early >= 0 else "after"
+        show(f"K4 final {abs(early):.1f} s {side} the deadline")
     show(f"K4 container_ended is_error {ended.payload.get('is_error') if ended else None}")
     show(f"K4 hello.txt written with hello: {hello_written(steps)}")
     show(f"K4 calls {len(requests)} most in flight {most_in_flight(steps)}")

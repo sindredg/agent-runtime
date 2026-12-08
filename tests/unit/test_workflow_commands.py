@@ -474,6 +474,12 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
             "  -f docker-compose.yml -f docker-compose.kills.yml \\",
             "  -f docker-compose.claude.yml config --quiet",
+            "export CLAUDE_CODE_WORKER_DATABASE=check CLAUDE_CODE_WORKER_VOLUME=check",
+            "export CLAUDE_CODE_TEST_IMAGE=check",
+            "docker compose -f tests/integration/compose.claude-code-worker.yml config --quiet",
+            "CLAUDE_API_KEY=not-a-real-key docker compose \\",
+            "  -f tests/integration/compose.claude-code-worker.yml \\",
+            "  -f tests/claude_code_keyed/compose.claude.yml config --quiet",
         ),
     ),
     "Call the API from the host": (
