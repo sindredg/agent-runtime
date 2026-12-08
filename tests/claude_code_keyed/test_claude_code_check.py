@@ -11,15 +11,16 @@ recorded. It prints no body, no header and no key.
   step's; their sum equals `tokens_used`, within the budget; no call was cut.
   On the fake, the sum also equals what the fake answered. With no cache
   tokens anywhere, K2 is not exercised: a failure on the fake.
-- K3: the job is final by its deadline, and its container and guard were
-  listed, then gone.
+- K3: the job is final, and its container and guard were listed, then gone,
+  by its deadline. A job that reaches its deadline gets the runtime's 5 s to
+  end, as in the limits test.
 """
 
 import asyncio
 import time
 from collections import Counter
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -51,6 +52,8 @@ from .settings import Settings
 PROMPT = "Create a file named hello.txt that holds the word hello. Then stop."
 BUDGET = 300_000
 DEADLINE_IN = 600.0
+# A job that reaches its deadline is final, and its containers gone, this long after it.
+GONE_WITHIN = timedelta(seconds=5)
 # The four counts of an answer's usage, in the order printed.
 COUNTS = (
     "input_tokens",
@@ -222,12 +225,13 @@ def k2(job: Job, responses: list[dict[str, Any]], fake_sum: int | None) -> str:
 
 def k3(job: Job, checked: Checked) -> str:
     problems = []
-    if checked.final_at is None or checked.final_at > job.deadline:
+    by = job.deadline + GONE_WITHIN
+    if checked.final_at is None or checked.final_at > by:
         problems.append("the job was not final by its deadline")
     if checked.seen.both_at is None:
         problems.append("the job's container and guard were never listed")
-    elif checked.seen.gone_at is None:
-        problems.append("a container of the job was still listed")
+    elif checked.seen.gone_at is None or checked.seen.gone_at > by:
+        problems.append("a container of the job was listed past its deadline")
     return verdict(problems)
 
 
@@ -274,6 +278,9 @@ def test_one_claude_code_job_through_its_workers_proxy(
     kinds = Counter(f"{line.get('status')} {line.get('error_type')}" for line in refused)
     first = requests[0].payload.get("input_bound") if requests else None
     show(f"K4 status {job.status.value} error {job.error}")
+    if checked.final_at is not None:
+        early = (job.deadline - checked.final_at).total_seconds()
+        show(f"K4 final {early:.1f} s before the deadline")
     show(f"K4 container_ended is_error {ended.payload.get('is_error') if ended else None}")
     show(f"K4 hello.txt written with hello: {hello_written(steps)}")
     show(f"K4 calls {len(requests)} most in flight {most_in_flight(steps)}")

@@ -36,7 +36,7 @@ One `claude_code` job through a worker of its own and its [model proxy](model-pr
 
 - K1: at least one call answered, each a 200 naming the job's model; the worker refused none.
 - K2: each answer's tokens equal its usage recomputed, their sum is `tokens_used`, within the budget of 300,000; none cut.
-- K3: the job is final by its 600 s deadline, and its container and guard are gone.
+- K3: the job is final and its container and guard gone by its 600 s deadline, or 5 s after it for a job that reaches it.
 - One run is one job. At most the whole budget at the model's highest price: $0.75 on
   `claude-haiku-5-5`, $3.00 on `claude-sonnet-5-5`, the only two it takes. From `main` only, after approval.
 
