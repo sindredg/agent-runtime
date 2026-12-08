@@ -64,17 +64,17 @@ def workers(stack_database_url: str, fake_provider_url: str, real_image: str) ->
 
 # Over the budget
 #
-# Sized from the coding agent's calls (CLI 2.1.332, arm64) before the first
-# run of this line. A call of `claude-code-budget` costs its input estimate
-# (5,156 tokens for the first call, about 83 more for each later one) plus
-# 36 output tokens. 4,000 of that input are cache tokens: 3,000 read and
-# 1,000 written, on every turn. The proxy reserves the call's bound (22,321
-# for the first call, about 331 more for each later one) plus 32,000 output
-# tokens, lowered to what fits. With BUDGET the 8th call is refused, after
-# about 38,000 tokens. Broken:
-# - no reservation check: all 17 calls run, about 99,000 tokens;
-# - cache tokens not counted: each call counts 4,000 less, so all 17 fit by
-#   the proxy's count, and `tokens_used` falls short of the fake's sum.
+# Sized from the coding agent's calls (CLI 2.1.332, arm64, with its `Skill`
+# tool on). A call of `claude-code-budget` costs its input estimate (7,269
+# tokens for the first call, about 80 more for each later one) plus 36
+# output tokens. 4,000 of that input are cache tokens: 3,000 read and 1,000
+# written, on every turn. The proxy reserves the call's bound (30,935 for
+# the first call, about 320 more for each later one) plus 32,000 output
+# tokens, lowered to what fits. With BUDGET the 5th call is refused, after
+# about 29,700 tokens. Broken:
+# - no reservation check: all 17 calls run, more than BUDGET;
+# - cache tokens not counted: each call counts 4,000 less, so `tokens_used`
+#   falls short of the fake's sum.
 BUDGET = 60_000
 BUDGET_MODEL = "claude-code-budget"
 
