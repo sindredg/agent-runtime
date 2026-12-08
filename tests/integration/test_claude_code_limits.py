@@ -141,7 +141,7 @@ def calling(steps: list[Step]) -> bool:
 
 # The deadline and the cancel
 #
-# `claude-code-waits` holds the first answer 600 s: the coding agent's
+# `claude-code-waits` holds the first answer 900 s: the coding agent's
 # container would still run long after the deadline or the cancel.
 WAITS_MODEL = "claude-code-waits"
 # From the job's creation: time for the claim, the guard and the container.
