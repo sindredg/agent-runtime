@@ -445,6 +445,8 @@ CLAUDE_CODE_SETTINGS = {
     "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": "30",
     "MODEL_PROXY_NETWORK": "models",
     "MODEL_PROXY_PORT": "9000",
+    "SKILLS_VOLUME": "skills",
+    "SKILLS_ROOT": "/skills",
 }
 
 
@@ -490,7 +492,24 @@ def test_the_claude_code_settings_are_read() -> None:
         watch_interval=30.0,
         proxy_network="models",
         proxy_port=9000,
+        skills_volume="skills",
+        skills_root=Path("/skills"),
     )
+
+
+def test_a_worker_has_no_skills_volume_unless_it_is_set() -> None:
+    config = WorkerConfig.from_env({**WORKER_ENV, "CLAUDE_CODE_IMAGE": "i"}).claude_code
+    assert config is not None
+    assert (config.skills_volume, config.skills_root) == (None, None)
+
+
+@pytest.mark.parametrize("given", ["SKILLS_VOLUME", "SKILLS_ROOT"])
+@pytest.mark.parametrize("image", ["claude-code:dev", ""])
+def test_the_skills_volume_and_its_root_are_set_together(given: str, image: str) -> None:
+    """A worker with one of them would check one tree and mount none, or the reverse."""
+    env = {**WORKER_ENV, "CLAUDE_CODE_IMAGE": image, given: "x"}
+    with pytest.raises(ConfigError, match="SKILLS_VOLUME and SKILLS_ROOT are set together"):
+        WorkerConfig.from_env(env)
 
 
 @pytest.mark.parametrize(

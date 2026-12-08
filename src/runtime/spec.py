@@ -24,6 +24,19 @@ MAX_TEXT_LENGTH = 1_000_000
 # Tools a spec can name in `needs_approval`, and characters in one name.
 MAX_GATED_TOOLS = 100
 MAX_TOOL_NAME_LENGTH = 200
+# Skills a spec can name. A name is the Agent Skills specification's
+# (https://agentskills.io/specification): 1 to 64 characters, lowercase
+# letters, digits and single hyphens, no hyphen first or last. The coding
+# agent's skills docs (https://code.claude.com/docs/en/skills) refuse only
+# control, invisible and direction characters, odd blanks, `<` and `>`: this
+# rule is the tighter one. No name can be `.`, `..` or hold a `/`: it names
+# one folder of the skills volume.
+MAX_SKILLS = 16
+MAX_SKILL_NAME_LENGTH = 64
+SKILL_NAME = r"^[a-z0-9]+(-[a-z0-9]+)*$"
+SkillName = Annotated[
+    StrictStr, Field(min_length=1, max_length=MAX_SKILL_NAME_LENGTH, pattern=SKILL_NAME)
+]
 
 
 def _size(text: str) -> int:
@@ -53,6 +66,16 @@ class JobSpec(BaseModel):
         tuple[Annotated[StrictStr, Field(min_length=1, max_length=MAX_TOOL_NAME_LENGTH)], ...]
         | None
     ) = Field(default=None, max_length=MAX_GATED_TOOLS)
+    # Skill folders the job runs with, by name (ADR 0050). Each is mounted
+    # read-only into the job's container. `prompt` is the input.
+    skills: tuple[SkillName, ...] | None = Field(default=None, min_length=1, max_length=MAX_SKILLS)
+
+    @field_validator("skills")
+    @classmethod
+    def _each_skill_once(cls, skills: tuple[str, ...] | None) -> tuple[str, ...] | None:
+        if skills is not None and len(set(skills)) != len(skills):
+            raise ValueError("skills name a skill more than once")
+        return skills
 
     @field_validator("files")
     @classmethod

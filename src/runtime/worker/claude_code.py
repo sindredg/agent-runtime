@@ -24,6 +24,10 @@ The workspace is measured before the start and every `watch_interval`
 seconds while the container runs (ADR 0043). Over its limits, or not
 measurable in time, the job fails and its container goes. A workspace is
 removed only once the worker saw its container's removal succeed.
+
+The skills the job names are checked and hashed at every start, then each
+is mounted read-only beside the workspace (ADR 0050). One that fails the
+check fails the job before its guard and container are made.
 """
 
 import asyncio
@@ -97,6 +101,7 @@ from runtime.worker.model_proxy import (
     agent_env,
     watching,
 )
+from runtime.worker.skills import SkillRefused, check_skills
 from runtime.worker.workspace import (
     holds_regular_file,
     open_workspace,
@@ -122,9 +127,16 @@ CONTINUE = "The session was interrupted. Continue the task."
 TINI_PROGRAM = "/usr/bin/tini"
 # The coding agent uses its own tools without asking, inside the container
 # (ADR 0040), and takes no MCP server from a settings file. The tool list is
-# one argument.
+# one argument. `Skill` runs the skills the job names (ADR 0050).
 PERMISSION_MODE = "bypassPermissions"
-TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep")
+TOOLS = ("Bash", "Edit", "Read", "Write", "Glob", "Grep", "Skill")
+# Where each skill the job names is mounted, read-only, as `<this>/<name>`:
+# the coding agent's managed skills directory. It loads skills from there
+# before those of $HOME and the project, so a same-named skill the job writes
+# does not take the name. It is outside the workspace, on the read-only root
+# file system, and Docker makes its mount points as root: the job cannot add
+# a managed skill or setting beside them (ADR 0050).
+SKILLS_TARGET = "/etc/claude-code/.claude/skills"
 # Set by the worker for any image, as defaults: no telemetry, error reports
 # or other traffic beside the model's, and no update of its own binary. A
 # settings file's `env`, which the agent can write, can replace them.
@@ -534,6 +546,7 @@ class ClaudeCode:
         *,
         guard: str | None = None,
         env: Sequence[str] = (),
+        skills: Sequence[str] = (),
     ) -> dict[str, Any]:
         """The body of `POST /containers/create`: a tool call's, with the changes below.
 
@@ -553,9 +566,27 @@ class ClaudeCode:
         The coding agent's home in the workspace, ENVIRONMENT, then `env`.
         This kind's image and limits. With `guard`, the container joins that
         guard's network namespace; without, it has no network.
+
+        After the workspace, one read-only mount per name in `skills`: that
+        folder of the skills volume at SKILLS_TARGET. Raises ValueError for
+        a skill on a worker without the volume.
         """
         body = container_body(self._settings(), job_id, lease_epoch, cmd, guard=guard)
         body["Env"] = [f"HOME={WORKDIR}/{HOME}", *ENVIRONMENT, *env]
+        if skills and self.config.skills_volume is None:
+            raise ValueError("skills named on a worker without SKILLS_VOLUME")
+        body["HostConfig"]["Mounts"] += [
+            {
+                "Type": "volume",
+                "Source": self.config.skills_volume,
+                "Target": f"{SKILLS_TARGET}/{name}",
+                "ReadOnly": True,
+                # The name is checked (`runtime.spec.SKILL_NAME`): the
+                # subpath is one folder at the top of the volume.
+                "VolumeOptions": {"NoCopy": True, "Subpath": name},
+            }
+            for name in skills
+        ]
         body["Labels"][KIND_LABEL] = JobKind.CLAUDE_CODE.value
         body["HostConfig"]["Init"] = False
         return body
@@ -585,6 +616,22 @@ class ClaudeCode:
         return await over_limits(
             workspace, config.workspace_limit, config.workspace_entries, config.measure_within
         )
+
+    async def hash_skills(self, names: Sequence[str]) -> dict[str, str]:
+        """Each named skill's hash, after its check. Raises JobFailed when one fails it, or
+        the worker has no skills volume, and Dropped when the volume could not be read in
+        `measure_within` seconds."""
+        root = self.config.skills_root
+        if root is None:
+            raise JobFailed(
+                f"the job names skills ({', '.join(names)}), and this worker has no SKILLS_VOLUME"
+            )
+        try:
+            return await check_skills(root, names, self.config.measure_within)
+        except SkillRefused as refused:
+            raise JobFailed(str(refused)) from None
+        except OSError as error:
+            raise Dropped(f"the job's skills could not be read: {error}") from error
 
     async def _remove(self, name: str) -> bool:
         """Remove this worker's own container by name. False, and logged, when that failed."""
@@ -833,6 +880,17 @@ class ClaudeCode:
         halt.check()
         if over is not None:
             raise JobFailed(over)
+        # The named skills, checked and hashed for this start, after the older
+        # containers went: a skill that fails ends the job beside none of them.
+        names = spec.skills or ()
+        hashes: dict[str, str] = {}
+        if names:
+            done, found = await race(self.hash_skills(names), lease=lease, halt=halt, stop=stop)
+            lease.check()
+            if stop.is_set() or not done or found is None:
+                return Outcome(JobStatus.QUEUED)
+            halt.check()
+            hashes = found
 
         name = container_name(job.id, lease.epoch)
         guard = guard_name(job.id, lease.epoch)
@@ -846,6 +904,7 @@ class ClaudeCode:
                 "image": image,
                 "session_id": str(session_id),
                 "resume": resume,
+                "skills": hashes,
             },
         )
         if stop.is_set():
@@ -868,7 +927,9 @@ class ClaudeCode:
                 halt.set(HaltReason.DEADLINE)
             halt.check()
             cmd = command(left, model, session_id, resume=resume)
-            return self.container_config(job.id, lease.epoch, cmd, guard=guard, env=env)
+            return self.container_config(
+                job.id, lease.epoch, cmd, guard=guard, env=env, skills=names
+            )
 
         transcript = Transcript()
 

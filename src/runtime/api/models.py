@@ -21,6 +21,9 @@ MAX_SEQ = 2**31 - 1
 # Spec fields a kind does not use, and why. A submission that gives one is
 # refused, so a job never looks as if a field took effect.
 UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
+    JobKind.AGENT: {
+        "skills": "a skill needs a general agent kind, such as claude_code (ADR 0046)",
+    },
     JobKind.CLAUDE_CODE: {
         "system": "the coding agent writes its own system prompt",
         "needs_approval": "the runtime does not gate the coding agent's built-in tools",

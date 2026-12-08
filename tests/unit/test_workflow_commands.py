@@ -475,7 +475,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "  -f docker-compose.yml -f docker-compose.kills.yml \\",
             "  -f docker-compose.claude.yml config --quiet",
             "export CLAUDE_CODE_WORKER_DATABASE=check CLAUDE_CODE_WORKER_VOLUME=check",
-            "export CLAUDE_CODE_TEST_IMAGE=check",
+            "export CLAUDE_CODE_TEST_IMAGE=check CLAUDE_CODE_SKILLS_VOLUME=check",
             "docker compose -f tests/integration/compose.claude-code-worker.yml config --quiet",
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
             "  -f tests/integration/compose.claude-code-worker.yml \\",

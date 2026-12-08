@@ -343,6 +343,11 @@ class ClaudeCodeConfig:
     # containers share, and the worker's port on it (ADR 0049).
     proxy_network: str | None = None
     proxy_port: int = MODEL_PROXY_PORT
+    # The Docker volume of skill folders the operator fills, and where this
+    # worker mounts it, read-only (docs/skills.md). Both or neither. That
+    # both name one volume is the operator's to keep, as for the workspaces.
+    skills_volume: str | None = None
+    skills_root: Path | None = None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
@@ -365,6 +370,10 @@ class ClaudeCodeConfig:
         port = _positive_int(env, "MODEL_PROXY_PORT", MODEL_PROXY_PORT)
         if port > 65535:
             raise ConfigError(f"MODEL_PROXY_PORT must be a port from 1 to 65535, got {port}")
+        skills_volume = env.get("SKILLS_VOLUME") or None
+        skills_root = env.get("SKILLS_ROOT") or None
+        if (skills_volume is None) != (skills_root is None):
+            raise ConfigError("SKILLS_VOLUME and SKILLS_ROOT are set together or not at all")
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
             memory=memory * MIB,
@@ -385,6 +394,8 @@ class ClaudeCodeConfig:
             watch_interval=poll,
             proxy_network=env.get("MODEL_PROXY_NETWORK") or None,
             proxy_port=port,
+            skills_volume=skills_volume,
+            skills_root=None if skills_root is None else Path(skills_root),
         )
         return config if config.image else None
 

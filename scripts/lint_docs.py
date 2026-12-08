@@ -22,8 +22,9 @@ MAX_CELL_SENTENCES = 2
 
 # Accepted before the limits: the text stays as it was written.
 KEPT_TEXT = re.compile(r"docs/adr/00(0[1-9]|1[0-2])-[^/]*\.md$")
-# Records of a choice with no mechanism to draw.
-NO_DIAGRAM = re.compile(r"docs/adr/000[17]-[^/]*\.md$")
+# Records of a choice with no mechanism to draw, and a skill's SKILL.md: the
+# coding agent's instructions, not a page. Every other check holds for both.
+NO_DIAGRAM = re.compile(r"docs/adr/000[17]-[^/]*\.md$|/skills/[a-z0-9-]+/SKILL\.md$")
 
 _FENCE = re.compile(r"^\s*```")
 _ITEM = re.compile(r"^\s*([-*]|\d+\.)\s+")
