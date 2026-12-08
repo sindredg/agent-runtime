@@ -40,8 +40,11 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
 
 `SKILLS_VOLUME` names the volume and `SKILLS_ROOT` is where the worker mounts
 it, read-only: both or neither ([Settings](settings.md#worker-claude_code-jobs)).
-That they name one volume is the operator's to keep, as with `WORKSPACE_ROOT`
-and `SANDBOX_VOLUME`. The stack's own worker runs no `claude_code` jobs and has neither.
+That they name one volume is the operator's to keep. The stack's own worker
+runs no `claude_code` jobs and has neither.
+
+The worker does not start when `SKILLS_VOLUME` is `SANDBOX_VOLUME`, or `SKILLS_ROOT`
+is, holds or lies inside `WORKSPACE_ROOT`: a job id would name a workspace.
 
 ## The check
 
@@ -55,6 +58,7 @@ parent, never through a link, and looks before it opens.
 | No folder of that name | `the skill 'x' is missing` |
 | A link at the name, or anywhere inside | `is a link`, `holds a link at 'p'` |
 | A FIFO, a device or a socket | `holds 'p', not a regular file or directory` |
+| An entry the worker cannot read | `holds 'p', which the worker cannot read` |
 | A file with setuid or setgid | `holds 'p', not a plain file: setuid or setgid` |
 | No regular `SKILL.md` at the top | `has no SKILL.md` |
 | More than 10,000 entries or 64 MiB, over all the job's skills | `passes the job's limit of ...` |
@@ -90,11 +94,11 @@ directory. It is outside the workspace, on the read-only root, and its mount
 points are root-owned: the job cannot add a skill or setting there.
 
 - `--tools` holds `Skill` when the job names a skill ([the command](claude-code-jobs.md#the-command)).
-- The coding agent offers a managed skill before one in `$HOME` or the
-  project. A skill the job writes in a folder of the same name is not
-  offered. One in another folder whose `SKILL.md` says `name: hello` is
-  offered by its folder's name only, without `hello`.
-- It sees only the folders the job names, not the rest of the volume.
+- The coding agent offers a managed skill before a skill or command of the
+  same name the job writes: in the project tested, in `$HOME` measured.
+- A job's skill in another folder whose `SKILL.md` says `name: hello` is
+  offered by its folder's name only (tested; in `$HOME` measured).
+- It sees only the folders the job names, not the rest of the volume (tested).
 
 ## The tests
 
@@ -106,7 +110,8 @@ points are root-owned: the job cannot add a skill or setting there.
   a first and a resumed start, a refused skill after the older containers
   went, and a skill changed during its check dropping the claim.
 - `tests/integration/test_claude_code_skills.py`, the real image on the fake
-  provider: the mounted description offered, two seeded skills named `hello` not.
+  provider: the mounted description offered, two seeded skills and a command
+  named `hello` not, and the managed directory holding only `hello`.
 - The same file: writes into the skill, beside it and to the managed settings
   refused as a "Read-only file system", the hash, a skill gone at a takeover,
   and a link the load copied.
@@ -120,7 +125,8 @@ points are root-owned: the job cannot add a skill or setting there.
 - The coding agent offers a skill by its folder's name, with a `name` in its
   `SKILL.md` that differs shown beside it. The runtime does not compare them.
 - Any API caller can name any skill the volume holds. A refused skill's
-  error names what the check found in it, never its content.
+  error names what the check found in it, its path cut to 200 characters,
+  never its content.
 - A read that hangs on the volume leaves the check's thread blocked after
   the claim is dropped.
 - The managed location's precedence is the coding agent's. The end-to-end
