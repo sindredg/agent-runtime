@@ -97,8 +97,7 @@ Only a tool call with an intent and no result needs more: see
 
 ## Workspace
 
-- A claim that finds no workspace makes it from the spec's `files`. That is
-  normally the first claim.
+- A claim that finds no workspace, normally the first, makes it from the spec's `files`.
 - It is written under a staging name and renamed into place, so it appears
   whole or not at all.
 - A claim that finds one leaves it exactly as the tools left it.
@@ -110,7 +109,8 @@ Only a tool call with an intent and no result needs more: see
   (`worker/sweep.py`). It removes the directories of jobs that are final or
   that the database does not know, and leaves those of open jobs.
 - A `claude_code` job's workspace goes only once its containers are gone.
-  Workers of the kind sweep those first; other workers keep such workspaces ([Cleanup](claude-code-jobs.md#cleanup)).
+  Workers of the kind sweep those first; other workers keep such workspaces
+  ([Cleanup](claude-code-jobs.md#cleanup)).
 - `read_file` refuses absolute paths, `..`, and symlinks that lead out.
 
 ## Pages

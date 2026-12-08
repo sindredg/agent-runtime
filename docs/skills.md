@@ -28,7 +28,10 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
 ```
 
 - One container of the app image empties the volume, copies `SKILLS_DIR`
-  with `cp -a`, then makes every folder root-owned and not writable by others.
+  with `cp -a`, then makes every folder root-owned and not writable by
+  others, and clears setuid and setgid.
+- Before it, the target refuses a volume name out of `[A-Za-z0-9][A-Za-z0-9_.-]*`,
+  and a comma, a quote, `$` or a backtick in either setting.
 - It runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
 - The repository holds one skill, `skills/hello`, the smallest that works.
@@ -52,6 +55,7 @@ parent, never through a link, and looks before it opens.
 | No folder of that name | `the skill 'x' is missing` |
 | A link at the name, or anywhere inside | `is a link`, `holds a link at 'p'` |
 | A FIFO, a device or a socket | `holds 'p', not a regular file or directory` |
+| A file with setuid or setgid | `holds 'p', not a plain file: setuid or setgid` |
 | No regular `SKILL.md` at the top | `has no SKILL.md` |
 | More than 10,000 entries or 64 MiB, over all the job's skills | `passes the job's limit of ...` |
 | Deeper than 32 levels | `is nested deeper than 32 levels at 'p'` |
@@ -70,7 +74,7 @@ byte order of their relative paths. The folder itself is not an entry.
 | Part of an entry | Bytes |
 |---|---|
 | Type | `d` or `f` |
-| Path | Its length as 8 bytes big-endian, then the path's bytes (UTF-8) |
+| Path | Its length as 8 bytes big-endian, then the path's bytes as the file system holds them |
 | A file's exec bit | 1 byte: 1 when any of `0o111` is set, else 0 |
 | A file's content | Its size as 8 bytes big-endian, then the bytes |
 
@@ -87,18 +91,23 @@ points are root-owned: the job cannot add a skill or setting there.
 
 - `--tools` holds `Skill` when the job names a skill ([the command](claude-code-jobs.md#the-command)).
 - The coding agent offers a managed skill before one in `$HOME` or the
-  project. A same-named skill the job writes is not offered.
+  project. A skill the job writes in a folder of the same name is not
+  offered. One in another folder whose `SKILL.md` says `name: hello` is
+  offered by its folder's name only, without `hello`.
 - It sees only the folders the job names, not the rest of the volume.
 
 ## The tests
 
 - `tests/unit/test_skills.py`: each refusal above, the FIFO without a wait,
-  each bound, and the hash against one computed apart, changed by a byte, a
+  each bound, an entry changed after the listing, and `make skills-load`'s checks.
+- The same file: the hash against one computed apart, changed by a byte, a
   file, a rename, the exec bit, and a path that trades bytes with its content.
 - `tests/unit/test_claude_code_runner.py`: the mounts, `--tools`, the hashes on
-  a first and a resumed start, and a refused skill after the older containers went.
+  a first and a resumed start, a refused skill after the older containers
+  went, and a skill changed during its check dropping the claim.
 - `tests/integration/test_claude_code_skills.py`, the real image on the fake
-  provider: the mounted description offered and a seeded copy not, a write
+  provider: the mounted description offered, two seeded skills named `hello` not.
+- The same file: writes into the skill, beside it and to the managed settings
   refused as a "Read-only file system", the hash, a skill gone at a takeover,
   and a link the load copied.
 
@@ -108,8 +117,12 @@ points are root-owned: the job cannot add a skill or setting there.
 - A load while jobs run changes what they see. One in the middle of its copy
   can fail a start for good, as `missing`. Load with no `claude_code` job running.
 - On a mixed fleet, a worker without the volume fails a job another worker could run.
-- The coding agent offers a skill under the `name` in its `SKILL.md`. The
-  runtime does not check it against the folder's name.
+- The coding agent offers a skill by its folder's name, with a `name` in its
+  `SKILL.md` that differs shown beside it. The runtime does not compare them.
+- Any API caller can name any skill the volume holds. A refused skill's
+  error names what the check found in it, never its content.
+- A read that hangs on the volume leaves the check's thread blocked after
+  the claim is dropped.
 - The managed location's precedence is the coding agent's. The end-to-end
   test pins it for the CLI version in the image.
 - Naming a skill adds the coding agent's skill list, its own bundled skills
