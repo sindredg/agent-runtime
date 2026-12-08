@@ -209,7 +209,7 @@ kills-claude:
 SKILLS_DIR ?= skills
 SKILLS_IMAGE ?= agent-runtime:dev
 SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
-  --cap-add FOWNER --security-opt no-new-privileges:true --network none --read-only \
+  --cap-add FOWNER --security-opt no-new-privileges --network none --read-only \
   --mount type=bind,source="$(abspath $(SKILLS_DIR))",target=/from,readonly \
   --mount type=volume,source="$(SKILLS_VOLUME)",target=/to --entrypoint /bin/sh
 SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && cp -a /from/. /to/ \
