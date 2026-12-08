@@ -1,0 +1,8 @@
+{
+  "description": "For the coding agent through its worker's proxy: write hello.txt with the word hello, then end. Every turn reports cache tokens (tests/claude_code_keyed).",
+  "turn_from": "last_call",
+  "turns": [
+    {"content": [{"type": "tool_use", "name": "Write", "input": {"file_path": "/workspace/hello.txt", "content": "hello\n"}}], "cache_read_tokens": 3000, "cache_creation_tokens": 1000},
+    {"content": [{"type": "text", "text": "hello.txt holds the word hello. The job is done."}], "cache_read_tokens": 3000, "cache_creation_tokens": 1000}
+  ]
+}

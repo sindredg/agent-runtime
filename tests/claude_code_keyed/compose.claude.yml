@@ -1,0 +1,10 @@
+# On top of tests/integration/compose.claude-code-worker.yml for the keyed
+# check on the Claude API (`make claude-code-check-claude`): the test's own
+# worker calls the API with the key. The stack's workers stay on the fake
+# provider. Every job then costs money.
+services:
+  worker:
+    environment:
+      ANTHROPIC_BASE_URL: https://api.anthropic.com
+      # Read from the shell only when this file is used.
+      ANTHROPIC_API_KEY: ${CLAUDE_API_KEY:?set CLAUDE_API_KEY to use the Claude API}

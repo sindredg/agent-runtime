@@ -1,7 +1,8 @@
 # Runs started by hand, on a machine with a steady clock (ADR 0020): the
 # kill runs and their must-fail run, on the fake provider or the Claude API,
 # the contract test, the switched-off runs of scripts/switched_off.py
-# (ADR 0021), and the long-job harness of tests/long_job. Each entry of that
+# (ADR 0021), the long-job harness of tests/long_job, and the check of one
+# `claude_code` job of tests/claude_code_keyed. Each entry of that
 # list names its provider: one on the Claude API runs in a job that holds
 # the key (ADR 0022), and the entry of the long-job harness runs in the
 # `long-job` job. `switched-off-all` runs every entry of the fake provider,
@@ -27,7 +28,8 @@ on:
           (G12's timed run, always on the fake provider), switched-off,
           switched-off-rehearsal (an entry of the Claude API on the fake provider),
           switched-off-all (every entry of the fake provider, whatever provider is picked),
-          or long-job (the long-job harness)
+          long-job (the long-job harness), or claude-code (one claude_code job; on the
+          Claude API from main only, on claude-haiku-5-5 or claude-sonnet-5-5)
         type: choice
         options:
           - kills
@@ -38,6 +40,7 @@ on:
           - switched-off-rehearsal
           - switched-off-all
           - long-job
+          - claude-code
       switched_off:
         description: >-
           For the switched-off suites. From main only. Provider and model have to be
@@ -158,6 +161,8 @@ jobs:
     env:
       SUITE: ${{ inputs.suite }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
+      # The coding agent's image of suite claude-code, built as CI builds it.
+      CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       - name: Refuse the contract test
         if: inputs.suite == 'contract'
@@ -234,6 +239,25 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           make long-job
+          echo "::$token::"
+      # In its own step, as in CI: a failed download fails here. It prints a
+      # mirror's text, so it is wrapped.
+      - name: Build the coding agent's image
+        if: inputs.suite == 'claude-code'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
+          echo "::$token::"
+      # One claude_code job on the fake provider: a line per call, K1 to K3, K4.
+      - name: Check of a claude_code job
+        if: inputs.suite == 'claude-code'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-check
           echo "::$token::"
       - name: Results
         if: always()
@@ -381,6 +405,8 @@ jobs:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
+      # The coding agent's image of suite claude-code, built before the key's step.
+      CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       # A switched-off run is evidence for main's code: the list, the edit and
       # the tests are main's, reviewed there. A branch can drop this step from
@@ -390,6 +416,12 @@ jobs:
         run: |
           echo "A switched-off run starts from main only." >&2
           exit 1
+      # The same for the check of a claude_code job: its record is main's.
+      - name: Refuse a claude-code run off main
+        if: inputs.suite == 'claude-code' && github.ref != 'refs/heads/main'
+        run: |
+          echo "A claude-code run on the Claude API starts from main only." >&2
+          exit 1
       # Only the choice values can reach here today. The check keeps it so if
       # the input ever becomes free text. `case` tests the whole string: grep
       # would pass a value with one good line among others.
@@ -397,6 +429,15 @@ jobs:
         run: |
           case "$MODEL" in claude-?*) ;; *) echo "Not a model id." >&2; exit 1;; esac
           case "$MODEL" in *[!a-z0-9.-]*) echo "Not a model id." >&2; exit 1;; esac
+      # The check's worst case is stated for two models only. `case` tests the
+      # whole string.
+      - name: Check the model of the claude-code suite
+        if: inputs.suite == 'claude-code'
+        run: |
+          case "$MODEL" in
+            claude-haiku-5-5|claude-sonnet-5-5) ;;
+            *) echo "Not a model of the claude-code check." >&2; exit 1;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -431,6 +472,38 @@ jobs:
           echo "::stop-commands::$token"
           if [ "$SUITE" = kills-after-tool-ran ]; then export KILLS_TESTS=after_tool_ran; fi
           make kills-claude KILLS_MODEL="$MODEL"
+          echo "::$token::"
+      # Before the step with the key, which builds nothing: the stack on the
+      # fake provider, then the coding agent's image. Both print a mirror's
+      # text, so they are wrapped.
+      - name: Start the stack for the claude-code check
+        if: inputs.suite == 'claude-code'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make up
+          echo "::$token::"
+      - name: Build the coding agent's image
+        if: inputs.suite == 'claude-code'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
+          echo "::$token::"
+      # The key is given to this step only. Only the test's own worker gets it,
+      # through tests/claude_code_keyed/compose.claude.yml. It prints a line
+      # per call, K1 to K3 and K4: counts and fixed sentences.
+      - name: Check of a claude_code job on the Claude API
+        if: inputs.suite == 'claude-code'
+        env:
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"
           echo "::$token::"
       # The key is given to this step only. The script hands it to the stack
       # and the tests, runs its own git commands without it, and starts such

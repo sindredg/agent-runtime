@@ -452,3 +452,201 @@ def test_the_keyed_job_prints_only_records_that_were_checked_for_answers() -> No
     checked, _, rest = results.partition("answers-checked")
     assert 'cat "$file"' not in checked
     assert 'cat "$file"' in rest.split("else", 1)[0]
+
+
+# Suite claude-code: one claude_code job, on the fake provider or the Claude API
+
+
+def steps_of(job: str) -> str:
+    return job[job.index("    steps:\n") :]
+
+
+def step_text(job: str, name: str) -> str:
+    """One step of a job, from its name to the next step."""
+    step = job[job.index(f"- name: {name}\n") :]
+    end = step.find("\n      - ", 1)
+    return step if end == -1 else step[:end]
+
+
+KEYED_CHECK = "Check of a claude_code job on the Claude API"
+
+
+def test_the_claude_job_refuses_a_claude_code_run_off_main_and_checks_its_model_first() -> None:
+    steps = steps_of(claude_job())
+    checkout = steps.index("actions/checkout@")
+    assert steps.index("- name: Refuse a claude-code run off main") < checkout
+    assert steps.index("- name: Check the model of the claude-code suite") < checkout
+    refuse = step_text(claude_job(), "Refuse a claude-code run off main")
+    assert "inputs.suite == 'claude-code' && github.ref != 'refs/heads/main'" in refuse
+    assert "exit 1" in refuse
+
+
+@pytest.mark.parametrize(
+    ("model", "passes"),
+    [
+        ("claude-haiku-5-5", True),
+        ("claude-sonnet-5-5", True),
+        ("claude-opus-5-5", False),
+        ("claude-fable-5-2", False),
+        ("claude-haiku-5-5-x", False),
+        ("", False),
+        ("claude-haiku-5-5\nclaude-x$(touch {tmp}/x)", False),
+        ("claude-sonnet-5-5; touch {tmp}/x", False),
+    ],
+)
+def test_the_claude_code_suite_takes_only_the_two_models_of_its_cost_line(
+    model: str, passes: bool, tmp_path: Path
+) -> None:
+    script = check_step(claude_job(), "Check the model of the claude-code suite")
+    assert run_check(script, {"MODEL": model.format(tmp=tmp_path)}) is passes
+    assert not (tmp_path / "x").exists()
+
+
+def test_the_claude_code_check_gets_the_key_in_its_one_step_after_the_stack_and_the_image() -> None:
+    job = claude_job()
+    steps = steps_of(job)
+    start = steps.index("- name: Start the stack for the claude-code check")
+    build = steps.index("- name: Build the coding agent's image")
+    keyed = steps.index(f"- name: {KEYED_CHECK}")
+    assert start < build < keyed
+    step = step_text(job, KEYED_CHECK)
+    assert "CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}" in step
+    assert 'make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"' in step
+    assert 'echo "::stop-commands::$token"' in step
+    # The step with the key builds nothing.
+    assert "build" not in step.split("run: |", 1)[1]
+    assert "make up" not in step
+    # The steps before it hold no secret.
+    for name in ("Start the stack for the claude-code check", "Build the coding agent's image"):
+        assert "secrets." not in step_text(job, name)
+    assert "CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci" in job
+
+
+def test_the_fake_job_builds_the_image_before_the_claude_code_check() -> None:
+    job = workflow_job("fake")
+    steps = steps_of(job)
+    assert steps.index("- name: Build the coding agent's image") < steps.index(
+        "- name: Check of a claude_code job"
+    )
+    step = step_text(job, "Check of a claude_code job")
+    assert "make claude-code-check\n" in step
+    assert "secrets." not in job
+
+
+def claude_code_check_claude(
+    tmp_path: Path, model: str | None, *, guard_exit: int = 0
+) -> tuple[int, list[str], bool]:
+    """Run `make claude-code-check-claude` with a stub uv and a stub docker.
+
+    Returns the exit code, each call of the stubs with what it saw, and
+    whether injected code ran. The stub uv exits `guard_exit` for the count.
+    """
+    stub = tmp_path / "bin"
+    stub.mkdir(exist_ok=True)
+    called = tmp_path / "called"
+    (stub / "docker").write_text(f'#!/bin/sh\necho "docker $1" >> {called}\nexit 0\n')
+    (stub / "uv").write_text(
+        "#!/bin/sh\n"
+        # Whether a key reached it, never the key.
+        'if [ -n "$CLAUDE_API_KEY" ]; then key=yes; else key=no; fi\n'
+        f'echo "uv $3 $4 $5 provider=$CLAUDE_CODE_CHECK_PROVIDER key=$key" >> {called}\n'
+        f"printf '%s\\n' \"$CLAUDE_CODE_CHECK_MODEL\" >> {tmp_path / 'models'}\n"
+        f'case "$4 $5" in "scripts/switched_off.py unfinished") exit {guard_exit};; esac\n'
+        "exit 0\n"
+    )
+    for program in ("docker", "uv"):
+        (stub / program).chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - fixed program, the model is the input under test
+        [  # noqa: S607
+            "make",
+            "--no-print-directory",
+            "claude-code-check-claude",
+            *([] if model is None else [f"CLAUDE_CODE_CHECK_MODEL={model}"]),
+        ],
+        cwd=ROOT,
+        env={
+            **{k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_CODE_CHECK")},
+            "PATH": f"{stub}:{os.environ['PATH']}",
+            "DOCKER_GID": "0",
+            "CLAUDE_API_KEY": "not-a-real-key",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    lines = called.read_text().splitlines() if called.exists() else []
+    return done.returncode, lines, (tmp_path / "injected").exists()
+
+
+GUARD = "uv python scripts/switched_off.py unfinished provider= key=no"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        None,
+        "",
+        "claude-opus-5-5",
+        "claude-fable-5-2",
+        "claude-haiku-5-5-x",
+        "claude-code-hello",
+        "claude-haiku-5-5; touch {tmp}/injected",
+        "claude-haiku-5-5$(shell touch {tmp}/injected)",
+    ],
+)
+def test_make_claude_code_check_claude_refuses_another_or_no_model_before_the_test(
+    tmp_path: Path, model: str | None
+) -> None:
+    given = None if model is None else model.format(tmp=tmp_path)
+    code, called, injected = claude_code_check_claude(tmp_path, given)
+    assert code != 0
+    # Only the count ran, without the key.
+    assert called == [GUARD]
+    assert not injected
+
+
+def test_make_claude_code_check_claude_stops_when_the_count_refuses(tmp_path: Path) -> None:
+    code, called, _ = claude_code_check_claude(tmp_path, "claude-haiku-5-5", guard_exit=1)
+    assert code != 0
+    assert called == [GUARD]
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+def test_make_claude_code_check_claude_runs_the_count_then_the_test_and_builds_nothing(
+    tmp_path: Path, model: str
+) -> None:
+    code, called, _ = claude_code_check_claude(tmp_path, model)
+    recipe = (ROOT / "Makefile").read_text().split("\nclaude-code-check-claude:", 1)[1]
+    recipe = recipe.split("\n\n")[0]
+
+    assert code == 0
+    assert called == [GUARD, "uv pytest -v -s provider=claude key=yes"]
+    assert (tmp_path / "models").read_text().splitlines() == [model, model]
+    # No prerequisite, no stack start, no build.
+    assert recipe.split("\n", 1)[0].strip() == ""
+    assert "docker" not in recipe
+    assert "--tb=short --show-capture=no tests/claude_code_keyed" in recipe
+
+
+def test_make_claude_code_check_starts_the_stack_then_the_test_on_the_fake(tmp_path: Path) -> None:
+    stub = tmp_path / "bin"
+    stub.mkdir()
+    called = tmp_path / "called"
+    (stub / "docker").write_text(f'#!/bin/sh\necho "docker $1 $2" >> {called}\nexit 0\n')
+    (stub / "uv").write_text(
+        f'#!/bin/sh\necho "uv $3 provider=$CLAUDE_CODE_CHECK_PROVIDER" >> {called}\n'
+    )
+    for program in ("docker", "uv"):
+        (stub / program).chmod(0o755)
+    done = subprocess.run(
+        ["make", "--no-print-directory", "claude-code-check"],  # noqa: S607
+        cwd=ROOT,
+        env={**os.environ, "PATH": f"{stub}:{os.environ['PATH']}", "DOCKER_GID": "0"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert called.read_text().splitlines() == ["docker compose up", "uv pytest provider=fake"]

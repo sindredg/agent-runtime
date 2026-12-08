@@ -1430,10 +1430,10 @@ def test_the_job_on_the_fake_provider_holds_no_secret() -> None:
     assert not [form for form in SECRET_FORMS[1:] if form in WORKFLOW]
     assert "environment:" not in fake
     assert "SWITCHED_OFF_PROVIDER" not in fake
-    # Two jobs hold the key: three steps of the one, five of the long-job job.
-    assert job("claude").count("secrets.") == 3
+    # Two jobs hold the key: four steps of the one, five of the long-job job.
+    assert job("claude").count("secrets.") == 4
     assert job("long-job").count("secrets.") == 5
-    assert WORKFLOW.count("secrets.") == 3 + 5
+    assert WORKFLOW.count("secrets.") == 4 + 5
     assert WORKFLOW.count("environment: claude-api") == 2
 
 

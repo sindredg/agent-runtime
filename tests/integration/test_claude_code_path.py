@@ -19,6 +19,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
+from claude_code_workers import real_image as real_image
 from runtime.config import MODEL_PROXY_PORT, ClaudeCodeConfig
 from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import WORKDIR, SandboxSettings, deny_list, guard_ready, under_timeout
@@ -28,7 +29,6 @@ from runtime.worker.model_proxy import ModelProxy
 
 from .conftest import Stack
 from .test_claude_code_image import Ran, run_container
-from .test_claude_code_image import real_image as real_image
 from .test_claude_code_job import GUARD_IMAGE, OTHER_PORT, UNCALLED, worker_networks
 from .test_claude_code_job import model_worker as model_worker
 from .test_claude_code_job import worker_path as worker_path

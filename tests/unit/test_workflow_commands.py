@@ -371,6 +371,8 @@ TARGETS = (
     "long",
     "long-job",
     "long-job-claude",
+    "claude-code-check",
+    "claude-code-check-claude",
 )
 # What runs tests or the stack, or prints stored text: pytest, one of the
 # targets, a container's logs, or a record file.
@@ -504,6 +506,17 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "Refuse a long-job run off main": (
         ('echo "A long-job run on the Claude API starts from main only." >&2', "exit 1"),
+    ),
+    "Refuse a claude-code run off main": (
+        ('echo "A claude-code run on the Claude API starts from main only." >&2', "exit 1"),
+    ),
+    "Check the model of the claude-code suite": (
+        (
+            'case "$MODEL" in',
+            "  claude-haiku-5-5|claude-sonnet-5-5) ;;",
+            '  *) echo "Not a model of the claude-code check." >&2; exit 1;;',
+            "esac",
+        ),
     ),
     "Check the model name": (
         (
@@ -786,7 +799,10 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("ci.yml", "integration", "The coding agent's measured limits") in wrapped
     # It prints a package mirror's text.
     assert ("ci.yml", "integration", "Build the coding agent's image") in wrapped
-    assert len(wrapped) == 43
+    assert ("manual-runs.yml", "fake", "Build the coding agent's image") in wrapped
+    assert ("manual-runs.yml", "claude", "Build the coding agent's image") in wrapped
+    assert ("manual-runs.yml", "claude", "Check of a claude_code job on the Claude API") in wrapped
+    assert len(wrapped) == 48
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
