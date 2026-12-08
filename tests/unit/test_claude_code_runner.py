@@ -2140,6 +2140,28 @@ def test_a_skills_volume_that_cannot_be_read_drops_the_job(
     assert run.writer.steps == []
 
 
+def test_a_skill_that_changes_during_its_check_drops_the_job(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A load in progress is not the skill's fault: the next claim checks it again."""
+    run = with_skills(tmp_path, events, "hello")
+    listing = skills._Walk.list
+
+    def list_then_grow(walk: skills._Walk, name: str, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, name, fd, parts, found)
+        if parts == ():
+            with (tmp_path / "skills" / "hello" / "SKILL.md").open("a") as file:
+                file.write("more\n")
+
+    monkeypatch.setattr(skills._Walk, "list", list_then_grow)
+
+    with pytest.raises(Dropped, match=r"the job's skills could not be read: .*changed"):
+        run.go({"prompt": "x", "skills": ["hello"]})
+
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
 def blocks_until_stopped(seen: list[float]) -> Any:
     def walk(root: Path, names: Any, *, deadline: float, stop: threading.Event) -> None:
         seen.append(time.monotonic())

@@ -2,7 +2,7 @@
 
 The worker sees the skills volume read-only at `skills_root`. Each named
 folder must be a directory with a regular `SKILL.md`, and hold only
-directories and regular files. The walk opens every entry relative to its
+directories and regular files without setuid or setgid. The walk opens every entry relative to its
 parent's descriptor and follows no link. It looks at an entry with `lstat`
 before it opens it, so it never opens a FIFO, a device or a socket, and
 checks each opened descriptor with `fstat`. It reads the tree twice: once to
@@ -10,9 +10,9 @@ list and bound it, once in the hash's order to read the files.
 
 The hash of a folder is SHA-256 over its entries, in the byte order of their
 relative paths. Each entry is a type byte (`d` or `f`), the path's length as
-8 bytes big-endian, then the path. A file adds one byte for its exec bit
-(any of 0o111), its size as 8 bytes big-endian, then its bytes. The folder
-itself is not an entry. Written `sha256:<hex>`.
+8 bytes big-endian, then the path's bytes as the file system holds them. A
+file adds one byte for its exec bit (any of 0o111), its size as 8 bytes
+big-endian, then its bytes. The folder itself is not an entry. Written `sha256:<hex>`.
 """
 
 import asyncio
@@ -112,6 +112,11 @@ class _Walk:
                 finally:
                     os.close(inner)
             elif stat.S_ISREG(info.st_mode):
+                if info.st_mode & (stat.S_ISUID | stat.S_ISGID):
+                    raise SkillRefused(
+                        f"the skill {name!r} holds {_shown(here)}, not a plain file:"
+                        " setuid or setgid"
+                    )
                 self._count(name, info.st_size)
                 executable = bool(info.st_mode & 0o111)
                 found.append(Entry(path, here, False, executable, info.st_size))

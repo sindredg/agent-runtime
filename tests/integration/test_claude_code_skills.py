@@ -7,6 +7,7 @@ plus two skills of the test's own. Each line runs RUNS times. The checks
 read the database, the fake's request log and Docker's list of containers.
 """
 
+import re
 import shutil
 from collections.abc import Iterator
 from pathlib import Path
@@ -33,6 +34,7 @@ from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import JOB_LABEL, LABEL
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.worker.claude_code import SKILLS_TARGET
 from skill_hash import skill_hash
 
 RUNS = 3
@@ -42,6 +44,17 @@ BUDGET = 1_000_000
 MOUNTED = "Write hello.txt holding the word hello in the workspace. Use when asked to say hello."
 SEEDED = "SEEDED by the job's files, not the mounted folder."
 SEEDED_SKILL = f"---\nname: hello\ndescription: {SEEDED}\n---\nWrite seeded.txt.\n"
+# Another folder the job's files seed, whose frontmatter takes the name hello.
+OTHER = "OTHER folder of the job's files, named hello in its frontmatter."
+OTHER_SKILL = f"---\nname: hello\ndescription: {OTHER}\n---\nWrite other.txt.\n"
+# What the scenario's Bash call tries to write: into the skill, beside it,
+# and the coding agent's managed settings.
+WRITES = (
+    f"{SKILLS_TARGET}/hello/SKILL.md",
+    f"{SKILLS_TARGET}/hello/new",
+    f"{SKILLS_TARGET}/other",
+    "/etc/claude-code/managed-settings.json",
+)
 
 
 @pytest.fixture(scope="module")
@@ -94,6 +107,12 @@ def tool_results(body: dict[str, Any]) -> list[str]:
     return found
 
 
+def write_errors(results: list[str]) -> dict[str, list[str]]:
+    """For each path in WRITES, the errors the tool results give for it."""
+    text = "\n".join(results)
+    return {path: re.findall(re.escape(path) + r"'?: ([^\n]+)", text) for path in WRITES}
+
+
 def started_steps(steps: list[Step]) -> list[Step]:
     return [step for step in steps if step.kind is StepKind.CONTAINER_STARTED]
 
@@ -113,7 +132,10 @@ def test_the_mounted_skill_is_offered_by_its_name_read_only_and_with_its_hash(
             BUDGET,
             600,
             skills=["hello"],
-            files={".claude/skills/hello/SKILL.md": SEEDED_SKILL},
+            files={
+                ".claude/skills/hello/SKILL.md": SEEDED_SKILL,
+                ".claude/skills/other/SKILL.md": OTHER_SKILL,
+            },
         )
         try:
             await until_final(engine, job.id, 240)
@@ -125,11 +147,14 @@ def test_the_mounted_skill_is_offered_by_its_name_read_only_and_with_its_hash(
     assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
     first = min(ran.requests, key=lambda entry: entry["seq"])
     lines = "\n".join(texts(first["body"])).splitlines()
-    offered = [line for line in lines if line.startswith("- hello:")]
+    # A skill is listed by its folder; a frontmatter name that differs shows as `(name)`.
+    offered = [line for line in lines if line.startswith("- hello:") or "(hello)" in line]
     assert offered == [f"- hello: {MOUNTED}"]
+    # The job's `other` is seen, by its folder only, and its copy of hello is not.
+    assert f"- other: {OTHER}" in lines
     assert not [line for line in lines if SEEDED in line]
     results = [text for entry in ran.requests for text in tool_results(entry["body"])]
-    assert [text for text in results if "Read-only file system" in text]
+    assert write_errors(results) == {path: ["Read-only file system"] for path in WRITES}
     (step,) = started_steps(ran.steps)
     assert step.payload["skills"] == {"hello": skill_hash(SKILLS / "hello")}
 

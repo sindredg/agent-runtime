@@ -205,7 +205,11 @@ kills-claude:
 # running. One container of the app image, as root with only the capabilities
 # a copy needs, no network and a read-only root; the source is bound
 # read-only. `cp -a` copies a link as a link: the worker refuses it later.
-# The folders end owned by root and not writable by others.
+# The folders end owned by root, not writable by others, without setuid or
+# setgid. A volume name or folder that would change the mounts or the command
+# is refused first: SKILLS_UNSAFE finds a comma, a quote, `$` or a backtick.
+comma := ,
+SKILLS_UNSAFE = $(findstring $(comma),$1)$(findstring ",$1)$(findstring ',$1)$(findstring `,$1)$(findstring $$,$1)
 SKILLS_DIR ?= skills
 SKILLS_IMAGE ?= agent-runtime:dev
 SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE \
@@ -213,9 +217,10 @@ SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DA
   --mount type=bind,source="$(abspath $(SKILLS_DIR))",target=/from,readonly \
   --mount type=volume,source="$(SKILLS_VOLUME)",target=/to --entrypoint /bin/sh
 SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && cp -a /from/. /to/ \
-  && chown -R root:root /to && chmod -R a+rX,go-w /to
+  && chown -R root:root /to && chmod -R a+rX,go-w,ug-s /to
 skills-load:
-	@test -n "$(SKILLS_VOLUME)" || { echo "Name the volume: make skills-load SKILLS_VOLUME=<name>" >&2; exit 1; }
+	$(if $(call SKILLS_UNSAFE,$(value SKILLS_VOLUME)$(value SKILLS_DIR)),$(error SKILLS_VOLUME and SKILLS_DIR take no comma or quote or $$ or backtick))
+	@case '$(SKILLS_VOLUME)' in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "Name the volume: make skills-load SKILLS_VOLUME=<name>, of letters, digits, _ . and -" >&2; exit 1;; esac
 	docker run $(SKILLS_LOAD_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_COPY)'
 
 # One `claude_code` job through a worker of its own and its model proxy, on

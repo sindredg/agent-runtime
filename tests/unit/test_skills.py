@@ -2,9 +2,14 @@
 
 import asyncio
 import os
+import shutil
+import stat
+import subprocess
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -13,6 +18,7 @@ from runtime.worker.skills import (
     MAX_SKILL_BYTES,
     MAX_SKILL_DEPTH,
     MAX_SKILL_ENTRIES,
+    SkillChanged,
     SkillRefused,
     check_skills,
     skill_hashes,
@@ -169,6 +175,17 @@ def test_a_fifo_is_refused_and_never_waited_on(root: Path) -> None:
     assert time.monotonic() - started < 5
 
 
+@pytest.mark.parametrize(("bit", "shown"), [(stat.S_ISUID, "setuid"), (stat.S_ISGID, "setgid")])
+def test_a_file_with_setuid_or_setgid_is_refused(root: Path, bit: int, shown: str) -> None:
+    script = root / "hello" / "scripts" / "run.sh"
+    script.chmod(0o755 | bit)
+    assert script.stat().st_mode & bit, f"the file system kept no {shown} bit"
+
+    reason = refused(root, "hello")
+
+    assert reason == "the skill 'hello' holds 'scripts/run.sh', not a plain file: setuid or setgid"
+
+
 def test_more_entries_than_the_limit_are_refused(root: Path) -> None:
     many = root / "hello" / "many"
     many.mkdir()
@@ -227,6 +244,64 @@ def test_a_name_that_is_not_utf8_is_shown_escaped(root: Path) -> None:
 # What may pass: an error that is not the skill's
 
 
+def grow(hello: Path) -> None:
+    with (hello / "SKILL.md").open("a") as file:
+        file.write("more\n")
+
+
+def file_to_link(hello: Path) -> None:
+    (hello / "SKILL.md").unlink()
+    (hello / "SKILL.md").symlink_to("/etc/passwd")
+
+
+def file_to_fifo(hello: Path) -> None:
+    (hello / "SKILL.md").unlink()
+    os.mkfifo(hello / "SKILL.md")
+
+
+def file_to_directory(hello: Path) -> None:
+    (hello / "SKILL.md").unlink()
+    (hello / "SKILL.md").mkdir()
+
+
+def directory_to_file(hello: Path) -> None:
+    shutil.rmtree(hello / "scripts")
+    (hello / "scripts").write_text("")
+
+
+def changed_after_listing(
+    monkeypatch: pytest.MonkeyPatch, hello: Path, change: Callable[[Path], None]
+) -> None:
+    """Make the walk's listing of `hello` end with `change` to it, before any file is read."""
+    listing = skills._Walk.list
+
+    def list_then_change(walk: skills._Walk, name: str, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, name, fd, parts, found)
+        if parts == ():
+            change(hello)
+
+    monkeypatch.setattr(skills._Walk, "list", list_then_change)
+
+
+CHANGES = [grow, file_to_link, file_to_fifo, file_to_directory, directory_to_file]
+
+
+@pytest.mark.parametrize("change", CHANGES)
+def test_an_entry_changed_after_the_listing_is_an_error_not_a_refusal(
+    root: Path, monkeypatch: pytest.MonkeyPatch, change: Callable[[Path], None]
+) -> None:
+    """A load in progress: the next claim tries again, the job does not fail."""
+    changed_after_listing(monkeypatch, root / "hello", change)
+    started = time.monotonic()
+
+    with pytest.raises(OSError) as raised:
+        hashes(root, "hello")
+
+    assert isinstance(raised.value, SkillChanged)
+    assert "changed" in str(raised.value)
+    assert time.monotonic() - started < 5
+
+
 def test_a_walk_past_its_deadline_is_an_error_not_a_refusal(root: Path) -> None:
     with pytest.raises(TimeoutError):
         skill_hashes(root, ["hello"], deadline=time.monotonic() - 1, stop=threading.Event())
@@ -265,3 +340,71 @@ def test_a_check_that_takes_too_long_raises_and_stops_its_walk(
         asyncio.run(check_skills(root, ["hello"], 0.1))
 
     assert stopped.wait(5)
+
+
+# Loading the volume: `make skills-load`, with a stand-in for docker
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def skills_load(tmp_path: Path, **given: str) -> tuple[subprocess.CompletedProcess[str], str]:
+    """Run the target with `docker` a script that records its arguments."""
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(exist_ok=True)
+    record = tmp_path / "docker-args"
+    docker = bin_dir / "docker"
+    docker.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {record}\n')
+    docker.chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - the test's own arguments
+        ["make", "--no-print-directory", "skills-load", *(f"{k}={v}" for k, v in given.items())],  # noqa: S607
+        cwd=ROOT,
+        env={"PATH": f"{bin_dir}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return done, record.read_text() if record.exists() else ""
+
+
+def test_the_load_copies_as_root_and_clears_write_setuid_and_setgid(tmp_path: Path) -> None:
+    done, args = skills_load(tmp_path, SKILLS_VOLUME="test_skills.1", SKILLS_DIR="skills")
+
+    assert done.returncode == 0, done.stderr
+    assert f"type=bind,source={ROOT / 'skills'},target=/from,readonly" in args.splitlines()
+    assert "type=volume,source=test_skills.1,target=/to" in args.splitlines()
+    assert args.splitlines()[-1].endswith("chmod -R a+rX,go-w,ug-s /to")
+
+
+@pytest.mark.parametrize("volume", ["", "a b", "-x", "_x", "a/b"])
+def test_the_load_refuses_a_volume_name_out_of_form_before_docker(
+    tmp_path: Path, volume: str
+) -> None:
+    done, args = skills_load(tmp_path, SKILLS_VOLUME=volume)
+
+    assert done.returncode != 0
+    assert "Name the volume" in done.stderr
+    assert args == ""
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        {"SKILLS_VOLUME": "v,readonly=false"},
+        {"SKILLS_VOLUME": "v'x"},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": "a,target=/etc"},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": "a'b"},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": 'a"b'},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": "a`id`"},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": "a$(id)"},
+        {"SKILLS_VOLUME": "v", "SKILLS_DIR": "a$$b"},
+    ],
+)
+def test_the_load_refuses_a_comma_quote_dollar_or_backtick_before_docker(
+    tmp_path: Path, given: dict[str, str]
+) -> None:
+    done, args = skills_load(tmp_path, **given)
+
+    assert done.returncode != 0
+    assert "take no comma or quote or $ or backtick" in done.stderr
+    assert args == ""
