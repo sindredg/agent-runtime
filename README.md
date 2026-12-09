@@ -104,6 +104,7 @@ host with one Postgres, and an API with no authentication ([Known limits](docs/l
 | The step log cannot be changed without detection | Tested, with [stated limits](docs/step-log-chain.md#what-it-does-not-catch) | [Changes refused or found; 484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) | None |
 | A job goes on past its context window, and a takeover sends the same requests | Tested on the fake provider | [Three summaries; the same requests after 12 kills](docs/results/long-job.md) | [`claude-sonnet-5-5`](docs/results/long-job-real-model.md): the control passed and its edited copy failed as it must. `claude-haiku-5-5` did not pass. |
 | A job that waits for a person tells the operator, at least once | Tested. In the kill run the receiver holds each POST 1.5 s. | [Every question arrived, in three runs of 20 jobs](docs/results/notify.md) | None |
+| A `claude_code` job's push and pull request do not run twice | Tested on the fake forge, with [stated limits](docs/forge-tools.md#limits) | [One create request per call at each failpoint, 3 runs each](docs/results/forge-tools.md) | None |
 | Throughput scales with workers | Not measured | | None |
 
 ## Documentation

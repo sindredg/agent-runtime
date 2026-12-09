@@ -105,7 +105,7 @@ It records every create request with its operation id, refused ones too
   and that no forge text reaches a result.
 - `tests/integration/test_forge_tools.py`, the real image on the fake: a job
   pushes and opens a pull request through the CLI, and a worker stopped at
-  each failpoint of each tool leaves one create request per call.
+  each failpoint of each tool leaves one create request per call ([results](results/forge-tools.md)).
 - `tests/lab/test_forge_tools.py`: both tools and their checks on Gitea 28.4.0.
 
 ## Limits
