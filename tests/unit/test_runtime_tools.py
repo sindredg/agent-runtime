@@ -38,17 +38,23 @@ from runtime.tools.registration import ToolsRefused, entry_points, load_tools, w
 from runtime.tools.sandboxed import SandboxTool
 from runtime.worker import runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import HeldJob, StoreUnreachable
+from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import BUDGET_TEXT, DEADLINE_TEXT, ModelProxy
+from runtime.worker.model_proxy import (
+    BUDGET_TEXT,
+    DEADLINE_TEXT,
+    REFUSAL_CAP,
+    REFUSAL_CAP_TEXT,
+    ModelProxy,
+)
 from runtime.worker.runtime_tools import (
     CAP_TEXT,
     CHECKED_LINE,
     FAILED_TEXT,
-    INTENT_CAP,
     MAX_INPUT,
     REFUSED_LINE,
     UNKNOWN_TEXT,
+    WRITE_CAP,
     RuntimeTools,
     call_key,
     operation_id,
@@ -104,10 +110,12 @@ class Fake:
     """
 
     name: str = "note"
-    answers: list[ToolResult | Exception] = field(default_factory=lambda: [ToolResult("noted")])
+    answers: list[ToolResult | BaseException] = field(default_factory=lambda: [ToolResult("noted")])
     check_answer: CheckAnswer | Exception = CheckOutcome.NOT_DONE
     ends_within: float | None = BOUND
     gate: threading.Event | None = None
+    # Called in the check's thread, before it answers.
+    on_check: Callable[[], None] | None = None
     runs: list[ToolCall] = field(default_factory=list)
     checks: list[tuple[float, ToolCall]] = field(default_factory=list)
     lock: threading.Lock = field(default_factory=threading.Lock)
@@ -118,13 +126,15 @@ class Fake:
             answer = self.answers[min(len(self.runs), len(self.answers)) - 1]
         if self.gate is not None:
             self.gate.wait(10)
-        if isinstance(answer, Exception):
+        if isinstance(answer, BaseException):
             raise answer
         return answer
 
     def check(self, call: ToolCall) -> CheckAnswer:
         with self.lock:
             self.checks.append((time.monotonic(), call))
+        if self.on_check is not None:
+            self.on_check()
         if isinstance(self.check_answer, Exception):
             raise self.check_answer
         return self.check_answer
@@ -146,7 +156,8 @@ class Fake:
 class Writer:
     """Records steps as StepWriter does, at the database clock's time.
 
-    `hold` makes the append of a kind wait for its event; `fail` makes it raise.
+    `hold` makes the append of a kind wait for its event; `fail` makes it raise;
+    `after` is called once a step of its kind is recorded.
     """
 
     def __init__(self, clock: Clock, last_seq: int = 0) -> None:
@@ -157,6 +168,7 @@ class Writer:
         self.tokens_added = 0
         self.hold: dict[StepKind, asyncio.Event] = {}
         self.fail: dict[StepKind, BaseException] = {}
+        self.after: dict[StepKind, Callable[[], None]] = {}
 
     async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
         check_json(payload)
@@ -167,6 +179,8 @@ class Writer:
         self.last_seq += 1
         step = Step(JOB, self.last_seq, kind, payload, 3, self.clock.now())
         self.steps.append(step)
+        if kind in self.after:
+            self.after[kind]()
         return step
 
     def of(self, kind: StepKind) -> list[dict[str, Any]]:
@@ -270,8 +284,12 @@ async def ask(
     token: str | None = None,
     headers: tuple[tuple[bytes, bytes], ...] = (),
     gone: asyncio.Event | None = None,
+    held: asyncio.Event | None = None,
 ) -> Answered:
-    """One request through the app, as uvicorn passes it. `gone` set: the client closes."""
+    """One request through the app, as uvicorn passes it.
+
+    `gone` set: the client closes. `held`: the body arrives once it is set.
+    """
     raw = json.dumps(body).encode() if isinstance(body, dict) else body
     sent: list[dict[str, Any]] = []
     answered = Answered(0, {}, b"")
@@ -282,6 +300,8 @@ async def ask(
         if first:
             first = False
             answered.read = True
+            if held is not None:
+                await held.wait()
             return {"type": "http.request", "body": raw, "more_body": False}
         await (gone or asyncio.Event()).wait()
         return {"type": "http.disconnect"}
@@ -377,6 +397,7 @@ def test_the_list_names_each_tool_by_its_definition(clock: Clock) -> None:
 
     answered = in_loop(scenario)
     assert answered.status == 200
+    assert answered.headers["content-type"] == "application/json"
     assert answered.json == [fake.tool().definition()]
 
 
@@ -497,7 +518,7 @@ def test_a_claim_that_is_ending_starts_no_tool_call(
 ) -> None:
     fake = Fake()
 
-    async def scenario() -> tuple[Claim, Answered]:
+    async def scenario() -> tuple[Claim, Answered, Answered]:
         claim = a_claim(clock, fake.tool())
         running = claim.running
         if end == "deadline":
@@ -508,11 +529,14 @@ def test_a_claim_that_is_ending_starts_no_tool_call(
             running.stop.set()
         else:
             running.lease.mark_lost()
-        return claim, await ask(claim, INPUT)
+        listed = await ask(claim, b"", path="/v1/runtime/tools", method="GET")
+        return claim, listed, await ask(claim, INPUT)
 
-    claim, answered = in_loop(scenario)
-    assert answered.status == status
-    assert answered.json["error"]["message"] == message
+    claim, listed, answered = in_loop(scenario)
+    assert answered.status == listed.status == status
+    assert answered.json["error"]["message"] == listed.json["error"]["message"] == message
+    # Refused at the top of the route: the body is not read.
+    assert answered.read is False
     assert claim.writer.steps == []
     assert fake.runs == []
 
@@ -533,8 +557,9 @@ def test_an_interrupted_call_whose_check_cannot_tell_gets_an_error_and_no_step(
     assert [result_of(each) for each in answered] == [(UNKNOWN_TEXT, True)] * 2
     assert claim.writer.steps == []
     assert fake.runs == []
-    # The same call later asks the check again.
+    # The same call later asks the check again. Each answer is a refusal.
     assert len(fake.checks) == 2
+    assert claim.state.refusals == 2
 
 
 def test_a_check_that_raises_is_unknown_and_its_text_stays_in_the_log(
@@ -562,19 +587,22 @@ def test_a_check_that_raises_is_unknown_and_its_text_stays_in_the_log(
 def test_two_calls_with_the_same_content_at_once_run_the_tool_once(clock: Clock) -> None:
     fake = Fake(gate=threading.Event())
 
-    async def scenario() -> tuple[Claim, list[Answered], dict[str, Any]]:
+    async def scenario() -> tuple[Claim, list[Answered], dict[str, Any], int]:
         claim = a_claim(clock, fake.tool())
         assert claim.state.tools is not None
         locks = claim.state.tools._locks
         both = [asyncio.ensure_future(ask(claim, INPUT)) for _ in range(2)]
-        await until(lambda: len(fake.runs) == 1 and OPERATION in locks)
-        await until(lambda: locks[OPERATION].users == 2)
+        await until(lambda: OPERATION in locks and locks[OPERATION].users == 2)
+        # Time for a second run to start, were the calls not one at a time.
+        await asyncio.sleep(0.1)
+        runs_while_held = len(fake.runs)
         assert fake.gate is not None
         fake.gate.set()
         answered = list(await asyncio.gather(*both))
-        return claim, answered, dict(locks)
+        return claim, answered, dict(locks), runs_while_held
 
-    claim, answered, left = in_loop(scenario)
+    claim, answered, left, runs_while_held = in_loop(scenario)
+    assert runs_while_held == 1
     assert [result_of(each) for each in answered] == [("noted", False)] * 2
     assert len(fake.runs) == 1
     assert [step.kind for step in claim.writer.steps] == [
@@ -854,6 +882,7 @@ def raising(env: Any) -> list[Tool]:
         ),
         ([Point("badly", lambda env: [a_tool("Bad-Name")])], "'Bad-Name': a name is"),
         ([Point("long", lambda env: [a_tool("n" * 65)])], "a name is"),
+        ([Point("listing", lambda env: [a_tool("list")])], "the CLI takes that name for the list"),
         ([Point("free", lambda env: [a_tool(ends_within=None)])], "without ends_within"),
         ([Point("gated", lambda env: [a_tool(needs_approval=True)])], "needs approval"),
         ([Point("broken", raising)], "failed: RuntimeError: no tracker"),
@@ -898,7 +927,7 @@ def test_the_call_past_the_cap_of_the_jobs_log_gets_the_fixed_error_and_no_step(
     fake = Fake()
 
     async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(clock, fake.tool(), steps=intents(INTENT_CAP))
+        claim = a_claim(clock, fake.tool(), steps=intents(WRITE_CAP))
         return claim, await ask(claim, INPUT)
 
     claim, answered = in_loop(scenario)
@@ -910,7 +939,7 @@ def test_the_cap_counts_the_log_and_this_claims_intents(clock: Clock) -> None:
     fake = Fake()
 
     async def scenario() -> tuple[Claim, list[Answered]]:
-        claim = a_claim(clock, fake.tool(), steps=intents(INTENT_CAP - 1))
+        claim = a_claim(clock, fake.tool(), steps=intents(WRITE_CAP - 1))
         return claim, [
             await ask(claim, INPUT),
             await ask(claim, {"other": 1}),
@@ -1151,3 +1180,241 @@ def test_no_proxy_without_tools_serves_the_route(clock: Clock) -> None:
 
     answered = in_loop(scenario)
     assert answered.status == 404
+
+
+# A loop of checks that cannot tell
+
+
+def test_checks_that_cannot_tell_count_as_refusals_and_end_the_claim_at_the_cap(
+    clock: Clock,
+) -> None:
+    fake = Fake(check_answer=CheckOutcome.UNKNOWN)
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        answered = []
+        for _ in range(REFUSAL_CAP):
+            # Not failed before the last one.
+            assert claim.state.failure() is None
+            answered.append(await ask(claim, INPUT))
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert [result_of(each) for each in answered] == [(UNKNOWN_TEXT, True)] * REFUSAL_CAP
+    # The claim's run sees the failure and ends the claim, its container with it.
+    failure = claim.state.failure()
+    assert isinstance(failure, JobFailed)
+    assert str(failure) == REFUSAL_CAP_TEXT
+    assert claim.writer.steps == []
+
+
+# The guards before a tool runs
+
+
+def test_a_claim_that_begins_to_end_during_the_check_writes_no_intent(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        loop = asyncio.get_running_loop()
+
+        # The check says not done; the worker is told to stop before the run.
+        def stop_now() -> None:
+            loop.call_soon_threadsafe(claim.running.stop.set)
+
+        fake.on_check = stop_now
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert answered.json["error"]["message"] == "the worker is ending the claim"
+    assert len(fake.checks) == 1
+    assert (claim.writer.steps, fake.runs) == ([], [])
+
+
+def test_a_lease_that_runs_out_during_the_intent_write_runs_no_tool(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        lease = claim.running.lease
+
+        def run_out() -> None:
+            lease.clock = lambda: 10.0**9
+
+        claim.writer.after[StepKind.TOOL_INTENT] = run_out
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 401
+    assert isinstance(claim.state.failure(), LeaseLost)
+    assert fake.runs == []
+    assert [step.kind for step in claim.writer.steps] == [StepKind.TOOL_INTENT]
+
+
+def test_two_calls_at_once_with_one_write_left_run_once(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(clock, fake.tool(), steps=intents(WRITE_CAP - 1))
+        held = claim.writer.hold[StepKind.TOOL_INTENT] = asyncio.Event()
+        first = asyncio.ensure_future(ask(claim, {"first": 1}))
+        # The first call's intent write waits: the second comes meanwhile.
+        await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
+        await asyncio.sleep(0.05)
+        second = await asyncio.wait_for(ask(claim, {"second": 2}), 5)
+        held.set()
+        return claim, [await first, second]
+
+    _, answered = in_loop(scenario)
+    assert [result_of(each) for each in answered] == [("noted", False), (CAP_TEXT, True)]
+    assert len(fake.runs) == 1
+
+
+def test_one_claim_makes_the_caps_calls_and_the_next_gets_the_cap(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(clock, fake.tool())
+        return claim, [await ask(claim, {"n": n}) for n in range(WRITE_CAP + 1)]
+
+    claim, answered = in_loop(scenario)
+    assert [result_of(each) for each in answered] == [("noted", False)] * WRITE_CAP + [
+        (CAP_TEXT, True)
+    ]
+    assert len(fake.runs) == WRITE_CAP
+    assert len(claim.writer.of(StepKind.TOOL_INTENT)) == WRITE_CAP
+
+
+def test_a_result_from_the_check_counts_toward_the_cap(clock: Clock) -> None:
+    # The check finds the call done, with an error result: each repeat asks again.
+    fake = Fake(check_answer=ToolResult("found, with an error", is_error=True))
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        steps = earlier(
+            *(intent({"n": n}) for n in range(WRITE_CAP - 2)),
+            intent(),
+            result("the tracker did not answer", is_error=True),
+        )
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        return claim, [await ask(claim, INPUT) for _ in range(2)]
+
+    claim, answered = in_loop(scenario)
+    assert [result_of(each) for each in answered] == [
+        ("found, with an error", True),
+        (CAP_TEXT, True),
+    ]
+    assert claim.writer.of(StepKind.TOOL_RESULT) == [
+        {
+            "operation_id": OPERATION,
+            "content": "found, with an error",
+            "is_error": True,
+            "recovered": True,
+        }
+    ]
+
+
+# Other guards of the route
+
+
+def test_a_header_outside_printable_ascii_gets_400_counted_and_nothing_is_read(
+    clock: Clock,
+) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        return claim, await ask(claim, INPUT, headers=((b"x-note", b"caf\xe9"),))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.read is False
+    assert (claim.writer.steps, fake.runs, claim.state.refusals) == ([], [], 1)
+
+
+def test_a_stop_during_the_wait_ends_the_call_before_the_check(clock: Clock) -> None:
+    fake = Fake(ends_within=5)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent(), age=0))
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: len(clock.asked) == 1)
+        claim.running.stop.set()
+        return claim, await asyncio.wait_for(asking, 5)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert (fake.checks, fake.runs, claim.writer.steps, claim.state.refusals) == ([], [], [], 0)
+
+
+def test_a_call_cut_during_its_intent_write_still_writes_the_step(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        held = claim.writer.hold[StepKind.TOOL_INTENT] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(claim.state.tasks))
+        await asyncio.sleep(0.02)
+        # The claim's end cancels the call while the write waits.
+        closing = asyncio.ensure_future(claim.state.close(within=0))
+        await asyncio.sleep(0.02)
+        held.set()
+        await closing
+        answered = await asking
+        for _ in range(10):
+            await asyncio.sleep(0)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert claim.writer.of(StepKind.TOOL_INTENT) == [
+        {"operation_id": OPERATION, "name": "note", "input": INPUT, "ends_within": BOUND}
+    ]
+    assert fake.runs == []
+
+
+def test_a_tool_that_returns_no_result_gets_an_error_result(clock: Clock) -> None:
+    fake = Fake(answers=["noted"])  # type: ignore[list-item]
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert result_of(answered) == ("the tool returned no text result", True)
+    assert claim.writer.of(StepKind.TOOL_RESULT)[0]["is_error"] is True
+
+
+def test_a_tool_that_calls_exit_gets_the_fixed_text_and_the_worker_goes_on(clock: Clock) -> None:
+    fake = Fake(answers=[SystemExit(3), ToolResult("noted")])
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(clock, fake.tool())
+        return claim, [await ask(claim, INPUT), await ask(claim, {"other": 1})]
+
+    _, answered = in_loop(scenario)
+    assert [result_of(each) for each in answered] == [(FAILED_TEXT, True), ("noted", False)]
+
+
+def test_a_claim_that_ends_while_the_body_is_read_starts_no_call(clock: Clock) -> None:
+    # A repeat of an error result: it would ask the check, which a first run does not.
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered, int]:
+        steps = earlier(intent(), result("the tracker did not answer", is_error=True))
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        held = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT, held=held))
+        await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
+        await claim.state.close(within=0.05)
+        held.set()
+        answered = await asking
+        await asyncio.sleep(0.1)
+        return claim, answered, len(claim.state.tasks)
+
+    claim, answered, tasks = in_loop(scenario)
+    assert answered.status == 503
+    assert (fake.checks, claim.writer.steps, tasks) == ([], [], 0)

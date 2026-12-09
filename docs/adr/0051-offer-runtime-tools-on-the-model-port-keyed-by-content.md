@@ -42,8 +42,12 @@ interrupted Bash call comes back as an error. The model has to send it again.
 - 0005 is narrowed for this kind. A check that cannot tell answers the call
   with an error and sends nothing: no person is asked. No tool that needs
   approval is offered.
-- A job gets at most 100 tool runs. A tool still running at a claim's end
-  runs on in its thread, and its result is dropped.
-- Two identical calls that were meant as two changes are one. The input
-  must differ.
+- A job makes at most 100 calls that write to the log. A check that cannot
+  tell counts as a refusal. A tool still running at a claim's end runs on in
+  its thread, and its result is dropped.
+- Two identical calls that were meant as two changes are one. The key
+  guards a retry and limits nothing: other input is another call.
+- An entry point is the operator's code, with the worker's whole
+  environment. A tool reads a path the job writes, checks its own input,
+  and its bound and check are its own claims.
 - Details and limits: [Runtime tools](../runtime-tools.md).

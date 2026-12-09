@@ -116,7 +116,7 @@ PING = b'event: ping\ndata: {"type": "ping"}\n\n'
 # Answers that were not 200 that end a claim: they cost no tokens, so the
 # budget would never end a loop of them on the shared key.
 REFUSAL_CAP = 100
-REFUSAL_CAP_TEXT = f"the coding agent's model calls were refused {REFUSAL_CAP} times"
+REFUSAL_CAP_TEXT = f"the coding agent's calls were refused {REFUSAL_CAP} times"
 # The most tokens one image costs on any model the runtime can name: the
 # high-resolution tier's 4,784 visual tokens (Claude 4.7 and later; the
 # standard tier caps at 1,568). Source: "Resolution and token cost",

@@ -21,6 +21,8 @@ from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step
+from runtime.tools.base import Tool, ToolResult
+from runtime.tools.registration import ToolsRefused
 from runtime.worker import __main__ as worker_main
 from runtime.worker import model_proxy
 from runtime.worker.claude_code import ClaudeCode, ModelPath
@@ -550,3 +552,48 @@ def a_job() -> Job:
         error=None,
         created_at=now,
     )
+
+
+def test_the_worker_serves_the_tools_its_entry_points_give_for_its_kinds_and_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    offered = Tool(
+        name="note",
+        description="Note a line.",
+        input_schema={"type": "object"},
+        run=lambda call: ToolResult("noted"),
+        ends_within=1.0,
+    )
+    seen: dict[str, Any] = {}
+
+    def tools(kinds: Any, env: Any) -> tuple[Tool, ...]:
+        seen["kinds"], seen["env"] = set(kinds), dict(env)
+        return (offered,)
+
+    async def working(*args: Any, claude_code: Any, **named: Any) -> None:
+        seen["served"] = dict(claude_code.proxy.tools.tools)
+
+    a_claude_code_start(monkeypatch, bind=local_port, worker_tools=tools, work=working)
+    env = {**ENV, **CLAUDE_CODE, "TRACKER_URL": "http://tracker.test"}
+    asyncio.run(worker_main.run(WorkerConfig.from_env(env), env))
+
+    assert seen["kinds"] == {JobKind.CLAUDE_CODE}
+    assert seen["env"] == env
+    assert seen["served"] == {"note": offered}
+
+
+def test_a_refused_entry_point_stops_the_start_before_any_claim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    claimed: list[bool] = []
+
+    def tools(kinds: Any, env: Any) -> tuple[Tool, ...]:
+        raise ToolsRefused("the tool entry point 'bad' (x:y) failed: RuntimeError: no")
+
+    async def working(*args: Any, **named: Any) -> None:
+        claimed.append(True)
+
+    a_claude_code_start(monkeypatch, bind=local_port, worker_tools=tools, work=working)
+    with pytest.raises(ToolsRefused, match="'bad'"):
+        asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE})))
+    assert claimed == []

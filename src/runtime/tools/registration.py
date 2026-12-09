@@ -23,6 +23,8 @@ from runtime.tools.base import Tool
 from runtime.tools.sandboxed import SandboxTool
 
 GROUP = "agent_runtime.tools"
+# The CLI's word for the list of tools: no tool can have it.
+LISTING = "list"
 # The names the route takes: the last part of its path.
 TOOL_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 
@@ -69,6 +71,8 @@ def load_tools(env: Mapping[str, str], points: Iterable[EntryPoint]) -> tuple[To
                     f"{where} offers {shown}: a name is a lower-case letter, then up to 63"
                     " lower-case letters, digits and underscores"
                 )
+            if tool.name == LISTING:
+                raise ToolsRefused(f"{where} offers {shown}: the CLI takes that name for the list")
             if tool.name in tools:
                 raise ToolsRefused(f"{where} offers {shown}, a name another tool has")
             if tool.ends_within is None:

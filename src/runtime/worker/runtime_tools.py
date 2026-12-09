@@ -17,8 +17,9 @@ tool's check (ADR 0005). Nobody can approve a call of this kind: a check that
 cannot tell answers with an error, and nothing is sent.
 
 The container is untrusted. The token comes first, then the name, the
-body's size and its parse. Calls of one claim at once and intents of one
-job are capped. Only a tool's result, or a fixed text of the runtime's,
+body's size and its parse. Calls of one claim at once, and the steps the
+route writes for one job, are capped. A check that cannot tell counts as a
+refusal. Only a tool's result, or a fixed text of the runtime's,
 reaches the container. Every call the route refuses logs one line with its
 job, status and error type, and nothing of the request.
 """
@@ -74,8 +75,9 @@ ROUTE = "/v1/runtime/tools"
 MAX_INPUT = 64 * 1024
 # Tool calls of one claim at once. Its model calls have slots of their own.
 TOOL_SLOTS = 2
-# The most `tool_intent` steps of one job, counted from its log.
-INTENT_CAP = 100
+# The most calls of one job that write to its log: each `tool_intent`, and
+# each `tool_result` from a check. Counted from the log, once each.
+WRITE_CAP = 100
 
 # The texts of the runtime's own that reach the container.
 UNKNOWN_TEXT = "the check could not tell whether the call happened; nothing was sent"
@@ -140,8 +142,15 @@ def _log_refusal(job_id: object, status: int, kind: str) -> None:
     log.info(REFUSED_LINE, extra={"job_id": job_id, "status": status, "error_type": kind})
 
 
+def _counted(step: Step) -> bool:
+    """Whether a step of the log counts toward WRITE_CAP."""
+    if step.kind is StepKind.TOOL_INTENT:
+        return True
+    return step.kind is StepKind.TOOL_RESULT and step.payload.get("recovered") is True
+
+
 class Capped(Exception):
-    """The job has INTENT_CAP intents: the call gets CAP_TEXT, and no step."""
+    """The job has WRITE_CAP writes: the call gets CAP_TEXT, and no step."""
 
 
 @dataclass
@@ -168,8 +177,8 @@ class ToolClaim:
         # operation id -> its latest intent and result. From the log as it was
         # read at the claim's start, then each step this claim writes.
         self.index: dict[str, Entry] = {}
-        # The job's `tool_intent` steps, this claim's included.
-        self.intents = 0
+        # The steps of the job that count toward WRITE_CAP, this claim's included.
+        self.writes = sum(map(_counted, state.running.steps))
         self.in_flight = 0
         self._locks: dict[str, _Lock] = {}
         for step in state.running.steps:
@@ -178,13 +187,21 @@ class ToolClaim:
     def _apply(self, step: Step) -> None:
         operation = step.payload.get("operation_id")
         if step.kind is StepKind.TOOL_INTENT:
-            self.intents += 1
             if isinstance(operation, str):
                 self.index[operation] = Entry(step)
         elif step.kind is StepKind.TOOL_RESULT and isinstance(operation, str):
             entry = self.index.get(operation)
             if entry is not None:
                 entry.result = step
+
+    def take(self) -> None:
+        """Count one write toward WRITE_CAP, before it is made. Raises Capped.
+
+        Taken before any wait: two calls at once cannot both pass the cap.
+        """
+        if self.writes >= WRITE_CAP:
+            raise Capped
+        self.writes += 1
 
     @asynccontextmanager
     async def one_at_a_time(self, key: str) -> AsyncIterator[None]:
@@ -270,7 +287,9 @@ class RuntimeTools:
             if path == ROUTE:
                 if method != "GET":
                     raise Refused(405, "invalid_request_error", "the list takes GET")
-                await _send_reply(send, Reply(200, (), self.listing))
+                await _send_reply(
+                    send, Reply(200, (("content-type", "application/json"),), self.listing)
+                )
                 return
             name = path.removeprefix(ROUTE + "/")
             # Matched before the lookup: no other text names a tool.
@@ -299,6 +318,12 @@ class RuntimeTools:
                 await _send_reply(send, self._refuse(state, refused))
                 return
             except _Gone:
+                return
+            # Checked again with no wait before the spawn: a claim that began
+            # to end while the body was read starts no call (close() waits only
+            # for the tasks it saw).
+            if (ended := state.ended()) is not None:
+                await _send_reply(send, self._refuse(state, ended))
                 return
             job_id = state.running.job.id
             call = _Call(name, value, operation_id(job_id, name, value))
@@ -396,6 +421,7 @@ class RuntimeTools:
             extra["reason"] = found.reason
         log.info(CHECKED_LINE, extra=extra)
         if isinstance(found, Recovered):
+            claim.take()
             await claim.write(
                 StepKind.TOOL_RESULT,
                 {
@@ -408,7 +434,9 @@ class RuntimeTools:
             )
             return found.result, "check"
         if isinstance(found, Ask):
-            # No step: the same call later asks again.
+            # No step: the same call later asks again. Counted as a refusal, so
+            # a loop of checks that cannot tell ends the claim.
+            state.refused()
             return ToolResult(UNKNOWN_TEXT, is_error=True), "check"
         return await self._first(state, claim, tool, call, request), "run"
 
@@ -420,10 +448,7 @@ class RuntimeTools:
         # A claim that is ending starts nothing: no intent is left behind.
         if (ended := state.ended()) is not None:
             raise ended
-        if claim.intents >= INTENT_CAP:
-            raise Capped
-        # Taken with the check, before any wait: two calls at once cannot pass the cap.
-        claim.intents += 1
+        claim.take()
         running.lease.check()
         # Read before the write: a takeover counts its wait from the intent.
         request = dataclasses.replace(request, started=time.monotonic())

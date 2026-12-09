@@ -92,7 +92,7 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
-model calls were refused 100 times". [Runtime tools'](runtime-tools.md#refusals) count too. Refusals
+calls were refused 100 times". [Runtime tools'](runtime-tools.md#refusals) count too. Refusals
 cost no tokens, so the budget alone would not end a loop of them. Each
 refusal of a model call logs `model call refused`, with the job, status and error type.
 

@@ -15,6 +15,8 @@ use IO::Socket::INET;
 
 my $LIMIT = 110;
 my $ROUTE = '/v1/runtime/tools';
+# The route's largest input, in bytes: a larger one is not sent.
+my $MAX_INPUT = 64 * 1024;
 
 sub give_up {
     my ($text) = @_;
@@ -65,6 +67,9 @@ if (!$list) {
     binmode STDIN;
     local $/ = undef;
     $body = <STDIN> // q{};
+    if (length($body) > $MAX_INPUT) {
+        give_up("the input is over 64 KiB ($MAX_INPUT bytes): not sent");
+    }
 }
 
 my $socket = IO::Socket::INET->new(
@@ -87,8 +92,10 @@ if (!defined $answer || $answer !~ m{\AHTTP/1\.[01] ([0-9]{3})[^\r\n]*\r\n(.*?)\
     give_up('the connection closed without an answer');
 }
 my ($status, $head, $content) = ($1, $2, $3);
-if ($head =~ /^content-length:\s*([0-9]+)\s*$/im && length($content) > $1) {
-    $content = substr $content, 0, $1;
+if ($head =~ /^content-length:\s*([0-9]+)\s*$/im) {
+    my $length = $1;
+    give_up('the answer was cut short') if length($content) < $length;
+    $content = substr $content, 0, $length;
 }
 binmode STDOUT;
 if ($status ne '200') {

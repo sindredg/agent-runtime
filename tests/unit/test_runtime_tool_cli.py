@@ -35,6 +35,8 @@ class Stand:
     answer: bytes = b'{"content": "done", "is_error": false}'
     # Set: the server holds its answer until the test ends.
     hang: threading.Event | None = None
+    # Bytes the content-length claims beyond the answer sent: a cut answer.
+    missing: int = 0
     seen: list[Seen] = field(default_factory=list)
     url: str = ""
 
@@ -55,7 +57,7 @@ def stand() -> Iterator[Stand]:
                 return
             self.send_response(found.status)
             self.send_header("content-type", "application/json")
-            self.send_header("content-length", str(len(found.answer)))
+            self.send_header("content-length", str(len(found.answer) + found.missing))
             self.end_headers()
             self.wfile.write(found.answer)
 
@@ -179,3 +181,31 @@ def test_it_gives_up_at_its_limit(stand: Stand, tmp_path: Path) -> None:
     ran = cli(stand, "note", stdin=b"{}", path=short)
 
     assert (ran.returncode, ran.stderr) == (2, b"runtime-tool: no answer within 1 s\n")
+
+
+def test_an_answer_shorter_than_its_length_exits_2(stand: Stand) -> None:
+    stand.answer = b'[{"name": "create_issue"}]'
+    stand.missing = 50
+
+    ran = cli(stand, "list")
+
+    assert (ran.returncode, ran.stdout) == (2, b"")
+    assert ran.stderr == b"runtime-tool: the answer was cut short\n"
+
+
+def test_an_input_over_64_kib_is_not_sent(stand: Stand) -> None:
+    ran = cli(stand, "note", stdin=b"x" * (64 * 1024 + 1))
+
+    assert ran.returncode == 2
+    assert ran.stderr == b"runtime-tool: the input is over 64 KiB (65536 bytes): not sent\n"
+    assert stand.seen == []
+
+
+def test_an_input_of_64_kib_is_sent(stand: Stand) -> None:
+    sent = b"x" * (64 * 1024)
+
+    ran = cli(stand, "note", stdin=sent)
+
+    assert ran.returncode == 0, ran.stderr
+    (seen,) = stand.seen
+    assert seen.body == sent

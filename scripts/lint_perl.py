@@ -1,6 +1,8 @@
 """Check each Perl file given on the command line with `perl -c -w`.
 
-`perl -c` compiles the file without running it, and `-w` turns on warnings.
+`perl -c` compiles the file without running its main code, and `-w` turns
+on warnings. It does run `BEGIN` blocks and the `use` lines: only the
+repository's own files are given to it.
 A warning leaves the exit status at 0, so any output beside perl's own
 "syntax OK" line fails the check too.
 """

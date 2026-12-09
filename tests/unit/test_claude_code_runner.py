@@ -1152,7 +1152,7 @@ def claim_of(run: Run) -> Any:
 
 @pytest.mark.parametrize(
     "error",
-    [JobFailed("the coding agent's model calls were refused 100 times"), Dropped("gone")],
+    [JobFailed("the coding agent's calls were refused 100 times"), Dropped("gone")],
 )
 def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
     tmp_path: Path, events: list[str], error: Exception
@@ -1186,6 +1186,24 @@ def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
 
     assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
     assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
+def test_a_halt_first_seen_by_a_runtime_tool_call_removes_the_container_and_says_why(
+    tmp_path: Path, events: list[str]
+) -> None:
+    run = a_run(tmp_path, events, runs=True)
+
+    async def halted(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(Halted(HaltReason.CANCELLED))
+
+    with pytest.raises(Halted) as raised:
+        run.go(during=halted)
+
+    assert raised.value.reason is HaltReason.CANCELLED
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
+    assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "cancelled"
+    assert run.proxy.claims == {}
 
 
 # A budget refusal ends the claim, whatever else ends it at the same moment
@@ -1275,7 +1293,7 @@ def test_a_call_failure_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_
     async def both(run: Run) -> None:
         await when_running(run)
         refuse_for_the_budget(run)
-        claim_of(run).fail(JobFailed("the coding agent's model calls were refused 100 times"))
+        claim_of(run).fail(JobFailed("the coding agent's calls were refused 100 times"))
 
     failed_for_the_budget(run, both)
 
