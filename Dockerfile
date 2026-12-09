@@ -1,6 +1,6 @@
 # One image for every service: api, worker, migrate, the fake provider, the
-# fake tracker and the fake receiver. packages/ holds code they share and the
-# access-review generator.
+# fake tracker, the fake forge and the fake receiver. packages/ holds code they
+# share, the access-review generator and the forge tools.
 # Each compose service runs it with a different command.
 
 # Images are pinned by digest; the tag is kept for readability.
@@ -19,6 +19,8 @@ WORKDIR /app
 COPY pyproject.toml uv.lock .python-version ./
 COPY packages/access_review/pyproject.toml packages/access_review/
 COPY packages/allowed_hosts/pyproject.toml packages/allowed_hosts/
+COPY packages/forge_tools/pyproject.toml packages/forge_tools/
+COPY services/fake_forge/pyproject.toml services/fake_forge/
 COPY services/fake_provider/pyproject.toml services/fake_provider/
 COPY services/fake_receiver/pyproject.toml services/fake_receiver/
 COPY services/fake_tracker/pyproject.toml services/fake_tracker/

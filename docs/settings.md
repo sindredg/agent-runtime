@@ -100,14 +100,14 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
+| `FORGE_URL`, `FORGE_REPO`, `FORGE_TOKEN` | unset | The Gitea repository of the [forge tools](forge-tools.md), and a token with `write:repository` and `read:user`. All three or none: one or two stop the worker. |
 | `SKILLS_VOLUME`, `SKILLS_ROOT` | unset | The volume of [skill folders](skills.md) and its mount in the worker, used only with `CLAUDE_CODE_IMAGE`. One alone stops the worker, image or not. |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
   worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
 - Docker refuses a container that asks for more CPUs than the host has. On a
   one-CPU host every job's container is refused: set 1 there (not tested).
-- What the coding agent's sessions were measured to need: [the limits](claude-code-image.md#the-limits).
-- The workspace limits are the sandbox's, raised for a coding job's dependencies: [its size](claude-code-workspace.md#its-size).
+- Measured needs: [the limits](claude-code-image.md#the-limits). The workspace limits are the sandbox's, raised: [its size](claude-code-workspace.md#its-size).
 - The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 

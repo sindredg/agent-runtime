@@ -1,0 +1,104 @@
+"""The push and open_pull_request tools against Gitea 28.4.0, run directly.
+
+A lab worker builds the two tools from its own FORGE_URL, FORGE_REPO and
+FORGE_TOKEN, as a worker of `claude_code` jobs would, and runs them on a
+temporary workspace in its container: one push and one pull request. Then
+it asks each call's check as after an interruption, and for a call that
+never ran. The token never leaves the worker. What Gitea holds is read with
+the admin login.
+
+The end-to-end path through the coding agent's CLI runs on the fake forge
+(`tests/integration/test_forge_tools.py`).
+"""
+
+import base64
+import json
+import secrets
+
+from stack_helpers import docker
+
+from .conftest import ADMIN, COMPOSE, REPO, Lab, say
+
+# Runs in the worker's container, by the worker image's Python. Prints one
+# JSON object: each answer's text, or the check's outcome.
+SCRIPT = """
+import json, os, sys, tempfile
+from pathlib import Path
+from forge_tools import runtime_tools
+from runtime.tools.base import ToolCall, ToolResult
+
+push, pull = runtime_tools(os.environ)
+run = sys.argv[1]
+branch = f"lab/{run}"
+with tempfile.TemporaryDirectory() as top:
+    workspace = Path(top)
+    (workspace / "app").mkdir()
+    (workspace / "app" / "hello.py").write_text("print('hello')\\n")
+    (workspace / "logo.bin").write_bytes(bytes(range(256)))
+    (workspace / ".home").mkdir()
+    (workspace / ".home" / "session").write_text("not pushed\\n")
+    pushing = ToolCall(workspace, {"branch": branch, "message": "Add the hello app"},
+                       f"lab-{run}:push", 1)
+    pulling = ToolCall(workspace, {"head": branch, "base": "main", "title": "Add the hello app",
+                       "body": "Tested in the lab."}, f"lab-{run}:pull", 1)
+    never_pushed = ToolCall(workspace, {"branch": f"{branch}-never", "message": "m"},
+                            f"lab-{run}:never-push", 1)
+    never_opened = ToolCall(workspace, pulling.input, f"lab-{run}:never-pull", 1)
+    answers = {
+        "push": push.run(pushing),
+        "pull": pull.run(pulling),
+        "push_check": push.check(pushing),
+        "pull_check": pull.check(pulling),
+        "never_pushed": push.check(never_pushed),
+        "never_opened": pull.check(never_opened),
+    }
+shown = {
+    name: [answer.content, answer.is_error] if isinstance(answer, ToolResult) else answer.value
+    for name, answer in answers.items()
+}
+print(json.dumps(shown))
+"""
+
+
+def test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_again(
+    lab: Lab,
+) -> None:
+    print("\n\nForge tools: one push and one pull request in Gitea, then each check.", flush=True)
+    lab.workers_up()
+    run = secrets.token_hex(6)
+    branch = f"lab/{run}"
+    worker = docker(*COMPOSE, "ps", "--quiet", "worker").split()[0]
+    out = docker("docker", "exec", worker, "python", "-c", SCRIPT, run)
+    answers = json.loads(out)
+    for name, answer in answers.items():
+        say(f"{name}: {answer}")
+
+    repo = f"/repos/{ADMIN}/{REPO}"
+    head = lab.gitea.get(f"{repo}/branches/{branch}").raise_for_status().json()["commit"]["id"]
+    tree = lab.gitea.get(f"{repo}/git/trees/{head}", params={"recursive": "true"}).json()
+    paths = sorted(entry["path"] for entry in tree["tree"] if entry["type"] == "blob")
+    hello = lab.gitea.get(f"{repo}/contents/app/hello.py", params={"ref": branch}).json()
+    branches = [
+        entry["name"]
+        for entry in lab.gitea.get(f"{repo}/branches", params={"limit": 50}).json()
+        if entry["name"].startswith(branch)
+    ]
+    pulls = lab.gitea.get(f"{repo}/pulls", params={"state": "all", "limit": 50}).json()
+    ours = [pull for pull in pulls if pull["head"]["ref"] == branch]
+    say(f"Gitea: branches {branches}, pull requests {[p['number'] for p in ours]}, files {paths}")
+
+    assert answers["push"] == [f"pushed 2 files to {branch} as {head[:10]}", False]
+    (pull,) = ours
+    assert answers["pull"] == [f"opened pull request {pull['number']}: Add the hello app", False]
+    # As after an interruption: each check finds its call and answers the run's result.
+    assert answers["push_check"] == answers["push"]
+    assert answers["pull_check"] == answers["pull"]
+    # A call that never ran: not done, also with the pull request of its head and base there.
+    assert answers["never_pushed"] == "not_done"
+    assert answers["never_opened"] == "not_done"
+    assert branches == [branch]
+    assert "app/hello.py" in paths
+    assert "logo.bin" in paths
+    assert not [path for path in paths if path.startswith(".home")]
+    assert base64.b64decode(hello["content"]) == b"print('hello')\n"
+    assert pull["body"].rstrip().endswith(f"lab-{run}:pull")

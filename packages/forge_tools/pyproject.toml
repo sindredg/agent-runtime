@@ -1,0 +1,22 @@
+[project]
+name = "forge-tools"
+version = "0.0.0"
+description = "Runtime tools that push a coding agent's workspace to Gitea and open a pull request."
+requires-python = "==3.15.*"
+license = "Apache-2.0"
+dependencies = [
+    # The tool interface, the settings rules and the walk. A workspace member.
+    "agent-runtime",
+    "httpx2==2.16.0",
+]
+
+# The runtime's worker loads these for `claude_code` jobs (ADR 0051).
+[project.entry-points."agent_runtime.tools"]
+forge = "forge_tools:runtime_tools"
+
+[tool.uv.sources]
+agent-runtime = { workspace = true }
+
+[build-system]
+requires = ["uv_build==0.13.8"]
+build-backend = "uv_build"

@@ -113,6 +113,7 @@ answer came from, and `runtime tool call checked` with the check's decision.
 A Python package names a factory in the entry point group
 `agent_runtime.tools`. The factory takes the worker's settings and returns
 its tools. The runtime's own is `create_issue`, offered when the tracker is set.
+`push` and `open_pull_request` come from `packages/forge_tools`: [Forge tools](forge-tools.md).
 
 A worker refuses to start on a factory that raises, a sandbox tool, a name
 another tool has, `list` (the CLI's word), or a name that does not match,
@@ -130,8 +131,8 @@ What a tool's author is trusted with:
 
 ## The tests
 
-`tests/unit/test_runtime_tools.py` and `test_runtime_tool_cli.py` run against a fake
-tool; `tests/integration/test_runtime_tools.py` runs the real image on the fake provider.
+`tests/unit/test_runtime_tools.py` and `test_runtime_tool_cli.py` run against a fake tool;
+`tests/integration/test_runtime_tools.py` runs the real image on the fake provider.
 
 ## Limits
 

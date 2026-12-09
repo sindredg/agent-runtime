@@ -13,13 +13,13 @@
 | `postgres` | `migrations/`, `src/runtime/store/` | Jobs, the step log and the queue. Runs under an init process. |
 | `migrate` | `migrations/`, `src/runtime/store/migrate.py` | Runs the migrations as the owner, sets the login of the [app role](database-roles.md), and exits. `api` and `worker` start after it. |
 | `fake-provider` | `services/fake_provider/` | Answers `POST /v1/messages` from scenario files and logs each request. |
-| `fake-tracker` | `services/fake_tracker/` | A stand-in issue tracker. Keeps each issue with its operation id. |
+| `fake-tracker`, `fake-forge` | `services/fake_tracker/`, `services/fake_forge/` | A stand-in issue tracker, and a stand-in for Gitea's files and pull request API. Each records its operation ids. |
 | `fake-receiver` | `services/fake_receiver/` | A stand-in for the operator's receiver of questions. Logs each POST; can answer an error or hang. |
 | Host check | `packages/allowed_hosts/` | Shared by `api` and the fakes: a request must name the service in `Host` ([API](api.md)). |
 | Access review generator | `packages/access_review/` | Builds a synthetic access-review job from a seed, with its two answer keys and a hash commitment ([Access review generator](access-review.md)). |
-| `gitea` | `docker-compose.lab.yml` | A real issue tracker for the [lab demo](lab-demo.md). Not in `make up`. |
+| `gitea` | `docker-compose.lab.yml` | A real issue tracker and forge for the [lab demo](lab-demo.md). Not in `make up`. |
 | Provider client | `src/runtime/provider/` | The worker's one way to call a model: the official SDK behind a `Provider` interface. |
-| Tools | `src/runtime/tools/` | `run_shell` and `list_dir` run in a container per call. `read_file` and `create_issue` run in the worker; `trackers.py` holds the two trackers. |
+| Tools | `src/runtime/tools/`, `packages/forge_tools/` | `run_shell` and `list_dir` run in a container per call; `read_file` and `create_issue` in the worker. `push` and `open_pull_request` are [forge tools](forge-tools.md). |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
 | Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code-jobs.md) in one container per claim, behind a guard of its own, and removes both at every end. |
 | Model proxy | `src/runtime/worker/model_proxy.py`, `runtime_tools.py` | Serves a `claude_code` container's [model calls](model-proxy.md), checked and within the budget, and its [runtime tool calls](runtime-tools.md). |
@@ -130,7 +130,7 @@ Only a tool call with an intent and no result needs more: see
 | [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [The coding agent's image](claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
 | [Skills](skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
-| [Runtime tools](runtime-tools.md) | A `claude_code` job's outside changes: the CLI, the route, the key, the same call after a takeover |
+| [Runtime tools](runtime-tools.md) | A `claude_code` job's outside changes: the CLI, the route, the key, the same call after a takeover. [Forge tools](forge-tools.md): push and pull request. |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |

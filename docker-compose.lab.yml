@@ -63,8 +63,14 @@ services:
       TRACKER_URL: http://gitea:3000
       TRACKER_REPO: lab-admin/shop
       # Made by tests/lab for each run, for lab-bot. It can write issues and
-      # read its own user, nothing else.
+      # the repository, and read its own user, nothing else.
       TRACKER_TOKEN: ${LAB_GITEA_TOKEN:-}
+      # The forge of the push and open_pull_request tools: the same
+      # repository and token. These workers claim `agent` jobs, which get no
+      # runtime tools; tests/lab runs the two tools with these settings.
+      FORGE_URL: http://gitea:3000
+      FORGE_REPO: lab-admin/shop
+      FORGE_TOKEN: ${LAB_GITEA_TOKEN:-}
       # A short lease, so the takeover after a stop is seconds away.
       LEASE_SECONDS: "6"
       HEARTBEAT_SECONDS: "2"

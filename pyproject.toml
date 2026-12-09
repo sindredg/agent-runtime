@@ -41,9 +41,11 @@ dev = [
     "asyncpg-stubs==0.32.0",
     # The workspace members, so tests can import them.
     "access-review",
+    "fake-forge",
     "fake-provider",
     "fake-receiver",
     "fake-tracker",
+    "forge-tools",
     # Property-based tests: generated inputs instead of hand-picked ones.
     "hypothesis==6.170.15",
     "mypy==2.4.1",
@@ -63,6 +65,8 @@ build-backend = "uv_build"
 members = [
     "packages/access_review",
     "packages/allowed_hosts",
+    "packages/forge_tools",
+    "services/fake_forge",
     "services/fake_provider",
     "services/fake_receiver",
     "services/fake_tracker",
@@ -71,9 +75,11 @@ members = [
 [tool.uv.sources]
 access-review = { workspace = true }
 allowed-hosts = { workspace = true }
+fake-forge = { workspace = true }
 fake-provider = { workspace = true }
 fake-receiver = { workspace = true }
 fake-tracker = { workspace = true }
+forge-tools = { workspace = true }
 
 [tool.uv.build-backend]
 # The import package is `runtime`, not the project name.
@@ -90,6 +96,8 @@ src = [
     "tests",
     "packages/access_review/src",
     "packages/allowed_hosts/src",
+    "packages/forge_tools/src",
+    "services/fake_forge/src",
     "services/fake_provider/src",
     "services/fake_receiver/src",
     "services/fake_tracker/src",
@@ -113,6 +121,8 @@ files = [
     "scripts",
     "packages/access_review/src",
     "packages/allowed_hosts/src",
+    "packages/forge_tools/src",
+    "services/fake_forge/src",
     "services/fake_provider/src",
     "services/fake_receiver/src",
     "services/fake_tracker/src",

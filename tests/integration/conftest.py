@@ -240,6 +240,12 @@ def fake_receiver_url() -> str:
 
 
 @pytest.fixture(scope="session")
+def fake_forge_url() -> str:
+    """The compose stack's fake forge, published on localhost."""
+    return os.environ.get("FAKE_FORGE_URL", "http://127.0.0.1:8004")
+
+
+@pytest.fixture(scope="session")
 def stack_database_url() -> str:
     """The database the compose stack migrated."""
     return os.environ.get("DATABASE_URL", DEFAULT_DATABASE_URL)

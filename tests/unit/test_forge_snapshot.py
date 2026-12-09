@@ -1,0 +1,260 @@
+"""What `push` sends of a workspace, and what it refuses with nothing sent.
+
+The tool runs against the fake forge's app. A refusal is an error result
+that names the path, and the fake records no request.
+"""
+
+import base64
+import os
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from fake_forge_client import FORGE, FakeForge
+from forge_tools import snapshot as snapshot_module
+from forge_tools.push import push_tool
+from forge_tools.snapshot import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES, NotPushed, snapshot
+from runtime.tools.base import ToolCall, ToolResult
+from runtime.walk import Walk
+
+INPUT = {"branch": "app/one", "message": "Add the app"}
+OPERATION = "job-1:0123456789abcdef"
+
+
+@pytest.fixture
+def forge() -> FakeForge:
+    return FakeForge()
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    top = tmp_path / "workspace"
+    (top / "app").mkdir(parents=True)
+    (top / "app" / "main.py").write_text("print('hi')\n")
+    (top / ".home" / ".claude").mkdir(parents=True)
+    (top / ".home" / ".claude" / "session.jsonl").write_text("{}\n")
+    (top / ".runtime").mkdir()
+    (top / ".runtime" / "prompt").write_text("Build it.\n")
+    return top
+
+
+def push(forge: FakeForge, workspace: Path, value: dict[str, Any] = INPUT) -> ToolResult:
+    tool = push_tool(FORGE, transport=forge.transport)
+    return tool.run(ToolCall(workspace, value, OPERATION, 1))
+
+
+def refused(forge: FakeForge, workspace: Path, text: str) -> None:
+    """The push is an error result holding `text`, and the forge got no request."""
+    result = push(forge, workspace)
+    assert result.is_error
+    assert text in result.content
+    assert forge.requests() == []
+    assert set(forge.branches()) == {"main"}
+
+
+# What is sent
+
+
+def test_every_file_goes_with_its_bytes_and_nothing_of_home_or_runtime(
+    forge: FakeForge, workspace: Path
+) -> None:
+    (workspace / "logo.bin").write_bytes(bytes(range(256)))
+    (workspace / "README.md").write_text("# mine\n")
+    (workspace / "empty").mkdir()
+    (workspace / "deep" / ".github").mkdir(parents=True)
+    (workspace / "deep" / ".github" / "x.yml").write_text("on: push\n")
+
+    result = push(forge, workspace)
+
+    tree = forge.branches()["app/one"]
+    files = {path: base64.b64decode(content) for path, content in tree["files"].items()}
+    assert files == {
+        "LICENSE": b"Apache-2.0\n",
+        "README.md": b"# mine\n",
+        "app/main.py": b"print('hi')\n",
+        "deep/.github/x.yml": b"on: push\n",
+        "logo.bin": bytes(range(256)),
+    }
+    assert result.content == f"pushed 4 files to app/one as {tree['head'][:10]}"
+    assert not result.is_error
+
+
+def test_the_snapshot_is_sorted_and_reads_no_directory_as_a_file(workspace: Path) -> None:
+    (workspace / "b").mkdir()
+    (workspace / "b" / "z").write_text("z")
+    (workspace / "a.txt").write_text("a")
+    assert [file.path for file in snapshot(workspace)] == ["a.txt", "app/main.py", "b/z"]
+
+
+def test_the_branch_equal_to_its_base_is_refused_and_main_is_unchanged(
+    forge: FakeForge, workspace: Path
+) -> None:
+    head = forge.branches()["main"]["head"]
+    result = push(forge, workspace, {"branch": "main", "message": "m"})
+    assert result.is_error
+    assert "`branch` must differ from `base`" in result.content
+    assert forge.requests() == []
+    assert forge.branches()["main"]["head"] == head
+
+
+# Links and special files
+
+
+@pytest.mark.parametrize(
+    ("where", "target"),
+    [
+        ("link", "app/main.py"),
+        ("link", "app"),
+        ("app/deep/link", "../main.py"),
+        ("app/deep/link", "/etc"),
+    ],
+)
+def test_a_link_anywhere_is_refused(
+    forge: FakeForge, workspace: Path, where: str, target: str
+) -> None:
+    path = workspace / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.symlink_to(target)
+    refused(forge, workspace, f"holds a link at {where!r}")
+
+
+def test_a_fifo_is_refused_without_a_wait(forge: FakeForge, workspace: Path) -> None:
+    os.mkfifo(workspace / "app" / "pipe")
+    refused(forge, workspace, "holds 'app/pipe', not a regular file or directory")
+
+
+def test_a_file_changed_to_a_link_after_the_listing_is_refused(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Outside the workspace, of the listed file's size: only the link tells them apart.
+    outside = workspace.parent / "outside"
+    outside.write_bytes(b"x" * len(b"print('hi')\n"))
+    listing = Walk.list_tree
+
+    def list_then_link(walk: Walk, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, fd, parts, found)
+        if parts == ():
+            (workspace / "app" / "main.py").unlink()
+            (workspace / "app" / "main.py").symlink_to(outside)
+
+    monkeypatch.setattr(Walk, "list_tree", list_then_link)
+    refused(forge, workspace, "the workspace changed while it was read")
+
+
+# Names
+
+
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (b"bad\xff", "not UTF-8"),
+        (b"back\\slash", "a name that holds '\\'"),
+        (b"bell\x07", "control character"),
+    ],
+)
+def test_a_name_the_forge_may_rewrite_is_refused(
+    forge: FakeForge, workspace: Path, name: bytes, text: str
+) -> None:
+    with open(os.path.join(os.fsencode(workspace / "app"), name), "w") as file:
+        file.write("x")
+    refused(forge, workspace, text)
+
+
+@pytest.mark.parametrize("where", [".git/config", "app/.git/HEAD", "app/.GIT/HEAD"])
+def test_a_part_named_git_is_refused(forge: FakeForge, workspace: Path, where: str) -> None:
+    path = workspace / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("x")
+    refused(forge, workspace, "a part named .git")
+
+
+@pytest.mark.parametrize("top", [".github", ".gitea", ".forgejo", ".GitHub"])
+def test_a_workflow_directory_at_the_top_is_refused(
+    forge: FakeForge, workspace: Path, top: str
+) -> None:
+    (workspace / top / "workflows").mkdir(parents=True)
+    (workspace / top / "workflows" / "ci.yml").write_text("on: push\n")
+    refused(forge, workspace, f"holds {top!r}, a workflow directory")
+
+
+# Bounds and failures
+
+
+def test_more_entries_than_the_bound_are_refused(forge: FakeForge, workspace: Path) -> None:
+    many = workspace / "many"
+    many.mkdir()
+    # The workspace holds 3 entries already: app, app/main.py and many.
+    for number in range(MAX_ENTRIES - 2):
+        (many / str(number)).touch()
+    refused(forge, workspace, f"more than {MAX_ENTRIES} files and directories")
+
+
+def test_entries_up_to_the_bound_are_sent(workspace: Path) -> None:
+    many = workspace / "many"
+    many.mkdir()
+    for number in range(MAX_ENTRIES - 3):
+        (many / str(number)).touch()
+    assert len(snapshot(workspace)) == MAX_ENTRIES - 2
+
+
+def test_more_bytes_than_the_bound_are_refused_before_a_read(
+    forge: FakeForge, workspace: Path
+) -> None:
+    with (workspace / "big").open("wb") as file:
+        file.truncate(MAX_BYTES)
+    refused(forge, workspace, "more than 32 MiB of files")
+
+
+def test_a_path_deeper_than_the_bound_is_refused(forge: FakeForge, workspace: Path) -> None:
+    deep = workspace.joinpath(*["d"] * MAX_DEPTH)
+    deep.mkdir(parents=True)
+    (deep / "file").write_text("x")
+    refused(forge, workspace, f"nested deeper than {MAX_DEPTH} levels")
+
+
+def test_the_deepest_path_within_the_bound_is_sent(workspace: Path) -> None:
+    deep = workspace.joinpath(*["d"] * (MAX_DEPTH - 1))
+    deep.mkdir(parents=True)
+    (deep / "file").write_text("x")
+    assert "/".join(["d"] * (MAX_DEPTH - 1) + ["file"]) in [f.path for f in snapshot(workspace)]
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file without permissions")
+@pytest.mark.parametrize("what", ["app/main.py", "app"])
+def test_an_entry_the_worker_cannot_read_is_refused(
+    forge: FakeForge, workspace: Path, what: str
+) -> None:
+    (workspace / what).chmod(0)
+    try:
+        refused(forge, workspace, "which the worker cannot read")
+    finally:
+        (workspace / what).chmod(0o700)
+
+
+def test_a_walk_past_its_deadline_is_refused(forge: FakeForge, workspace: Path) -> None:
+    with pytest.raises(NotPushed, match="took over 0 s"):
+        snapshot(workspace, within=0)
+
+
+def test_the_walk_takes_its_deadline_from_the_tool(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(snapshot_module, "WALK_WITHIN", 0.0)
+    monkeypatch.setattr("forge_tools.push.WALK_WITHIN", 0.0)
+    refused(forge, workspace, "reading the workspace took over 0 s")
+
+
+def test_a_workspace_of_home_and_runtime_only_is_nothing_to_push(
+    forge: FakeForge, workspace: Path
+) -> None:
+    shutil.rmtree(workspace / "app")
+    (workspace / "empty").mkdir()
+    refused(forge, workspace, "holds no file to push")
+
+
+def test_a_missing_workspace_says_so_without_its_path(forge: FakeForge, tmp_path: Path) -> None:
+    result = push(forge, tmp_path / "gone")
+    assert result == ToolResult("not pushed: the workspace could not be read", is_error=True)
+    assert forge.requests() == []

@@ -1,0 +1,74 @@
+{
+  "description": "For the coding agent with the skills app-builder and runtime-tools: write an app into the workspace and list its files with their SHA-256, push it with the skill's CLI, the same push again, open a pull request, the same again, then end (tests/integration/test_forge_tools.py).",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "mkdir -p app/src app/tests empty && printf 'def hello():\\n    return \"hello\"\\n' > app/src/hello.py && printf 'from hello import hello\\n\\nassert hello() == \"hello\"\\n' > app/tests/test_hello.py && printf '# App\\n\\nSays hello.\\n' > README.md && printf '\\000\\001\\002\\377\\376 bytes\\n' > app/logo.bin && find . -path ./.home -prune -o -path ./.runtime -prune -o -type f -print0 | sort -z | xargs -0 sha256sum",
+            "description": "Write the app and list its files"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/hello\", \"message\": \"Add the hello app\"}\nEOF\necho \"exit=$?\"",
+            "description": "Push the app"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/hello\", \"message\": \"Add the hello app\"}\nEOF\necho \"exit=$?\"",
+            "description": "Push the app"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/hello\", \"base\": \"main\", \"title\": \"Add the hello app\", \"body\": \"Builds app/src/hello.py. Tested: app/tests/test_hello.py passes.\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/hello\", \"base\": \"main\", \"title\": \"Add the hello app\", \"body\": \"Builds app/src/hello.py. Tested: app/tests/test_hello.py passes.\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "Pushed app/hello and opened pull request 1. The job is done."
+        }
+      ]
+    }
+  ]
+}
