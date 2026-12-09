@@ -16,7 +16,7 @@ is made until the claim's calls end. The real key is in no part of its body.
 
 ## One call, in order
 
-1. Only `POST /v1/messages` (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
+1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
 2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
 3. In one of the worker's 4 check processes: parse, check, bound, and build the
    bytes sent upstream. The slot is held until the check ends, client gone or not.
@@ -92,9 +92,9 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
-model calls were refused 100 times". Refusals cost no tokens, so the budget
-alone would not end a loop of them. Each call of a claim that the proxy refuses
-itself logs one line, `model call refused`, with the job, status and error type.
+calls were refused 100 times". [Runtime tools'](runtime-tools.md#refusals) count too. Refusals
+cost no tokens, so the budget alone would not end a loop of them. Each
+refusal of a model call logs `model call refused`, with the job, status and error type.
 
 None of the texts names `max_tokens` or the context length: the CLI would
 retry such a call with changed values. Only an upstream 400 or 413 whose

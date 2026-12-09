@@ -34,7 +34,8 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
   and a comma, a quote, `$` or a backtick in either setting.
 - It runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
-- The repository holds one skill, `skills/hello`, the smallest that works.
+- The repository holds two skills: `skills/hello`, the smallest that works,
+  and `skills/runtime-tools`, the CLI of the [runtime tools](runtime-tools.md).
 
 ## The worker's settings
 

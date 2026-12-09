@@ -18,11 +18,13 @@ before it asks the tracker (ADR 0025).
 import asyncio
 import re
 import time
+from collections.abc import Mapping
 
 import httpx2
 
+from runtime.config import TrackerConfig
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
-from runtime.tools.trackers import Issue, Network, Refused, Tracker
+from runtime.tools.trackers import Issue, Network, Refused, Tracker, tracker_for
 
 # Seconds for the request that opens an issue: connecting, sending and the
 # answer. Counted from before the intent was written.
@@ -171,3 +173,12 @@ def create_issue_tool(
         check=check,
         ends_within=create_within + MARGIN,
     )
+
+
+def runtime_tools(env: Mapping[str, str]) -> list[Tool]:
+    """The entry point of `create_issue` for `claude_code` jobs (`runtime.tools.registration`).
+
+    The tracker of TRACKER_URL, as for the agent loop. Unset: no tool.
+    """
+    config = TrackerConfig.from_env(env)
+    return [] if config is None else [create_issue_tool(tracker_for(config))]

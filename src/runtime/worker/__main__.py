@@ -3,9 +3,11 @@
 import asyncio
 import dataclasses
 import logging
+import os
 import signal
 import socket
 import warnings
+from collections.abc import Mapping
 from datetime import timedelta
 
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -20,12 +22,14 @@ from runtime.store.engine import create_engine
 from runtime.store.kinds import JobKind
 from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
+from runtime.tools.registration import worker_tools
 from runtime.tools.trackers import tracker_for
 from runtime.worker.agent import AgentSettings
 from runtime.worker.claude_code import ClaudeCode, check_same_user, model_path
 from runtime.worker.loop import keep_alive, keep_failing_overdue, work
 from runtime.worker.model_proxy import ModelProxy, Server, bind, shut, start, watch
 from runtime.worker.notify import keep_notifying
+from runtime.worker.runtime_tools import RuntimeTools
 from runtime.worker.sweep import keep_sweeping
 
 ALIVE_INTERVAL_SECONDS = 5.0
@@ -46,7 +50,8 @@ def failpoints_of(config: WorkerConfig) -> Failpoints:
     )
 
 
-async def run(config: WorkerConfig) -> None:
+async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> None:
+    """Run the worker. `env` is the environment its config was read from."""
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
     # Docker stops a container with SIGTERM; Ctrl+C sends SIGINT.
@@ -73,6 +78,10 @@ async def run(config: WorkerConfig) -> None:
         if JobKind.CLAUDE_CODE in config.kinds:
             # It replaces what a coding agent leaves in its workspace, as their owner.
             check_same_user(config.sandbox.settings.user)
+    # Read once. An entry point that does not fit stops the start (ADR 0051).
+    runtime_tools = worker_tools(config.kinds, os.environ if env is None else env)
+    if JobKind.CLAUDE_CODE in config.kinds:
+        log.info("runtime tools offered", extra={"tools": [tool.name for tool in runtime_tools]})
     engine = worker_engine(config.database_url)
     # Before the first claim: a worker connected as the owner could change
     # or delete steps (ADR 0013), and one that summarises or runs
@@ -146,7 +155,7 @@ async def run(config: WorkerConfig) -> None:
         # worker's start as an ordinary error (ADR 0048).
         listening = bind(path.address, path.port)
         # The provider's key goes to the proxy, never to a container.
-        proxy = ModelProxy(config.provider)
+        proxy = ModelProxy(config.provider, tools=RuntimeTools(runtime_tools))
         # The same client: one Docker daemon for the tool calls and the jobs' containers.
         claude_code = ClaudeCode(
             docker,

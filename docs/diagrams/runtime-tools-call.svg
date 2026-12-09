@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="648" viewBox="0 0 760 648" role="img" aria-labelledby="runtime-tools-call-title runtime-tools-call-desc">
+  <title id="runtime-tools-call-title">One runtime tool call, and its repeat</title>
+  <desc id="runtime-tools-call-desc">The CLI in the container posts a call to the worker's route. The route checks the token, the name and the body, writes tool_intent, runs the tool against the tracker, writes tool_result, and only then answers. After a takeover the same call is sent again: a stored result is answered as it is; otherwise the route waits out the call's bound and asks the tool's check, and nothing is sent blind.</desc>
+  <defs>
+    <marker id="runtime-tools-call-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+    <marker id="runtime-tools-call-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="648" rx="8" fill="#0d1117"/>
+  <g stroke="#657382" stroke-dasharray="3 5" fill="none">
+    <path d="M100 54V564 M300 54V564 M480 54V564 M660 54V564"/>
+  </g>
+  <path d="M20 364H740" stroke="#657382" stroke-width="1"/>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="30" y="16" width="140" height="38" rx="5"/>
+    <rect x="230" y="16" width="140" height="38" rx="5" fill="#322722" stroke="#f3a579"/>
+    <rect x="410" y="16" width="140" height="38" rx="5"/>
+    <rect x="590" y="16" width="140" height="38" rx="5"/>
+  </g>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#runtime-tools-call-arrow)">
+    <path d="M100 92H298"/>
+    <path d="M300 172H478"/>
+    <path d="M300 210H658"/>
+    <path d="M660 248H302"/>
+    <path d="M300 286H478"/>
+    <path d="M100 420H298"/>
+    <path d="M300 508H658" stroke-dasharray="5 4"/>
+  </g>
+  <g fill="none" stroke="#f3a579" stroke-width="1.5" marker-end="url(#runtime-tools-call-accent)">
+    <path d="M300 324H102"/>
+    <path d="M300 546H102"/>
+  </g>
+  <g fill="#28313d">
+    <rect x="200" y="114" width="200" height="30" rx="4"/>
+    <rect x="180" y="438" width="240" height="48" rx="4"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="#eef2f6">
+    <g font-size="16" font-weight="600">
+      <text x="100" y="41">CLI in container</text>
+      <text x="300" y="41" fill="#ffb991">Worker's route</text>
+      <text x="480" y="41">Postgres</text>
+      <text x="660" y="41">Tracker</text>
+    </g>
+    <text x="200" y="84">POST create_issue</text>
+    <text x="300" y="134">Token, name, body, cap</text>
+    <text x="390" y="164">tool_intent</text>
+    <text x="570" y="202">The tool's request</text>
+    <text x="570" y="240">Issue 7</text>
+    <text x="390" y="278">tool_result</text>
+    <text x="200" y="316" fill="#ffb991" font-weight="600">Issue 7</text>
+    <text x="200" y="412">The same input</text>
+    <text x="300" y="458">Stored success: answer it.</text>
+    <text x="300" y="478">Else wait, then the check</text>
+    <text x="570" y="500">Check: found?</text>
+    <text x="200" y="538" fill="#ffb991" font-weight="600">Issue 7, again</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" fill="#d6dfe9" letter-spacing="1">
+    <text x="20" y="386">AFTER A TAKEOVER</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#d6dfe9">
+    <text x="20" y="600">The key is the tool's name and its input. A check that cannot tell answers with</text>
+    <text x="20" y="622">an error and sends nothing. The wait is the tool's ends_within, by the database clock.</text>
+  </g>
+</svg>

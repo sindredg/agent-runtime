@@ -11,7 +11,8 @@ The container reaches one TCP port on its own worker and nothing else
 (ADR 0049). It runs in the network namespace of a guard, a container of the
 claim whose rules the coding agent cannot change, set up before the
 container is made. On that port the worker's model proxy serves the coding
-agent's model calls, under a token of the claim (ADR 0048).
+agent's model calls, under a token of the claim (ADR 0048), and the runtime
+tools under the same token (ADR 0051).
 
 The worker removes its own container, then the guard, on cancel, deadline,
 stop, a lost lease, a model call refused for the token budget and at the
@@ -928,7 +929,9 @@ class ClaudeCode:
         halt.check()
         model = spec.model or settings.default_model
         # The claim's token exists before the container's body names it.
-        state = self.proxy.register(running, model)
+        state = self.proxy.register(
+            running, model, workspace=workspace, failpoints=settings.failpoints
+        )
         env = agent_env(state.token, self.path.address, self.path.port, model)
 
         async def body() -> dict[str, Any]:
@@ -996,6 +999,9 @@ class ClaudeCode:
         except ProxyFailed as failed:
             if isinstance(failed.error, JobFailed | Dropped):
                 await ended("proxy")
+            elif isinstance(failed.error, Halted):
+                # A halt seen first by a runtime tool call.
+                await ended(failed.error.reason.value)
             # A lost lease or store: nothing more is written.
             raise failed.error from None
         except Halted as halted:

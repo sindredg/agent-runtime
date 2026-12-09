@@ -87,8 +87,8 @@ of that start holds a secret.
 
 ## Failure switches
 
-These exist for `tests/chaos`, `tests/lab`, `tests/kills` and `tests/long`,
-and do nothing unless switched on.
+These exist for `tests/chaos`, `tests/lab`, `tests/kills`, `tests/long` and
+the runtime tools' failover test, and do nothing unless switched on.
 
 | Switch | Effect |
 |---|---|
@@ -100,6 +100,7 @@ and do nothing unless switched on.
 
 - The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,
   `after_tool_intent`, `after_tool_ran`, `after_tool_result`, `after_summary`.
+  The three tool points also fire in a [runtime tool](runtime-tools.md) call.
 - A failpoint fires only on a job with `takeovers` 0, so the worker that
   takes the job over gets past it. `after_summary` fires at the job's first
   stored summary instead ([Long job](long-job.md#the-two-stops)).

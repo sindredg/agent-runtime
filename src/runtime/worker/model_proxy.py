@@ -1,9 +1,9 @@
 """The model endpoint of `claude_code` jobs: the worker's proxy to the provider (ADR 0048).
 
 The coding agent's container reaches one TCP port on its worker (ADR 0049).
-The worker serves `POST /v1/messages` there, and nothing else. Each claim
-gets a token of its own in the container's environment; the provider's key
-stays in the worker.
+The worker serves `POST /v1/messages` there, and the runtime tools' routes
+(`runtime.worker.runtime_tools`, ADR 0051). Each claim gets a token of its
+own in the container's environment; the provider's key stays in the worker.
 
 The container is untrusted. Each request is checked before anything goes
 upstream: the token before the body, then the body's size, read time,
@@ -37,7 +37,8 @@ from concurrent.futures import Executor, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
-from typing import Any, TypeIs
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, TypeIs
 from urllib.parse import parse_qsl
 from uuid import UUID
 
@@ -47,6 +48,7 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from uvicorn.protocols.utils import get_remote_addr
 
 from runtime.config import MODEL_PROXY_SHUTDOWN_SECONDS, ProviderConfig
+from runtime.failpoints import Failpoints
 from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
@@ -54,6 +56,9 @@ from runtime.store.steps import Step, StepKind
 from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, max_tokens_within, over_budget
 from runtime.worker.halt import HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed
+
+if TYPE_CHECKING:
+    from runtime.worker.runtime_tools import RuntimeTools, ToolClaim
 
 log = logging.getLogger("runtime.worker")
 
@@ -111,7 +116,7 @@ PING = b'event: ping\ndata: {"type": "ping"}\n\n'
 # Answers that were not 200 that end a claim: they cost no tokens, so the
 # budget would never end a loop of them on the shared key.
 REFUSAL_CAP = 100
-REFUSAL_CAP_TEXT = f"the coding agent's model calls were refused {REFUSAL_CAP} times"
+REFUSAL_CAP_TEXT = f"the coding agent's calls were refused {REFUSAL_CAP} times"
 # The most tokens one image costs on any model the runtime can name: the
 # high-resolution tier's 4,784 visual tokens (Claude 4.7 and later; the
 # standard tier caps at 1,568). Source: "Resolution and token cost",
@@ -783,6 +788,8 @@ class ClaimState:
         self.over_budget: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self.closing = False
         self._settled = asyncio.Event()
+        # The runtime tools' part of the claim, on a proxy that serves them.
+        self.tools: ToolClaim | None = None
 
     def used(self) -> int:
         """Tokens counted against the budget, besides the reservations in flight."""
@@ -1039,11 +1046,18 @@ def _token(headers: dict[str, str]) -> str | None:
     return value if scheme.lower() == "bearer" and value else None
 
 
-async def _read_body(receive: Receive, headers: dict[str, str]) -> bytes:
-    """The request body, up to MAX_BODY, within READ_SECONDS. Raises Refused or _Gone."""
-    too_large = Refused(413, "request_too_large", f"the request body is over {MAX_BODY // MIB} MiB")
+def _size(limit: int) -> str:
+    return f"{limit // MIB} MiB" if limit % MIB == 0 else f"{limit // 1024} KiB"
+
+
+async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX_BODY) -> bytes:
+    """The request body, up to `limit` bytes, within READ_SECONDS. Raises Refused or _Gone.
+
+    A `content-length` over the limit is refused before any byte is read.
+    """
+    too_large = Refused(413, "request_too_large", f"the request body is over {_size(limit)}")
     length = headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_BODY:
+    if length.isdigit() and int(length) > limit:
         raise too_large
     body = bytearray()
     try:
@@ -1053,7 +1067,7 @@ async def _read_body(receive: Receive, headers: dict[str, str]) -> bytes:
                 if message["type"] == "http.disconnect":
                     raise _Gone
                 body += message.get("body", b"")
-                if len(body) > MAX_BODY:
+                if len(body) > limit:
                     raise too_large
                 if not message.get("more_body", False):
                     return bytes(body)
@@ -1072,7 +1086,7 @@ class ModelProxy:
     """The worker's model endpoint for its `claude_code` claims, as an ASGI app.
 
     `provider` gives the upstream key and base URL. The key never leaves
-    this object.
+    this object. `tools`, when given, serves the runtime tools' routes.
     """
 
     def __init__(
@@ -1082,6 +1096,7 @@ class ModelProxy:
         client: httpx2.AsyncClient | None = None,
         checks: Executor | None = None,
         ping_seconds: float = PING_SECONDS,
+        tools: RuntimeTools | None = None,
     ) -> None:
         base = (provider.base_url or CLAUDE_API_URL).rstrip("/")
         self.url = base + ROUTE
@@ -1096,11 +1111,26 @@ class ModelProxy:
         self.checks = checks or check_processes()
         self.ping_seconds = ping_seconds
         self.claims: dict[str, ClaimState] = {}
+        self.tools = tools
 
-    def register(self, running: HeldJob, model: str) -> ClaimState:
-        """A claim's state under a new token. The token is never logged."""
+    def register(
+        self,
+        running: HeldJob,
+        model: str,
+        *,
+        workspace: Path | None = None,
+        failpoints: Failpoints | None = None,
+    ) -> ClaimState:
+        """A claim's state under a new token. The token is never logged.
+
+        `workspace` is the job's directory in the worker, for its tool calls.
+        """
         token = secrets.token_urlsafe(32)
         state = ClaimState(running, model, token)
+        if self.tools is not None:
+            if workspace is None:
+                raise ValueError("a claim on a proxy with runtime tools needs its workspace")
+            state.tools = self.tools.claim(state, workspace, failpoints or Failpoints())
         self.claims[token] = state
         return state
 
@@ -1140,7 +1170,8 @@ class ModelProxy:
     async def __call__(self, scope: dict[str, Any], receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return
-        if scope["method"] != "POST" or scope["path"] != ROUTE:
+        tools = self.tools if self.tools is not None and self.tools.serves(scope["path"]) else None
+        if tools is None and (scope["method"] != "POST" or scope["path"] != ROUTE):
             await _send_reply(send, Reply(404, (("content-type", "text/plain"),), b"not found"))
             return
         headers = {
@@ -1151,6 +1182,9 @@ class ModelProxy:
         state = self.claims.get(_token(headers) or "")
         if state is None:
             await _send_reply(send, _refusal(Refused(401, "authentication_error", "unknown key")))
+            return
+        if tools is not None:
+            await tools.serve(state, scope, headers, receive, send, self.off_loop)
             return
         try:
             if (refused := state.ended()) is not None and refused.status == 401:
@@ -1260,6 +1294,27 @@ class ModelProxy:
             extra={"job_id": state.running.job.id, "error_type": text},
         )
         raise _invalid("the request body could not be checked")
+
+    async def off_loop[T](self, work: Callable[..., T], *args: Any) -> T:
+        """`work(*args)` in a check process, off the event loop. Raises BrokenProcessPool.
+
+        A broken pool is made anew. A cancel cancels the work if it has not started.
+        """
+        pool = self.checks
+        try:
+            try:
+                submitted = pool.submit(work, *args)
+            except BrokenProcessPool:
+                pool = self._rebuilt(pool)
+                submitted = pool.submit(work, *args)
+            try:
+                return await asyncio.shield(asyncio.wrap_future(submitted))
+            except asyncio.CancelledError:
+                submitted.cancel()
+                raise
+        except BrokenProcessPool:
+            self._rebuilt(pool)
+            raise
 
     def _rebuilt(self, broken: Executor) -> Executor:
         """A new pool in place of `broken`, once; a given pool is kept."""
