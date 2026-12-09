@@ -1387,9 +1387,9 @@ def test_a_finished_claims_model_calls_end_before_its_end_is_written(
 
     register = run.proxy.register
 
-    def calling(running: HeldJob, model: str) -> ClaimState:
+    def calling(running: HeldJob, model: str, **more: Any) -> ClaimState:
         # A call starts as soon as the claim is known to the proxy.
-        state = register(running, model)
+        state = register(running, model, **more)
         state.spawn(a_call())
         return state
 

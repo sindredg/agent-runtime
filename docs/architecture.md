@@ -22,7 +22,7 @@
 | Tools | `src/runtime/tools/` | `run_shell` and `list_dir` run in a container per call. `read_file` and `create_issue` run in the worker; `trackers.py` holds the two trackers. |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
 | Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code-jobs.md) in one container per claim, behind a guard of its own, and removes both at every end. |
-| Model proxy | `src/runtime/worker/model_proxy.py` | Serves a `claude_code` container's [model calls](model-proxy.md), checked and within the budget. |
+| Model proxy | `src/runtime/worker/model_proxy.py`, `runtime_tools.py` | Serves a `claude_code` container's [model calls](model-proxy.md), checked and within the budget, and its [runtime tool calls](runtime-tools.md). |
 | CLI | `src/runtime/cli.py`, `src/runtime/verify.py` | `runtime submit`, `list`, `status`, `logs`, `answer`, `approve`, `deny`, `cancel` talk to the API. `runtime verify` reads the database. |
 
 The API has no authentication, so the stack publishes it on localhost only.
@@ -102,9 +102,8 @@ Only a tool call with an intent and no result needs more: see
   whole or not at all.
 - A claim that finds one leaves it exactly as the tools left it.
 - In the stack every worker mounts the same volume.
-- The worker that makes a job final removes its workspace.
-- A job the API cancels or the deadline check fails has no such worker. Its
-  workspace waits for the sweep.
+- The worker that makes a job final removes its workspace. A job the API
+  cancels or the deadline check fails has none: its workspace waits for the sweep.
 - Every worker sweeps its root every `SWEEP_INTERVAL_SECONDS`
   (`worker/sweep.py`). It removes the directories of jobs that are final or
   that the database does not know, and leaves those of open jobs.
@@ -131,6 +130,7 @@ Only a tool call with an intent and no result needs more: see
 | [A claude_code job's workspace](claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
 | [The coding agent's image](claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
 | [Skills](skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
+| [Runtime tools](runtime-tools.md) | A `claude_code` job's outside changes: the CLI, the route, the key, the same call after a takeover |
 | [Scope](scope.md) | What a tool can reach on the network |
 | [Cancel, deadline and budget](halt.md) | How a job is stopped and kept inside its limits |
 | [Backoff](backoff.md) | How a job waits out a 429, a 529 or an error that may pass |

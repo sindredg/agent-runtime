@@ -402,6 +402,9 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     "SVG syntax": (
         ("git ls-files -z '*.svg' | xargs -0 uv run --frozen python scripts/lint_svg.py",),
     ),
+    "Perl syntax": (
+        ("git ls-files -z 'skills/*.pl' | xargs -0 uv run --frozen python scripts/lint_perl.py",),
+    ),
     "Docs limits": (
         ("git ls-files -z '*.md' | xargs -0 uv run --frozen python scripts/lint_docs.py",),
     ),

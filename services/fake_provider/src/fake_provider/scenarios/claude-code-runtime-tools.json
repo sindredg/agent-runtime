@@ -1,0 +1,38 @@
+{
+  "description": "For the coding agent with the skill runtime-tools: open an issue with the skill's CLI, the same call again, then end (tests/integration/test_runtime_tools.py).",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl create_issue <<'EOF'\n{\"title\": \"Build fails on main\", \"body\": \"make exits 2\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the issue"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl create_issue <<'EOF'\n{\"title\": \"Build fails on main\", \"body\": \"make exits 2\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the issue"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The issue is open. The job is done."
+        }
+      ]
+    }
+  ]
+}

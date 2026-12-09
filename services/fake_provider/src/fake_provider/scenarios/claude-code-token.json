@@ -1,0 +1,26 @@
+{
+  "description": "For the coding agent: print the claim's token, then end (tests/integration/test_runtime_tools.py uses it once the claim is over).",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "printenv ANTHROPIC_API_KEY",
+            "description": "Print the token"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The token is printed. The job is done."
+        }
+      ]
+    }
+  ]
+}

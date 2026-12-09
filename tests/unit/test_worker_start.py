@@ -472,7 +472,7 @@ def test_sigterm_reaches_the_worker_with_the_proxy_up_and_a_held_call_open(
             proxy = claude_code.proxy
             lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=time.monotonic())
             running = HeldJob(a_job(), lease, Halt(JOB), stop, Steps(), [])  # type: ignore[arg-type]
-            state = proxy.register(running, "m")
+            state = proxy.register(running, "m", workspace=Path("/workspaces") / str(JOB))
             body = b'{"model": "m", "max_tokens": 10, "stream": true, "messages": []}'
             reader, writer = await asyncio.open_connection("127.0.0.1", bound[0].getsockname()[1])
             writer.write(

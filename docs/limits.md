@@ -1,6 +1,6 @@
 # Known limits
 
-What the design accepts, and what is not built. Reasons: [ADRs](adr/). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits), [the model proxy's](model-proxy.md#limits) and [their skills'](skills.md#limits).
+What the design accepts, and what is not built. Reasons: [ADRs](adr/). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits), [the model proxy's](model-proxy.md#limits), [their skills'](skills.md#limits) and [their runtime tools'](runtime-tools.md#limits).
 
 ## The main one: fencing protects the database, not the outside world
 
@@ -51,8 +51,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - On Gitea, the `create_issue` check misses an issue whose marker line a person
   edited or wrote below, and can be fooled. It trusts that the issue count Gitea
   sends with each page counts the list that page came from ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
-- The operation id protects a call the runtime runs again. A model that is
-  told a call failed and asks again makes a new call with a new id.
+- The operation id protects a call the runtime runs again. In an `agent` job, a model told a call failed that asks again makes a new call with a new id.
+- A `claude_code` job's [runtime tools](runtime-tools.md#limits) key a call by its content: the same input is one call. A check that cannot tell gets no person, and every job gets every tool.
 - A tool in the worker process that is running when its worker loses the
   lease, or when its job is halted, runs to its end. Its result is dropped.
 - `read_file`, `crash_worker` and the lookup of `create_issue` have no general

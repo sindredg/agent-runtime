@@ -1,0 +1,10 @@
+# On top of compose.claude-code-worker.yml for
+# tests/integration/test_runtime_tools.py: the point at which a worker ends
+# its own process, and the tool the tool failpoints are limited to, as in
+# docker-compose.chaos.yml. Empty: no failpoint. Never for anything but
+# failure tests.
+services:
+  worker:
+    environment:
+      FAILPOINT: ${FAILPOINT:-}
+      FAILPOINT_TOOL: ${FAILPOINT_TOOL:-}

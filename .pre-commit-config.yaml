@@ -32,6 +32,12 @@ repos:
         entry: uv run --frozen python scripts/lint_svg.py
         language: system
         types: [svg]
+      - id: perl
+        name: perl -c -w
+        # Compiles each Perl file of a skill with warnings on; a warning fails.
+        entry: uv run --frozen python scripts/lint_perl.py
+        language: system
+        files: ^skills/.*\.pl$
       - id: docs
         name: docs limits
         # Page length, paragraph and table cell length, a diagram per page,

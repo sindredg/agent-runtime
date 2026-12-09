@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="776" height="344" viewBox="0 0 776 344" role="img" aria-labelledby="claude-code-job-title claude-code-job-desc">
-  <title id="claude-code-job-title">A Claude Code job in the runtime (planned)</title>
-  <desc id="claude-code-job-desc">A worker holds the job's lease and starts one container per job. In it, Claude Code works on the job's workspace with its own tools: edits, reads, shell commands and skills. Its model calls go through the runtime's model proxy, which writes each call as a step and holds the budget, deadline and cancel. Its pushes and pull requests go through the runtime's tools over MCP, with the intent written first. After a stop, another worker stops the old container and resumes the session in a new one on the same workspace.</desc>
+  <title id="claude-code-job-title">A Claude Code job in the runtime</title>
+  <desc id="claude-code-job-desc">A worker holds the job's lease and starts one container per job. In it, Claude Code works on the job's workspace with its own tools: edits, reads, shell commands and skills. Its model calls go through the runtime's model proxy, which writes each call as a step and holds the budget, deadline and cancel. Its outside actions go through the runtime's tools, on a route of the same worker port, with the intent written first. After a stop, another worker stops the old container and resumes the session in a new one on the same workspace.</desc>
   <defs>
     <marker id="claude-code-job-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -31,7 +31,7 @@
       <text x="240" y="92" fill="#ffb991">Claude Code (pinned)</text>
       <text x="240" y="188">Workspace</text>
       <text x="552" y="84">Model proxy</text>
-      <text x="552" y="188">Runtime tools (MCP)</text>
+      <text x="552" y="188">Runtime tools</text>
     </g>
     <g font-size="14" fill="#d6dfe9">
       <text x="32" y="108">holds the lease</text>
@@ -43,7 +43,7 @@
       <text x="240" y="230">from files, the session file</text>
       <text x="552" y="108">holds the key; budget,</text>
       <text x="552" y="124">deadline, cancel</text>
-      <text x="552" y="212">push, pull request,</text>
+      <text x="552" y="212">a route on the same port,</text>
       <text x="552" y="228">intent written first</text>
       <text x="16" y="296">After a stop, another worker stops the old container and resumes the session in a new one,</text>
       <text x="16" y="316">on the same workspace. Edits and shell commands show in the model calls and the workspace.</text>
