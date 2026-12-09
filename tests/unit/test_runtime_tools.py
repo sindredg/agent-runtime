@@ -15,7 +15,8 @@ import threading
 import time
 import uuid
 from collections.abc import Awaitable, Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -41,7 +42,6 @@ from runtime.worker.halt import Halt, Halted, HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
-    BUDGET_TEXT,
     DEADLINE_TEXT,
     REFUSAL_CAP,
     REFUSAL_CAP_TEXT,
@@ -366,12 +366,14 @@ def earlier(*kinds_and_payloads: tuple[StepKind, dict[str, Any]], age: float = 3
     ]
 
 
-def intent(value: dict[str, Any] = INPUT, name: str = "note") -> tuple[StepKind, dict[str, Any]]:
+def intent(
+    value: dict[str, Any] = INPUT, name: str = "note", bound: float = BOUND
+) -> tuple[StepKind, dict[str, Any]]:
     return StepKind.TOOL_INTENT, {
         "operation_id": operation_id(JOB, name, value),
         "name": name,
         "input": value,
-        "ends_within": BOUND,
+        "ends_within": bound,
     }
 
 
@@ -472,7 +474,7 @@ def test_the_same_content_in_another_order_is_one_operation_and_a_float_is_anoth
     assert [call.input for call in fake.runs] == [{"a": 1, "b": 2}, {"b": 2, "a": 1.0}]
 
 
-# T3: an ended claim's token
+# An ended claim's token
 
 
 def test_a_call_with_the_token_of_an_ended_claim_gets_401_and_nothing_runs(clock: Clock) -> None:
@@ -508,7 +510,7 @@ def test_an_unknown_token_gets_401_before_the_name_or_the_body_is_read(clock: Cl
     ("end", "status", "message"),
     [
         ("deadline", 400, DEADLINE_TEXT),
-        ("budget", 400, BUDGET_TEXT),
+        ("budget", 503, "the worker is ending the claim"),
         ("stop", 503, "the worker is ending the claim"),
         ("lease", 401, "the claim is over"),
     ],
@@ -541,7 +543,7 @@ def test_a_claim_that_is_ending_starts_no_tool_call(
     assert fake.runs == []
 
 
-# T4: a check that cannot tell
+# A check that cannot tell
 
 
 def test_an_interrupted_call_whose_check_cannot_tell_gets_an_error_and_no_step(
@@ -581,7 +583,7 @@ def test_a_check_that_raises_is_unknown_and_its_text_stays_in_the_log(
     assert claim.writer.steps == []
 
 
-# T5: the same content at once
+# The same content at once
 
 
 def test_two_calls_with_the_same_content_at_once_run_the_tool_once(clock: Clock) -> None:
@@ -614,7 +616,7 @@ def test_two_calls_with_the_same_content_at_once_run_the_tool_once(clock: Clock)
     assert left == {}
 
 
-# T6: the wait after a takeover
+# The wait after a takeover
 
 
 def test_a_repeated_call_after_a_takeover_is_decided_no_earlier_than_its_bound_after_the_intent(
@@ -645,7 +647,7 @@ def test_a_repeated_call_after_a_takeover_is_decided_no_earlier_than_its_bound_a
     assert checked_at - clock.started >= 0.4
 
 
-# T7: what the route refuses
+# What the route refuses
 
 
 def test_a_body_over_64_kib_by_its_length_gets_413_before_the_body_is_read(clock: Clock) -> None:
@@ -815,7 +817,7 @@ def test_a_client_that_goes_away_does_not_lose_the_result_step(clock: Clock) -> 
     ]
 
 
-# T8: the registration point
+# The registration point
 
 
 @dataclass
@@ -884,6 +886,7 @@ def raising(env: Any) -> list[Tool]:
         ([Point("long", lambda env: [a_tool("n" * 65)])], "a name is"),
         ([Point("listing", lambda env: [a_tool("list")])], "the CLI takes that name for the list"),
         ([Point("free", lambda env: [a_tool(ends_within=None)])], "without ends_within"),
+        ([Point("slow", lambda env: [a_tool(ends_within=100.5)])], "ends_within over 100 s"),
         ([Point("gated", lambda env: [a_tool(needs_approval=True)])], "needs approval"),
         ([Point("broken", raising)], "failed: RuntimeError: no tracker"),
         ([Point("odd", lambda env: [{"name": "note"}])], "which is not a Tool"),
@@ -896,6 +899,11 @@ def test_registration_refuses_a_tool_that_does_not_fit_naming_its_entry_point(
         load_tools({}, points)
     assert says in str(refused.value)
     assert f"the tool entry point {points[-1].name!r}" in str(refused.value)
+
+
+def test_registration_takes_a_bound_of_100_s() -> None:
+    (tool,) = load_tools({}, [Point("slowest", lambda env: [a_tool(ends_within=100.0)])])
+    assert tool.ends_within == 100.0
 
 
 def test_a_worker_without_claude_code_reads_no_entry_point() -> None:
@@ -914,7 +922,7 @@ def test_the_runtime_declares_create_issue_offered_only_with_a_tracker() -> None
     assert (tool.name, tool.ends_within, tool.needs_approval) == ("create_issue", 12.0, False)
 
 
-# T10: the cap on intents
+# The cap on intents
 
 
 def intents(count: int) -> list[Step]:
@@ -958,7 +966,7 @@ def test_the_cap_counts_the_log_and_this_claims_intents(clock: Clock) -> None:
     assert claim.state.refusals == 1
 
 
-# T11: a repeat of a call whose result was an error
+# A repeat of a call whose result was an error
 
 
 def test_a_repeat_of_an_error_result_found_by_the_check_gets_the_checks_result(
@@ -1335,16 +1343,22 @@ def test_a_header_outside_printable_ascii_gets_400_counted_and_nothing_is_read(
 
 
 def test_a_stop_during_the_wait_ends_the_call_before_the_check(clock: Clock) -> None:
-    fake = Fake(ends_within=5)
+    fake = Fake()
 
-    async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(clock, fake.tool(), steps=earlier(intent(), age=0))
+    async def scenario() -> tuple[Claim, Answered | None]:
+        # Recorded with a bound of an hour: only the stop can end the wait.
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent(bound=3600), age=0))
         asking = asyncio.ensure_future(ask(claim, INPUT))
         await until(lambda: len(clock.asked) == 1)
         claim.running.stop.set()
-        return claim, await asyncio.wait_for(asking, 5)
+        await asyncio.wait({asking}, timeout=5)
+        if not asking.done():
+            asking.cancel()
+            return claim, None
+        return claim, asking.result()
 
     claim, answered = in_loop(scenario)
+    assert answered is not None, "the call still waits after the stop"
     assert answered.status == 503
     assert (fake.checks, fake.runs, claim.writer.steps, claim.state.refusals) == ([], [], [], 0)
 
@@ -1418,3 +1432,169 @@ def test_a_claim_that_ends_while_the_body_is_read_starts_no_call(clock: Clock) -
     claim, answered, tasks = in_loop(scenario)
     assert answered.status == 503
     assert (fake.checks, claim.writer.steps, tasks) == ([], [], 0)
+
+
+# A claim that a call has failed, or its budget has ended, starts nothing
+
+
+def test_a_failed_claim_starts_no_tool_call(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        claim.state.fail(StoreUnreachable("the store did not answer"))
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert answered.json["error"]["message"] == "the worker is ending the claim"
+    assert (answered.read, claim.state.refusals) == (False, 0)
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+def test_a_claim_failed_by_the_refusal_cap_starts_no_tool_call(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        for _ in range(REFUSAL_CAP):
+            await ask(claim, INPUT, name="Unknown")
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert str(claim.state.failure()) == REFUSAL_CAP_TEXT
+    assert (answered.status, claim.state.refusals) == (503, REFUSAL_CAP)
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+def test_a_claim_failed_during_the_check_writes_no_recovered_result(clock: Clock) -> None:
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        loop = asyncio.get_running_loop()
+
+        def fail_now() -> None:
+            error = StoreUnreachable("the store did not answer")
+            loop.call_soon_threadsafe(claim.state.fail, error)
+
+        fake.on_check = fail_now
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert len(fake.checks) == 1
+    assert (claim.writer.steps, fake.runs, claim.state.refusals) == ([], [], 0)
+
+
+def test_a_claim_failed_during_the_check_does_not_run_the_call_again(clock: Clock) -> None:
+    # The check says not done: the call would run again.
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        loop = asyncio.get_running_loop()
+
+        def fail_now() -> None:
+            error = StoreUnreachable("the store did not answer")
+            loop.call_soon_threadsafe(claim.state.fail, error)
+
+        fake.on_check = fail_now
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert len(fake.checks) == 1
+    assert (claim.writer.steps, fake.runs) == ([], [])
+
+
+def test_a_claim_failed_while_the_body_is_read_starts_no_call(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        held = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT, held=held))
+        await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
+        claim.state.fail(StoreUnreachable("the store did not answer"))
+        held.set()
+        return claim, await asking
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+# The input is parsed off the event loop
+
+
+class Recording(ThreadPoolExecutor):
+    """A check pool that records what it is given."""
+
+    def __init__(self) -> None:
+        super().__init__(1)
+        self.given: list[Any] = []
+
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        self.given.append(fn)
+        return super().submit(fn, *args, **kwargs)
+
+
+def test_the_input_is_parsed_in_the_check_processes(clock: Clock) -> None:
+    fake = Fake()
+    pool = Recording()
+
+    async def scenario() -> tuple[Answered, Answered]:
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
+        proxy = ModelProxy(PROVIDER, client=client, checks=pool, tools=RuntimeTools([fake.tool()]))
+        claim = a_claim(clock, fake.tool(), proxy=proxy)
+        return await ask(claim, INPUT), await ask(claim, b"[1]")
+
+    ran, refused = in_loop(scenario)
+    assert pool.given == [runtime_tools.checked_input, runtime_tools.checked_input]
+    assert (ran.status, refused.status) == (200, 400)
+    assert len(fake.runs) == 1
+
+
+class Broken(ThreadPoolExecutor):
+    def submit(self, fn: Any, /, *args: Any, **kwargs: Any) -> Any:
+        raise BrokenProcessPool("a check process died")
+
+
+def test_a_broken_check_pool_gets_a_fixed_400_and_no_step(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
+        tools = RuntimeTools([fake.tool()])
+        proxy = ModelProxy(PROVIDER, client=client, checks=Broken(1), tools=tools)
+        claim = a_claim(clock, fake.tool(), proxy=proxy)
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.json["error"]["message"] == "the input could not be checked"
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+def test_a_check_pool_that_broke_while_idle_is_made_anew_for_the_call(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Answered, bool]:
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
+        proxy = ModelProxy(PROVIDER, client=client, tools=RuntimeTools([fake.tool()]))
+        try:
+            await proxy.ready()
+            first = proxy.checks
+            assert isinstance(first, ProcessPoolExecutor)
+            for process in list(first._processes.values()):
+                process.kill()
+            await until(lambda: bool(first._broken))
+            claim = a_claim(clock, fake.tool(), proxy=proxy)
+            return await ask(claim, INPUT), proxy.checks is not first
+        finally:
+            await proxy.aclose()
+
+    answered, renewed = in_loop(scenario)
+    assert (answered.status, renewed) == (200, True)
+    assert len(fake.runs) == 1

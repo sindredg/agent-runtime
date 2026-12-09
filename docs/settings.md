@@ -49,7 +49,7 @@ flowchart LR
 | Variable | Default | Meaning |
 |---|---|---|
 | `NOTIFY_URL` | unset; the stack sets the fake receiver | Where a parked job's question is posted, exactly as given, never logged ([ADR 0029](adr/0029-notify-from-a-row-the-park-writes.md)). Unset, none is posted. |
-| `TRACKER_URL` | unset | The tracker `create_issue` talks to. Unset, the tool is not offered. |
+| `TRACKER_URL` | unset | The tracker `create_issue` talks to, for `agent` jobs and as a runtime tool for `claude_code` jobs. Unset, the tool is not offered. |
 | `TRACKER_KIND` | `fake` | `fake` for the fake tracker, `gitea` for Gitea |
 | `TRACKER_REPO` | unset | Gitea only: the repository, as `owner/name` |
 | `TRACKER_TOKEN` | unset | Gitea only: a token with `write:issue` and `read:user`. The check counts only its user's issues. |

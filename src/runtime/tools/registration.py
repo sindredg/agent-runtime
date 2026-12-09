@@ -23,6 +23,10 @@ from runtime.tools.base import Tool
 from runtime.tools.sandboxed import SandboxTool
 
 GROUP = "agent_runtime.tools"
+# The longest bound a tool may name, in seconds. A repeat waits that long and
+# holds one of the claim's two slots meanwhile: it must end before the CLI
+# gives up (110 s), under the Bash tool's own limit (120 s).
+MAX_BOUND = 100.0
 # The CLI's word for the list of tools: no tool can have it.
 LISTING = "list"
 # The names the route takes: the last part of its path.
@@ -77,6 +81,11 @@ def load_tools(env: Mapping[str, str], points: Iterable[EntryPoint]) -> tuple[To
                 raise ToolsRefused(f"{where} offers {shown}, a name another tool has")
             if tool.ends_within is None:
                 raise ToolsRefused(f"{where} offers {shown} without ends_within")
+            if tool.ends_within > MAX_BOUND:
+                raise ToolsRefused(
+                    f"{where} offers {shown} with ends_within over {MAX_BOUND:g} s:"
+                    " the CLI gives up first"
+                )
             if tool.needs_approval:
                 raise ToolsRefused(
                     f"{where} offers {shown}, which needs approval: nobody can approve it"

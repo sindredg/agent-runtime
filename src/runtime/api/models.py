@@ -26,7 +26,8 @@ UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
     },
     JobKind.CLAUDE_CODE: {
         "system": "the coding agent writes its own system prompt",
-        "needs_approval": "the runtime does not gate the coding agent's built-in tools",
+        "needs_approval": "the runtime does not gate the coding agent's built-in tools or its"
+        " runtime tools",
         "scope": "the coding agent's container reaches only its worker's model port: a scope has"
         " nothing to open",
     },

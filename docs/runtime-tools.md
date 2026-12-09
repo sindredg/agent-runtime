@@ -22,7 +22,8 @@ EOF
 
 - It prints the result. Exit status 0 is a result, 1 an error result, 2 a
   refusal or a failed call, with the status on stderr.
-- It gives up after 110 s, under the Bash tool's 120 s.
+- It gives up after 110 s, under the Bash tool's 120 s. A tool's
+  `ends_within` is at most 100 s, so a repeat's wait ends first.
 - It uses `perl-base` only: the image has no curl and no Python.
 
 ## The routes
@@ -42,7 +43,7 @@ the claim's token.
    and underscores, and a tool the worker offers.
 3. At most 2 tool calls at once per claim, apart from the model calls.
 4. The body, up to 64 KiB within 30 s. It is parsed as the model proxy
-   parses one, and must be an object the step log can store.
+   parses one, in its check processes, and must be an object the log can store.
 5. The key: SHA-256 of the name and the input, in a canonical JSON form.
    `operation_id` is the job's id and the key's first 32 hex digits.
 6. One call per key at a time. A stored success is answered as it is.
@@ -61,7 +62,8 @@ answer, not the steps: the same call again gets it.
 | A result that is not an error | That result. The check is not asked. |
 | An intent with no result, or an error result | After the call's `ends_within` from its intent, by the database clock: the tool's check |
 
-The check's answer:
+An idempotent tool runs again without a check. A tool with no check gets
+the fixed error of "cannot tell". The check's answer:
 
 - **Done**: its result, as a `tool_result` with `recovered: true`.
 - **Not done**: a new intent, and the tool runs.
@@ -69,16 +71,16 @@ The check's answer:
   happened; nothing was sent". No step. Nobody is asked. It counts as a
   refusal, so a loop of them ends the claim.
 
-The coding agent does not send an interrupted call again on its own: on a
-resume it gets an error for it. The skill tells the model to send the same
-input again, and a test pins that the result then comes from the log.
+On a resume the coding agent gets an error for an interrupted call, and
+does not send it again itself. The skill tells the model to send it again.
 
 ## Refusals
 
 | Status | When | Counted |
 |---|---|---|
 | 401, 400, 503 | As for a model call: a token no claim holds, the claim's end | As there |
-| 404 | An unknown path, or a name that is not a tool | Yes |
+| 503 | A claim that a call has failed, or refused for its budget | No |
+| 404 | A path under the route that names no tool | Yes |
 | 405 | `GET` for a call, or another method for the list | Yes |
 | 400 | A header outside printable ASCII, or a body that is not a JSON object the log can store | Yes |
 | 413, 408 | A body over 64 KiB, or not read within 30 s | Yes |
@@ -112,15 +114,15 @@ A Python package names a factory in the entry point group
 `agent_runtime.tools`. The factory takes the worker's settings and returns
 its tools. The runtime's own is `create_issue`, offered when the tracker is set.
 
-A worker refuses to start on a factory that raises, a tool that runs in a
-sandbox, a name another tool has, `list` (the CLI's word), or a name that
-does not match, a tool without `ends_within`, and one that needs approval.
-Only a worker whose `WORKER_KINDS` names `claude_code` loads them.
+A worker refuses to start on a factory that raises, a sandbox tool, a name
+another tool has, `list` (the CLI's word), or a name that does not match,
+a tool without `ends_within` or with one over 100 s, and one that needs
+approval. Only a worker whose `WORKER_KINDS` names `claude_code` loads them.
 
 What a tool's author is trusted with:
 
-- An entry point is the operator's code. Its factory gets the worker's whole
-  environment, secrets included.
+- An entry point is the operator's code, and every installed one is offered:
+  there is no allowlist. Its factory gets the worker's whole environment.
 - A tool gets the workspace's path, which the job writes. It must read it
   without following links.
 - The route does not enforce `input_schema`: the tool checks its input.
@@ -128,20 +130,17 @@ What a tool's author is trusted with:
 
 ## The tests
 
-- `tests/unit/test_runtime_tools.py`: the route, the key, the repeat, the
-  refusals and the registration, against a fake tool. The CLI: `test_runtime_tool_cli.py`.
-- `tests/integration/test_runtime_tools.py`: the real image on the fake
-  provider. One issue through the CLI, and its repeat; a worker stopped at
-  each tool failpoint, with one issue after the takeover; a token of an
-  ended claim gets 401.
+`tests/unit/test_runtime_tools.py` and `test_runtime_tool_cli.py` run against a fake
+tool; `tests/integration/test_runtime_tools.py` runs the real image on the fake provider.
 
 ## Limits
 
 - Two calls with the same input are one. The key guards a retry; it does
   not limit calls: other input is another call.
-- A check that cannot tell gets no person: the call fails, and the model
-  can try again later.
 - Every job of the worker gets every tool. A job cannot name its tools.
+- `create_issue` posts any text the job gives under the worker's tracker
+  token: up to 100 issues per job, with no limit per worker. Its readers
+  should treat that text as untrusted.
 - A tool still running at the claim's end runs on in its thread. Its result
   is dropped; the next claim asks the check.
 - "Not done" from a check, and the bound a tool names, are the tool's

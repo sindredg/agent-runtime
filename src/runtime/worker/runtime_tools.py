@@ -30,7 +30,8 @@ import hashlib
 import json
 import logging
 import time
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -130,6 +131,42 @@ def parse_input(raw: bytes) -> dict[str, Any]:
     except InvalidPayload:
         raise _invalid("the input holds a value the runtime cannot store") from None
     return value
+
+
+def checked_input(raw: bytes) -> tuple[str, Any]:
+    """parse_input in a check process: ("ok", the input) or ("refused", why).
+
+    Only plain data comes back. Any other error is ("failed", its type).
+    """
+    try:
+        return ("ok", parse_input(raw))
+    except Refused as refused:
+        return ("refused", refused.message)
+    except Exception as error:
+        return ("failed", type(error).__name__)
+
+
+# Runs a function in the proxy's check processes: ModelProxy.off_loop.
+OffLoop = Callable[..., Awaitable[Any]]
+
+
+def _ending(state: ClaimState) -> Refused | None:
+    """The refusal for a claim that starts no tool call, or None.
+
+    As for a model call, except that a claim refused for its budget, or failed by
+    one of its calls, gets 503, not counted: it is being torn down.
+    """
+    if state.over_budget.done():
+        return _torn_down()
+    if (ended := state.ended()) is not None:
+        return ended
+    if state.failure() is not None:
+        return _torn_down()
+    return None
+
+
+def _torn_down() -> Refused:
+    return Refused(503, "api_error", "the worker is ending the claim", counted=False)
 
 
 def _answer(result: ToolResult) -> Reply:
@@ -272,6 +309,7 @@ class RuntimeTools:
         headers: dict[str, str],
         receive: Receive,
         send: Send,
+        off_loop: OffLoop,
     ) -> None:
         """One request on the route, for the claim of its token."""
         claim = state.tools
@@ -279,8 +317,8 @@ class RuntimeTools:
         try:
             if claim is None:
                 raise Refused(404, "not_found_error", "no runtime tools here")
-            # A claim that cannot call the model starts no tool call either.
-            if (ended := state.ended()) is not None:
+            # A claim that is ending, or that a call has failed, starts no tool call.
+            if (ended := _ending(state)) is not None:
                 raise ended
             if not all(_printable(value) for value in headers.values()):
                 raise _invalid("a request header holds a byte outside printable ASCII")
@@ -313,7 +351,8 @@ class RuntimeTools:
         try:
             try:
                 raw = await _read_body(receive, headers, MAX_INPUT)
-                value = parse_input(raw)
+                # Off the event loop, as a model call's body: within this call's slot.
+                value = await _parsed(state, off_loop, raw)
             except Refused as refused:
                 await _send_reply(send, self._refuse(state, refused))
                 return
@@ -322,7 +361,7 @@ class RuntimeTools:
             # Checked again with no wait before the spawn: a claim that began
             # to end while the body was read starts no call (close() waits only
             # for the tasks it saw).
-            if (ended := state.ended()) is not None:
+            if (ended := _ending(state)) is not None:
                 await _send_reply(send, self._refuse(state, ended))
                 return
             job_id = state.running.job.id
@@ -421,6 +460,9 @@ class RuntimeTools:
             extra["reason"] = found.reason
         log.info(CHECKED_LINE, extra=extra)
         if isinstance(found, Recovered):
+            # The claim may have begun to end during the check.
+            if (ended := _ending(state)) is not None:
+                raise ended
             claim.take()
             await claim.write(
                 StepKind.TOOL_RESULT,
@@ -446,7 +488,7 @@ class RuntimeTools:
         """Write the intent, run the tool, write the result."""
         running = state.running
         # A claim that is ending starts nothing: no intent is left behind.
-        if (ended := state.ended()) is not None:
+        if (ended := _ending(state)) is not None:
             raise ended
         claim.take()
         running.lease.check()
@@ -476,6 +518,24 @@ class RuntimeTools:
         await claim.write(StepKind.TOOL_RESULT, payload)
         claim.failpoints.hit("after_tool_result", takeovers=takeovers, tool=call.name)
         return result
+
+
+async def _parsed(state: ClaimState, off_loop: OffLoop, raw: bytes) -> dict[str, Any]:
+    """The call's input, parsed in a check process. Raises Refused (400)."""
+    try:
+        outcome, found = await off_loop(checked_input, raw)
+    except BrokenProcessPool:
+        outcome, found = "failed", "BrokenProcessPool"
+    if outcome == "ok":
+        value: dict[str, Any] = found
+        return value
+    if outcome == "refused":
+        raise _invalid(found)
+    log.warning(
+        "runtime tool input check failed",
+        extra={"job_id": state.running.job.id, "error_type": found},
+    )
+    raise _invalid("the input could not be checked")
 
 
 async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolResult:

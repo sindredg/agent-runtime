@@ -6,8 +6,13 @@ coding agent's image runs it under perl-base.
 """
 
 import json
+import os
+import signal
+import socket
+import struct
 import subprocess
 import threading
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -35,6 +40,8 @@ class Stand:
     answer: bytes = b'{"content": "done", "is_error": false}'
     # Set: the server holds its answer until the test ends.
     hang: threading.Event | None = None
+    # Set: the server answers once it is set.
+    release: threading.Event | None = None
     # Bytes the content-length claims beyond the answer sent: a cut answer.
     missing: int = 0
     seen: list[Seen] = field(default_factory=list)
@@ -55,6 +62,8 @@ def stand() -> Iterator[Stand]:
                 # The CLI has given up by the time this ends: nothing is sent.
                 found.hang.wait(10)
                 return
+            if found.release is not None:
+                found.release.wait(10)
             self.send_response(found.status)
             self.send_header("content-type", "application/json")
             self.send_header("content-length", str(len(found.answer) + found.missing))
@@ -74,8 +83,9 @@ def stand() -> Iterator[Stand]:
     try:
         yield found
     finally:
-        if found.hang is not None:
-            found.hang.set()
+        for event in (found.hang, found.release):
+            if event is not None:
+                event.set()
         server.shutdown()
         server.server_close()
 
@@ -209,3 +219,77 @@ def test_an_input_of_64_kib_is_sent(stand: Stand) -> None:
     assert ran.returncode == 0, ran.stderr
     (seen,) = stand.seen
     assert seen.body == sent
+
+
+def test_a_sigpipe_does_not_end_the_cli(stand: Stand) -> None:
+    stand.release = threading.Event()
+    environment = {"ANTHROPIC_BASE_URL": stand.url, "ANTHROPIC_API_KEY": TOKEN}
+    running = subprocess.Popen(  # noqa: S603 - a fixed program and the test's own arguments
+        ["perl", str(CLI), "note"],  # noqa: S607 - perl from PATH, as in the image
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        env=environment,
+    )
+    assert running.stdin is not None
+    running.stdin.write(b"{}")
+    running.stdin.close()
+    deadline = time.monotonic() + 10
+    while not stand.seen and time.monotonic() < deadline:
+        time.sleep(0.01)
+    # As a send to a closed connection raises it.
+    os.kill(running.pid, signal.SIGPIPE)
+    time.sleep(0.2)
+    stand.release.set()
+    out, err = running.communicate(timeout=30)
+
+    assert (running.returncode, out) == (0, b"done\n"), err
+
+
+NOT_FOUND = b'{"type": "error", "error": {"type": "not_found_error", "message": "no such tool"}}'
+
+
+def refuse_unread(listener: socket.socket) -> None:
+    """Answer 404 once the request's headers are in, and reset the connection unread."""
+    conn, _ = listener.accept()
+    data = b""
+    while b"\r\n\r\n" not in data:
+        data += conn.recv(1024)
+    conn.sendall(
+        b"HTTP/1.1 404 Not Found\r\ncontent-type: application/json\r\ncontent-length: "
+        + str(len(NOT_FOUND)).encode()
+        + b"\r\nconnection: close\r\n\r\n"
+        + NOT_FOUND
+    )
+    conn.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    conn.close()
+
+
+def test_a_refusal_before_the_body_is_read_is_reported_with_its_status() -> None:
+    """The route refuses a large body unread. The send can fail then; the answer came first.
+
+    Whether the send fails depends on timing, so the call is made 30 times.
+    """
+    seen: dict[tuple[int, bytes], int] = {}
+    for _ in range(30):
+        with socket.socket() as listener:
+            # A small window: the send of a large body fails more often.
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            serving = threading.Thread(target=refuse_unread, args=(listener,))
+            serving.start()
+            port = listener.getsockname()[1]
+            ran = subprocess.run(  # noqa: S603 - a fixed program and the test's own arguments
+                ["perl", str(CLI), "note"],  # noqa: S607 - perl from PATH, as in the image
+                input=b"x" * (64 * 1024),
+                capture_output=True,
+                env={"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{port}", "ANTHROPIC_API_KEY": TOKEN},
+                timeout=30,
+                check=False,
+            )
+            serving.join(10)
+        key = (ran.returncode, ran.stderr)
+        seen[key] = seen.get(key, 0) + 1
+
+    assert seen == {(2, b"runtime-tool: status 404: no such tool\n"): 30}

@@ -1184,7 +1184,7 @@ class ModelProxy:
             await _send_reply(send, _refusal(Refused(401, "authentication_error", "unknown key")))
             return
         if tools is not None:
-            await tools.serve(state, scope, headers, receive, send)
+            await tools.serve(state, scope, headers, receive, send, self.off_loop)
             return
         try:
             if (refused := state.ended()) is not None and refused.status == 401:
@@ -1294,6 +1294,27 @@ class ModelProxy:
             extra={"job_id": state.running.job.id, "error_type": text},
         )
         raise _invalid("the request body could not be checked")
+
+    async def off_loop[T](self, work: Callable[..., T], *args: Any) -> T:
+        """`work(*args)` in a check process, off the event loop. Raises BrokenProcessPool.
+
+        A broken pool is made anew. A cancel cancels the work if it has not started.
+        """
+        pool = self.checks
+        try:
+            try:
+                submitted = pool.submit(work, *args)
+            except BrokenProcessPool:
+                pool = self._rebuilt(pool)
+                submitted = pool.submit(work, *args)
+            try:
+                return await asyncio.shield(asyncio.wrap_future(submitted))
+            except asyncio.CancelledError:
+                submitted.cancel()
+                raise
+        except BrokenProcessPool:
+            self._rebuilt(pool)
+            raise
 
     def _rebuilt(self, broken: Executor) -> Executor:
         """A new pool in place of `broken`, once; a given pool is kept."""

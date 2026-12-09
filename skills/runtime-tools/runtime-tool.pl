@@ -59,6 +59,9 @@ if ($token !~ /\A[\x21-\x7e]+\z/) {
     give_up('ANTHROPIC_API_KEY is not set');
 }
 
+# A route that refuses before it reads the body closes the connection: the
+# send fails with EPIPE, and the answer it sent first is still read.
+local $SIG{PIPE} = 'IGNORE';
 local $SIG{ALRM} = sub { give_up("no answer within $LIMIT s") };
 alarm $LIMIT;
 
@@ -84,12 +87,12 @@ $request .= "Host: $host:$port\r\nAuthorization: Bearer $token\r\nConnection: cl
 if (!$list) {
     $request .= "Content-Type: application/json\r\nContent-Length: " . length($body) . "\r\n";
 }
-print {$socket} "$request\r\n$body" or give_up('cannot send the request');
+my $sent = print {$socket} "$request\r\n$body";
 
 my $answer = do { local $/ = undef; <$socket> };
 close $socket;
 if (!defined $answer || $answer !~ m{\AHTTP/1\.[01] ([0-9]{3})[^\r\n]*\r\n(.*?)\r\n\r\n(.*)\z}s) {
-    give_up('the connection closed without an answer');
+    give_up($sent ? 'the connection closed without an answer' : 'cannot send the request');
 }
 my ($status, $head, $content) = ($1, $2, $3);
 if ($head =~ /^content-length:\s*([0-9]+)\s*$/im) {

@@ -115,7 +115,7 @@ def one_job(workers: Workers, model: str, seconds: float = 300) -> Run:
     return on_workers(workers, body)
 
 
-# T1: one call through the CLI
+# One call through the CLI
 
 
 def test_a_job_opens_one_issue_through_the_cli_and_its_repeat_gets_the_same_result(
@@ -136,7 +136,7 @@ def test_a_job_opens_one_issue_through_the_cli_and_its_repeat_gets_the_same_resu
     assert checks(workers, ran.job.id) == []
 
 
-# T2: a worker stopped at each tool failpoint
+# A worker stopped at each tool failpoint
 
 
 @pytest.mark.parametrize("point", POINTS)
@@ -174,7 +174,7 @@ def test_a_worker_stopped_at_a_tool_failpoint_leaves_one_issue_and_the_repeat_ge
         assert [line["decision"] for line in checked] == ["rerun"]
 
 
-# T3: the token of a claim that is over
+# The token of a claim that is over
 
 
 def worker_path(workers: Workers) -> tuple[str, str, int]:

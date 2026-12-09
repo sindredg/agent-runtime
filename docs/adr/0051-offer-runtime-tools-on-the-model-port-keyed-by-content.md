@@ -35,7 +35,7 @@ interrupted Bash call comes back as an error. The model has to send it again.
   takeover the tool's check, no earlier than its bound
   ([0025](0025-a-tool-in-the-worker-names-how-long-its-request-can-arrive.md)).
 - Tools register through a Python entry point. Only tools in the worker
-  that name a bound and need no approval are offered.
+  that name a bound of at most 100 s and need no approval are offered.
 
 ## Consequences
 
@@ -48,6 +48,7 @@ interrupted Bash call comes back as an error. The model has to send it again.
 - Two identical calls that were meant as two changes are one. The key
   guards a retry and limits nothing: other input is another call.
 - An entry point is the operator's code, with the worker's whole
-  environment. A tool reads a path the job writes, checks its own input,
-  and its bound and check are its own claims.
+  environment, and every installed one is offered: there is no allowlist.
+  A tool reads a path the job writes, checks its own input, and its bound
+  and check are its own claims.
 - Details and limits: [Runtime tools](../runtime-tools.md).
