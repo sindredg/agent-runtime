@@ -1509,20 +1509,24 @@ def test_a_claim_failed_during_the_check_does_not_run_the_call_again(clock: Cloc
 
 
 def test_a_claim_failed_while_the_body_is_read_starts_no_call(clock: Clock) -> None:
-    fake = Fake()
+    # A repeat of an error result: it would ask the check, which a first run does not.
+    fake = Fake(check_answer=ToolResult("noted, found"))
 
     async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(clock, fake.tool())
+        steps = earlier(intent(), result("the tracker did not answer", is_error=True))
+        claim = a_claim(clock, fake.tool(), steps=steps)
         held = asyncio.Event()
         asking = asyncio.ensure_future(ask(claim, INPUT, held=held))
         await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
         claim.state.fail(StoreUnreachable("the store did not answer"))
         held.set()
-        return claim, await asking
+        answered = await asking
+        await asyncio.sleep(0.1)
+        return claim, answered
 
     claim, answered = in_loop(scenario)
     assert answered.status == 503
-    assert (fake.runs, claim.writer.steps) == ([], [])
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
 
 
 # The input is parsed off the event loop
