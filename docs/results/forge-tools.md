@@ -52,7 +52,7 @@ the named tests run once. Each failed, and passed again once restored.
 | The skip of `.home` and `.runtime` | The job through the CLI | `.home` on the branch |
 
 The snapshot's refusals, the checks' answers, the answer bound and the fake's
-record were each removed in the unit tests too: 42 removals, each caught.
+record were each removed in the unit tests too: 40 removals, each caught.
 
 ## On Gitea
 
