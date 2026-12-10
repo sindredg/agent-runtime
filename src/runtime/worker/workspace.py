@@ -2,6 +2,7 @@
 
 import errno
 import os
+import re
 import shutil
 import stat
 from collections.abc import Mapping, Sequence
@@ -103,6 +104,17 @@ def open_workspace(root: Path, job_id: UUID) -> int:
     return os.open(path, OPEN_DIRECTORY)
 
 
+# A directory `_clear_name` moves aside: `.<name>.<32 hex digits>.old`.
+_ASIDE_END = ".old"
+_ASIDE = re.compile(rf"\.(.+)\.[0-9a-f]{{32}}{re.escape(_ASIDE_END)}")
+
+
+def moved_aside(name: str) -> str | None:
+    """The name a directory had before `_clear_name` moved it aside to `name`, or None."""
+    found = _ASIDE.fullmatch(name)
+    return found.group(1) if found else None
+
+
 def _clear_name(parent_fd: int, name: str) -> None:
     """Free `name` in the open directory, without following it.
 
@@ -115,7 +127,7 @@ def _clear_name(parent_fd: int, name: str) -> None:
     except FileNotFoundError:
         return
     if stat.S_ISDIR(info.st_mode):
-        aside = f".{name}.{uuid4().hex}.old"
+        aside = f".{name}.{uuid4().hex}{_ASIDE_END}"
         os.rename(name, aside, src_dir_fd=parent_fd, dst_dir_fd=parent_fd)
     else:
         os.unlink(name, dir_fd=parent_fd)

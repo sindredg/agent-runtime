@@ -5,8 +5,9 @@ tools put one deadline on a whole call, counted from before its intent
 (ADR 0025), and one on a whole check. Past it the request is cancelled and
 its connection reset (`runtime.tools.trackers.given_up_at_once`).
 
-Every answer is read as a stream, at most MAX_ANSWER bytes after any
-decoding; a longer one is an unclear answer. Only the tools' own texts
+Every answer is asked uncompressed. One sent with any other
+`Content-Encoding` is refused before its body is read, and one longer than
+MAX_ANSWER bytes is cut off at the bound: both are unclear answers. Only the tools' own texts
 leave here: never Gitea's body, a URL or the token.
 """
 
@@ -43,6 +44,10 @@ class TooLong(ValueError):
     """An answer longer than MAX_ANSWER: unclear, as one that is not JSON."""
 
 
+class Encoded(ValueError):
+    """An answer sent compressed although asked uncompressed: unclear, its body unread."""
+
+
 @dataclass(frozen=True, slots=True)
 class Answer:
     """The status and the body of one answer, read in full within the bound."""
@@ -58,10 +63,13 @@ class Answer:
 async def fetch(http: httpx2.AsyncClient, method: str, url: str, **sent: Any) -> Answer:
     """Send one request and read its answer as a stream, at most MAX_ANSWER bytes.
 
-    Raises TooLong past the bound, counted after decoding, so a compressed
-    answer cannot grow past it either.
+    Raises Encoded for an answer with a `Content-Encoding` other than
+    identity, before its body is read: a compressed chunk can grow far past
+    the bound when it is decoded. Raises TooLong past the bound.
     """
     async with http.stream(method, url, **sent) as response:
+        if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+            raise Encoded("an answer sent compressed")
         chunks: list[bytes] = []
         size = 0
         async for chunk in response.aiter_bytes():

@@ -18,6 +18,8 @@ from forge_tools.push import push_tool
 from forge_tools.snapshot import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES, NotPushed, snapshot
 from runtime.tools.base import ToolCall, ToolResult
 from runtime.walk import Walk
+from runtime.worker import workspace as worker_workspace
+from runtime.worker.workspace import moved_aside
 
 INPUT = {"branch": "app/one", "message": "Add the app"}
 OPERATION = "job-1:0123456789abcdef"
@@ -97,6 +99,21 @@ def test_the_branch_equal_to_its_base_is_refused_and_main_is_unchanged(
     assert "`branch` must differ from `base`" in result.content
     assert forge.requests() == []
     assert forge.branches()["main"]["head"] == head
+
+
+def test_a_reserved_directory_the_worker_moved_aside_is_not_sent(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # The worker's own rename: `.runtime` and `.home` moved aside as it does.
+    top = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for name in (".runtime", ".home"):
+            worker_workspace._clear_name(top, name)
+    finally:
+        os.close(top)
+    aside = sorted(path.name for path in workspace.iterdir() if path.name.endswith(".old"))
+    assert [moved_aside(name) for name in aside] == [".home", ".runtime"]
+    assert [file.path for file in snapshot(workspace)] == ["app/main.py"]
 
 
 # Links and special files

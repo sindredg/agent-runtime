@@ -14,12 +14,14 @@ import pytest
 
 from fake_forge.app import USER
 from fake_forge_client import FORGE, TOKEN, URL, FakeForge
+from forge_tools import push as push_module
 from forge_tools import runtime_tools
 from forge_tools.config import ForgeConfig
 from forge_tools.forge import MAX_ANSWER
 from forge_tools.names import branch_problem
 from forge_tools.pull_request import pull_request_tool
 from forge_tools.push import FILES_LINE, push_tool
+from forge_tools.snapshot import snapshot
 from runtime.config import ConfigError
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
 from runtime.tools.registration import load_tools
@@ -115,6 +117,11 @@ def test_a_setting_that_does_not_fit_refuses_the_start(name: str, value: str, te
 
 def test_the_token_is_not_in_the_settings_repr() -> None:
     assert TOKEN not in repr(ForgeConfig.from_env(ENV))
+
+
+def test_the_token_is_not_in_the_forges_repr() -> None:
+    assert TOKEN not in repr(FORGE)
+    assert TOKEN not in str(FORGE)
 
 
 @pytest.mark.parametrize(
@@ -325,6 +332,54 @@ def test_a_full_page_of_commits_without_the_marker_is_unknown(
     assert check(push, call(workspace, PUSH)) is outcome
 
 
+def commits_hook(entry: dict[str, Any]) -> Any:
+    """A hook that lists `entry` as the branch's one commit."""
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if "/commits" in request.url.path:
+            return httpx2.Response(200, json=[entry])
+        return None
+
+    return hook
+
+
+def commit(message: str, author: Any) -> dict[str, Any]:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    return {"sha": sha, "commit": {"message": message}, "author": author}
+
+
+def test_a_marked_commit_of_the_user_without_the_files_line_is_unknown(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = commits_hook(commit(marked("m", OPERATION), {"login": USER}))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+
+
+def test_a_marked_commit_whose_author_gitea_cannot_match_is_not_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Gitea lists `author: null` for a commit email it matches to no user.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = commits_hook(commit(marked(f"m\n\n{FILES_LINE}1", OPERATION), None))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
+
+
+def test_a_marked_commit_of_the_user_named_in_another_case_is_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Gitea's user names ignore case: the check compares them in lower case.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    entry = commit(marked(f"m\n\n{FILES_LINE}1", OPERATION), {"login": USER.upper()})
+    forge.hook = commits_hook(entry)
+    assert check(push, call(workspace, PUSH)) == ToolResult(
+        f"pushed 1 files to app/one as {entry['sha'][:10]}"
+    )
+
+
 def test_the_pull_request_check_finds_the_call_and_answers_the_runs_result(
     forge: FakeForge, workspace: Path
 ) -> None:
@@ -525,6 +580,37 @@ def test_a_push_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Pa
     )
 
 
+def test_a_pull_request_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    _, pull = tools(forge, pull_within=0.3)
+    forge.delay = ("POST", 1.0)
+    started = time.monotonic()
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult(
+        "the forge did not answer within 0.3 s. The pull request may exist all the same.",
+        is_error=True,
+    )
+    assert time.monotonic() - started < 1.0
+    # The check was asked after the deadline: the pull request of the head and base.
+    assert [r.url.path for r in forge.seen if r.method == "GET"][-1].endswith("/pulls/main/app/one")
+
+
+def test_a_push_whose_workspace_is_read_too_late_sends_nothing(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(top: Path, within: float) -> Any:
+        files = snapshot(top, within)
+        time.sleep(0.4)
+        return files
+
+    monkeypatch.setattr(push_module, "snapshot", slow)
+    push, _ = tools(forge, push_within=0.3)
+    result = push.run(ToolCall(workspace, PUSH, OPERATION, 1, started=time.monotonic()))
+    assert result == ToolResult(
+        "not sent: the workspace was read too late to send within 0.3 s", is_error=True
+    )
+    assert forge.seen == []
+
+
 # Only the tools' own texts (P4)
 
 
@@ -639,3 +725,48 @@ def test_a_created_answer_over_the_bound_asks_the_check(forge: FakeForge, worksp
     result = pull.run(call(workspace, PULL))
     assert result.is_error
     assert "was not a pull request" in result.content
+
+
+class Unread(httpx2.AsyncByteStream):
+    """A body that records whether anything read it."""
+
+    def __init__(self) -> None:
+        self.read = False
+
+    async def __aiter__(self) -> Any:
+        self.read = True
+        yield gzip.compress(b"[]")
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "GZIP"])
+def test_an_answer_sent_compressed_is_refused_before_its_body_is_read(
+    forge: FakeForge, workspace: Path, encoding: str
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    body = Unread()
+
+    def compressed(request: httpx2.Request) -> httpx2.Response | None:
+        if "/commits" in request.url.path:
+            return httpx2.Response(200, headers={"Content-Encoding": encoding}, stream=body)
+        return None
+
+    forge.hook = compressed
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+    assert not body.read
+
+
+def test_a_created_answer_sent_compressed_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    small = gzip.compress(f'{{"commit": {{"sha": "{sha}"}}}}'.encode())
+
+    def compressed(request: httpx2.Request) -> httpx2.Response | None:
+        if "/contents" in request.url.path:
+            return httpx2.Response(201, content=small, headers={"Content-Encoding": "gzip"})
+        return None
+
+    forge.hook = compressed
+    result = push.run(call(workspace, PUSH))
+    assert result.is_error
+    assert "was not a commit" in result.content

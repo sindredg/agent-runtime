@@ -29,10 +29,9 @@ no part that starts with `.` or ends in `.lock`, not `HEAD`, and no `-` or
 
 ## The snapshot
 
-`push` reads the job's workspace as it is at the call, with the skill
-check's walk (`src/runtime/walk.py`): each entry opened relative to its
-parent, `lstat` before `open`, never through a link. `.home` and `.runtime`
-at the top are not sent, nor empty directories.
+`push` reads the workspace at the call with the skill check's walk
+(`src/runtime/walk.py`), never through a link. Not sent: `.home`, `.runtime`,
+the copies of them the worker moved aside, and empty directories.
 
 | Refused, nothing sent | Why |
 |---|---|
@@ -58,8 +57,11 @@ special file, a name, an unreadable entry, the depth. The others name none.
   and the marker line `agent-runtime operation-id: <id>`.
 - `POST /repos/{repo}/pulls`, the body ending with the same marker form.
 - Only the tool's own text is answered: never Gitea's body, a URL or the token.
-- An answer is read as a stream, at most 1 MiB after decoding. A longer one is
-  unclear: the run asks the check, and the check cannot tell.
+- Answers are asked uncompressed. One sent compressed is refused before its
+  body is read, and one over 1 MiB is cut off: both are unclear. The run then
+  asks the check, and the check cannot tell.
+- The commit message, title and body go to Gitea as the job wrote them. A
+  mention notifies its user, and `#N` cross-references another issue.
 
 | Gitea answers | `push` | `open_pull_request` |
 |---|---|---|
@@ -76,7 +78,7 @@ requests. Past that, or on an unclear answer, it cannot tell.
 
 | Tool | Asks | Done | Not done |
 |---|---|---|---|
-| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or none of fewer than 50 commits |
+| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or a list of under 50 commits without this call's |
 | `open_pull_request` | `GET pulls/<base>/<head>` | By the token's user, its body ending in the marker | 404, or another pull request |
 
 The commit's author is the token's user, as measured on Gitea 28.4.0. Done
@@ -105,11 +107,8 @@ Past 10,000 it answers 507 and counts the request as dropped.
 
 ## The tests
 
-- `tests/unit/test_forge_snapshot.py` and `test_forge_tools.py`: each
-  refusal, answer and check, the deadlines, and that no forge text leaks.
-- `tests/integration/test_forge_tools.py`: the real image on the fake, through
-  the CLI and at each failpoint ([results](results/forge-tools.md)).
-- `tests/lab/test_forge_tools.py`: both tools and their checks on Gitea 28.4.0.
+The unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
+`tests/integration/test_forge_tools.py`, and Gitea in `tests/lab`: [results](results/forge-tools.md).
 
 ## What the operator sets
 
@@ -117,7 +116,12 @@ Past 10,000 it answers 507 and counts the request as dropped.
   already on the base, and any outside CI the repository triggers, may run
   it with the secrets they hold. Use a repository whose CI runs no bot
   branch or pull request with secrets, or one without CI.
-- The refusal of workflow directories is defence in depth, not that boundary.
+- A CI that reads its pipeline from the pushed commit runs a file the job
+  wrote, under any name it looks for. The refusal of workflow directories
+  is defence in depth, not that boundary.
+- Protect the base and the default branch against the bot, so the forge
+  refuses a push to them as well as the tool.
+- No webhook or push mirror for the bot's branches that acts on their content.
 - `write:repository` covers the token user's whole account in Gitea. Use a
   bot user with write access to this one repository only.
 - An `http` `FORGE_URL` sends the token in clear: use `https` outside a lab.
@@ -142,4 +146,4 @@ Past 10,000 it answers 507 and counts the request as dropped.
   sent, escapes included.
 - A job may make 100 pushes of up to 32 MiB each: the forge holds them.
 - A push publishes what the agent wrote into the workspace, also what it
-  copied there. Only `.home` and `.runtime` themselves are skipped.
+  copied there. Only `.home`, `.runtime` and their moved-aside copies are skipped.

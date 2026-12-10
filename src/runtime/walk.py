@@ -16,7 +16,7 @@ import os
 import stat
 import threading
 import time
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Container, Sequence
 from dataclasses import dataclass, field
 
 from runtime.sandbox.workspace import OPEN_DIRECTORY
@@ -102,7 +102,7 @@ class Walk:
     # Refuse a file with setuid or setgid.
     plain_only: bool = True
     # Names at the top that the walk passes over without a look.
-    skip_top: Collection[str] = ()
+    skip_top: Container[str] = ()
     # Called with each entry's parts before it is looked at. Raises to refuse it.
     check_name: Callable[[tuple[str, ...]], None] | None = None
     entries: int = field(default=0, init=False)

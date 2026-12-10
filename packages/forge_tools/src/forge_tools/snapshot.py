@@ -3,7 +3,8 @@
 The walk is the skill check's (`runtime.walk`): every entry opened relative
 to its parent, `lstat` before `open`, only directories and regular files.
 The top-level names the runtime keeps for itself (`.home`, `.runtime`) are
-passed over. Empty directories are not sent: git keeps none.
+passed over, and so are the copies of them the worker moved aside
+(`runtime.worker.workspace.moved_aside`). Empty directories are not sent: git keeps none.
 
 Refused, with nothing sent: a link, a FIFO, a device or a socket anywhere;
 an entry the worker cannot read; a name that is not UTF-8, holds `\\` or a
@@ -36,6 +37,7 @@ from runtime.walk import (
     read_into,
     shown,
 )
+from runtime.worker.workspace import moved_aside
 
 # Files and directories, bytes of files, and levels below the top.
 MAX_ENTRIES = 10_000
@@ -50,6 +52,15 @@ WORKFLOWS = frozenset({".gitea", ".github", ".forgejo"})
 # Files that change how the forge shows or resolves the tree, at any depth.
 # Compared without case, as WORKFLOWS.
 GIT_FILES = frozenset({".gitattributes", ".gitmodules"})
+
+
+class _Skipped:
+    """The top-level names not sent: SKIPPED, and a copy of one the worker moved aside."""
+
+    def __contains__(self, name: object) -> bool:
+        if not isinstance(name, str):
+            return False
+        return name in SKIPPED or moved_aside(name) in SKIPPED
 
 
 class NotPushed(Exception):
@@ -118,7 +129,7 @@ def snapshot(workspace: Path, within: float = WALK_WITHIN) -> list[File]:
         max_depth=MAX_DEPTH,
         # The mode is not sent: every file is 100644 on the forge.
         plain_only=False,
-        skip_top=SKIPPED,
+        skip_top=_Skipped(),
         check_name=_check_name,
     )
     try:
