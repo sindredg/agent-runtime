@@ -10,7 +10,7 @@ work is in [Forge tools](../forge-tools.md).
 
 | | |
 |---|---|
-| Commit | `a51935d` on the branch that added the tools, 2026-12-09 |
+| Commit | `2ace947` on the branch that added the tools, 2026-12-10 |
 | Runs | `tests/integration/test_forge_tools.py` 3 times: 3 runs of each line below |
 | Workers | 2, started by the test, on the real image of the coding agent |
 | Provider and forge | The fake provider and the fake forge |
@@ -34,11 +34,10 @@ repeat of a push stopped after it ran was answered 32 s after its intent.
 
 ## The job through the CLI
 
-Tested, 3 of 3. A job writes an app, pushes it and opens a pull request
-through the CLI. Every file of the workspace is on the branch with its
-bytes, nothing of `.home` or `.runtime`, and the base's files stay. The
-pull request's body ends with the marker. The log has one intent and one
-result per call.
+Tested, 3 of 3. A job pushes an app and opens a pull request through the
+CLI. The branch holds every workspace file with its bytes and the base's
+files, nothing of `.home` or `.runtime`. The body ends with the marker, and
+the log has one intent and one result per call.
 
 ## Switched off
 
@@ -52,13 +51,11 @@ the named tests run once. Each failed, and passed again once restored.
 | The check of `open_pull_request` | `after_tool_intent`, `after_tool_ran` | The same |
 | The skip of `.home` and `.runtime` | The job through the CLI | `.home` on the branch |
 
-The snapshot's refusals and the checks' answers were each removed in the
-unit tests too: 28 removals, each caught.
+The snapshot's refusals, the checks' answers, the answer bound and the fake's
+record were each removed in the unit tests too: 42 removals, each caught.
 
 ## On Gitea
 
-Tested once, with `make lab` on Gitea 28.4.0 at the same commit. The tools,
-built from the lab worker's settings, pushed 2 files and opened one pull
-request. Each check found its call with the run's result, and said "not done"
-for a call that never ran. Gitea held one branch and one pull request
-([Lab demo](../lab-demo.md)).
+Tested once, `make lab` on Gitea 28.4.0 at the same commit. The tools pushed
+3 files, an empty one among them, and opened a pull request. Each check found
+its call, and said "not done" for a call that never ran ([Lab demo](../lab-demo.md)).
