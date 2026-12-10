@@ -143,3 +143,44 @@ def test_clear_starts_over(client: TestClient) -> None:
     assert set(heads(client)) == {"main"}
     assert client.get("/_fake/requests").json() == []
     assert client.get("/_fake/pulls").json() == []
+
+
+def recorded(client: TestClient) -> list[tuple[str, int, str | None]]:
+    return [
+        (r["route"], r["status"], r["operation_id"]) for r in client.get("/_fake/requests").json()
+    ]
+
+
+def test_a_create_request_it_cannot_read_is_recorded_with_its_status(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pull = {"head": "x", "base": "main", "title": "t", "body": "b"}
+    client.post(f"{REPO}/contents", json=change("x"))
+    client.post(f"{REPO}/pulls", json=pull)
+    client.post(f"{REPO}/pulls", json={"head": "x"}, headers=AUTH)
+    client.post(f"{REPO}/contents", content=b"{", headers=AUTH)
+    monkeypatch.setattr("fake_forge.app.MAX_REQUEST", 10)
+    client.post(f"{REPO}/contents", json=change("y"), headers=AUTH)
+    client.post(f"{REPO}/pulls", json=pull, headers=AUTH)
+    assert recorded(client) == [
+        ("contents", 401, None),
+        ("pulls", 401, None),
+        ("pulls", 422, None),
+        ("contents", 422, None),
+        ("contents", 413, None),
+        ("pulls", 413, None),
+    ]
+
+
+def test_past_its_bound_a_create_request_is_refused_and_counted_as_dropped(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("fake_forge.app.MAX_REQUESTS", 1)
+    pull = {"head": "x", "base": "main", "title": "t", "body": "b"}
+    assert client.post(f"{REPO}/contents", json=change("x"), headers=AUTH).status_code == 201
+    assert client.post(f"{REPO}/pulls", json=pull, headers=AUTH).status_code == 507
+    assert client.post(f"{REPO}/contents", json=change("y")).status_code == 507
+    listed = client.get("/_fake/requests")
+    assert len(listed.json()) == 1
+    assert listed.headers["X-Fake-Dropped"] == "2"
+    assert set(heads(client)) == {"main", "x"}

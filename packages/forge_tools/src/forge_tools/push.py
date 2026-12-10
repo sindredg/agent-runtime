@@ -26,6 +26,7 @@ from forge_tools.forge import (
     SENDABLE_ID,
     Forge,
     ask,
+    fetch,
     same_user,
     time_left,
     user,
@@ -113,7 +114,7 @@ def push_tool(
         # One deadline for the whole request. Past it the request is
         # cancelled and its connection reset: what was not sent yet is dropped.
         async with asyncio.timeout(within), forge.client(transport) as http:
-            response = await http.post(f"/repos/{forge.repo}/contents", json=sent)
+            response = await fetch(http, "POST", f"/repos/{forge.repo}/contents", json=sent)
             return response.status_code, response.json() if response.status_code == 201 else None
 
     def run(call: ToolCall) -> ToolResult:
@@ -156,9 +157,12 @@ def push_tool(
             except ValueError, LookupError, TypeError:
                 return look_up(call, "the forge's answer was not a commit")
         if status == 422:
+            # Gitea 28.4.0 answers 422 for a branch that exists, and for a path
+            # that is a file on one side and a directory on the other.
             return ToolResult(
-                f"not pushed: the forge refused the branch {branch!r} (422); it may exist"
-                " already. A new push needs a new branch.",
+                f"not pushed: the forge refused the push (422). The branch {branch!r} may"
+                " exist already, or a path may be a file in the base and a directory in the"
+                " workspace, or the reverse. A new push needs a new branch.",
                 is_error=True,
             )
         if status == 404:
@@ -182,8 +186,9 @@ def push_tool(
 
         The branch missing: not done. Found, with a commit by the token's
         user whose message ends with this call's marker among its latest
-        COMMITS: done, with the run's result. Found without one: not done;
-        the forge refuses the branch again anyway. Anything else: unknown.
+        COMMITS: done, with the run's result. Found without one, on a page
+        shorter than COMMITS: not done; the forge refuses the branch again
+        anyway. A full page without one, or anything else: unknown.
         """
         parsed = _parsed(call.input)
         if isinstance(parsed, str) or not SENDABLE_ID.fullmatch(call.operation_id):
@@ -193,12 +198,14 @@ def push_tool(
 
         async def find(http: httpx2.AsyncClient) -> CheckAnswer:
             login = await user(http)
-            head = await http.get(f"/repos/{forge.repo}/branches/{branch}")
+            head = await fetch(http, "GET", f"/repos/{forge.repo}/branches/{branch}")
             if head.status_code == 404:
                 return CheckOutcome.NOT_DONE
             if head.status_code != 200:
                 return CheckOutcome.UNKNOWN
-            listed = await http.get(
+            listed = await fetch(
+                http,
+                "GET",
                 f"/repos/{forge.repo}/commits",
                 params={
                     "sha": branch,
@@ -225,6 +232,9 @@ def push_tool(
                 if count is None:
                     return CheckOutcome.UNKNOWN
                 return _pushed(count, branch, _sha({"commit": entry}))
+            if len(entries) >= COMMITS:
+                # A full page: the call's commit may be on the next one.
+                return CheckOutcome.UNKNOWN
             return CheckOutcome.NOT_DONE
 
         return ask(forge, transport, check_within, find)

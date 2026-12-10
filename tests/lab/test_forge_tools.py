@@ -5,7 +5,8 @@ FORGE_TOKEN, as a worker of `claude_code` jobs would, and runs them on a
 temporary workspace in its container: one push and one pull request. Then
 it asks each call's check as after an interruption, and for a call that
 never ran. The token never leaves the worker. What Gitea holds is read with
-the admin login.
+the admin login, which closes the pull request and deletes the branch at the
+end, so a kept volume does not grow.
 
 The end-to-end path through the coding agent's CLI runs on the fake forge
 (`tests/integration/test_forge_tools.py`).
@@ -34,6 +35,7 @@ with tempfile.TemporaryDirectory() as top:
     workspace = Path(top)
     (workspace / "app").mkdir()
     (workspace / "app" / "hello.py").write_text("print('hello')\\n")
+    (workspace / "app" / "__init__.py").write_bytes(b"")
     (workspace / "logo.bin").write_bytes(bytes(range(256)))
     (workspace / ".home").mkdir()
     (workspace / ".home" / "session").write_text("not pushed\\n")
@@ -74,31 +76,35 @@ def test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_a
         say(f"{name}: {answer}")
 
     repo = f"/repos/{ADMIN}/{REPO}"
-    head = lab.gitea.get(f"{repo}/branches/{branch}").raise_for_status().json()["commit"]["id"]
-    tree = lab.gitea.get(f"{repo}/git/trees/{head}", params={"recursive": "true"}).json()
-    paths = sorted(entry["path"] for entry in tree["tree"] if entry["type"] == "blob")
-    hello = lab.gitea.get(f"{repo}/contents/app/hello.py", params={"ref": branch}).json()
-    branches = [
-        entry["name"]
-        for entry in lab.gitea.get(f"{repo}/branches", params={"limit": 50}).json()
-        if entry["name"].startswith(branch)
-    ]
-    pulls = lab.gitea.get(f"{repo}/pulls", params={"state": "all", "limit": 50}).json()
-    ours = [pull for pull in pulls if pull["head"]["ref"] == branch]
-    say(f"Gitea: branches {branches}, pull requests {[p['number'] for p in ours]}, files {paths}")
+    try:
+        found = lab.gitea.get(f"{repo}/branches/{branch}")
+        never = lab.gitea.get(f"{repo}/branches/{branch}-never")
+        head = found.raise_for_status().json()["commit"]["id"]
+        tree = lab.gitea.get(f"{repo}/git/trees/{head}", params={"recursive": "true"}).json()
+        sizes = {entry["path"]: entry["size"] for entry in tree["tree"] if entry["type"] == "blob"}
+        hello = lab.gitea.get(f"{repo}/contents/app/hello.py", params={"ref": branch}).json()
+        pull = lab.gitea.get(f"{repo}/pulls/main/{branch}").raise_for_status().json()
+        say(f"Gitea: branch {branch}, pull request {pull['number']}, files {sorted(sizes)}")
 
-    assert answers["push"] == [f"pushed 2 files to {branch} as {head[:10]}", False]
-    (pull,) = ours
-    assert answers["pull"] == [f"opened pull request {pull['number']}: Add the hello app", False]
-    # As after an interruption: each check finds its call and answers the run's result.
-    assert answers["push_check"] == answers["push"]
-    assert answers["pull_check"] == answers["pull"]
-    # A call that never ran: not done, also with the pull request of its head and base there.
-    assert answers["never_pushed"] == "not_done"
-    assert answers["never_opened"] == "not_done"
-    assert branches == [branch]
-    assert "app/hello.py" in paths
-    assert "logo.bin" in paths
-    assert not [path for path in paths if path.startswith(".home")]
-    assert base64.b64decode(hello["content"]) == b"print('hello')\n"
-    assert pull["body"].rstrip().endswith(f"lab-{run}:pull")
+        assert answers["push"] == [f"pushed 3 files to {branch} as {head[:10]}", False]
+        opened_text = f"opened pull request {pull['number']}: Add the hello app"
+        assert answers["pull"] == [opened_text, False]
+        # As after an interruption: each check finds its call and answers the run's result.
+        assert answers["push_check"] == answers["push"]
+        assert answers["pull_check"] == answers["pull"]
+        # A call that never ran: not done, also with the pull request of its head and base there.
+        assert answers["never_pushed"] == "not_done"
+        assert answers["never_opened"] == "not_done"
+        assert never.status_code == 404
+        assert "logo.bin" in sizes
+        # An empty file is sent with empty content, and Gitea keeps it.
+        assert sizes["app/__init__.py"] == 0
+        assert not [path for path in sizes if path.startswith(".home")]
+        assert base64.b64decode(hello["content"]) == b"print('hello')\n"
+        assert pull["body"].rstrip().endswith(f"lab-{run}:pull")
+    finally:
+        opened = lab.gitea.get(f"{repo}/pulls/main/{branch}")
+        if opened.status_code == 200:
+            number = opened.json()["number"]
+            lab.gitea.patch(f"{repo}/pulls/{number}", json={"state": "closed"})
+        lab.gitea.delete(f"{repo}/branches/{branch}")

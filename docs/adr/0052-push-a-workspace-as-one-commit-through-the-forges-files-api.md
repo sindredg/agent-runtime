@@ -7,11 +7,9 @@ Status: accepted, 2026-12-09. Adds two tools under
 
 ## Context
 
-A `claude_code` job that builds an app must get it to a forge, as a
-branch and a pull request, without doing either twice after a takeover.
-Neither the coding agent's image nor the worker's has git. The container
-reaches only its worker's port
-([0049](0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md)).
+A `claude_code` job that builds an app must get it to a forge, as a branch
+and a pull request, once each after a takeover. No image has git, and the
+container reaches only its worker's port ([0049](0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md)).
 
 ## Options
 
@@ -38,5 +36,8 @@ reaches only its worker's port
 - Limits: a new branch only; the branch is the base with the workspace
   laid over it, so no file is deleted; every file is mode 100644; no links.
 - A rerun after "not done" sends the workspace as it is then.
-- Workflow directories at the top are refused: a pushed branch could run them.
+- The branch and the pull request carry the job's code. Workflows already on
+  the base, and outside CI, may run it with their secrets: the operator uses a
+  repository whose CI runs none of the bot's branches with secrets.
+- Workflow directories at the top are refused as defence in depth, not as that boundary.
 - Details and limits: [Forge tools](../forge-tools.md).

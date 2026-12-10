@@ -63,7 +63,8 @@ services:
       TRACKER_URL: http://gitea:3000
       TRACKER_REPO: lab-admin/shop
       # Made by tests/lab for each run, for lab-bot. It can write issues and
-      # the repository, and read its own user, nothing else.
+      # repositories, and read its own user. Gitea scopes a token to the
+      # account, not a repository: lab-bot is a collaborator on shop only.
       TRACKER_TOKEN: ${LAB_GITEA_TOKEN:-}
       # The forge of the push and open_pull_request tools: the same
       # repository and token. These workers claim `agent` jobs, which get no

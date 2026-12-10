@@ -19,6 +19,7 @@ from forge_tools.forge import (
     SENDABLE_ID,
     Forge,
     ask,
+    fetch,
     same_user,
     time_left,
     user,
@@ -83,7 +84,7 @@ def pull_request_tool(
 
     async def send(sent: Any, within: float) -> tuple[int, Any]:
         async with asyncio.timeout(within), forge.client(transport) as http:
-            response = await http.post(f"/repos/{forge.repo}/pulls", json=sent)
+            response = await fetch(http, "POST", f"/repos/{forge.repo}/pulls", json=sent)
             return response.status_code, response.json() if response.status_code == 201 else None
 
     def run(call: ToolCall) -> ToolResult:
@@ -149,7 +150,7 @@ def pull_request_tool(
 
         async def find(http: httpx2.AsyncClient) -> CheckAnswer:
             login = await user(http)
-            response = await http.get(f"/repos/{forge.repo}/pulls/{base}/{head}")
+            response = await fetch(http, "GET", f"/repos/{forge.repo}/pulls/{base}/{head}")
             if response.status_code == 404:
                 return CheckOutcome.NOT_DONE
             if response.status_code != 200:

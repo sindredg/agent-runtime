@@ -5,10 +5,13 @@ tools put one deadline on a whole call, counted from before its intent
 (ADR 0025), and one on a whole check. Past it the request is cancelled and
 its connection reset (`runtime.tools.trackers.given_up_at_once`).
 
-Only the tools' own texts leave here: never Gitea's body, a URL or the token.
+Every answer is read as a stream, at most MAX_ANSWER bytes after any
+decoding; a longer one is an unclear answer. Only the tools' own texts
+leave here: never Gitea's body, a URL or the token.
 """
 
 import asyncio
+import json
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -28,10 +31,45 @@ MARGIN = 2.0
 # The characters an operation id may have here, as for `create_issue`: the
 # check finds a call by the id, so a space or a line break could match another's.
 SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+# Bytes of one answer the tools read, after any decoding.
+MAX_ANSWER = 1024 * 1024
 
 
 class Unclear(Exception):
     """An answer of the forge that does not say whether the call happened."""
+
+
+class TooLong(ValueError):
+    """An answer longer than MAX_ANSWER: unclear, as one that is not JSON."""
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """The status and the body of one answer, read in full within the bound."""
+
+    status_code: int
+    content: bytes
+
+    def json(self) -> Any:
+        """The body as JSON. Raises ValueError."""
+        return json.loads(self.content)
+
+
+async def fetch(http: httpx2.AsyncClient, method: str, url: str, **sent: Any) -> Answer:
+    """Send one request and read its answer as a stream, at most MAX_ANSWER bytes.
+
+    Raises TooLong past the bound, counted after decoding, so a compressed
+    answer cannot grow past it either.
+    """
+    async with http.stream(method, url, **sent) as response:
+        chunks: list[bytes] = []
+        size = 0
+        async for chunk in response.aiter_bytes():
+            size += len(chunk)
+            if size > MAX_ANSWER:
+                raise TooLong(f"an answer over {MAX_ANSWER} bytes")
+            chunks.append(chunk)
+        return Answer(response.status_code, b"".join(chunks))
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +85,12 @@ class Forge:
         """A client for one call or one check. `transport` replaces the network in tests."""
         return httpx2.AsyncClient(
             base_url=f"{self.url}/api/v1",
-            headers={"Authorization": f"token {self.token}", "Accept": "application/json"},
+            headers={
+                "Authorization": f"token {self.token}",
+                "Accept": "application/json",
+                # Asked uncompressed. A forge that compresses anyway is bounded after decoding.
+                "Accept-Encoding": "identity",
+            },
             # No timeout per step: one deadline covers the call or the check.
             timeout=None,
             transport=given_up_at_once(transport),
@@ -63,7 +106,7 @@ def time_left(call: ToolCall, within: float) -> float:
 
 async def user(http: httpx2.AsyncClient) -> str:
     """The name of the user the token belongs to. Raises Unclear."""
-    response = await http.get("/user")
+    response = await fetch(http, "GET", "/user")
     if response.status_code != 200:
         raise Unclear(f"the forge answered {response.status_code} for the token's user")
     login = response.json().get("login")

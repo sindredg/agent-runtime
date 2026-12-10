@@ -110,6 +110,8 @@ class Lab:
                 f"/users/{BOT}/tokens",
                 json={
                     "name": TOKEN_NAME,
+                    # Account-wide in Gitea: lab-bot can write shop only as its one
+                    # repository, a collaborator there.
                     "scopes": ["write:issue", "write:repository", "read:user"],
                 },
             ).raise_for_status()

@@ -16,8 +16,8 @@ flowchart LR
 ```
 
 - `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
-- The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
-  the fake tracker on 8002 and the fake receiver on 8003, all on `127.0.0.1` only.
+- The stack publishes the API on 8000, Postgres on 5432, and the fakes' provider, tracker,
+  receiver and forge on 8001 to 8004, all on `127.0.0.1` only.
 - The stack against the Claude API, and its settings: [The Claude API](claude-api.md).
 
 ## Worker: job and provider
@@ -100,7 +100,7 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
-| `FORGE_URL`, `FORGE_REPO`, `FORGE_TOKEN` | unset | The Gitea repository of the [forge tools](forge-tools.md), and a token with `write:repository` and `read:user`. All three or none: one or two stop the worker. |
+| `FORGE_URL`, `FORGE_REPO`, `FORGE_TOKEN` | unset | The Gitea repository of the [forge tools](forge-tools.md#what-the-operator-sets), and a bot user's token with `write:repository` and `read:user`. All three or none: one or two stop the worker. |
 | `SKILLS_VOLUME`, `SKILLS_ROOT` | unset | The volume of [skill folders](skills.md) and its mount in the worker, used only with `CLAUDE_CODE_IMAGE`. One alone stops the worker, image or not. |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The

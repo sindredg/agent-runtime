@@ -7,9 +7,10 @@ passed over. Empty directories are not sent: git keeps none.
 
 Refused, with nothing sent: a link, a FIFO, a device or a socket anywhere;
 an entry the worker cannot read; a name that is not UTF-8, holds `\\` or a
-control character, or a part named `.git`; a workflow directory at the top
-(`.gitea`, `.github`, `.forgejo`), whose files could run on the forge's
-runners; no file at all; and each bound.
+control character, or a part named `.git`; a `.gitattributes` or
+`.gitmodules` anywhere; a workflow directory at the top (`.gitea`,
+`.github`, `.forgejo`), whose files could run on the forge's runners; no
+file at all; and each bound.
 """
 
 import os
@@ -46,6 +47,9 @@ SKIPPED = frozenset(RESERVED_PATHS[JobKind.CLAUDE_CODE])
 # Directories at the top whose files a forge may run as workflows. Compared
 # without case: a forge on a file system that ignores case reads them so.
 WORKFLOWS = frozenset({".gitea", ".github", ".forgejo"})
+# Files that change how the forge shows or resolves the tree, at any depth.
+# Compared without case, as WORKFLOWS.
+GIT_FILES = frozenset({".gitattributes", ".gitmodules"})
 
 
 class NotPushed(Exception):
@@ -77,6 +81,8 @@ def _check_name(parts: tuple[str, ...]) -> None:
         raise _BadName(parts, "a name that holds a control character")
     if name.lower() == ".git":
         raise _BadName(parts, "a part named .git")
+    if name.lower() in GIT_FILES:
+        raise _BadName(parts, "a file that changes how the forge reads the tree")
     if len(parts) == 1 and name.lower() in WORKFLOWS:
         raise _BadName(parts, "a workflow directory, whose files could run on the forge")
 

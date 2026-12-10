@@ -1,7 +1,7 @@
 """What `push` sends of a workspace, and what it refuses with nothing sent.
 
-The tool runs against the fake forge's app. A refusal is an error result
-that names the path, and the fake records no request.
+The tool runs against the fake forge's app. A refusal is an error result,
+and the fake records no request. A refusal about one entry names its path.
 """
 
 import base64
@@ -143,6 +143,25 @@ def test_a_file_changed_to_a_link_after_the_listing_is_refused(
     refused(forge, workspace, "the workspace changed while it was read")
 
 
+def test_a_directory_changed_to_a_link_after_the_listing_is_refused(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Outside the workspace: a directory with a file of the listed name and size.
+    outside = workspace.parent / "outside"
+    outside.mkdir()
+    (outside / "main.py").write_bytes(b"x" * len(b"print('hi')\n"))
+    listing = Walk.list_tree
+
+    def list_then_link(walk: Walk, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, fd, parts, found)
+        if parts == ():
+            shutil.rmtree(workspace / "app")
+            (workspace / "app").symlink_to(outside)
+
+    monkeypatch.setattr(Walk, "list_tree", list_then_link)
+    refused(forge, workspace, "the workspace changed while it was read")
+
+
 # Names
 
 
@@ -168,6 +187,18 @@ def test_a_part_named_git_is_refused(forge: FakeForge, workspace: Path, where: s
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("x")
     refused(forge, workspace, "a part named .git")
+
+
+@pytest.mark.parametrize(
+    "where", [".gitattributes", "app/.gitattributes", ".gitmodules", "app/deep/.GitModules"]
+)
+def test_a_file_that_changes_how_the_forge_reads_the_tree_is_refused(
+    forge: FakeForge, workspace: Path, where: str
+) -> None:
+    path = workspace / where
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("* linguist-generated\n")
+    refused(forge, workspace, f"holds {where!r}, a file that changes how the forge reads")
 
 
 @pytest.mark.parametrize("top", [".github", ".gitea", ".forgejo", ".GitHub"])
@@ -199,11 +230,21 @@ def test_entries_up_to_the_bound_are_sent(workspace: Path) -> None:
     assert len(snapshot(workspace)) == MAX_ENTRIES - 2
 
 
-def test_more_bytes_than_the_bound_are_refused_before_a_read(
+def sent_bytes(workspace: Path) -> int:
+    return sum(len(file.content) for file in snapshot(workspace))
+
+
+def test_files_of_exactly_the_byte_bound_are_sent(workspace: Path) -> None:
+    with (workspace / "big").open("wb") as file:
+        file.truncate(MAX_BYTES - sent_bytes(workspace))
+    assert sent_bytes(workspace) == MAX_BYTES
+
+
+def test_one_byte_over_the_byte_bound_is_refused_before_a_read(
     forge: FakeForge, workspace: Path
 ) -> None:
     with (workspace / "big").open("wb") as file:
-        file.truncate(MAX_BYTES)
+        file.truncate(MAX_BYTES - sent_bytes(workspace) + 1)
     refused(forge, workspace, "more than 32 MiB of files")
 
 

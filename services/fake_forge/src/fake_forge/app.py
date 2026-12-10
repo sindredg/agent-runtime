@@ -6,9 +6,13 @@ base or head it does not hold, 409 for a second open pull request of one
 head and base. Without `new_branch`, or with it equal to `branch`, the
 commit goes onto the base, as in Gitea.
 
-It records every create request it is sent, refused ones too, with the
-operation id of the marker line each carried: `GET /_fake/requests`. A test
-counts the creates per operation id there, apart from the runtime's log.
+It records every create request it is sent (`POST .../contents`,
+`POST .../pulls`), whatever it answers, with its status and the operation id
+of the marker line it carried, or none when it has no readable one (401,
+413, a body it cannot read): `GET /_fake/requests`. A test counts the
+creates per operation id there, apart from the runtime's log. Past
+MAX_REQUESTS kept it answers 507 and counts the request as dropped, in the
+header `X-Fake-Dropped` of that list.
 `POST /_fake/seed` adds a commit or a pull request by another user, and
 `POST /_fake/clear` starts over: one repository, REPO, whose `main` holds
 one commit with MAIN_FILES.
@@ -100,6 +104,8 @@ class Forge:
     branches: dict[str, list[Commit]] = field(default_factory=dict)
     pulls: list[dict[str, Any]] = field(default_factory=list)
     requests: list[dict[str, Any]] = field(default_factory=list)
+    # Create requests answered 507 because MAX_REQUESTS were kept.
+    dropped: int = 0
     serial: int = 0
 
     def commit(
@@ -163,10 +169,17 @@ def create_app() -> FastAPI:
     def forge() -> Forge:
         return state["forge"]
 
+    def full() -> Response | None:
+        """507 once MAX_REQUESTS are kept: the request is counted as dropped, not kept."""
+        if len(forge().requests) < MAX_REQUESTS:
+            return None
+        forge().dropped += 1
+        return _error("the fake forge keeps no more requests", 507)
+
     def record(route: str, status: int, operation: str | None, **detail: Any) -> None:
-        kept = forge().requests
-        if len(kept) < MAX_REQUESTS:
-            kept.append({"route": route, "status": status, "operation_id": operation, **detail})
+        forge().requests.append(
+            {"route": route, "status": status, "operation_id": operation, **detail}
+        )
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> Response:
@@ -198,10 +211,14 @@ def create_app() -> FastAPI:
         owner: str, name: str, request: Request,
         authorization: Annotated[str | None, Header()] = None,
     ) -> Response:  # fmt: skip
+        if (refused := full()) is not None:
+            return refused
         if not authorized(authorization):
+            record("contents", 401, None, branch=None, files=0, bytes=None)
             return _error("token is required", 401)
         raw = await request.body()
         if len(raw) > MAX_REQUEST:
+            record("contents", 413, None, branch=None, files=0, bytes=len(raw))
             return _error("request too large", 413)
         try:
             change = ChangeFiles.model_validate_json(raw)
@@ -312,11 +329,23 @@ def create_app() -> FastAPI:
 
     @app.post("/api/v1/repos/{owner}/{name}/pulls")
     async def create_pull(
-        owner: str, name: str, new: NewPull,
+        owner: str, name: str, request: Request,
         authorization: Annotated[str | None, Header()] = None,
     ) -> Response:  # fmt: skip
+        if (refused := full()) is not None:
+            return refused
         if not authorized(authorization):
+            record("pulls", 401, None, head=None, base=None)
             return _error("token is required", 401)
+        raw = await request.body()
+        if len(raw) > MAX_REQUEST:
+            record("pulls", 413, None, head=None, base=None)
+            return _error("request too large", 413)
+        try:
+            new = NewPull.model_validate_json(raw)
+        except ValueError:
+            record("pulls", 422, None, head=None, base=None)
+            return _error("the request body is not valid", 422)
         operation = marker(new.body)
 
         def done(status: int) -> None:
@@ -360,8 +389,8 @@ def create_app() -> FastAPI:
 
     @app.get("/_fake/requests")
     async def requests() -> Response:
-        """Every create request, refused ones too, oldest first."""
-        return _json(forge().requests)
+        """Every create request kept, whatever it was answered, oldest first."""
+        return _json(forge().requests, headers={"X-Fake-Dropped": str(forge().dropped)})
 
     @app.get("/_fake/branches")
     async def branches() -> Response:

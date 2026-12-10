@@ -47,10 +47,9 @@ EOF
 ```
 
 - Push once per branch. Open the pull request after the push succeeded.
-- A push is refused, and nothing is sent, for a link, a FIFO or a socket in
-  the workspace, a `.git` directory, a top-level `.github`, `.gitea` or
-  `.forgejo`, or over 10,000 entries or 32 MiB. Remove it, then push again
-  to a new branch name.
+- A push sends nothing for a link, a FIFO or a socket, `.git`,
+  `.gitattributes`, `.gitmodules`, a top-level `.github`, `.gitea` or
+  `.forgejo`, or over 10,000 entries or 32 MiB. Fix it, push to a new branch.
 
 ## Rules
 

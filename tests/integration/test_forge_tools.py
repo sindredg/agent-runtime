@@ -114,7 +114,10 @@ def outcome(
 
 
 def creates(fake_forge_url: str) -> list[tuple[str, str | None]]:
-    return [(each["route"], each["operation_id"]) for each in forge(fake_forge_url, "requests")]
+    listed = httpx2.get(f"{fake_forge_url}/_fake/requests", timeout=30).raise_for_status()
+    # A request past the fake's bound is answered 507 and counted, not kept.
+    assert listed.headers["X-Fake-Dropped"] == "0"
+    return [(each["route"], each["operation_id"]) for each in listed.json()]
 
 
 def expected(ran: Run, branch: dict[str, Any], pulls: list[dict[str, Any]], listed: Any) -> Any:
