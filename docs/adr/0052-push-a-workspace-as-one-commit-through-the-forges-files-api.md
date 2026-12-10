@@ -36,8 +36,9 @@ container reaches only its worker's port ([0049](0049-give-a-claude-code-contain
 - Limits: a new branch only; the branch is the base with the workspace
   laid over it, so no file is deleted; every file is mode 100644; no links.
 - A rerun after "not done" sends the workspace as it is then.
-- The branch and the pull request carry the job's code. Workflows already on
-  the base, and outside CI, may run it with their secrets: the operator uses a
-  repository whose CI runs none of the bot's branches with secrets.
+- The branch and the pull request carry the job's code. What may run it is the operator's to set:
+  - workflows already on the base, and outside CI, with their secrets;
+  - a CI that reads its pipeline from the pushed commit, under any name;
+  - webhooks and push mirrors; and an unprotected base, which the tool alone keeps.
 - Workflow directories at the top are refused as defence in depth, not as that boundary.
 - Details and limits: [Forge tools](../forge-tools.md).
