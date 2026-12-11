@@ -183,6 +183,25 @@ class Lab:
                 return found
             page += 1
 
+    def main_head(self) -> str:
+        """The id of main's head commit."""
+        main = self.gitea.get(f"/repos/{ADMIN}/{REPO}/branches/main").raise_for_status()
+        head: str = main.json()["commit"]["id"]
+        return head
+
+    def pulls_of(self, branch: str) -> list[dict[str, Any]]:
+        """Every pull request in the repository from `branch`, in any state."""
+        found: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            params: dict[str, str | int] = {"state": "all", "limit": 50, "page": page}
+            response = self.gitea.get(f"/repos/{ADMIN}/{REPO}/pulls", params=params)
+            entries = response.raise_for_status().json()
+            found += [each for each in entries if each["head"]["ref"] == branch]
+            if len(entries) < 50:
+                return found
+            page += 1
+
     def last_issue_number(self) -> int:
         return max((issue["number"] for issue in self.issues()), default=0)
 

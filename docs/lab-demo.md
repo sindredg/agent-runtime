@@ -68,10 +68,12 @@ A case passes when all of these hold:
 
 A third case runs the [forge tools](forge-tools.md) in a lab worker, from its
 `FORGE_*` settings, on a temporary workspace: one push and one pull request,
-then each check. It passes when all of these hold:
+each sent twice, then each check. It passes when all of these hold:
 
 - Gitea holds the run's branch with the pushed files, an empty one among
   them, and nothing of `.home`, and one pull request of it into `main`.
+- The second push gets the tool's text for Gitea's 422 and the second pull
+  request the one for its 409. The branch's head and `main` do not move.
 - Each check answers its call's result; for a call that never ran, not done.
 
 The case then closes the pull request and deletes the branch.

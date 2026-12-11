@@ -9,6 +9,8 @@ import contextlib
 import os
 import shutil
 import stat
+import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -111,14 +113,16 @@ def test_the_snapshot_is_sorted_and_reads_no_directory_as_a_file(workspace: Path
     assert [file.path for file in snapshot(workspace)] == ["a.txt", "app/main.py", "b/z"]
 
 
+@pytest.mark.parametrize("branch", ["main", "Main"])
 def test_the_branch_equal_to_its_base_is_refused_and_main_is_unchanged(
-    forge: FakeForge, workspace: Path
+    forge: FakeForge, workspace: Path, branch: str
 ) -> None:
+    # `Main` too: on a file system that ignores case, it may be the base's ref.
     head = forge.branches()["main"]["head"]
-    result = push(forge, workspace, {"branch": "main", "message": "m"})
+    result = push(forge, workspace, {"branch": branch, "message": "m"})
+    assert forge.requests() == []
     assert result.is_error
     assert "`branch` must differ from `base`" in result.content
-    assert forge.requests() == []
     assert forge.branches()["main"]["head"] == head
 
 
@@ -198,6 +202,81 @@ def test_a_directory_changed_to_a_link_after_the_listing_is_refused(
 
     monkeypatch.setattr(Walk, "list_tree", list_then_link)
     refused(forge, workspace, "the workspace changed while it was read")
+
+
+# Seconds a push in a test may take before it counts as blocked.
+BLOCKED_AFTER = 5.0
+
+
+def push_in_a_thread(run: Callable[[], None], unblock: Callable[[], None]) -> None:
+    """Run `run` in a thread. Past BLOCKED_AFTER, `unblock` ends it and the test fails."""
+    raised: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            run()
+        except BaseException as error:
+            # Raised again in the test's thread.
+            raised.append(error)
+
+    thread = threading.Thread(target=target, daemon=True)
+    thread.start()
+    thread.join(BLOCKED_AFTER)
+    blocked = thread.is_alive()
+    if blocked:
+        unblock()
+        thread.join(BLOCKED_AFTER)
+    assert not blocked, f"the push blocked for over {BLOCKED_AFTER:g} s"
+    if raised:
+        raise raised[0]
+
+
+def changed_after_listing(
+    monkeypatch: pytest.MonkeyPatch, workspace: Path, change: Callable[[Path], None]
+) -> None:
+    """Make the walk's listing of `workspace` end with `change` to it, before any file is read."""
+    listing = Walk.list_tree
+
+    def list_then_change(walk: Walk, fd: int, parts: Any, found: Any) -> None:
+        listing(walk, fd, parts, found)
+        if parts == ():
+            change(workspace)
+
+    monkeypatch.setattr(Walk, "list_tree", list_then_change)
+
+
+def test_a_file_changed_to_a_fifo_after_the_listing_is_refused_without_a_wait(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A FIFO opened to read without O_NONBLOCK waits for a writer that never comes.
+    fifo = workspace / "app" / "main.py"
+
+    def to_fifo(top: Path) -> None:
+        fifo.unlink()
+        os.mkfifo(fifo)
+
+    def write_end() -> None:
+        # A writer lets a blocked open return, so the thread ends.
+        with contextlib.suppress(OSError):
+            os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+
+    changed_after_listing(monkeypatch, workspace, to_fifo)
+    push_in_a_thread(
+        lambda: refused(forge, workspace, "the workspace changed while it was read"), write_end
+    )
+
+
+def test_a_file_that_shrinks_after_the_listing_is_refused(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Read at its listed size, the file ends early: what is sent would be cut.
+    def shrink(top: Path) -> None:
+        os.truncate(top / "app" / "main.py", 3)
+
+    changed_after_listing(monkeypatch, workspace, shrink)
+    push_in_a_thread(
+        lambda: refused(forge, workspace, "the workspace changed while it was read"), lambda: None
+    )
 
 
 # Names

@@ -4,7 +4,7 @@ The files go through Gitea's files API (`POST /repos/{repo}/contents`) as
 one commit, each an `upload`: the branch is the base with the workspace laid
 over it. Neither the container nor the worker runs git. The tool never
 updates a branch: it sends `new_branch` always, and refuses a branch equal
-to its base, onto which Gitea would commit.
+to its base in any case, onto which Gitea would commit.
 
 The commit message is the call's message, a line with the number of files,
 and the call's marker line (`runtime.tools.trackers.marked`). The check
@@ -60,8 +60,9 @@ def _parsed(value: Mapping[str, Any]) -> tuple[str, str, str] | str:
             return f"`{name}`: {problem}"
     if not isinstance(message, str) or not 0 < len(message) <= MAX_MESSAGE:
         return f"`message` must be a string of 1 to {MAX_MESSAGE} characters"
-    if branch == base:
-        return "`branch` must differ from `base`: a push makes a new branch"
+    # In any case: on a file system that ignores case, `Main` may be the base's ref.
+    if branch.casefold() == base.casefold():
+        return "`branch` must differ from `base`, in any case: a push makes a new branch"
     return branch, base, message
 
 

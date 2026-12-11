@@ -41,14 +41,14 @@ the copies of them the worker moved aside, and empty directories.
 | A part named `.git`, in any case | git refuses it |
 | `.gitattributes` or `.gitmodules`, anywhere, in any case | They change how the forge shows or resolves the tree |
 | `.github`, `.gitea`, `.forgejo` at the top | Added workflows could run on the forge's runners. Not the boundary: see [the operator](#what-the-operator-sets). |
-| Over 10,000 entries, 32 MiB of files, 32 levels, 4,096 bytes in one path, 1 MiB of paths in all | The bounds |
+| Over 10,000 entries, 32 MiB of files, 32 levels, 4,096 bytes in one path, 1 MiB of paths in all | The bounds. The 1 MiB adds up the whole path of each file and directory: a directory's path counts again in every path below it. |
 | No file at all | Nothing to push |
 | A walk past 5 s, or an entry changed while it was read | The error says so |
 
 A refusal about one entry names its path, cut to 200 characters: a link, a
 special file, a name, an unreadable entry, a path's depth or length. The
-others name none. `branch` equal to `base` is refused before the walk: Gitea
-would commit onto the base.
+others name none. `branch` equal to `base` in any case is refused before
+the walk: Gitea would commit onto the base.
 
 ## The commit and the pull request
 

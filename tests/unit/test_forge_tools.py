@@ -162,9 +162,9 @@ def test_push_sends_nothing_for_input_outside_its_schema(
 ) -> None:
     push, _ = tools(forge)
     result = push.run(call(workspace, value))
+    assert forge.seen == []
     assert result.is_error
     assert text in result.content
-    assert forge.seen == []
 
 
 @pytest.mark.parametrize(
@@ -186,19 +186,20 @@ def test_open_pull_request_sends_nothing_for_input_outside_its_schema(
 ) -> None:
     _, pull = tools(forge)
     result = pull.run(call(workspace, value))
+    assert forge.seen == []
     assert result.is_error
     assert text in result.content
-    assert forge.seen == []
 
 
+@pytest.mark.parametrize("name", ["push", "open_pull_request"])
 def test_an_operation_id_a_marker_cannot_match_sends_nothing(
-    forge: FakeForge, workspace: Path
+    forge: FakeForge, workspace: Path, name: str
 ) -> None:
     push, pull = tools(forge)
-    for tool, value in ((push, PUSH), (pull, PULL)):
-        result = tool.run(call(workspace, value, "job 1\nx"))
-        assert result.is_error
+    tool, value = (push, PUSH) if name == "push" else (pull, PULL)
+    result = tool.run(call(workspace, value, "job 1\nx"))
     assert forge.seen == []
+    assert result == ToolResult("the call's id has characters the forge cannot match", True)
 
 
 # The runs
@@ -264,14 +265,21 @@ def test_a_second_pull_request_for_a_head_and_base_is_refused_by_the_forge(
     assert len(forge.pulls()) == 1
 
 
-def test_a_run_started_too_late_sends_nothing(forge: FakeForge, workspace: Path) -> None:
+def test_a_run_started_too_late_sends_nothing(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read(top: Path, within: float) -> Any:
+        raise AssertionError("the push read the workspace although it started too late")
+
+    # The push returns before it reads the workspace.
+    monkeypatch.setattr(push_module, "snapshot", read)
     push, pull = tools(forge)
     late = time.monotonic() - 60
     for tool, value in ((push, PUSH), (pull, PULL)):
         result = tool.run(ToolCall(workspace, value, OPERATION, 1, started=late))
+        assert forge.seen == []
         assert result.is_error
         assert "started too late" in result.content
-    assert forge.seen == []
 
 
 # The checks
@@ -690,9 +698,10 @@ def test_a_check_answer_over_the_bound_is_unknown(forge: FakeForge, workspace: P
     assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
 
 
-def test_a_compressed_check_answer_that_grows_past_the_bound_is_unknown(
+def test_a_check_answer_both_compressed_and_past_the_bound_is_unknown(
     forge: FakeForge, workspace: Path
 ) -> None:
+    # The layered case: either guard alone ends it. Each guard's own tests are the others.
     push, _ = tools(forge)
     push.run(call(workspace, PUSH))
     small = gzip.compress(padded(listed_commits(forge)))
