@@ -274,7 +274,7 @@ def test_a_run_started_too_late_sends_nothing(forge: FakeForge, workspace: Path)
     assert forge.seen == []
 
 
-# The checks (P3)
+# The checks
 
 
 def test_the_push_check_finds_the_call_by_its_marker_and_answers_the_runs_result(
@@ -474,7 +474,7 @@ def test_an_unclear_answer_to_the_pull_request_check_is_unknown(
     assert check(pull, call(workspace, PULL)) is CheckOutcome.UNKNOWN
 
 
-# The checks of a call the run sends nothing for (F1)
+# The checks of a call the run sends nothing for
 
 
 def no_request(request: httpx2.Request) -> None:
@@ -611,7 +611,7 @@ def test_a_push_whose_workspace_is_read_too_late_sends_nothing(
     assert forge.seen == []
 
 
-# Only the tools' own texts (P4)
+# Only the tools' own texts
 
 
 @pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 413, 422, 500, 502, 503])
@@ -666,7 +666,7 @@ def test_a_created_answer_without_a_valid_id_asks_the_check(
         assert "was not a" in result.content
 
 
-# Answers past the bound (S6)
+# Answers past the bound
 
 
 def padded(content: bytes) -> bytes:

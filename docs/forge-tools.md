@@ -41,13 +41,14 @@ the copies of them the worker moved aside, and empty directories.
 | A part named `.git`, in any case | git refuses it |
 | `.gitattributes` or `.gitmodules`, anywhere, in any case | They change how the forge shows or resolves the tree |
 | `.github`, `.gitea`, `.forgejo` at the top | Added workflows could run on the forge's runners. Not the boundary: see [the operator](#what-the-operator-sets). |
-| Over 10,000 entries, 32 MiB of files, 32 levels | The bounds |
+| Over 10,000 entries, 32 MiB of files, 32 levels, 4,096 bytes in one path, 1 MiB of paths in all | The bounds |
 | No file at all | Nothing to push |
 | A walk past 5 s, or an entry changed while it was read | The error says so |
 
 A refusal about one entry names its path, cut to 200 characters: a link, a
-special file, a name, an unreadable entry, the depth. The others name none.
-`branch` equal to `base` is refused before the walk: Gitea would commit onto the base.
+special file, a name, an unreadable entry, a path's depth or length. The
+others name none. `branch` equal to `base` is refused before the walk: Gitea
+would commit onto the base.
 
 ## The commit and the pull request
 
@@ -57,16 +58,17 @@ special file, a name, an unreadable entry, the depth. The others name none.
   and the marker line `agent-runtime operation-id: <id>`.
 - `POST /repos/{repo}/pulls`, the body ending with the same marker form.
 - Only the tool's own text is answered: never Gitea's body, a URL or the token.
-- Answers are asked uncompressed. One sent compressed is refused before its
-  body is read, and one over 1 MiB is cut off: both are unclear. The run then
-  asks the check, and the check cannot tell.
+- An answer sent compressed, or over 1 MiB, is unclear. The run asks the
+  check, which asks Gitea again and cannot tell only if those are unclear too.
 - The commit message, title and body go to Gitea as the job wrote them. A
-  mention notifies its user, and `#N` cross-references another issue.
+  mention notifies its user, `#N` cross-references another issue, `fixes #N`
+  closes that issue at merge, and links and images load from any host.
 
 | Gitea answers | `push` | `open_pull_request` |
 |---|---|---|
 | 201 with a valid commit id or number | The result | The result |
-| 422 / 409 | Error: the branch may exist, or a path is a file on one side and a directory on the other | Error: one is open |
+| 422 | Error: the branch may exist, or a path is a file on one side and a directory on the other | Error with the status |
+| 409 | Error with the status | Error: one is open |
 | 404 | Error: no base or repository | Error: no branch or repository |
 | Another 4xx | Error with the status | Error with the status |
 | 5xx, a timeout, no answer, a malformed 201 | The check is asked first | The check is asked first |
@@ -82,8 +84,8 @@ requests. Past that, or on an unclear answer, it cannot tell.
 | `open_pull_request` | `GET pulls/<base>/<head>` | By the token's user, its body ending in the marker | 404, or another pull request |
 
 The commit's author is the token's user, as measured on Gitea 28.4.0. Done
-answers with the run's result. A full page of 50 without the marker cannot
-tell. A call the run refuses is not done, without a request to Gitea.
+answers with the run's result; a full page of 50 without the marker cannot tell.
+A call the run refuses is not done, without a request to Gitea.
 
 ## Times
 
@@ -95,7 +97,7 @@ tell. A call the run refuses is not done, without a request to Gitea.
 A repeat waits out `ends_within`, then the check, then a rerun with its own
 check: at most 92 s for `push`, under the CLI's 110 s.
 
-## The fake forge
+## The fake forge and the tests
 
 `services/fake_forge` speaks the part of Gitea's API the tools use, in
 Gitea's shapes. It refuses as Gitea does: 422 for a branch that exists,
@@ -105,9 +107,7 @@ It records every create request, whatever it answers (401, 413 and a body it
 cannot read too), with its status and operation id: `GET /_fake/requests`.
 Past 10,000 it answers 507 and counts the request as dropped.
 
-## The tests
-
-The unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
+Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
 `tests/integration/test_forge_tools.py`, and Gitea in `tests/lab`: [results](results/forge-tools.md).
 
 ## What the operator sets
@@ -128,6 +128,8 @@ The unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
 - Every job of a worker shares the repository and the forge user. A job can
   take a branch name another job would use, open a pull request for its
   branch, and learn which branches exist. `app-builder` adds a random suffix.
+- A 422 on a new branch says a path conflicts with the base. A job can map
+  the directories of any branch it names as `base` that way.
 
 ## Limits
 
@@ -145,5 +147,4 @@ The unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
 - The pull request body's 32 KiB is in characters; the route takes 64 KiB as
   sent, escapes included.
 - A job may make 100 pushes of up to 32 MiB each: the forge holds them.
-- A push publishes what the agent wrote into the workspace, also what it
-  copied there. Only `.home`, `.runtime` and their moved-aside copies are skipped.
+- A push publishes what the agent wrote or copied into the workspace.

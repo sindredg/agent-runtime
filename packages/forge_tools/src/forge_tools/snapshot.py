@@ -11,7 +11,7 @@ an entry the worker cannot read; a name that is not UTF-8, holds `\\` or a
 control character, or a part named `.git`; a `.gitattributes` or
 `.gitmodules` anywhere; a workflow directory at the top (`.gitea`,
 `.github`, `.forgejo`), whose files could run on the forge's runners; no
-file at all; and each bound.
+file at all; and each bound, the length of a path in bytes among them.
 """
 
 import os
@@ -29,6 +29,8 @@ from runtime.walk import (
     Found,
     LinkFound,
     NotPlain,
+    PathsTooLong,
+    PathTooLong,
     TooDeep,
     TooLarge,
     TooMany,
@@ -43,6 +45,10 @@ from runtime.worker.workspace import moved_aside
 MAX_ENTRIES = 10_000
 MAX_BYTES = 32 * 1024 * 1024
 MAX_DEPTH = 32
+# Bytes of one path below the workspace, and of the paths of all files and
+# directories together: the sent paths are a part of them.
+MAX_PATH = 4096
+MAX_PATHS = 1024 * 1024
 # Seconds the walk and the reads may take together.
 WALK_WITHIN = 5.0
 SKIPPED = frozenset(RESERVED_PATHS[JobKind.CLAUDE_CODE])
@@ -109,6 +115,11 @@ def _text(found: Found) -> str:
             return f"not pushed: the workspace holds {where}, not a regular file or directory"
         case Unreadable():
             return f"not pushed: the workspace holds {where}, which the worker cannot read"
+        case PathTooLong():
+            return f"not pushed: the workspace holds a path over {MAX_PATH} bytes at {where}"
+        case PathsTooLong():
+            mib = MAX_PATHS // 1024 // 1024
+            return f"not pushed: the workspace's paths hold more than {mib} MiB together"
         case TooDeep():
             return f"not pushed: the workspace is nested deeper than {MAX_DEPTH} levels at {where}"
         case TooMany():
@@ -127,6 +138,8 @@ def snapshot(workspace: Path, within: float = WALK_WITHIN) -> list[File]:
         max_entries=MAX_ENTRIES,
         max_bytes=MAX_BYTES,
         max_depth=MAX_DEPTH,
+        max_path=MAX_PATH,
+        max_paths=MAX_PATHS,
         # The mode is not sent: every file is 100644 on the forge.
         plain_only=False,
         skip_top=_Skipped(),

@@ -5,8 +5,10 @@ and the fake records no request. A refusal about one entry names its path.
 """
 
 import base64
+import contextlib
 import os
 import shutil
+import stat
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +17,15 @@ import pytest
 from fake_forge_client import FORGE, FakeForge
 from forge_tools import snapshot as snapshot_module
 from forge_tools.push import push_tool
-from forge_tools.snapshot import MAX_BYTES, MAX_DEPTH, MAX_ENTRIES, NotPushed, snapshot
+from forge_tools.snapshot import (
+    MAX_BYTES,
+    MAX_DEPTH,
+    MAX_ENTRIES,
+    MAX_PATH,
+    MAX_PATHS,
+    NotPushed,
+    snapshot,
+)
 from runtime.tools.base import ToolCall, ToolResult
 from runtime.walk import Walk
 from runtime.worker import workspace as worker_workspace
@@ -81,6 +91,17 @@ def test_every_file_goes_with_its_bytes_and_nothing_of_home_or_runtime(
     }
     assert result.content == f"pushed 4 files to app/one as {tree['head'][:10]}"
     assert not result.is_error
+
+
+def test_a_file_of_the_base_is_replaced_by_the_workspaces(
+    forge: FakeForge, workspace: Path
+) -> None:
+    (workspace / "LICENSE").write_text("MIT\n")
+    result = push(forge, workspace)
+    assert not result.is_error
+    files = forge.branches()["app/one"]["files"]
+    assert base64.b64decode(files["LICENSE"]) == b"MIT\n"
+    assert base64.b64decode(files["README.md"]) == b"# app\n"
 
 
 def test_the_snapshot_is_sorted_and_reads_no_directory_as_a_file(workspace: Path) -> None:
@@ -277,6 +298,94 @@ def test_the_deepest_path_within_the_bound_is_sent(workspace: Path) -> None:
     deep.mkdir(parents=True)
     (deep / "file").write_text("x")
     assert "/".join(["d"] * (MAX_DEPTH - 1) + ["file"]) in [f.path for f in snapshot(workspace)]
+
+
+def path_of(size: int, name: str = "f") -> str:
+    """A path of `size` bytes: directories of 200 `d`s, then a file of `name` repeated."""
+    parts = []
+    while size > 201:
+        parts.append("d" * 200)
+        size -= 201
+    return "/".join([*parts, (name * size)[:size]])
+
+
+def make_file(top: Path, path: str) -> None:
+    """Write a file at `path` below `top`, a part at a time: the whole may be too long to open."""
+    *directories, name = path.split("/")
+    fd = os.open(top, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        for part in directories:
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(part, dir_fd=fd)
+            inner = os.open(part, os.O_RDONLY | os.O_DIRECTORY, dir_fd=fd)
+            os.close(fd)
+            fd = inner
+        file = os.open(name, os.O_WRONLY | os.O_CREAT, 0o644, dir_fd=fd)
+        os.close(file)
+    finally:
+        os.close(fd)
+
+
+def test_a_path_over_the_bound_is_refused(forge: FakeForge, workspace: Path) -> None:
+    make_file(workspace, path_of(MAX_PATH + 1))
+    refused(forge, workspace, f"a path over {MAX_PATH} bytes at 'dddd")
+
+
+def test_a_path_of_exactly_the_bound_is_sent(workspace: Path) -> None:
+    path = path_of(MAX_PATH)
+    make_file(workspace, path)
+    assert len(path.encode()) == MAX_PATH
+    assert path in [file.path for file in snapshot(workspace)]
+
+
+def listed_bytes(top: int, prefix: str = "") -> int:
+    """Bytes of the paths of every file and directory a push lists below `top`."""
+    total = 0
+    for name in os.listdir(top):
+        if not prefix and name in (".home", ".runtime"):
+            continue
+        path = f"{prefix}{name}"
+        total += len(path.encode())
+        if stat.S_ISDIR(os.stat(name, dir_fd=top, follow_symlinks=False).st_mode):
+            inner = os.open(name, os.O_RDONLY | os.O_DIRECTORY, dir_fd=top)
+            try:
+                total += listed_bytes(inner, f"{path}/")
+            finally:
+                os.close(inner)
+    return total
+
+
+def workspace_bytes(workspace: Path) -> int:
+    top = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        return listed_bytes(top)
+    finally:
+        os.close(top)
+
+
+def fill_paths(workspace: Path, over: int) -> None:
+    """Add files, each path under MAX_PATH, until all paths hold MAX_PATHS + `over` bytes."""
+    # The directories every added path runs through, made first.
+    make_file(workspace, path_of(MAX_PATH - 100, "first."))
+    left = MAX_PATHS - workspace_bytes(workspace) + over
+    number = 0
+    while left > MAX_PATH - 100:
+        make_file(workspace, path_of(MAX_PATH - 100, f"{number:x}."))
+        number += 1
+        left -= MAX_PATH - 100
+    make_file(workspace, path_of(left, "last"))
+
+
+def test_paths_of_exactly_the_total_bound_are_sent(workspace: Path) -> None:
+    fill_paths(workspace, 0)
+    assert workspace_bytes(workspace) == MAX_PATHS
+    assert snapshot(workspace)
+
+
+def test_paths_one_byte_over_the_total_bound_are_refused(forge: FakeForge, workspace: Path) -> None:
+    fill_paths(workspace, 1)
+    assert workspace_bytes(workspace) == MAX_PATHS + 1
+    refused(forge, workspace, "the workspace's paths hold more than 1 MiB together")
 
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads a file without permissions")

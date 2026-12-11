@@ -68,6 +68,14 @@ class TooLarge(Found):
     """More bytes of files than the bound."""
 
 
+class PathTooLong(Found):
+    """An entry whose path, in bytes, is longer than the bound."""
+
+
+class PathsTooLong(Found):
+    """More bytes of paths, all entries together, than the bound."""
+
+
 @dataclass(frozen=True, slots=True)
 class Entry:
     # The path below the top, as the file system's bytes.
@@ -105,8 +113,13 @@ class Walk:
     skip_top: Container[str] = ()
     # Called with each entry's parts before it is looked at. Raises to refuse it.
     check_name: Callable[[tuple[str, ...]], None] | None = None
+    # Bytes of one entry's path below the top, and of all entries' paths
+    # together, files and directories. None: no bound.
+    max_path: int | None = None
+    max_paths: int | None = None
     entries: int = field(default=0, init=False)
     bytes: int = field(default=0, init=False)
+    path_bytes: int = field(default=0, init=False)
 
     def tick(self) -> None:
         """Raise OSError once the walk was stopped or passed its deadline."""
@@ -134,11 +147,16 @@ class Walk:
                 self.check_name(here)
             if len(here) > self.max_depth:
                 raise TooDeep(here)
+            path = os.fsencode("/".join(here))
+            self.path_bytes += len(path)
+            if self.max_path is not None and len(path) > self.max_path:
+                raise PathTooLong(here)
+            if self.max_paths is not None and self.path_bytes > self.max_paths:
+                raise PathsTooLong(here)
             try:
                 info = os.stat(child, dir_fd=fd, follow_symlinks=False)
             except PermissionError:
                 raise Unreadable(parts) from None
-            path = os.fsencode("/".join(here))
             if stat.S_ISLNK(info.st_mode):
                 raise LinkFound(here)
             if stat.S_ISDIR(info.st_mode):

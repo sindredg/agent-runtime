@@ -54,9 +54,9 @@ flowchart LR
 | `TRACKER_REPO` | unset | Gitea only: the repository, as `owner/name` |
 | `TRACKER_TOKEN` | unset | Gitea only: a token with `write:issue` and `read:user`. The check counts only its user's issues. |
 
-The [lab demo](lab-demo.md) sets these for Gitea. `tests/lab` reads
-`LAB_GITEA_PORT` (3000) and `LAB_GITEA_PASSWORD` (Gitea's admin; unset, a new
-random one each run) from the shell. Compose reads the port from `.env` too.
+The [lab demo](lab-demo.md) sets these for Gitea, with one token as `TRACKER_TOKEN` and `FORGE_TOKEN`:
+there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_PORT` (3000) and
+`LAB_GITEA_PASSWORD` (Gitea's admin; unset, a new random one each run) from the shell. Compose reads the port from `.env` too.
 
 ## Worker: workspace and sandbox
 

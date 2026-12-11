@@ -49,7 +49,8 @@ EOF
 - Push once per branch. Open the pull request after the push succeeded.
 - A push sends nothing for a link, a FIFO or a socket, `.git`,
   `.gitattributes`, `.gitmodules`, a top-level `.github`, `.gitea` or
-  `.forgejo`, or over 10,000 entries or 32 MiB. Fix it, push to a new branch.
+  `.forgejo`, or over 10,000 entries, 32 MiB, or 4,096 bytes in one path.
+  Fix it, push to a new branch.
 
 ## Rules
 

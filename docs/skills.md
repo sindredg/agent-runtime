@@ -53,8 +53,8 @@ is, holds or lies inside `WORKSPACE_ROOT`: a job id would name a workspace.
 
 At every start, after the older containers are removed and the workspace is
 measured, the worker walks each named folder under `SKILLS_ROOT`
-(`src/runtime/worker/skills.py`). It opens each entry relative to its
-parent, never through a link, and looks before it opens.
+(`src/runtime/worker/skills.py`, the walk in `src/runtime/walk.py`). It opens
+each entry relative to its parent, never through a link, and looks before it opens.
 
 | Refused | Reason in the job's error |
 |---|---|

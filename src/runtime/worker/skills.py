@@ -2,8 +2,9 @@
 
 The worker sees the skills volume read-only at `skills_root`. Each named
 folder must be a directory with a regular `SKILL.md`, and hold only
-directories and regular files without setuid or setgid. The walk opens every entry relative to its
-parent's descriptor and follows no link. It looks at an entry with `lstat`
+directories and regular files without setuid or setgid. The walk
+(`src/runtime/walk.py`) opens every entry relative to its parent's
+descriptor and follows no link. It looks at an entry with `lstat`
 before it opens it, so it never opens a FIFO, a device or a socket, and
 checks each opened descriptor with `fstat`. It reads the tree twice: once to
 list and bound it, once in the hash's order to read the files.
