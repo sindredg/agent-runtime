@@ -10,7 +10,7 @@ work is in [Forge tools](../forge-tools.md).
 
 | | |
 |---|---|
-| Commit | `1c40bd2` on the branch that added the tools, 2026-12-11 |
+| Commit | `174a7c3` on the branch that added the tools, 2026-12-12 |
 | Runs | `tests/integration/test_forge_tools.py` 3 times: 3 runs of each line below |
 | Workers | 2, started by the test, on the real image of the coding agent |
 | Provider and forge | The fake provider and the fake forge |
@@ -52,7 +52,7 @@ the named tests run once. Each failed, and passed again once restored.
 | The skip of `.home` and `.runtime` | The job through the CLI | `.home` on the branch |
 
 The snapshot's refusals, the checks' answers, the send deadlines, the answer
-bounds and the fake's record were each removed in the unit tests too: 57
+bounds and the fake's record were each removed in the unit tests too: 67
 removals, each caught.
 
 ## On Gitea
@@ -60,3 +60,7 @@ removals, each caught.
 Tested once, `make lab` on Gitea 28.4.0 at the same commit. The tools pushed
 3 files, an empty one among them, and opened a pull request. Each check found
 its call, and said "not done" for a call that never ran ([Lab demo](../lab-demo.md)).
+
+A second push to the branch got Gitea's 422 and a second pull request its 409.
+The branch's head and `main` stayed, with one pull request. With `new_branch`
+removed from the push, the case failed: Gitea took the second push.
