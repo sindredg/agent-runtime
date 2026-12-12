@@ -153,7 +153,9 @@ def create_app(
     scenarios: dict[str, Scenario] | None = None, clock: Callable[[], float] = time.monotonic
 ) -> FastAPI:
     """The app. `clock` times the busy window; tests pass their own."""
-    app = FastAPI(title="fake-provider")
+    # No schema, Swagger UI or ReDoc page: the pages load a script from a
+    # CDN, and a script at this origin passes the Origin check.
+    app = FastAPI(title="fake-provider", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AllowedHosts, hosts=HOSTS)
     known = default_scenarios() if scenarios is None else scenarios
     log: deque[dict[str, Any]] = deque(maxlen=REQUEST_LOG_SIZE)

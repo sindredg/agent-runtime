@@ -32,9 +32,9 @@ flowchart LR
   proxy at: in the stack not 127.0.0.1, even for a proxy on the same host.
 - IPv6 addresses are not accepted as names, so `[::1]` is refused.
 
-The check is the package `packages/allowed_hosts/`. The fake provider, the
-fake tracker and the fake receiver run it too, with fixed names: their
-service name, `localhost` and `127.0.0.1`.
+The check is the package `packages/allowed_hosts/`. The four fakes (`services/`)
+run it too, with fixed names: their service name, `localhost` and
+`127.0.0.1`. They serve no schema, Swagger UI or ReDoc page.
 
 ## Routes
 
