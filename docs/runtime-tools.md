@@ -46,7 +46,8 @@ the claim's token.
    parses one, in its check processes, and must be an object the log can store.
 5. The key: SHA-256 of the name and the input, in a canonical JSON form.
    `operation_id` is the job's id and the key's first 32 hex digits.
-6. One call per key at a time. A stored success is answered as it is.
+6. One call per key at a time. A stored success is answered as it is, up
+   to 100 times per claim. Past that the call gets a fixed error.
 7. Else the cap: a job makes 100 calls that write to the log, each
    `tool_intent` and each result from a check. A call past them gets a fixed error.
 8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The
@@ -85,11 +86,10 @@ does not send it again itself. The skill tells the model to send it again.
 | 400 | A header outside printable ASCII, or a body that is not a JSON object the log can store | Yes |
 | 413, 408 | A body over 64 KiB, or not read within 30 s | Yes |
 | 429 | A third tool call at once, with `retry-after: 1` | Yes |
-| 200, `is_error` | The job's cap, or a check that cannot tell | Yes |
+| 200, `is_error` | The job's cap, the claim's cap on stored answers, or a check that cannot tell | Yes |
 
 Counted refusals share the claim's cap of 100 with the model calls. Each
-refusal logs `runtime tool call refused`, with the job, status and error
-type, and nothing of the request.
+logs `runtime tool call refused` with the job, status and error type only.
 
 ## What reaches the container
 
@@ -105,8 +105,8 @@ own text: `create_issue`'s names the tracker's HTTP status.
 | `tool_intent` | `operation_id`, `name`, `input`, `ends_within` |
 | `tool_result` | `operation_id`, `content`, `is_error`, and `truncated` or `recovered` when set |
 
-The worker logs `runtime tool call answered` for each call, with where the
-answer came from, and `runtime tool call checked` with the check's decision.
+The worker logs `runtime tool call answered` for each call, with its source,
+and `runtime tool call checked` with the check's decision.
 
 ## Adding a tool
 

@@ -17,11 +17,12 @@ tool's check (ADR 0005). Nobody can approve a call of this kind: a check that
 cannot tell answers with an error, and nothing is sent.
 
 The container is untrusted. The token comes first, then the name, the
-body's size and its parse. Calls of one claim at once, and the steps the
-route writes for one job, are capped. A check that cannot tell counts as a
-refusal. Only a tool's result, or a fixed text of the runtime's,
-reaches the container. Every call the route refuses logs one line with its
-job, status and error type, and nothing of the request.
+body's size and its parse. Calls of one claim at once, its answers from a
+stored result, and the steps the route writes for one job, are capped. A
+check that cannot tell counts as a refusal. Only a tool's result, or a
+fixed text of the runtime's, reaches the container. Every call the route
+refuses logs one line with its job, status and error type, and nothing of
+the request.
 """
 
 import asyncio
@@ -79,11 +80,15 @@ TOOL_SLOTS = 2
 # The most calls of one job that write to its log: each `tool_intent`, and
 # each `tool_result` from a check. Counted from the log, once each.
 WRITE_CAP = 100
+# The most calls of one claim answered from a stored result. Each costs the
+# worker a parse and a hash, and writes nothing that would count it.
+REPLAY_CAP = 100
 
 # The texts of the runtime's own that reach the container.
 UNKNOWN_TEXT = "the check could not tell whether the call happened; nothing was sent"
 FAILED_TEXT = "the tool failed"
 CAP_TEXT = "this job made the most runtime tool calls allowed"
+REPLAY_TEXT = "this claim was answered from stored results the most times allowed"
 
 # The log lines a test counts.
 REFUSED_LINE = "runtime tool call refused"
@@ -187,7 +192,13 @@ def _counted(step: Step) -> bool:
 
 
 class Capped(Exception):
-    """The job has WRITE_CAP writes: the call gets CAP_TEXT, and no step."""
+    """A cap is reached: the call gets `text` as an error result, and no step."""
+
+    def __init__(self, text: str, kind: str) -> None:
+        super().__init__(text)
+        self.text = text
+        # The error type of the refusal's log line.
+        self.kind = kind
 
 
 @dataclass
@@ -216,6 +227,8 @@ class ToolClaim:
         self.index: dict[str, Entry] = {}
         # The steps of the job that count toward WRITE_CAP, this claim's included.
         self.writes = sum(map(_counted, state.running.steps))
+        # This claim's answers from a stored result, toward REPLAY_CAP.
+        self.replays = 0
         self.in_flight = 0
         self._locks: dict[str, _Lock] = {}
         for step in state.running.steps:
@@ -237,8 +250,14 @@ class ToolClaim:
         Taken before any wait: two calls at once cannot both pass the cap.
         """
         if self.writes >= WRITE_CAP:
-            raise Capped
+            raise Capped(CAP_TEXT, "intent_cap")
         self.writes += 1
+
+    def replay(self) -> None:
+        """Count one answer from a stored result. Raises Capped past REPLAY_CAP."""
+        if self.replays >= REPLAY_CAP:
+            raise Capped(REPLAY_TEXT, "replay_cap")
+        self.replays += 1
 
     @asynccontextmanager
     async def one_at_a_time(self, key: str) -> AsyncIterator[None]:
@@ -399,11 +418,11 @@ class RuntimeTools:
                 },
             )
             call.answer(_answer(result))
-        except Capped:
+        except Capped as capped:
             # Counted as a refusal: a loop of them ends the claim.
             state.refused()
-            _log_refusal(job_id, 200, "intent_cap")
-            call.answer(_answer(ToolResult(CAP_TEXT, is_error=True)))
+            _log_refusal(job_id, 200, capped.kind)
+            call.answer(_answer(ToolResult(capped.text, is_error=True)))
         except Refused as refused:
             call.answer(self._refuse(state, refused))
         except LeaseLost:
@@ -432,6 +451,7 @@ class RuntimeTools:
             return await self._first(state, claim, tool, call, request), "run"
         if entry.result is not None and entry.result.payload.get("is_error") is not True:
             # A result that is not an error is final.
+            claim.replay()
             return ToolResult(entry.result.payload["content"]), "log"
         # Interrupted, or an error: nothing is decided while the call may still run.
         ends = entry.intent.created_at + timedelta(seconds=bound(tool, entry.intent.payload) or 0)

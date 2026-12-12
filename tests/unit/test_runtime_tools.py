@@ -54,6 +54,8 @@ from runtime.worker.runtime_tools import (
     FAILED_TEXT,
     MAX_INPUT,
     REFUSED_LINE,
+    REPLAY_CAP,
+    REPLAY_TEXT,
     UNKNOWN_TEXT,
     WRITE_CAP,
     RuntimeTools,
@@ -1061,6 +1063,51 @@ def test_a_stored_success_is_answered_without_the_check(
     assert result_of(answered) == ("noted before", False)
     assert (claim.writer.steps, fake.runs, fake.checks) == ([], [], [])
     assert not [r for r in caplog.records if r.getMessage() == CHECKED_LINE]
+
+
+def test_a_claim_gets_the_replay_cap_of_stored_answers_and_the_next_is_refused_and_counted(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = Fake()
+    caplog.set_level(logging.INFO, logger="runtime.worker")
+
+    async def scenario() -> tuple[Claim, list[Answered], Answered]:
+        steps = earlier(intent(), result("noted before", is_error=False))
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        replays = [await ask(claim, INPUT) for _ in range(REPLAY_CAP + 1)]
+        # Only answers from a stored result are capped: a new call still runs.
+        return claim, replays, await ask(claim, {"other": 1})
+
+    claim, replays, other = in_loop(scenario)
+    assert [result_of(each) for each in replays] == [("noted before", False)] * REPLAY_CAP + [
+        (REPLAY_TEXT, True)
+    ]
+    assert claim.state.refusals == 1
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
+    logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
+    assert logged == [(200, "replay_cap")]
+    assert result_of(other) == ("noted", False)
+    assert len(fake.runs) == 1
+    assert len(claim.writer.of(StepKind.TOOL_INTENT)) == 1
+
+
+def test_replays_past_the_cap_end_the_claim_at_the_refusal_cap(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> Claim:
+        steps = earlier(intent(), result("noted before", is_error=False))
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        for _ in range(REPLAY_CAP + REFUSAL_CAP - 1):
+            await ask(claim, INPUT)
+        assert claim.state.failure() is None
+        await ask(claim, INPUT)
+        return claim
+
+    claim = in_loop(scenario)
+    failure = claim.state.failure()
+    assert isinstance(failure, JobFailed)
+    assert str(failure) == REFUSAL_CAP_TEXT
+    assert (claim.writer.steps, fake.runs) == ([], [])
 
 
 # What ends the claim from a call's task
