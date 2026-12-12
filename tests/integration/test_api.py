@@ -183,13 +183,45 @@ def test_a_body_declared_over_the_cap_is_refused_before_it_is_asked_for(
             f"Content-Length: {MAX_BODY_BYTES + 1}\r\nExpect: 100-continue\r\n\r\n".encode()
         )
         await writer.drain()
-        answer = await reader.read()
+        # The first line: `100 Continue` here would mean the body was asked for.
+        first = await reader.readline()
         writer.close()
-        return answer
+        return first
 
-    answer = api_test(database_url, body)
-    assert answer.startswith(b"HTTP/1.1 413 "), answer[:40]
-    assert b"100 Continue" not in answer
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 413 "), first
+
+
+def test_a_chunked_body_over_the_cap_is_refused_as_it_comes_in(database_url: str) -> None:
+    """No length is declared, so the body is counted; the answer comes before it ends."""
+
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            b"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            b"Transfer-Encoding: chunked\r\n\r\n"
+        )
+        piece = 1024 * 1024
+        chunk = f"{piece:x}\r\n".encode() + b" " * piece + b"\r\n"
+
+        async def send_more_than_the_cap() -> None:
+            # The server closes the connection after its answer; writing then fails.
+            with contextlib.suppress(ConnectionError):
+                for _ in range(MAX_BODY_BYTES // piece + 1):
+                    writer.write(chunk)
+                    await writer.drain()
+                writer.write(b"0\r\n\r\n")
+                await writer.drain()
+
+        sending = asyncio.create_task(send_more_than_the_cap())
+        first = await reader.readline()
+        await sending
+        writer.close()
+        return first
+
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 413 "), first
 
 
 def test_submit_stores_a_queued_job_and_returns_it(database_url: str) -> None:
@@ -592,7 +624,11 @@ async def parked_for_approval(api: Api) -> Job:
 
 
 def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_url: str) -> None:
-    """Open streams of a job that waits for a person. A closed stream frees its place."""
+    """Open streams of a job that waits for a person. A closed stream frees its place.
+
+    The limit is set small. The 429 is what shows the limit: with a pool of 15,
+    the other routes would answer here with or without it.
+    """
     limit = 3
     full = f"{limit} event streams are open, the most the API serves at once"
 
@@ -612,6 +648,9 @@ def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_u
             async with api.client.stream("GET", url) as past:
                 # A stream that opened would not end: its text is read only on a refusal.
                 refusal = (await past.aread()) if past.status_code == 429 else b""
+            # The other routes answer while every place is taken.
+            assert (await api.client.get(f"/jobs/{job.id}")).status_code == 200
+            assert (await api.client.get("/healthz")).status_code == 200
             answered = await api.client.post(f"/jobs/{job.id}/approve", json=QUESTION_2)
         # Each stream is closed now. The server frees a place when it sees that.
         later = []
