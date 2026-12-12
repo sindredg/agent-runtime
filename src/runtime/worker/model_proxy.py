@@ -106,10 +106,13 @@ MAX_DEPTH = 32
 # Processes that check request bodies, for all claims of the worker. A
 # claim has at most IN_FLIGHT checks running at once.
 CHECK_PROCESSES = 4
-# The address space of each check process. A body of long strings at
-# MAX_BODY, text or image data in any characters, peaked at 420 MiB; one of
-# many small nested values at 1.75 GiB. A check past the limit fails.
-CHECK_MEMORY = 512 * MIB
+# The data of each check process, the whole process: its heap and private
+# mappings, about 100 MiB of them idle. Its stack keeps its own limit. The
+# widest valid body at MAX_BODY, U+007F (each sent upstream as a six-byte
+# escape) with one four-byte character, needed 698 MiB; one of real shape,
+# images and text, 296 MiB. One of many small nested values needs about
+# 1.7 GiB: its check fails.
+CHECK_MEMORY = 896 * MIB
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
 # The largest answer read, and the largest error body passed on.
@@ -182,6 +185,7 @@ UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=None)
 BUDGET_TEXT = "the job's token budget has no room for this call"
 DEADLINE_TEXT = "the job is past its deadline"
 CANCEL_TEXT = "the job was cancelled"
+CHECK_NOT_STARTED = "the worker could not check the request body"
 
 
 class Refused(Exception):
@@ -423,20 +427,26 @@ def _ready() -> bool:
 
 
 def _limit_memory() -> None:
-    """Hold a check process to CHECK_MEMORY of address space: past it, an allocation fails."""
-    resource.setrlimit(resource.RLIMIT_AS, (CHECK_MEMORY, CHECK_MEMORY))
+    """Hold a check process's data to CHECK_MEMORY: past it, an allocation fails."""
+    resource.setrlimit(resource.RLIMIT_DATA, (CHECK_MEMORY, CHECK_MEMORY))
 
 
 def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
-    """The processes that check request bodies, each held to CHECK_MEMORY.
+    """The processes that check request bodies, each held to CHECK_MEMORY of data.
+
+    Each runs one check and is replaced: a check that failed leaves no
+    process with less room. The cost is a new process per check.
 
     Started by `forkserver`: a fork of the worker would copy its event loop,
     its threads and their locks in whatever state they are in. The server
-    imports this module once, and each process is a fork of that server.
+    imports this module once, and a main script run by path, and each
+    process is a fork of that server.
     """
     context = multiprocessing.get_context("forkserver")
-    context.set_forkserver_preload([__name__])
-    return ProcessPoolExecutor(processes, mp_context=context, initializer=_limit_memory)
+    context.set_forkserver_preload([__name__, "__main__"])
+    return ProcessPoolExecutor(
+        processes, mp_context=context, initializer=_limit_memory, max_tasks_per_child=1
+    )
 
 
 def _context_edits(management: Any) -> None:
@@ -1272,9 +1282,12 @@ class ModelProxy:
         await self._relay(call, send)
 
     async def _check(self, state: ClaimState, call: Call, raw: bytes) -> Checked:
-        """`check_body` in a check process. Raises Refused: any error is a counted 400.
+        """`check_body` in a check process. Raises Refused.
 
-        The check goes on when the client goes away, and holds the call's slot.
+        Any error that comes back from the check process, or its end, is a
+        counted 400. An error of the worker's own while it starts the check
+        is a 503, not counted: the coding agent may send the call again. The
+        check goes on when the client goes away, and holds the call's slot.
         """
         result: Checked | tuple[str, str]
         pool = self.checks
@@ -1284,20 +1297,32 @@ class ModelProxy:
             except BrokenProcessPool:
                 pool = self._rebuilt(pool)
                 work = pool.submit(_check, raw, state.model)
-            call.check = asyncio.wrap_future(work)
-            try:
-                result = await asyncio.shield(call.check)
-            except asyncio.CancelledError:
-                work.cancel()
-                raise
+        except Exception as error:
+            log.error(
+                "model call body check not started",
+                extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
+            )
+            raise Refused(503, "api_error", CHECK_NOT_STARTED, counted=False) from None
+        call.check = asyncio.wrap_future(work)
+        try:
+            result = await asyncio.shield(call.check)
+        except asyncio.CancelledError:
+            work.cancel()
+            raise
         except BrokenProcessPool:
             # A check process died: the pool is made anew for the next call.
-            self._rebuilt(pool)
             result = ("failed", "BrokenProcessPool")
+            self._rebuilt_or_logged(state, pool)
         except Exception as error:
             # Raised in the check process outside `check_body`: out of memory
             # while sending the checked body back, for one.
             result = ("failed", type(error).__name__)
+        finally:
+            if call.check.done():
+                # A failed check's error holds this frame, and so the body:
+                # dropped at once, not when the cyclic collector runs.
+                call.check = None
+                del work
         if isinstance(result, Checked):
             return result
         outcome, text = result
@@ -1308,6 +1333,17 @@ class ModelProxy:
             extra={"job_id": state.running.job.id, "error_type": text},
         )
         raise _invalid("the request body could not be checked")
+
+    def _rebuilt_or_logged(self, state: ClaimState, broken: Executor) -> None:
+        """A new pool in place of `broken`. A failure is the worker's, logged: the next
+        call tries again."""
+        try:
+            self._rebuilt(broken)
+        except Exception as error:
+            log.error(
+                "model call check processes not rebuilt",
+                extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
+            )
 
     async def off_loop[T](self, work: Callable[..., T], *args: Any) -> T:
         """`work(*args)` in a check process, off the event loop. Raises BrokenProcessPool.

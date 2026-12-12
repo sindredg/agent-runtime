@@ -18,8 +18,8 @@ is made until the claim's calls end. The real key is in no part of its body.
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
 2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-3. In one of the worker's 4 check processes, each held to 512 MiB of address space: parse,
-   check, bound, and build the bytes sent upstream. The slot is held until the check ends, client gone or not.
+3. In one of the worker's 4 check processes: parse, check, bound, and build the bytes sent
+   upstream. Each process runs one check, then a new one takes its place. The slot is held until the check ends, client gone or not.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
 5. In a task the claim owns: the `model_request` step, then the provider.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
@@ -34,7 +34,7 @@ A body is refused (400) for:
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
   `redacted_thinking`, or `image` with a `base64` source;
-- any other error in the check, logged with its type and not the body: one that needs over 512 MiB too, as a body of millions of small nested values can.
+- any other error in the check, logged with its type and not the body. A check fails this way once its process would hold over 896 MiB of data (heap and private mappings, about 100 MiB idle; not the stack), as a body of millions of small nested values does. The widest valid body needed 698 MiB.
 
 A header value outside printable ASCII is a counted 400. Upstream go only
 `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
@@ -87,7 +87,7 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 400 | A body check, the budget, the deadline, a cancel | Yes |
 | 413, 408 | Body over 32 MiB, or not read within 30 s | Yes |
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
-| 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
+| 503 | The worker stops, the claim's container ended, or the worker could not record the call or start its check. The agent may retry. | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
