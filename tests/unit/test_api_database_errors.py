@@ -8,7 +8,7 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 
 import pytest
@@ -130,7 +130,7 @@ def test_a_database_error_in_an_open_event_stream_ends_it_and_is_named(
     caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The stream has started: the answer cannot change to a 500, so it ends unfinished."""
-    reads = iter([(JobStatus.RUNNING, []), (JobStatus.RUNNING, [])])
+    reads: Iterator[tuple[JobStatus, list[Any]]] = iter([(JobStatus.RUNNING, [])] * 2)
 
     async def read_progress(*args: Any, **kwargs: Any) -> tuple[JobStatus, list[Any]]:
         found = next(reads, None)
