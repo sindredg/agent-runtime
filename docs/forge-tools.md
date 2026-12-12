@@ -36,7 +36,7 @@ the copies of them the worker moved aside, and empty directories.
 |---|---|
 | A link, a FIFO, a device or a socket, anywhere | The walk follows no link and opens no special file |
 | An entry the worker cannot read | Named in the error |
-| A name not UTF-8, or with `\` or a control character | The forge may rewrite it |
+| A name not UTF-8, with `\`, a control or format character, whitespace at either end, or a final `.` | The forge may rewrite or trim it to another name |
 | A part named `.git`, in any case | git refuses it |
 | `.gitattributes` or `.gitmodules`, anywhere, in any case | They change how the forge shows or resolves the tree |
 | `.github`, `.gitea`, `.forgejo` at the top | Added workflows could run on the forge's runners. Not the boundary: see [the operator](#what-the-operator-sets). |

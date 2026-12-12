@@ -7,8 +7,10 @@ passed over, and so are the copies of them the worker moved aside
 (`runtime.worker.workspace.moved_aside`). Empty directories are not sent: git keeps none.
 
 Refused, with nothing sent: a link, a FIFO, a device or a socket anywhere;
-an entry the worker cannot read; a name that is not UTF-8, holds `\\` or a
-control character, or a part named `.git`; a `.gitattributes` or
+an entry the worker cannot read; a name that is not UTF-8, holds `\\`, a
+control character or a format character (Unicode category Cf), starts or
+ends with whitespace, or ends with `.`, which a forge may trim or drop and so
+write as another name; a part named `.git`; a `.gitattributes` or
 `.gitmodules` anywhere; a workflow directory at the top (`.gitea`,
 `.github`, `.forgejo`), whose files could run on the forge's runners; no
 file at all; and each bound, the length of a path in bytes among them.
@@ -17,6 +19,7 @@ file at all; and each bound, the length of a path in bytes among them.
 import os
 import threading
 import time
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -96,6 +99,12 @@ def _check_name(parts: tuple[str, ...]) -> None:
         raise _BadName(parts, "a name that holds '\\'")
     if any(ord(char) < 32 or ord(char) == 127 for char in name):
         raise _BadName(parts, "a name that holds a control character")
+    if any(unicodedata.category(char) == "Cf" for char in name):
+        raise _BadName(parts, "a name that holds a format character")
+    if name[0].isspace() or name[-1].isspace():
+        raise _BadName(parts, "a name that starts or ends with whitespace")
+    if name.endswith("."):
+        raise _BadName(parts, "a name that ends with '.'")
     if name.lower() == ".git":
         raise _BadName(parts, "a part named .git")
     if name.lower() in GIT_FILES:
