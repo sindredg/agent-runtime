@@ -27,8 +27,8 @@ from forge_tools.forge import (
     Forge,
     ask,
     fetch,
-    listed,
     same_user,
+    search,
     time_left,
     user,
 )
@@ -206,25 +206,34 @@ def push_tool(
                 return CheckOutcome.NOT_DONE
             if head.status_code != 200:
                 return CheckOutcome.UNKNOWN
-            commits = await listed(
+
+            def ours(entry: Any) -> CheckAnswer | None:
+                message = entry["commit"]["message"]
+                if not isinstance(message, str) or not marks(message, call.operation_id):
+                    return None
+                if not same_user(entry, "author", login):
+                    # Another user's commit with this marker is not this call's.
+                    return None
+                count = _count(message)
+                if count is None:
+                    return CheckOutcome.UNKNOWN
+                return _pushed(count, branch, _sha({"commit": entry}))
+
+            commits = await search(
                 http,
                 f"/repos/{forge.repo}/commits",
                 {"sha": branch, "stat": "false", "verification": "false", "files": "false"},
                 page=COMMITS,
                 most=COMMITS,
                 key=lambda entry: entry["sha"],
+                match=ours,
             )
-            for entry in commits.entries:
-                message = entry["commit"]["message"]
-                if not isinstance(message, str) or not marks(message, call.operation_id):
-                    continue
-                if not same_user(entry, "author", login):
-                    # Another user's commit with this marker is not this call's.
-                    continue
-                count = _count(message)
-                if count is None:
-                    return CheckOutcome.UNKNOWN
-                return _pushed(count, branch, _sha({"commit": entry}))
+            if commits.found is not None:
+                found: CheckAnswer = commits.found
+                return found
+            if commits.total == 0:
+                # A branch has a commit: an empty list of one is no answer.
+                return CheckOutcome.UNKNOWN
             # Not all of them read: the call's commit may be further down.
             return CheckOutcome.NOT_DONE if commits.whole else CheckOutcome.UNKNOWN
 

@@ -2,12 +2,15 @@
 
 The body ends with the call's marker line (`runtime.tools.trackers.marked`).
 One by the token's user whose body ends with this call's marker is this
-call's, and its result is the run's. The check asks Gitea for the pull
-request of the head and base (`GET /repos/{repo}/pulls/{base}/{head}`),
-which answers the oldest of the pair, a closed one too. When that is not the
-call's, it lists the user's pull requests into the base, open and closed,
-for one from the head. Gitea refuses a second open pull request for the same
-head and base.
+call's, and its result is the run's: the operation id in the marker comes
+from the call's input, head and base included. The head's name is not
+compared: once the head branch is deleted, Gitea 28.4.0 answers
+`refs/pull/<n>/head` as its ref. The check asks Gitea for the pull request
+of the head and base (`GET /repos/{repo}/pulls/{base}/{head}`), which
+answers the oldest of the pair, a closed one too. When that is not the
+call's, it lists the user's pull requests into the base, open and closed.
+Gitea refuses to open a second pull request of the same head and base
+while one is open.
 """
 
 import asyncio
@@ -24,8 +27,8 @@ from forge_tools.forge import (
     Unclear,
     ask,
     fetch,
-    listed,
     same_user,
+    search,
     time_left,
     user,
 )
@@ -39,9 +42,11 @@ MAX_TITLE = 200
 # Characters. The route takes at most 64 KiB of input as sent, escapes included.
 MAX_BODY = 32 * 1024
 # Pull requests a page of the check's list asks for, and the most it reads.
-# Gitea's entry is about 8 KB besides its body: 20 with bodies of MAX_BODY
-# characters that JSON sends unescaped stay under MAX_ANSWER.
-PULLS = 20
+# A page of pull requests this tool opened always fits in MAX_ANSWER: Gitea
+# writes a title and body as sent, so together at most the route's 64 KiB
+# of input, and its own fields took about 6.4 KB on Gitea 28.4.0. 10 of
+# them stay under 740 KB, which leaves room for longer fields.
+PULLS = 10
 MAX_PULLS = 100
 _KEYS = frozenset({"head", "base", "title", "body"})
 
@@ -77,16 +82,15 @@ def _number(entry: Any) -> int:
     return number
 
 
-def _ours(entry: Any, head: str, base: str, operation_id: str, login: str) -> bool:
+def _ours(entry: Any, operation_id: str, login: str) -> bool:
     """Whether a pull request of Gitea's is this call's. Raises Unclear for one it cannot read."""
     try:
-        refs = (entry["head"]["ref"], entry["base"]["ref"])
         body = entry["body"]
     except (LookupError, TypeError) as error:
         raise Unclear("an entry is not a pull request") from error
     if not isinstance(body, str):
         raise Unclear("a pull request's body is not text")
-    return refs == (head, base) and marks(body, operation_id) and same_user(entry, "user", login)
+    return marks(body, operation_id) and same_user(entry, "user", login)
 
 
 def _opened(number: int, title: str) -> ToolResult:
@@ -161,10 +165,10 @@ def pull_request_tool(
         """Ask the forge for this call's pull request.
 
         None of the head and base: not done. The oldest of them, or one of
-        the token's user's into the base, from the head, whose body ends with
-        this call's marker: done, with the run's result. Not among all the
-        user's into the base: not done; the forge refuses a second open one
-        anyway. More than MAX_PULLS without it, or anything else: unknown.
+        the token's user's into the base, whose body ends with this call's
+        marker: done, with the run's result. Not among all the user's into
+        the base: not done; the forge refuses a second open one anyway. More
+        than MAX_PULLS without it, or anything else: unknown.
         """
         parsed = _parsed(call.input)
         if isinstance(parsed, str) or not SENDABLE_ID.fullmatch(call.operation_id):
@@ -181,20 +185,29 @@ def pull_request_tool(
             if oldest.status_code != 200:
                 return CheckOutcome.UNKNOWN
             entry = oldest.json()
-            if _ours(entry, head, base, call.operation_id, login):
+            if _ours(entry, call.operation_id, login):
                 return _opened(_number(entry), title)
+
+            def ours(entry: Any) -> ToolResult | None:
+                return (
+                    _opened(_number(entry), title)
+                    if _ours(entry, call.operation_id, login)
+                    else None
+                )
+
             # The call's may be a later one of the pair: Gitea has no list by head.
-            pulls = await listed(
+            pulls = await search(
                 http,
                 f"/repos/{forge.repo}/pulls",
                 {"state": "all", "base_branch": base, "poster": login},
                 page=PULLS,
                 most=MAX_PULLS,
                 key=_number,
+                match=ours,
             )
-            for entry in pulls.entries:
-                if _ours(entry, head, base, call.operation_id, login):
-                    return _opened(_number(entry), title)
+            if pulls.found is not None:
+                found: ToolResult = pulls.found
+                return found
             return CheckOutcome.NOT_DONE if pulls.whole else CheckOutcome.UNKNOWN
 
         return ask(forge, transport, check_within, find)

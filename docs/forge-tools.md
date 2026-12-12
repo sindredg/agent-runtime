@@ -78,36 +78,33 @@ requests. Past that, or on an unclear answer, it cannot tell.
 | Tool | Asks | Done | Not done |
 |---|---|---|---|
 | `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or all its commits read without this call's |
-| `open_pull_request` | `GET pulls/<base>/<head>`, then the user's pull requests into the base, up to 100 | One from the head by the token's user, its body ending in the marker | 404, or all the user's read without this call's |
+| `open_pull_request` | `GET pulls/<base>/<head>`, then the user's pull requests into the base, up to 100 | One by the token's user, its body ending in the marker | 404, or all the user's read without this call's |
 
 `pulls/<base>/<head>` answers the oldest of the pair, a closed one too, and
-Gitea lists no pull requests by head: hence the list, open and closed. A
-list is whole when its entries reach `X-Total-Count`, however short a page.
+Gitea lists no pull requests by head: hence the list, open and closed. The
+marker binds head and base: the head's name, `refs/pull/<n>/head` in Gitea
+once its branch is deleted, is not compared.
 
-Done answers with the run's result. Past the bound, on a changed count, an
-entry listed twice or a page over 1 MiB (20 pull requests with bodies JSON
-escapes heavily), it cannot tell. A call the run refuses is not done, unasked.
+A list is whole when its entries reach `X-Total-Count`, however short a
+page, and the call's entry answers on the page it is on. Past the bound, on
+a changed count, an entry listed twice or a page over 1 MiB, it cannot tell.
+A call the run refuses is not done, unasked.
 
 ## Times
 
-| Tool | Sends within | `ends_within` | Check |
-|---|---|---|---|
-| `push` | 30 s, walk included, from before the intent | 32 s | 15 s |
-| `open_pull_request` | 10 s | 12 s | 15 s |
+| Tool | Sends within | `ends_within` | Check | Repeat at most |
+|---|---|---|---|---|
+| `push` | 30 s, walk included, from before the intent | 32 s | 15 s | 92 s |
+| `open_pull_request` | 10 s | 12 s | 15 s | 52 s |
 
 A repeat waits out `ends_within`, then the check, then a rerun with its own
-check: at most 92 s for `push`, under the CLI's 110 s.
+check, under the CLI's 110 s.
 
 ## The fake forge and the tests
 
-`services/fake_forge` speaks the part of Gitea's API the tools use, in
-Gitea's shapes, lists paged as Gitea pages them. It refuses as Gitea does: 422
-for a branch that exists, 404 for a missing base, 409 for a second open pull
-request. A pull request can be closed.
-
-It records every create request, whatever it answers (401, 413 and a body it
-cannot read too), with its status and operation id: `GET /_fake/requests`.
-Past 10,000 it answers 507 and counts the request as dropped.
+`services/fake_forge` speaks the part of Gitea 28.4.0's API the tools use,
+in its shapes and pages, and refuses as it does. It records every create
+request with its status and operation id (`GET /_fake/requests`).
 
 Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
 `tests/integration/test_forge_tools.py`, and Gitea in `tests/lab`: [results](results/forge-tools.md).
@@ -139,11 +136,14 @@ Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake i
   100644 (the API takes no mode), and links are refused, not sent.
 - A rerun after "not done", or after a local refusal, sends the workspace as
   it is then. A refusal waits out `ends_within` before the same input runs again.
-- Gitea refuses a second branch or open pull request: the guard under the
-  runtime's. A request still arriving when the check says "not done" meets it.
+- Gitea refuses a second branch, or a new pull request beside an open one
+  of the pair: the guard under the runtime's, met by a request still arriving
+  after "not done". Gitea 28.4.0 reopens a closed one beside an open one.
 - A commit's author is the token's user (measured on Gitea 28.4.0), matched by
   its email. A user Gitea cannot match gets "not done", then Gitea's refusal.
 - The pull request body's 32 KiB is in characters; the route takes 64 KiB as
-  sent, escapes included.
+  sent. Gitea sends a title and body no longer, plus 6.4 KB of its own: 10
+  of this tool's, a page of the check's list, fit in 1 MiB. Other clients'
+  large, non-ASCII or escaped bodies can fill a page.
 - A job may make 100 pushes of up to 32 MiB each: the forge holds them.
 - A push publishes what the agent wrote or copied into the workspace.

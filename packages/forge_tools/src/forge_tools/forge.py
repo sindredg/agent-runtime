@@ -10,9 +10,10 @@ Every answer is asked uncompressed. One sent with any other
 MAX_ANSWER bytes is cut off at the bound: both are unclear answers. Only the tools' own texts
 leave here: never Gitea's body, a URL or the token.
 
-A check reads a list a page at a time (`listed`). Gitea may hold fewer
-entries on a page than asked, so a short page is not taken as the end: the
-count in `X-Total-Count` is.
+A check looks for its call in a list a page at a time (`search`): an
+entry that is the call's answers, whatever the rest of the list. Gitea may
+hold fewer entries on a page than asked, so a short page is not taken as
+the end: the count in `X-Total-Count` is.
 """
 
 import asyncio
@@ -38,6 +39,8 @@ MARGIN = 2.0
 SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 # Bytes of one answer the tools read, after any decoding.
 MAX_ANSWER = 1024 * 1024
+# Digits of a list's count: more is no count. 18 digits always fit an int64.
+MAX_COUNT_DIGITS = 18
 
 
 class Unclear(Exception):
@@ -58,7 +61,8 @@ class Answer:
 
     status_code: int
     content: bytes
-    # The list's whole count, from `X-Total-Count`: None when absent or not a count.
+    # The list's whole count, from `X-Total-Count`: None when absent, not
+    # digits, or longer than MAX_COUNT_DIGITS.
     total: int | None = None
 
     def json(self) -> Any:
@@ -84,7 +88,8 @@ async def fetch(http: httpx2.AsyncClient, method: str, url: str, **sent: Any) ->
                 raise TooLong(f"an answer over {MAX_ANSWER} bytes")
             chunks.append(chunk)
         count = response.headers.get("X-Total-Count", "")
-        total = int(count) if count.isascii() and count.isdigit() else None
+        whole = count.isascii() and count.isdigit() and len(count) <= MAX_COUNT_DIGITS
+        total = int(count) if whole else None
         return Answer(response.status_code, b"".join(chunks), total)
 
 
@@ -139,14 +144,18 @@ def same_user(entry: Any, key: str, login: str) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
-class Listed:
-    """The first entries of a list, in the forge's order, and whether they are all of it."""
+class Searched:
+    """What a search of a list found: the call's answer, or none and how much was read."""
 
-    entries: list[Any]
+    # What `match` answered for the call's entry; None when no entry matched.
+    found: Any
+    # All of the list was read: its entries reached its count.
     whole: bool
+    # The list's count, from its first page.
+    total: int | None
 
 
-async def listed(
+async def search(
     http: httpx2.AsyncClient,
     path: str,
     params: Mapping[str, str],
@@ -154,27 +163,32 @@ async def listed(
     page: int,
     most: int,
     key: Callable[[Any], Hashable],
-) -> Listed:
-    """The entries of a list from its first page on, `page` asked a page, up to `most`.
+    match: Callable[[Any], Any],
+) -> Searched:
+    """Look for the call's entry in a list from its first page on, `page` asked a page.
 
-    The pages are read on until the entries reach the count in
-    `X-Total-Count`, or `most`; the last page may bring more. Each page adds
-    at least one entry, so at most `most` pages are asked. Raises Unclear for
-    an answer that is not 200 or not a list, a page without a count, a count
-    that changes between pages, an entry listed twice (`key`), and an empty
-    page before the count is reached.
+    Each page's entries are given to `match` as the page arrives; the first
+    answer other than None is the search's, whatever the rest of the list
+    holds. Without one the pages are read on until the entries reach the
+    count in `X-Total-Count`, or `most`. Each page adds at least one entry,
+    so at most `most` pages are asked, one page held at a time. Raises
+    Unclear for an answer that is not 200 or not a list, a page without a
+    count, a count that changes between pages, an entry listed twice
+    (`key`), and an empty page before the count is reached.
     """
-    entries: list[Any] = []
     seen: set[Hashable] = set()
     first: int | None = None
     number = 1
-    while len(entries) < most:
+    while len(seen) < most:
         answer = await fetch(http, "GET", path, params={**params, "limit": page, "page": number})
         if answer.status_code != 200:
             raise Unclear(f"the forge answered {answer.status_code} for a list")
         found = answer.json()
         if not isinstance(found, list):
             raise Unclear("the list is not a list")
+        for entry in found:
+            if (hit := match(entry)) is not None:
+                return Searched(hit, whole=False, total=first)
         if answer.total is None:
             raise Unclear("the list has no count")
         # An entry added or removed while the pages are read moves the others
@@ -186,15 +200,14 @@ async def listed(
             if (each := key(entry)) in seen:
                 raise Unclear("an entry is listed twice")
             seen.add(each)
-        entries += found
         # More entries than the count never reach it: an empty page or the
         # bound ends the list as unclear.
-        if len(entries) == first:
-            return Listed(entries, whole=True)
+        if len(seen) == first:
+            return Searched(None, whole=True, total=first)
         if not found:
-            raise Unclear(f"an empty page after {len(entries)} of {first} entries")
+            raise Unclear(f"an empty page after {len(seen)} of {first} entries")
         number += 1
-    return Listed(entries, whole=False)
+    return Searched(None, whole=False, total=first)
 
 
 def ask(

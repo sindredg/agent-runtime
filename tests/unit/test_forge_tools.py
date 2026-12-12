@@ -6,6 +6,7 @@ tools' own texts reach the container: never the forge's body, a URL or the token
 
 import asyncio
 import gzip
+import json
 import re
 import time
 from pathlib import Path
@@ -19,15 +20,16 @@ from fake_forge_client import FORGE, TOKEN, URL, FakeForge
 from forge_tools import push as push_module
 from forge_tools import runtime_tools
 from forge_tools.config import ForgeConfig
-from forge_tools.forge import CHECK_WITHIN, MARGIN, MAX_ANSWER
+from forge_tools.forge import CHECK_WITHIN, MARGIN, MAX_ANSWER, fetch
 from forge_tools.names import branch_problem
-from forge_tools.pull_request import MAX_PULLS, PULL_WITHIN, pull_request_tool
+from forge_tools.pull_request import MAX_PULLS, MAX_TITLE, PULL_WITHIN, PULLS, pull_request_tool
 from forge_tools.push import COMMITS, FILES_LINE, PUSH_WITHIN, push_tool
 from forge_tools.snapshot import WALK_WITHIN, snapshot
 from runtime.config import ConfigError
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
 from runtime.tools.registration import load_tools
 from runtime.tools.trackers import marked
+from runtime.worker.runtime_tools import MAX_INPUT
 
 OPERATION = "job-1:0123456789abcdef"
 OTHER = "job-1:fedcba9876543210"
@@ -365,21 +367,21 @@ def test_commits_past_the_bound_without_the_marker_are_unknown(
     assert check(push, call(workspace, PUSH)) is outcome
 
 
-@pytest.mark.parametrize("page_items", [1, 10, 49])
+@pytest.mark.parametrize("page_items", [1, 10, 20])
 def test_the_push_check_reads_on_when_the_forges_page_is_smaller(
     forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch, page_items: int
 ) -> None:
     # The call's commit under 30 later ones: past the first page of a forge
-    # whose page holds fewer than the check asks for.
+    # whose page holds fewer than the check asks for, in every case.
     monkeypatch.setattr("fake_forge.app.PAGE_ITEMS", page_items)
     push, _ = tools(forge)
     first = push.run(call(workspace, PUSH))
     for number in range(30):
         forge.seed(kind="commit", user="someone", branch="app/one", message=f"c{number}")
     assert check(push, call(workspace, PUSH)) == first
-    # 32 commits on the branch: the check reads them all, a page at a time.
+    # The call's commit is the 31st, newest first: the check stops at its page.
     asked = [r for r in forge.seen if r.url.path.endswith("/commits")]
-    assert len(asked) == -(-32 // page_items)
+    assert len(asked) == -(-31 // page_items) > 1
     assert {r.url.params["limit"] for r in asked} == {"50"}
 
 
@@ -447,6 +449,28 @@ def test_a_list_the_push_check_cannot_read_whole_is_unknown(
     # An empty page ends the list: a forge that answers empty pages is not asked on.
     asked = [r for r in forge.seen if r.url.path.endswith("/commits")]
     assert len(asked) == pages, f"asked {len(asked)} pages"
+
+
+def test_the_calls_commit_on_a_page_without_a_count_is_done(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # A found entry answers before the page's count is read.
+    push, _ = tools(forge)
+    first = push.run(call(workspace, PUSH))
+    head = forge.branches()["app/one"]["head"]
+    entry = commit(marked(f"Add the app\n\n{FILES_LINE}1", OPERATION), {"login": USER})
+    forge.hook = paged(([{**entry, "sha": head}, other(1)], None))
+    assert check(push, call(workspace, PUSH)) == first
+
+
+def test_a_found_branch_with_no_commits_listed_is_unknown(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # A branch holds a commit: a count of 0 is a forge answer that cannot be right.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = paged(([], "0"))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
 
 
 def test_a_list_read_whole_over_two_pages_is_not_done(forge: FakeForge, workspace: Path) -> None:
@@ -564,29 +588,127 @@ def test_the_pull_request_check_finds_a_closed_one_of_the_call(
     )
 
 
-@pytest.mark.parametrize("page_items", [50, 3])
-def test_the_pull_request_check_lists_only_the_users_into_the_base_from_the_head(
+@pytest.mark.parametrize("page_items", [50, 1])
+def test_the_pull_request_check_lists_only_the_users_into_the_base(
     forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch, page_items: int
 ) -> None:
     monkeypatch.setattr("fake_forge.app.PAGE_ITEMS", page_items)
     push, pull = tools(forge)
     push.run(call(workspace, PUSH, OTHER))
-    push.run(call(workspace, {**PUSH, "branch": "app/two"}, OTHER))
     pull.run(call(workspace, PULL, OTHER))
     forge.close(1)
-    # The call's marker on pull requests of another head, another base and another user.
-    body = marked("b", OPERATION)
-    forge.seed(kind="pull", user=USER, branch="app/two", body=body)
-    forge.seed(kind="pull", user=USER, branch="app/one", base="app/two", body=body)
-    forge.seed(kind="pull", user="someone", branch="app/one", body=body)
+    # Three more of the user's into main, and another user's with the call's marker.
+    for number in range(3):
+        forge.seed(kind="commit", user=USER, branch=f"b{number}", message="m")
+        forge.seed(kind="pull", user=USER, branch=f"b{number}", body="b")
+    forge.seed(kind="pull", user="someone", branch="app/one", body=marked("b", OPERATION))
     assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
     listed = [
         r for r in forge.seen if r.method == "GET" and r.url.path == "/api/v1/repos/acme/app/pulls"
     ]
+    assert len(listed) == (1 if page_items == 50 else 4)
     assert {(r.url.params["state"], r.url.params["base_branch"]) for r in listed} == {
         ("all", "main")
     }
     assert {r.url.params["poster"] for r in listed} == {USER}
+    assert {r.url.params["limit"] for r in listed} == {str(PULLS)} == {"10"}
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_the_pull_request_check_finds_the_call_after_its_head_branch_is_deleted(
+    forge: FakeForge, workspace: Path, earlier: bool
+) -> None:
+    # Gitea 28.4.0 answers `refs/pull/<n>/head` as the head's ref once the
+    # branch is gone: the marker and the user decide, not the ref. With an
+    # earlier closed one of the pair, the call's is found in the list.
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    if earlier:
+        forge.seed(kind="pull", user="someone", branch="app/one", body="b")
+        forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    forge.delete_branch("app/one")
+    assert forge.pulls()[-1]["head"]["ref"].startswith("refs/pull/")
+    assert check(pull, call(workspace, PULL)) == first
+    assert check(pull, call(workspace, PULL, "job-2:never")) is CheckOutcome.NOT_DONE
+
+
+def test_the_calls_pull_request_on_a_page_before_the_count_changes_is_done(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # The oldest of the pair is another call's; the list's first page holds
+    # the call's, and its second page another count. A found entry answers.
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    ours = forge.pulls()[1]
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "GET" and request.url.path.endswith("/pulls"):
+            number = int(request.url.params["page"])
+            entries, count = ([forge.pulls()[0], ours], "3") if number == 1 else ([], "4")
+            return httpx2.Response(200, json=entries, headers={"X-Total-Count": count})
+        return None
+
+    forge.hook = hook
+    assert check(pull, call(workspace, PULL)) == first
+
+
+def compact(value: object) -> bytes:
+    """`value` as the fewest bytes of JSON: the input the route takes at its bound."""
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def worst_pull(number: int, body_end: str) -> dict[str, Any]:
+    """A pull request this tool can open at its largest in Gitea's list.
+
+    Gitea writes the title and body as sent (UTF-8, measured on 28.4.0), so
+    together they are at most the route's MAX_INPUT bytes of input; its own
+    fields took about 6.4 KB there, padded here to 8 KiB.
+    """
+    value = {"head": "h" * 100, "base": "b" * 100, "title": "\u00e9" * MAX_TITLE, "body": ""}
+    room = MAX_INPUT - len(compact({**value, "body": body_end}))
+    body = "\u00e9" * (room // 2) + body_end
+    sent = {**value, "body": body}
+    assert MAX_INPUT - 2 < len(compact(sent)) <= MAX_INPUT
+    entry = {"number": number, "title": value["title"], "body": body, "state": "closed",
+             "user": {"login": USER}, "head": {"ref": "h" * 100, "label": "h" * 100},
+             "base": {"ref": "b" * 100}}  # fmt: skip
+    pad = 8 * 1024 - len(json.dumps({**entry, "title": "", "body": ""}).encode())
+    return {**entry, "fields": "x" * pad}
+
+
+def test_a_page_of_the_largest_pull_requests_the_tool_opens_is_read(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Two full pages of the largest pull requests this tool can open, the
+    # call's last: every page fits in MAX_ANSWER, and the call's is found.
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    entries = [worst_pull(100 + n, "\n\nb") for n in range(2 * PULLS - 1)]
+    entries.append(worst_pull(2, "\n\n" + marked("", OPERATION).strip()))
+    sizes = []
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "GET" and request.url.path.endswith("/pulls"):
+            size = int(request.url.params["limit"])
+            number = int(request.url.params["page"])
+            shown = entries[(number - 1) * size : number * size]
+            content = json.dumps(shown, ensure_ascii=False).encode()
+            sizes.append(len(content))
+            headers = {"X-Total-Count": str(len(entries))}
+            return httpx2.Response(200, content=content, headers=headers)
+        return None
+
+    forge.hook = hook
+    assert check(pull, call(workspace, PULL)) == first
+    assert len(sizes) == 2
+    assert max(sizes) <= MAX_ANSWER, sizes
 
 
 @pytest.mark.parametrize(
@@ -626,7 +748,7 @@ def answer(status: int, content: bytes = b"", *, on: str = "") -> Any:
         answer(500, on="/branches/"),
         answer(500, on="/commits"),
         answer(200, b"{}", on="/commits"),
-        answer(200, b'[{"commit": 3}]', on="/commits"),
+        commits_hook({"sha": "0123456789abcdef0123456789abcdef01234567", "commit": 3}),
         answer(200, b"not json", on="/commits"),
         answer(200, b"{}", on="/user"),
     ],
@@ -824,6 +946,18 @@ def test_a_pull_request_whose_answer_does_not_say_answers_from_the_check(
     assert asked[-1].endswith("/pulls/main/app/one")
 
 
+def test_a_push_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge, push_within=0.3)
+    forge.delay = ("POST", 1.0)
+    result = push.run(call(workspace, PUSH))
+    assert result == ToolResult(
+        "the forge did not answer within 0.3 s. The branch may exist all the same.",
+        is_error=True,
+    )
+    # The check was asked after the deadline: the branch.
+    assert [r.url.path for r in forge.seen if r.method == "GET"][-1].endswith("/branches/app/one")
+
+
 def test_a_pull_request_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
     _, pull = tools(forge, pull_within=0.3)
     forge.delay = ("POST", 1.0)
@@ -908,6 +1042,21 @@ def test_a_created_answer_without_a_valid_id_asks_the_check(
         assert result.is_error
         assert "SECRET" not in result.content
         assert "was not a" in result.content
+
+
+@pytest.mark.parametrize(
+    ("count", "total"),
+    [("9" * 18, 10**18 - 1), ("1" + "0" * 18, None), ("12a", None), ("", None)],
+)
+def test_a_count_is_up_to_18_ascii_digits(count: str, total: int | None) -> None:
+    def answer_with(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json=[], headers={"X-Total-Count": count})
+
+    async def fetched() -> int | None:
+        async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer_with)) as http:
+            return (await fetch(http, "GET", "http://fake-forge:8000/list")).total
+
+    assert asyncio.run(fetched()) == total
 
 
 # Answers past the bound
