@@ -89,6 +89,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
+| 500 | A database error, with fixed text. The log names its type and SQLSTATE, not the server's text, which can quote a row |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
@@ -129,6 +130,6 @@ sequenceDiagram
 - A job that stops in `needs_approval` is not over. The stream says so once
   each time the job stops there, and stays open. A `notification_sent` step
   is sent as a step and is not a new stop.
-- `Last-Event-ID` or `?after=` continues a broken stream. `Last-Event-ID`
-  wins when both are given.
+- `Last-Event-ID` or `?after=` continues a broken stream, also one a
+  database error ended without `end`. `Last-Event-ID` wins when both are given.
 - The API polls the database for new steps. Nothing is pushed.

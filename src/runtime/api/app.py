@@ -23,6 +23,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from allowed_hosts import AllowedHosts
 from runtime.api import page
+from runtime.api.errors import DatabaseErrors
 from runtime.api.models import (
     MAX_SEQ,
     Answer,
@@ -101,6 +102,8 @@ def create_app(
     # script at the API's origin passes the Origin check. The status page is
     # the only HTML. `/openapi.json` stays.
     app = FastAPI(title="agent-runtime", lifespan=lifespan, docs_url=None, redoc_url=None)
+    # A middleware added later runs first: the host check, then the rest.
+    app.add_middleware(DatabaseErrors)
     app.add_middleware(
         AllowedHosts,
         hosts=config.allowed_hosts if config is not None else allowed_hosts(os.environ),
