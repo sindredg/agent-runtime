@@ -1845,13 +1845,16 @@ def bind(address: IPv4Address, port: int) -> socket.socket:
 
 
 async def start(server: Server, sock: socket.socket) -> asyncio.Task[None]:
-    """Serve on `sock`. Returns the serving task once the server listens."""
+    """Serve on `sock`. Returns the serving task once the server listens, logged with
+    its address and port: the server itself logs errors only."""
     serving = asyncio.create_task(server.serve(sockets=[sock]))
     while not server.started:
         if serving.done():
             serving.result()
             raise RuntimeError("the model proxy did not start")
         await asyncio.sleep(0.01)
+    address, port = sock.getsockname()[:2]
+    log.info("model proxy listening", extra={"address": address, "port": port})
     return serving
 
 
@@ -1864,8 +1867,12 @@ async def watch(serving: asyncio.Task[None], working: asyncio.Future[Any]) -> No
 
 
 async def shut(server: Server, serving: asyncio.Task[None]) -> None:
-    """Stop serving: open connections get MODEL_PROXY_SHUTDOWN_SECONDS, then a cancel."""
+    """Stop serving: open connections get MODEL_PROXY_SHUTDOWN_SECONDS, then a cancel.
+
+    Logged once the server has ended.
+    """
     server.should_exit = True
     await asyncio.wait({serving}, timeout=MODEL_PROXY_SHUTDOWN_SECONDS + 1)
     serving.cancel()
     await asyncio.gather(serving, return_exceptions=True)
+    log.info("model proxy stopped")

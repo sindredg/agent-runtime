@@ -1391,6 +1391,53 @@ def test_a_tokenless_malformed_request_logs_no_warning(caplog: pytest.LogCapture
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
+class Kept(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_the_proxy_logs_one_line_when_it_listens_and_one_once_it_has_stopped() -> None:
+    """On the root logger, as the worker's JSON log reads them: the server's own lines are
+    errors only."""
+    kept = Kept()
+    root = logging.getLogger()
+    level = root.level
+
+    def lines() -> list[tuple[str, Any, Any]]:
+        return [
+            (r.getMessage(), getattr(r, "address", None), getattr(r, "port", None))
+            for r in kept.records
+            if r.getMessage().startswith("model proxy")
+        ]
+
+    async def scenario() -> tuple[int, list[tuple[str, Any, Any]], bool]:
+        server = ModelProxy(PROVIDER, checks=checks()).server()
+        sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+        port = sock.getsockname()[1]
+        try:
+            serving = await model_proxy.start(server, sock)
+            listening = lines()
+            await model_proxy.shut(server, serving)
+            return port, listening, serving.done()
+        finally:
+            sock.close()
+
+    root.addHandler(kept)
+    root.setLevel(logging.INFO)
+    try:
+        port, listening, ended = in_loop(scenario)
+    finally:
+        root.removeHandler(kept)
+        root.setLevel(level)
+    assert listening == [("model proxy listening", "127.0.0.1", port)]
+    assert ended
+    assert lines() == [*listening, ("model proxy stopped", None, None)]
+
+
 def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
 
