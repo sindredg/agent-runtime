@@ -161,8 +161,8 @@ async def listed(
     `X-Total-Count`, or `most`; the last page may bring more. Each page adds
     at least one entry, so at most `most` pages are asked. Raises Unclear for
     an answer that is not 200 or not a list, a page without a count, a count
-    that changes between pages, an entry listed twice (`key`), more entries
-    than the count, and an empty page before the count is reached.
+    that changes between pages, an entry listed twice (`key`), and an empty
+    page before the count is reached.
     """
     entries: list[Any] = []
     seen: set[Hashable] = set()
@@ -187,8 +187,8 @@ async def listed(
                 raise Unclear("an entry is listed twice")
             seen.add(each)
         entries += found
-        if len(entries) > first:
-            raise Unclear(f"{len(entries)} entries listed of a count of {first}")
+        # More entries than the count never reach it: an empty page or the
+        # bound ends the list as unclear.
         if len(entries) == first:
             return Listed(entries, whole=True)
         if not found:

@@ -395,12 +395,16 @@ def commits_hook(entry: dict[str, Any]) -> Any:
 
 
 def paged(*pages: tuple[list[dict[str, Any]], str | None]) -> Any:
-    """A hook that lists the commits a page at a time: entries and `X-Total-Count`."""
+    """A hook that lists the commits a page at a time: entries and `X-Total-Count`.
+
+    Past the pages given, every page is empty, with the last page's count.
+    """
 
     def hook(request: httpx2.Request) -> httpx2.Response | None:
         if "/commits" not in request.url.path:
             return None
-        entries, total = pages[int(request.url.params["page"]) - 1]
+        number = int(request.url.params["page"])
+        entries, total = pages[number - 1] if number <= len(pages) else ([], pages[-1][1])
         headers = {} if total is None else {"X-Total-Count": total}
         return httpx2.Response(200, json=entries, headers=headers)
 
@@ -413,25 +417,29 @@ def other(number: int) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(
-    "hook",
+    ("hook", "pages"),
     [
-        paged(([other(1)], None)),
-        paged(([other(1)], "abc")),
-        paged(([other(1)], "3"), ([other(2)], "4")),
-        paged(([other(1)], "3"), ([other(1)], "3")),
-        paged(([other(1), other(2)], "1")),
-        paged(([other(1)], "3"), ([], "3")),
+        (paged(([other(1)], None)), 1),
+        (paged(([other(1)], "abc")), 1),
+        # Each of these would add up to the count without its guard.
+        (paged(([other(1)], "3"), ([other(2)], "2")), 2),
+        (paged(([other(1)], "2"), ([other(1)], "2")), 2),
+        (paged(([other(1), other(2)], "1")), 2),
+        (paged(([other(1)], "3")), 2),
     ],
     ids=["no-count", "count-not-a-number", "count-changed", "listed-twice", "over-the-count",
          "empty-page-early"],
 )  # fmt: skip
 def test_a_list_the_push_check_cannot_read_whole_is_unknown(
-    forge: FakeForge, workspace: Path, hook: Any
+    forge: FakeForge, workspace: Path, hook: Any, pages: int
 ) -> None:
-    push, _ = tools(forge)
+    push, _ = tools(forge, check_within=2.0)
     push.run(call(workspace, PUSH, OTHER))
     forge.hook = hook
     assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+    # An empty page ends the list: a forge that answers empty pages is not asked on.
+    asked = [r for r in forge.seen if r.url.path.endswith("/commits")]
+    assert len(asked) == pages, f"asked {len(asked)} pages"
 
 
 def test_a_list_read_whole_over_two_pages_is_not_done(forge: FakeForge, workspace: Path) -> None:
@@ -533,14 +541,19 @@ def test_the_pull_request_check_finds_the_call_after_a_closed_one_of_the_pair(
 def test_the_pull_request_check_finds_a_closed_one_of_the_call(
     forge: FakeForge, workspace: Path
 ) -> None:
+    # Another user's closed pull request of the pair, the call's closed after
+    # it, and another call's open one: the call's is neither the oldest nor open.
     push, pull = tools(forge)
     push.run(call(workspace, PUSH, OTHER))
-    first = pull.run(call(workspace, PULL))
+    forge.seed(kind="pull", user="someone", branch="app/one", body="b")
     forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    assert first == ToolResult("opened pull request 2: Add the app")
+    forge.close(2)
     pull.run(call(workspace, PULL, OTHER))
     assert check(pull, call(workspace, PULL)) == first
     assert check(pull, call(workspace, PULL, OTHER)) == ToolResult(
-        "opened pull request 2: Add the app"
+        "opened pull request 3: Add the app"
     )
 
 
