@@ -92,7 +92,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 413 | A request body over 72 MiB |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
-| 500 | A database error, with fixed text. The log names its type and SQLSTATE, not the server's text, which can quote a row |
+| 500 | A database error the driver reports: fixed text, logged by type and SQLSTATE, never the server's text. An unreachable database gets the plain 500, which holds no server text. |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
@@ -108,7 +108,8 @@ steps. It takes the list's parameters and loads again every 5 s.
 - A request body over 72 MiB is refused with 413 before it is parsed. The
   largest valid job file is about 71.4 MiB with each character and port at
   its longest JSON escape. Whitespace, numbers padded with zeros and repeated
-  keys can still take a valid job file past the cap.
+  keys can still take a valid job file past the cap
+  ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 

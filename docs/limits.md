@@ -135,10 +135,10 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   local process can write jobs and steps directly, past the fence and the gate.
   The owner can rewrite the log, and the start check trusts the database's
   administrator ([what the roles do not protect](database-roles.md#what-this-does-not-protect)).
-- Anyone who reaches the API can list every job, also on the status page,
-  with its error and open question's reason, both text a target can write. A listed id gives the
-  job's spec and every step.
-- A request body over 72 MiB is refused ([API](api.md#refusals)). The fields have their own limits.
+- Anyone who reaches the API can list every job, also on the status page, with its error and open
+  question's reason, both text a target can write. A listed id gives the job's spec and every step.
+- A request body over 72 MiB, or not in within 30 s, is refused ([API](api.md#refusals)).
+- One client can hold every [event stream](api.md#the-event-stream) place by not reading. The count is per process; the entry point starts only one.
 
 ## Images
 
