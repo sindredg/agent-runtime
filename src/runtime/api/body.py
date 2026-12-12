@@ -4,13 +4,15 @@ import json
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-# 72 MiB. The largest valid `POST /jobs` body is about 71.3 MiB: an agent job
-# with `prompt` and `system` at 1,000,000 characters each, 8 MiB of `files`
-# (ADR 0032) and every other field at its limit, each character sent as its
-# longest JSON escape and no whitespace between tokens. A character outside
-# the Basic Multilingual Plane is 12 bytes as an escaped pair, and one byte of
-# a file is 6 at most (`\u0001`). The test that builds this body is
-# `tests/unit/test_api_body_cap.py`.
+# 72 MiB. The largest valid `POST /jobs` body is 74,871,535 bytes, about
+# 71.4 MiB: an agent job with every field given, `prompt` and `system` at
+# 1,000,000 characters each, 8 MiB of `files` (ADR 0032) and every other
+# field at its limit, each character and each port sent as the longest JSON
+# escape, no whitespace between tokens. A character outside the Basic
+# Multilingual Plane is 12 bytes as an escaped pair, and one byte of a file is
+# 6 at most (`\u0001`). Whitespace, numbers padded with zeros and repeated
+# keys can make a valid body longer still; such a body is refused. The test
+# that builds the largest body is `tests/unit/test_api_body_cap.py`.
 MAX_BODY_BYTES = 72 * 1024 * 1024
 
 

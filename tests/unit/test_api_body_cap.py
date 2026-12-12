@@ -5,6 +5,7 @@ limit, every character at its longest JSON escape.
 """
 
 import asyncio
+import json
 from typing import Any
 
 import pytest
@@ -15,7 +16,7 @@ from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES, BodyLimit
 from runtime.api.models import MAX_TIMEOUT_SECONDS, JobSubmission
 from runtime.config import ApiConfig
-from runtime.scope import MAX_PORTS, MAX_TARGETS
+from runtime.scope import MAX_PORTS, MAX_TARGETS, Target
 from runtime.spec import (
     MAX_FILES_BYTES,
     MAX_FILES_ENTRIES,
@@ -65,18 +66,20 @@ def host(i: int) -> str:
 
 
 def largest_body() -> bytes:
-    """The largest valid body, with no whitespace between tokens.
+    """The largest valid body, with every field given and no whitespace between tokens.
 
     An agent job: it takes `system`, `scope` and `needs_approval`, which a
-    `claude_code` job does not, and those weigh far more than its `skills`.
-    A character outside the Basic Multilingual Plane takes 12 bytes, as an
-    escaped pair. A byte of `files` takes 6 at most, as `\\u0001`.
+    `claude_code` job does not, and those weigh far more than its `skills`,
+    sent as `null`. A character outside the Basic Multilingual Plane takes
+    12 bytes, as an escaped pair. A byte of `files` takes 6 at most, as
+    `\\u0001`. A port is taken as a string too, 32 bytes with its escapes.
+    Not counted: numbers padded with zeros and repeated keys (see the API page).
     """
     wide = "\U0001f600"
     names = [f"{i:04d}" for i in range(MAX_FILES_ENTRIES)]
     left, extra = divmod(MAX_FILES_BYTES - sum(len(n) for n in names), len(names))
     files = [(n, repeated("\x01", left + (i < extra))) for i, n in enumerate(names)]
-    ports = array([str(65535 - j) for j in range(MAX_PORTS)])
+    ports = array([string(str(65535 - j)) for j in range(MAX_PORTS)])
     scope = [obj([("host", string(host(i))), ("ports", ports)]) for i in range(MAX_TARGETS)]
     gated = [repeated(chr(0x10000 + i), MAX_TOOL_NAME_LENGTH) for i in range(MAX_GATED_TOOLS)]
     return obj(
@@ -88,6 +91,7 @@ def largest_body() -> bytes:
             ("files", obj(files)),
             ("scope", array(scope)),
             ("needs_approval", array(gated)),
+            ("skills", "null"),
             ("token_budget", str(2**63 - 1)),
             ("timeout_seconds", str(MAX_TIMEOUT_SECONDS)),
         ]
@@ -99,6 +103,12 @@ def test_the_largest_valid_body_is_just_under_the_cap() -> None:
 
     submission = JobSubmission.model_validate_json(body)
     assert (len(submission.prompt), len(submission.files)) == (MAX_TEXT_LENGTH, MAX_FILES_ENTRIES)
+    assert submission.scope is not None
+    assert set(submission.scope[0].ports or ()) == set(range(65535, 65535 - MAX_PORTS, -1))
+    # Every field is given: a new one fails here until the body has it.
+    parsed = json.loads(body)
+    assert set(parsed) == set(JobSubmission.model_fields)
+    assert set(parsed["scope"][0]) == set(Target.model_fields)
     assert MAX_BODY_BYTES - SLACK < len(body) <= MAX_BODY_BYTES
 
 

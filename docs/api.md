@@ -105,8 +105,9 @@ steps. It takes the list's parameters and loads again every 5 s.
   8 MiB of paths and contents, 10,000 entries and 32 levels
   ([ADR 0032](adr/0032-seed-files-up-to-8-mib.md)).
 - A request body over 72 MiB is refused with 413 before it is parsed. The
-  largest valid job file is about 71.3 MiB with each character at its longest
-  JSON escape. Whitespace between tokens counts.
+  largest valid job file is about 71.4 MiB with each character and port at
+  its longest JSON escape. Whitespace, numbers padded with zeros and repeated
+  keys can still take a valid job file past the cap.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 
