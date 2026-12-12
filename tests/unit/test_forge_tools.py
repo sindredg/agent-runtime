@@ -4,6 +4,7 @@ A check finds its call by the marker line and the token's user. Only the
 tools' own texts reach the container: never the forge's body, a URL or the token.
 """
 
+import asyncio
 import gzip
 import re
 import time
@@ -566,49 +567,65 @@ def test_a_check_past_its_deadline_is_unknown(forge: FakeForge, workspace: Path)
 # An answer that does not say: the run asks the check
 
 
-def test_a_push_whose_answer_is_lost_after_the_commit_answers_from_the_check(
-    forge: FakeForge, workspace: Path
+def made_then(forge: FakeForge, lost: str) -> Any:
+    """A hook that lets the forge make the change, then answers the create as `lost` says."""
+
+    def hook(request: httpx2.Request) -> Any:
+        if request.method != "POST":
+            return None
+        assert forge.store(request) == 201
+        match lost:
+            case "deadline":
+
+                async def late() -> httpx2.Response:
+                    await asyncio.sleep(1.0)
+                    raise AssertionError("answered after the deadline")
+
+                return late()
+            case "no-answer":
+                raise httpx2.ReadError(SECRET)
+            case "unreadable":
+                return httpx2.Response(201, content=SECRET.encode())
+            case "over-long":
+                return httpx2.Response(201, content=padded(b'{"number": 1}'))
+            case "no-id":
+                return httpx2.Response(201, content=b'{"commit": {"sha": 1}, "number": "x"}')
+            case _:
+                return httpx2.Response(502, content=SECRET.encode())
+
+    return hook
+
+
+LOST = ["deadline", "no-answer", "unreadable", "over-long", "no-id", "server-error"]
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_a_push_whose_answer_does_not_say_answers_from_the_check(
+    forge: FakeForge, workspace: Path, lost: str
 ) -> None:
-    push, _ = tools(forge)
-
-    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
-        if request.method == "POST":
-            stored = forge.client.post(str(request.url), content=request.content,
-                                       headers=request.headers)  # fmt: skip
-            assert stored.status_code == 201
-            return httpx2.Response(502, content=SECRET.encode())
-        return None
-
-    forge.hook = lose_the_answer
-    result = push.run(call(workspace, PUSH))
-    assert result == pushed(forge)
-
-
-def test_a_pull_request_whose_answer_is_lost_after_it_opened_answers_from_the_check(
-    forge: FakeForge, workspace: Path
-) -> None:
-    push, pull = tools(forge)
-    push.run(call(workspace, PUSH, OTHER))
-
-    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
-        if request.method == "POST":
-            forge.client.post(str(request.url), content=request.content, headers=request.headers)
-            raise httpx2.ReadError(SECRET)
-        return None
-
-    forge.hook = lose_the_answer
-    assert pull.run(call(workspace, PULL)) == ToolResult("opened pull request 1: Add the app")
-
-
-def test_a_push_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
     push, _ = tools(forge, push_within=0.3)
-
-    forge.delay = ("POST", 1.0)
+    forge.hook = made_then(forge, lost)
     result = push.run(call(workspace, PUSH))
-    assert result == ToolResult(
-        "the forge did not answer within 0.3 s. The branch may exist all the same.",
-        is_error=True,
-    )
+    # Only the check can know the commit: the run had no answer that names it.
+    assert result == pushed(forge)
+    asked = [r.url.path for r in forge.seen]
+    assert asked[0].endswith("/contents")
+    assert asked[-1].endswith("/commits")
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_a_pull_request_whose_answer_does_not_say_answers_from_the_check(
+    forge: FakeForge, workspace: Path, lost: str
+) -> None:
+    push, pull = tools(forge, pull_within=0.3)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.seen.clear()
+    forge.hook = made_then(forge, lost)
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult("opened pull request 1: Add the app")
+    asked = [r.url.path for r in forge.seen]
+    assert asked[0].endswith("/pulls")
+    assert asked[-1].endswith("/pulls/main/app/one")
 
 
 def test_a_pull_request_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
