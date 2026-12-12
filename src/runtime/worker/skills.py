@@ -2,8 +2,9 @@
 
 The worker sees the skills volume read-only at `skills_root`. Each named
 folder must be a directory with a regular `SKILL.md`, and hold only
-directories and regular files without setuid or setgid. The walk opens every entry relative to its
-parent's descriptor and follows no link. It looks at an entry with `lstat`
+directories and regular files without setuid or setgid. The walk
+(`src/runtime/walk.py`) opens every entry relative to its parent's
+descriptor and follows no link. It looks at an entry with `lstat`
 before it opens it, so it never opens a FIFO, a device or a socket, and
 checks each opened descriptor with `fstat`. It reads the tree twice: once to
 list and bound it, once in the hash's order to read the files.
@@ -16,175 +17,105 @@ big-endian, then its bytes. The folder itself is not an entry. Written `sha256:<
 """
 
 import asyncio
-import errno
 import hashlib
 import os
 import re
 import stat
 import threading
 import time
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from pathlib import Path
 
 from runtime.sandbox.workspace import OPEN_DIRECTORY
 from runtime.spec import MAX_SKILL_NAME_LENGTH, SKILL_NAME
+from runtime.walk import (
+    Changed,
+    Entry,
+    LinkFound,
+    NotPlain,
+    SetId,
+    TooDeep,
+    TooLarge,
+    TooMany,
+    Unreadable,
+    Walk,
+    cut,
+    open_entry,
+    read_into,
+    shown,
+)
 
 # Bounds over all of one job's skills together, and levels below each one.
 MAX_SKILL_ENTRIES = 10_000
 MAX_SKILL_BYTES = 64 * 1024 * 1024
 MAX_SKILL_DEPTH = 32
 SKILL_FILE = "SKILL.md"
-# A file opened to read: never through a link, never a wait on a FIFO.
-_OPEN_FILE = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
-_CHUNK = 1024 * 1024
-# The characters of an entry's path that a refusal shows.
-SHOWN_PATH = 200
 
 
 class SkillRefused(Exception):
     """A named skill fails the check. Another start would find the same."""
 
 
-class SkillChanged(OSError):
-    """An entry changed between two looks at it: the volume is being loaded."""
-
-
-@dataclass(frozen=True, slots=True)
-class Entry:
-    # The path below the skill's folder, as the file system's bytes.
-    path: bytes
-    parts: tuple[str, ...]
-    directory: bool
-    executable: bool = False
-    size: int = 0
-
-
-def _cut(text: str) -> str:
-    return text if len(text) <= SHOWN_PATH else f"{text[:SHOWN_PATH]}..."
-
-
-def _shown(parts: Sequence[str]) -> str:
-    # repr escapes what is not printable, also a name that is not UTF-8.
-    return repr(_cut("/".join(parts) or "."))
+# An entry changed between two looks at it: the volume is being loaded.
+SkillChanged = Changed
 
 
 def _unreadable(name: str, parts: Sequence[str]) -> SkillRefused:
     # Another start would find the same: a refusal, not an error that may pass.
-    return SkillRefused(f"the skill {name!r} holds {_shown(parts)}, which the worker cannot read")
+    return SkillRefused(f"the skill {name!r} holds {shown(parts)}, which the worker cannot read")
 
 
-class _Walk:
-    def __init__(self, deadline: float, stop: threading.Event) -> None:
-        self.deadline = deadline
-        self.stop = stop
-        self.entries = 0
-        self.bytes = 0
-
-    def tick(self) -> None:
-        """Raise OSError once the walk was stopped or passed its deadline."""
-        if self.stop.is_set():
-            raise OSError(errno.ECANCELED, "the check was stopped")
-        if time.monotonic() > self.deadline:
-            raise TimeoutError(errno.ETIMEDOUT, "the check took too long")
-
-    def _count(self, name: str, size: int) -> None:
-        self.entries += 1
-        self.bytes += size
-        if self.entries > MAX_SKILL_ENTRIES:
-            raise SkillRefused(
+def _refusal(name: str, found: Exception) -> SkillRefused:
+    """The text of what the walk found in the skill `name`."""
+    match found:
+        case TooMany():
+            return SkillRefused(
                 f"the skill {name!r} passes the job's limit of {MAX_SKILL_ENTRIES}"
                 " files and directories in its skills"
             )
-        if self.bytes > MAX_SKILL_BYTES:
-            raise SkillRefused(
+        case TooLarge():
+            return SkillRefused(
                 f"the skill {name!r} passes the job's limit of"
                 f" {MAX_SKILL_BYTES // 1024 // 1024} MiB in its skills"
             )
+        case TooDeep(parts=here):
+            return SkillRefused(
+                f"the skill {name!r} is nested deeper than {MAX_SKILL_DEPTH} levels"
+                f" at {shown(here)}"
+            )
+        case LinkFound(parts=here):
+            return SkillRefused(f"the skill {name!r} holds a link at {shown(here)}")
+        case SetId(parts=here):
+            return SkillRefused(
+                f"the skill {name!r} holds {shown(here)}, not a plain file: setuid or setgid"
+            )
+        case NotPlain(parts=here):
+            return SkillRefused(
+                f"the skill {name!r} holds {shown(here)}, not a regular file or directory"
+            )
+        case Unreadable(parts=here):
+            return _unreadable(name, here)
+    raise found
+
+
+class _Walk(Walk):
+    """The walk over one job's skills: the bounds count over all of them."""
+
+    def __init__(self, deadline: float, stop: threading.Event) -> None:
+        super().__init__(
+            deadline,
+            stop,
+            max_entries=MAX_SKILL_ENTRIES,
+            max_bytes=MAX_SKILL_BYTES,
+            max_depth=MAX_SKILL_DEPTH,
+        )
 
     def list(self, name: str, fd: int, parts: tuple[str, ...], found: list[Entry]) -> None:
         """Add every entry below the open directory `fd`, at `parts`, to `found`."""
-        for child in sorted(os.listdir(fd)):
-            self.tick()
-            here = (*parts, child)
-            if len(here) > MAX_SKILL_DEPTH:
-                raise SkillRefused(
-                    f"the skill {name!r} is nested deeper than {MAX_SKILL_DEPTH} levels"
-                    f" at {_shown(here)}"
-                )
-            try:
-                info = os.stat(child, dir_fd=fd, follow_symlinks=False)
-            except PermissionError:
-                raise _unreadable(name, parts) from None
-            path = os.fsencode("/".join(here))
-            if stat.S_ISLNK(info.st_mode):
-                raise SkillRefused(f"the skill {name!r} holds a link at {_shown(here)}")
-            if stat.S_ISDIR(info.st_mode):
-                self._count(name, 0)
-                found.append(Entry(path, here, directory=True))
-                try:
-                    inner = _open(child, fd, directory=True)
-                except PermissionError:
-                    raise _unreadable(name, here) from None
-                try:
-                    self.list(name, inner, here, found)
-                finally:
-                    os.close(inner)
-            elif stat.S_ISREG(info.st_mode):
-                if info.st_mode & (stat.S_ISUID | stat.S_ISGID):
-                    raise SkillRefused(
-                        f"the skill {name!r} holds {_shown(here)}, not a plain file:"
-                        " setuid or setgid"
-                    )
-                self._count(name, info.st_size)
-                executable = bool(info.st_mode & 0o111)
-                found.append(Entry(path, here, False, executable, info.st_size))
-            else:
-                raise SkillRefused(
-                    f"the skill {name!r} holds {_shown(here)}, not a regular file or directory"
-                )
-
-
-def _open(name: str, parent: int, *, directory: bool) -> int:
-    """Open what `lstat` just saw at `name` again, and check it is still that kind."""
-    try:
-        fd = os.open(name, OPEN_DIRECTORY if directory else _OPEN_FILE, dir_fd=parent)
-    except OSError as error:
-        if error.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP):
-            raise SkillChanged(error.errno, "an entry changed during the check", name) from error
-        raise
-    mode = os.fstat(fd).st_mode
-    if not (stat.S_ISDIR(mode) if directory else stat.S_ISREG(mode)):
-        os.close(fd)
-        raise SkillChanged(errno.EINVAL, "an entry changed during the check", name)
-    return fd
-
-
-def _read_into(update: Callable[[bytes], object], top: int, entry: Entry) -> None:
-    """Pass the file at `entry.parts` below the open folder `top` to `update`, exactly its
-    listed size."""
-    *directories, name = entry.parts
-    fd = os.dup(top)
-    try:
-        for part in directories:
-            inner = _open(part, fd, directory=True)
-            os.close(fd)
-            fd = inner
-        file = _open(name, fd, directory=False)
-    finally:
-        os.close(fd)
-    try:
-        left = entry.size
-        while left:
-            chunk = os.read(file, min(left, _CHUNK))
-            if not chunk:
-                break
-            update(chunk)
-            left -= len(chunk)
-        if left or os.read(file, 1):
-            raise SkillChanged(errno.EINVAL, "a file changed size during the check", name)
-    finally:
-        os.close(file)
+        try:
+            self.list_tree(fd, parts, found)
+        except (TooMany, TooLarge, TooDeep, LinkFound, SetId, NotPlain, Unreadable) as error:
+            raise _refusal(name, error) from None
 
 
 def _header(entry: Entry) -> bytes:
@@ -205,7 +136,7 @@ def _skill(walk: _Walk, root: int, name: str) -> str:
     if not stat.S_ISDIR(info.st_mode):
         raise SkillRefused(f"the skill {name!r} is not a directory")
     try:
-        top = _open(name, root, directory=True)
+        top = open_entry(name, root, directory=True)
     except PermissionError:
         raise _unreadable(name, ()) from None
     try:
@@ -219,7 +150,7 @@ def _skill(walk: _Walk, root: int, name: str) -> str:
             digest.update(_header(entry))
             if not entry.directory:
                 try:
-                    _read_into(digest.update, top, entry)
+                    read_into(digest.update, top, entry)
                 except PermissionError:
                     raise _unreadable(name, entry.parts) from None
     finally:
@@ -239,7 +170,7 @@ def skill_hashes(
     for name in names:
         # The spec checks the names; the walk does not rely on its caller.
         if len(name) > MAX_SKILL_NAME_LENGTH or not re.fullmatch(SKILL_NAME, name):
-            raise SkillRefused(f"{_cut(name)!r} is not a skill name")
+            raise SkillRefused(f"{cut(name)!r} is not a skill name")
     walk = _Walk(deadline, stop)
     fd = os.open(root, OPEN_DIRECTORY)
     try:

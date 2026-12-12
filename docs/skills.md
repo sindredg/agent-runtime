@@ -34,8 +34,10 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
   and a comma, a quote, `$` or a backtick in either setting.
 - It runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
-- The repository holds two skills: `skills/hello`, the smallest that works,
-  and `skills/runtime-tools`, the CLI of the [runtime tools](runtime-tools.md).
+- The repository holds three skills: `skills/hello`, the smallest that works,
+  `skills/runtime-tools`, the CLI of the [runtime tools](runtime-tools.md), and
+  `skills/app-builder`: build, test, [push](forge-tools.md) and open a pull request.
+  A job that builds an app names both: `"skills": ["app-builder", "runtime-tools"]`.
 
 ## The worker's settings
 
@@ -51,8 +53,8 @@ is, holds or lies inside `WORKSPACE_ROOT`: a job id would name a workspace.
 
 At every start, after the older containers are removed and the workspace is
 measured, the worker walks each named folder under `SKILLS_ROOT`
-(`src/runtime/worker/skills.py`). It opens each entry relative to its
-parent, never through a link, and looks before it opens.
+(`src/runtime/worker/skills.py`, the walk in `src/runtime/walk.py`). It opens
+each entry relative to its parent, never through a link, and looks before it opens.
 
 | Refused | Reason in the job's error |
 |---|---|

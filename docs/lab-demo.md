@@ -29,7 +29,7 @@ sequenceDiagram
 make lab
 ```
 
-It needs Docker and pulls Gitea 28.4.0 on the first run. The two cases take
+It needs Docker and pulls Gitea 28.4.0 on the first run. The cases take
 about a minute. At the end Gitea stops, its data kept, and the stack is back
 to what `make up` starts. A setup that fails stops Gitea too. `make clean`
 deletes Gitea's data.
@@ -51,7 +51,7 @@ Gitea data made before commit `12547f4` (2026-11-21) keeps the fixed admin
 password of that time, which the history shows. Before starting it by hand,
 run `make lab` once, which sets a new password, or `make clean`.
 
-## The two cases
+## The cases
 
 | Failpoint | Where the worker stops | The check of the next worker | Then |
 |---|---|---|---|
@@ -66,17 +66,30 @@ A case passes when all of these hold:
   and it names the call's operation id.
 - `runtime verify` finds the job's step log intact.
 
+A third case runs the [forge tools](forge-tools.md) in a lab worker, from its
+`FORGE_*` settings, on a temporary workspace: one push and one pull request,
+each sent twice, then each check. It passes when all of these hold:
+
+- Gitea holds the run's branch with the pushed files, an empty one among
+  them, and nothing of `.home`, and one pull request of it into `main`.
+- The second push gets the tool's text for Gitea's 422 and the second pull
+  request the one for its 409. The branch's head and `main` do not move.
+- Each check answers its call's result; for a call that never ran, not done.
+
+The case then closes the pull request and deletes the branch.
+
 ## The setup
 
 | Part | What it is |
 |---|---|
 | Gitea | The rootless image, pinned by digest. SQLite, sign-up off, published on `127.0.0.1` only. |
-| Users | `lab-admin` owns the public repository `shop`, `lab-bot` opens the issues. Passwords are random per run, the admin's unless `LAB_GITEA_PASSWORD` is set. |
-| Token | A new one for `lab-bot` on each run. It can write issues and read its own user. |
+| Users | `lab-admin` owns the public repository `shop` and its `main`; `lab-bot` writes to it. Passwords are random, the admin's unless `LAB_GITEA_PASSWORD` is set. |
+| Token | A new one for `lab-bot` on each run. It can write issues and the repository, and read its own user. |
 | Workers | Two, on the fake provider. Lease 6 s, restarted when they stop themselves. |
 
 - `tests/lab` makes the users, the repository and the token. A second run
-  finds the users and the repository and keeps them.
+  finds the users and the repository and keeps them, and gives an older
+  repository a `main` with a first commit.
 - Gitea is on its own network, which only the workers join, so it cannot
   look up Postgres, the API or the fakes by name. On Docker Desktop 4.55.0 it
   still connected to the API and Postgres by address: the engine did not
@@ -89,7 +102,7 @@ flowchart LR
     subgraph stack[agent-runtime_default]
         PG[(postgres)]
         API[api]
-        FK[fake-provider,<br/>fake-tracker,<br/>fake-receiver]
+        FK[fake-provider,<br/>fake-tracker,<br/>fake-receiver,<br/>fake-forge]
     end
     subgraph labnet[agent-runtime_lab]
         G[Gitea]

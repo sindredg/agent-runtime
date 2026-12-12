@@ -28,6 +28,11 @@ services:
       SANDBOX_VOLUME: ${CLAUDE_CODE_WORKER_VOLUME:?}
       SKILLS_VOLUME: ${CLAUDE_CODE_SKILLS_VOLUME:?}
       SKILLS_ROOT: /skills
+      # The push and open_pull_request tools, on the stack's fake forge,
+      # with a made-up token.
+      FORGE_URL: http://fake-forge:8000
+      FORGE_REPO: acme/app
+      FORGE_TOKEN: notarealtoken
     volumes:
       - skills:/skills:ro
     depends_on: !reset {}

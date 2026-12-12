@@ -8,6 +8,7 @@ What happened is read from Gitea with the admin login, not through the
 runtime's tracker code, and from the workers' own logs.
 """
 
+import base64
 import os
 import secrets
 import time
@@ -73,12 +74,33 @@ class Lab:
                "--must-change-password=false")  # fmt: skip
 
     def repository(self) -> None:
-        response = self.gitea.post("/user/repos", json={"name": REPO, "private": False})
-        if response.status_code not in (201, 409):
-            raise RuntimeError(f"creating the repository: {response.status_code} {response.text}")
+        """The repository, with a `main` the push starts from, and the bot as a writer.
+
+        A repository a lab volume kept from before may have no `main`: a first
+        commit through the files API makes it.
+        """
+        made = self.gitea.post(
+            "/user/repos",
+            json={"name": REPO, "private": False, "auto_init": True, "default_branch": "main"},
+        )
+        if made.status_code not in (201, 409):
+            raise RuntimeError(f"creating the repository: {made.status_code} {made.text}")
+        main = self.gitea.get(f"/repos/{ADMIN}/{REPO}/branches/main")
+        if main.status_code == 404:
+            readme = base64.b64encode(f"# {REPO}\n".encode()).decode()
+            self.gitea.post(
+                f"/repos/{ADMIN}/{REPO}/contents",
+                json={"message": "Initial commit", "new_branch": "main",
+                      "files": [{"operation": "upload", "path": "README.md", "content": readme}]},
+            ).raise_for_status()  # fmt: skip
+        elif main.status_code != 200:
+            raise RuntimeError(f"reading the main branch: {main.status_code}")
+        self.gitea.put(
+            f"/repos/{ADMIN}/{REPO}/collaborators/{BOT}", json={"permission": "write"}
+        ).raise_for_status()
 
     def new_token(self, bot_password: str) -> str:
-        """A new token for the bot. It can write issues and read its own user."""
+        """A new token for the bot. It can write issues and the repository, and read its user."""
         bot = httpx2.Client(base_url=f"{GITEA_URL}/api/v1", auth=(BOT, bot_password), timeout=10)
         with bot:
             gone = bot.delete(f"/users/{BOT}/tokens/{TOKEN_NAME}")
@@ -86,7 +108,12 @@ class Lab:
                 raise RuntimeError(f"removing the old token: {gone.status_code}")
             made = bot.post(
                 f"/users/{BOT}/tokens",
-                json={"name": TOKEN_NAME, "scopes": ["write:issue", "read:user"]},
+                json={
+                    "name": TOKEN_NAME,
+                    # Account-wide in Gitea: lab-bot can write shop only as its one
+                    # repository, a collaborator there.
+                    "scopes": ["write:issue", "write:repository", "read:user"],
+                },
             ).raise_for_status()
         token: str = made.json()["sha1"]
         return token
@@ -152,6 +179,25 @@ class Lab:
             response = self.gitea.get(f"/repos/{ADMIN}/{REPO}/issues", params=params)
             entries = response.raise_for_status().json()
             found += entries
+            if len(entries) < 50:
+                return found
+            page += 1
+
+    def main_head(self) -> str:
+        """The id of main's head commit."""
+        main = self.gitea.get(f"/repos/{ADMIN}/{REPO}/branches/main").raise_for_status()
+        head: str = main.json()["commit"]["id"]
+        return head
+
+    def pulls_of(self, branch: str) -> list[dict[str, Any]]:
+        """Every pull request in the repository from `branch`, in any state."""
+        found: list[dict[str, Any]] = []
+        page = 1
+        while True:
+            params: dict[str, str | int] = {"state": "all", "limit": 50, "page": page}
+            response = self.gitea.get(f"/repos/{ADMIN}/{REPO}/pulls", params=params)
+            entries = response.raise_for_status().json()
+            found += [each for each in entries if each["head"]["ref"] == branch]
             if len(entries) < 50:
                 return found
             page += 1

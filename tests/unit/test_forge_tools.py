@@ -1,0 +1,781 @@
+"""The push and open_pull_request tools against the fake forge's app: runs, checks, texts.
+
+A check finds its call by the marker line and the token's user. Only the
+tools' own texts reach the container: never the forge's body, a URL or the token.
+"""
+
+import gzip
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+
+from fake_forge.app import USER
+from fake_forge_client import FORGE, TOKEN, URL, FakeForge
+from forge_tools import push as push_module
+from forge_tools import runtime_tools
+from forge_tools.config import ForgeConfig
+from forge_tools.forge import MAX_ANSWER
+from forge_tools.names import branch_problem
+from forge_tools.pull_request import pull_request_tool
+from forge_tools.push import FILES_LINE, push_tool
+from forge_tools.snapshot import snapshot
+from runtime.config import ConfigError
+from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
+from runtime.tools.registration import load_tools
+from runtime.tools.trackers import marked
+
+OPERATION = "job-1:0123456789abcdef"
+OTHER = "job-1:fedcba9876543210"
+PUSH = {"branch": "app/one", "message": "Add the app"}
+PULL = {"head": "app/one", "base": "main", "title": "Add the app", "body": "Tested."}
+ENV = {"FORGE_URL": URL, "FORGE_REPO": "acme/app", "FORGE_TOKEN": TOKEN}
+SECRET = "SECRET-BODY-TEXT"  # noqa: S105 - a text a result must not hold
+
+
+@pytest.fixture
+def forge() -> FakeForge:
+    return FakeForge()
+
+
+@pytest.fixture
+def workspace(tmp_path: Path) -> Path:
+    (tmp_path / "app.py").write_text("print('hi')\n")
+    return tmp_path
+
+
+def tools(forge: FakeForge, **within: float) -> tuple[Tool, Tool]:
+    push = {key: value for key, value in within.items() if key != "pull_within"}
+    pull = {key: value for key, value in within.items() if key != "push_within"}
+    return (
+        push_tool(FORGE, transport=forge.transport, **push),
+        pull_request_tool(FORGE, transport=forge.transport, **pull),
+    )
+
+
+def call(workspace: Path, value: dict[str, Any], operation: str = OPERATION) -> ToolCall:
+    return ToolCall(workspace, value, operation, 1)
+
+
+def check(tool: Tool, made: ToolCall) -> CheckAnswer:
+    assert tool.check is not None
+    return tool.check(made)
+
+
+def pushed(forge: FakeForge, branch: str = "app/one", count: int = 1) -> ToolResult:
+    head = forge.branches()[branch]["head"]
+    return ToolResult(f"pushed {count} files to {branch} as {head[:10]}")
+
+
+# Settings and registration
+
+
+def test_the_entry_point_offers_both_tools_with_bounds_the_route_takes() -> None:
+    offered = load_tools(ENV, [_Point()])
+    assert [tool.name for tool in offered] == ["push", "open_pull_request"]
+    assert [tool.ends_within for tool in offered] == [32.0, 12.0]
+    assert all(not tool.idempotent and tool.check is not None for tool in offered)
+
+
+class _Point:
+    name = "forge"
+    value = "forge_tools:runtime_tools"
+
+    def load(self) -> Any:
+        return runtime_tools
+
+
+def test_no_setting_offers_no_tool() -> None:
+    assert runtime_tools({}) == []
+
+
+@pytest.mark.parametrize("missing", ["FORGE_URL", "FORGE_REPO", "FORGE_TOKEN"])
+def test_a_setting_without_the_others_refuses_the_start(missing: str) -> None:
+    env = {key: value for key, value in ENV.items() if key != missing}
+    with pytest.raises(ConfigError, match=f"{missing} must be set"):
+        ForgeConfig.from_env(env)
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "text"),
+    [
+        ("FORGE_URL", "ftp://forge", "must be an http or https URL"),
+        ("FORGE_URL", "http://user:pw@forge", "must not hold a user name"),
+        ("FORGE_REPO", "acme", "must be owner/name"),
+        ("FORGE_REPO", "../x", "must be owner/name"),
+        ("FORGE_TOKEN", "a b", "letters and digits only"),
+    ],
+)
+def test_a_setting_that_does_not_fit_refuses_the_start(name: str, value: str, text: str) -> None:
+    with pytest.raises(ConfigError, match=text) as raised:
+        ForgeConfig.from_env({**ENV, name: value})
+    if name == "FORGE_TOKEN":
+        assert value not in str(raised.value)
+
+
+def test_the_token_is_not_in_the_settings_repr() -> None:
+    assert TOKEN not in repr(ForgeConfig.from_env(ENV))
+
+
+def test_the_token_is_not_in_the_forges_repr() -> None:
+    assert TOKEN not in repr(FORGE)
+    assert TOKEN not in str(FORGE)
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["app/one", "a", "release-1.2", "feature/x_y", "a" * 100],
+)
+def test_a_branch_name_inside_the_rule_is_taken(name: str) -> None:
+    assert branch_problem(name) is None
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["", "a" * 101, "-x", "/x", "x/", "x.", "x..y", "x//y", ".x", "a/.b", "x.lock", "a.lock/b",
+     "HEAD", "a b", "a@{b", "a~1", "a^", "a:b", "a\\b", "é", 7, None],
+)  # fmt: skip
+def test_a_branch_name_outside_the_rule_is_refused(name: Any) -> None:
+    assert branch_problem(name) is not None
+
+
+# Input
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ({"branch": "app/one"}, "must have `branch` and `message`"),
+        ({**PUSH, "force_push": True}, "nothing else"),
+        ({**PUSH, "branch": "../x"}, "`branch`:"),
+        ({**PUSH, "base": "a b"}, "`base`:"),
+        ({**PUSH, "message": ""}, "1 to 4000 characters"),
+        ({**PUSH, "message": "m" * 4001}, "1 to 4000 characters"),
+        ({**PUSH, "branch": "main"}, "must differ from `base`"),
+        ({**PUSH, "branch": "dev", "base": "dev"}, "must differ from `base`"),
+    ],
+)
+def test_push_sends_nothing_for_input_outside_its_schema(
+    forge: FakeForge, workspace: Path, value: dict[str, Any], text: str
+) -> None:
+    push, _ = tools(forge)
+    result = push.run(call(workspace, value))
+    assert forge.seen == []
+    assert result.is_error
+    assert text in result.content
+
+
+@pytest.mark.parametrize(
+    ("value", "text"),
+    [
+        ({k: v for k, v in PULL.items() if k != "body"}, "must have `head`"),
+        ({**PULL, "extra": 1}, "nothing else"),
+        ({**PULL, "head": "x..y"}, "`head`:"),
+        ({**PULL, "base": "release/1"}, "without '/'"),
+        ({**PULL, "head": "main"}, "must differ from `base`"),
+        ({**PULL, "title": ""}, "1 to 200 characters"),
+        ({**PULL, "title": "t" * 201}, "1 to 200 characters"),
+        ({**PULL, "body": "b" * (32 * 1024 + 1)}, "at most 32768 characters"),
+        ({**PULL, "body": None}, "at most 32768 characters"),
+    ],
+)
+def test_open_pull_request_sends_nothing_for_input_outside_its_schema(
+    forge: FakeForge, workspace: Path, value: dict[str, Any], text: str
+) -> None:
+    _, pull = tools(forge)
+    result = pull.run(call(workspace, value))
+    assert forge.seen == []
+    assert result.is_error
+    assert text in result.content
+
+
+@pytest.mark.parametrize("name", ["push", "open_pull_request"])
+def test_an_operation_id_a_marker_cannot_match_sends_nothing(
+    forge: FakeForge, workspace: Path, name: str
+) -> None:
+    push, pull = tools(forge)
+    tool, value = (push, PUSH) if name == "push" else (pull, PULL)
+    result = tool.run(call(workspace, value, "job 1\nx"))
+    assert forge.seen == []
+    assert result == ToolResult("the call's id has characters the forge cannot match", True)
+
+
+# The runs
+
+
+def test_a_push_makes_one_commit_on_a_new_branch_with_the_marker_last(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    result = push.run(call(workspace, PUSH))
+    assert result == pushed(forge)
+    branch = forge.branches()["app/one"]
+    assert branch["commits"] == 2
+    assert branch["author"] == USER
+    assert branch["message"].rstrip().endswith(f"{FILES_LINE}1\n\n{marked('', OPERATION)[2:]}")
+    (sent,) = forge.requests()
+    assert (sent["route"], sent["status"], sent["operation_id"]) == ("contents", 201, OPERATION)
+
+
+def test_a_push_to_a_branch_that_exists_is_refused_by_the_forge(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    result = push.run(call(workspace, PUSH))
+    assert result == ToolResult(
+        "not pushed: the forge refused the push (422). The branch 'app/one' may exist already,"
+        " or a path may be a file in the base and a directory in the workspace, or the"
+        " reverse. A new push needs a new branch.",
+        is_error=True,
+    )
+    assert forge.branches()["app/one"]["commits"] == 2
+
+
+def test_a_push_from_a_missing_base_names_it(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    result = push.run(call(workspace, {**PUSH, "base": "nope"}))
+    assert result == ToolResult(
+        "not pushed: the forge found no base 'nope' or no repository (404)", is_error=True
+    )
+
+
+def test_a_pull_request_body_ends_with_the_marker(forge: FakeForge, workspace: Path) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult("opened pull request 1: Add the app")
+    (opened,) = forge.pulls()
+    assert opened["body"] == marked("Tested.", OPERATION)
+
+
+def test_a_second_pull_request_for_a_head_and_base_is_refused_by_the_forge(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult(
+        "not opened: a pull request from 'app/one' into 'main' is open already (409)",
+        is_error=True,
+    )
+    assert len(forge.pulls()) == 1
+
+
+def test_a_run_started_too_late_sends_nothing(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def read(top: Path, within: float) -> Any:
+        raise AssertionError("the push read the workspace although it started too late")
+
+    # The push returns before it reads the workspace.
+    monkeypatch.setattr(push_module, "snapshot", read)
+    push, pull = tools(forge)
+    late = time.monotonic() - 60
+    for tool, value in ((push, PUSH), (pull, PULL)):
+        result = tool.run(ToolCall(workspace, value, OPERATION, 1, started=late))
+        assert forge.seen == []
+        assert result.is_error
+        assert "started too late" in result.content
+
+
+# The checks
+
+
+def test_the_push_check_finds_the_call_by_its_marker_and_answers_the_runs_result(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    first = push.run(call(workspace, PUSH))
+    (workspace / "later.txt").write_text("the workspace changed since")
+    assert check(push, call(workspace, PUSH)) == first
+
+
+def test_the_push_check_without_the_branch_is_not_done(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
+
+
+def test_the_push_check_on_a_branch_without_the_marker_is_not_done(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
+
+
+def test_another_users_commit_with_the_marker_is_not_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    message = marked(f"m\n\n{FILES_LINE}1", OPERATION)
+    forge.seed(kind="commit", user="someone", branch="app/one", message=message)
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
+
+
+def test_the_push_check_finds_the_commit_under_a_later_one(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    first = push.run(call(workspace, PUSH))
+    forge.seed(kind="commit", user="someone", branch="app/one", message="on top")
+    assert check(push, call(workspace, PUSH)) == first
+
+
+@pytest.mark.parametrize(
+    ("on_top", "outcome"), [(47, CheckOutcome.NOT_DONE), (48, CheckOutcome.UNKNOWN)]
+)
+def test_a_full_page_of_commits_without_the_marker_is_unknown(
+    forge: FakeForge, workspace: Path, on_top: int, outcome: CheckOutcome
+) -> None:
+    # The branch holds main's first commit, another call's push and `on_top`
+    # more: 49 is a short page, 50 a full one of the 50 the check reads.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    for number in range(on_top):
+        forge.seed(kind="commit", user="someone", branch="app/one", message=f"c{number}")
+    assert check(push, call(workspace, PUSH)) is outcome
+
+
+def commits_hook(entry: dict[str, Any]) -> Any:
+    """A hook that lists `entry` as the branch's one commit."""
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if "/commits" in request.url.path:
+            return httpx2.Response(200, json=[entry])
+        return None
+
+    return hook
+
+
+def commit(message: str, author: Any) -> dict[str, Any]:
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    return {"sha": sha, "commit": {"message": message}, "author": author}
+
+
+def test_a_marked_commit_of_the_user_without_the_files_line_is_unknown(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = commits_hook(commit(marked("m", OPERATION), {"login": USER}))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+
+
+def test_a_marked_commit_whose_author_gitea_cannot_match_is_not_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Gitea lists `author: null` for a commit email it matches to no user.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = commits_hook(commit(marked(f"m\n\n{FILES_LINE}1", OPERATION), None))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
+
+
+def test_a_marked_commit_of_the_user_named_in_another_case_is_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Gitea's user names ignore case: the check compares them in lower case.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    entry = commit(marked(f"m\n\n{FILES_LINE}1", OPERATION), {"login": USER.upper()})
+    forge.hook = commits_hook(entry)
+    assert check(push, call(workspace, PUSH)) == ToolResult(
+        f"pushed 1 files to app/one as {entry['sha'][:10]}"
+    )
+
+
+def test_the_pull_request_check_finds_the_call_and_answers_the_runs_result(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    first = pull.run(call(workspace, PULL))
+    assert check(pull, call(workspace, PULL)) == first
+
+
+def test_the_pull_request_check_without_one_is_not_done(forge: FakeForge, workspace: Path) -> None:
+    _, pull = tools(forge)
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
+
+
+def test_another_users_pull_request_with_the_marker_is_not_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.seed(kind="pull", user="someone", branch="app/one", body=marked("b", OPERATION))
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
+
+
+def test_the_users_pull_request_without_the_marker_is_not_the_calls(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
+
+
+def answer(status: int, content: bytes = b"", *, on: str = "") -> Any:
+    """A hook that answers every request whose path holds `on` with `status`."""
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if on in request.url.path:
+            return httpx2.Response(status, content=content)
+        return None
+
+    return hook
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        answer(500, on="/user"),
+        answer(500, on="/branches/"),
+        answer(500, on="/commits"),
+        answer(200, b"{}", on="/commits"),
+        answer(200, b'[{"commit": 3}]', on="/commits"),
+        answer(200, b"not json", on="/commits"),
+        answer(200, b"{}", on="/user"),
+    ],
+    ids=[
+        "user-500",
+        "branch-500",
+        "commits-500",
+        "not-a-list",
+        "bad-entry",
+        "not-json",
+        "no-login",
+    ],
+)
+def test_an_unclear_answer_to_the_push_check_is_unknown(
+    forge: FakeForge, workspace: Path, hook: Any
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    forge.hook = hook
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    "hook",
+    [
+        answer(500, on="/user"),
+        answer(500, on="/pulls/"),
+        answer(200, b"[]", on="/pulls/"),
+        answer(200, b'{"body": 1}', on="/pulls/"),
+        answer(200, b"not json", on="/pulls/"),
+    ],
+    ids=["user-500", "pull-500", "a-list", "body-not-text", "not-json"],
+)
+def test_an_unclear_answer_to_the_pull_request_check_is_unknown(
+    forge: FakeForge, workspace: Path, hook: Any
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL))
+    forge.hook = hook
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.UNKNOWN
+
+
+# The checks of a call the run sends nothing for
+
+
+def no_request(request: httpx2.Request) -> None:
+    raise AssertionError(f"the check asked the forge: {request.url.path}")
+
+
+@pytest.mark.parametrize(
+    ("value", "operation"),
+    [
+        ({"branch": "app/one"}, OPERATION),
+        ({**PUSH, "base": "app/one"}, OPERATION),
+        ({**PUSH, "branch": "../x"}, OPERATION),
+        (PUSH, "job 1:0123"),
+    ],
+    ids=["no-message", "branch-is-base", "bad-branch", "id-with-a-space"],
+)
+def test_the_push_check_of_a_call_the_run_refuses_is_not_done_without_asking(
+    forge: FakeForge, workspace: Path, value: dict[str, Any], operation: str
+) -> None:
+    push, _ = tools(forge)
+    forge.hook = no_request
+    assert check(push, call(workspace, value, operation)) is CheckOutcome.NOT_DONE
+    assert forge.seen == []
+
+
+@pytest.mark.parametrize(
+    ("value", "operation"),
+    [
+        ({"head": "app/one", "base": "main"}, OPERATION),
+        ({**PULL, "base": "app/one"}, OPERATION),
+        ({**PULL, "title": ""}, OPERATION),
+        (PULL, "job 1:0123"),
+    ],
+    ids=["no-title", "head-is-base", "empty-title", "id-with-a-space"],
+)
+def test_the_pull_request_check_of_a_call_the_run_refuses_is_not_done_without_asking(
+    forge: FakeForge, workspace: Path, value: dict[str, Any], operation: str
+) -> None:
+    _, pull = tools(forge)
+    forge.hook = no_request
+    assert check(pull, call(workspace, value, operation)) is CheckOutcome.NOT_DONE
+    assert forge.seen == []
+
+
+def test_a_check_past_its_deadline_is_unknown(forge: FakeForge, workspace: Path) -> None:
+    push, pull = tools(forge, check_within=0.2)
+    push.run(call(workspace, PUSH))
+    push.run(call(workspace, {**PUSH, "branch": "app/two"}, OTHER))
+    pull.run(call(workspace, {**PULL, "head": "app/two"}))
+
+    forge.delay = ("GET", 0.15)
+    started = time.monotonic()
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+    assert check(pull, call(workspace, {**PULL, "head": "app/two"})) is CheckOutcome.UNKNOWN
+    assert time.monotonic() - started < 1.5
+
+
+# An answer that does not say: the run asks the check
+
+
+def test_a_push_whose_answer_is_lost_after_the_commit_answers_from_the_check(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, _ = tools(forge)
+
+    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "POST":
+            stored = forge.client.post(str(request.url), content=request.content,
+                                       headers=request.headers)  # fmt: skip
+            assert stored.status_code == 201
+            return httpx2.Response(502, content=SECRET.encode())
+        return None
+
+    forge.hook = lose_the_answer
+    result = push.run(call(workspace, PUSH))
+    assert result == pushed(forge)
+
+
+def test_a_pull_request_whose_answer_is_lost_after_it_opened_answers_from_the_check(
+    forge: FakeForge, workspace: Path
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+
+    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
+        if request.method == "POST":
+            forge.client.post(str(request.url), content=request.content, headers=request.headers)
+            raise httpx2.ReadError(SECRET)
+        return None
+
+    forge.hook = lose_the_answer
+    assert pull.run(call(workspace, PULL)) == ToolResult("opened pull request 1: Add the app")
+
+
+def test_a_push_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge, push_within=0.3)
+
+    forge.delay = ("POST", 1.0)
+    result = push.run(call(workspace, PUSH))
+    assert result == ToolResult(
+        "the forge did not answer within 0.3 s. The branch may exist all the same.",
+        is_error=True,
+    )
+
+
+def test_a_pull_request_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    _, pull = tools(forge, pull_within=0.3)
+    forge.delay = ("POST", 1.0)
+    started = time.monotonic()
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult(
+        "the forge did not answer within 0.3 s. The pull request may exist all the same.",
+        is_error=True,
+    )
+    assert time.monotonic() - started < 1.0
+    # The check was asked after the deadline: the pull request of the head and base.
+    assert [r.url.path for r in forge.seen if r.method == "GET"][-1].endswith("/pulls/main/app/one")
+
+
+def test_a_push_whose_workspace_is_read_too_late_sends_nothing(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def slow(top: Path, within: float) -> Any:
+        files = snapshot(top, within)
+        time.sleep(0.4)
+        return files
+
+    monkeypatch.setattr(push_module, "snapshot", slow)
+    push, _ = tools(forge, push_within=0.3)
+    result = push.run(ToolCall(workspace, PUSH, OPERATION, 1, started=time.monotonic()))
+    assert result == ToolResult(
+        "not sent: the workspace was read too late to send within 0.3 s", is_error=True
+    )
+    assert forge.seen == []
+
+
+# Only the tools' own texts
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404, 409, 413, 422, 500, 502, 503])
+@pytest.mark.parametrize("tool", ["push", "open_pull_request"])
+def test_no_forge_body_url_or_token_reaches_a_result(
+    forge: FakeForge, workspace: Path, status: int, tool: str
+) -> None:
+    push, pull = tools(forge)
+    used, value = (push, PUSH) if tool == "push" else (pull, PULL)
+    body = f'{{"message": "{SECRET}", "url": "{URL}/api/swagger"}}'.encode()
+    forge.hook = answer(status, body)
+    result = used.run(call(workspace, value))
+    assert result.is_error
+    for leaked in (SECRET, URL, "fake-forge", TOKEN, "swagger"):
+        assert leaked not in result.content
+
+
+@pytest.mark.parametrize(
+    "error",
+    [httpx2.ConnectError(SECRET), httpx2.ReadTimeout(SECRET), OSError(SECRET)],
+    ids=["connect", "read-timeout", "os"],
+)
+def test_a_network_error_reaches_a_result_by_its_type_only(
+    forge: FakeForge, workspace: Path, error: Exception
+) -> None:
+    push, pull = tools(forge)
+
+    def fail(request: httpx2.Request) -> None:
+        raise error
+
+    forge.hook = fail
+    for used, value in ((push, PUSH), (pull, PULL)):
+        result = used.run(call(workspace, value))
+        assert result.is_error
+        assert SECRET not in result.content
+        assert type(error).__name__ in result.content
+
+
+@pytest.mark.parametrize(
+    "content",
+    [b'{"commit": {"sha": "SECRET"}}', b'{"number": "SECRET"}', b'{"number": 0}', b"SECRET"],
+)
+def test_a_created_answer_without_a_valid_id_asks_the_check(
+    forge: FakeForge, workspace: Path, content: bytes
+) -> None:
+    push, pull = tools(forge)
+    forge.hook = answer(201, content, on="")
+    for used, value in ((push, PUSH), (pull, PULL)):
+        result = used.run(call(workspace, value))
+        assert result.is_error
+        assert "SECRET" not in result.content
+        assert "was not a" in result.content
+
+
+# Answers past the bound
+
+
+def padded(content: bytes) -> bytes:
+    """`content` as JSON still, one byte past the bound with whitespace."""
+    return content + b" " * (MAX_ANSWER + 1 - len(content))
+
+
+def listed_commits(forge: FakeForge) -> bytes:
+    listing = forge.client.get(
+        "/api/v1/repos/acme/app/commits",
+        params={"sha": "app/one", "limit": 50},
+        headers={"Authorization": f"token {TOKEN}"},
+    )
+    return listing.content
+
+
+def test_a_check_answer_over_the_bound_is_unknown(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    forge.hook = answer(200, padded(listed_commits(forge)), on="/commits")
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+
+
+def test_a_check_answer_both_compressed_and_past_the_bound_is_unknown(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # The layered case: either guard alone ends it. Each guard's own tests are the others.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    small = gzip.compress(padded(listed_commits(forge)))
+    assert len(small) < MAX_ANSWER // 100
+
+    def compressed(request: httpx2.Request) -> httpx2.Response | None:
+        if "/commits" in request.url.path:
+            return httpx2.Response(200, content=small, headers={"Content-Encoding": "gzip"})
+        return None
+
+    forge.hook = compressed
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+
+
+def test_the_tools_ask_for_answers_uncompressed(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    assert {request.headers["Accept-Encoding"] for request in forge.seen} == {"identity"}
+
+
+def test_a_created_answer_over_the_bound_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    push, pull = tools(forge)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    commit = padded(f'{{"commit": {{"sha": "{sha}"}}}}'.encode())
+    forge.hook = answer(201, commit, on="/contents")
+    result = push.run(call(workspace, PUSH))
+    assert result.is_error
+    assert "was not a commit" in result.content
+    forge.hook = answer(201, padded(b'{"number": 7}'), on="/pulls")
+    result = pull.run(call(workspace, PULL))
+    assert result.is_error
+    assert "was not a pull request" in result.content
+
+
+class Unread(httpx2.AsyncByteStream):
+    """A body that records whether anything read it."""
+
+    def __init__(self) -> None:
+        self.read = False
+
+    async def __aiter__(self) -> Any:
+        self.read = True
+        yield gzip.compress(b"[]")
+
+
+@pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "GZIP"])
+def test_an_answer_sent_compressed_is_refused_before_its_body_is_read(
+    forge: FakeForge, workspace: Path, encoding: str
+) -> None:
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH))
+    body = Unread()
+
+    def compressed(request: httpx2.Request) -> httpx2.Response | None:
+        if "/commits" in request.url.path:
+            return httpx2.Response(200, headers={"Content-Encoding": encoding}, stream=body)
+        return None
+
+    forge.hook = compressed
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+    assert not body.read
+
+
+def test_a_created_answer_sent_compressed_asks_the_check(forge: FakeForge, workspace: Path) -> None:
+    push, _ = tools(forge)
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    small = gzip.compress(f'{{"commit": {{"sha": "{sha}"}}}}'.encode())
+
+    def compressed(request: httpx2.Request) -> httpx2.Response | None:
+        if "/contents" in request.url.path:
+            return httpx2.Response(201, content=small, headers={"Content-Encoding": "gzip"})
+        return None
+
+    forge.hook = compressed
+    result = push.run(call(workspace, PUSH))
+    assert result.is_error
+    assert "was not a commit" in result.content

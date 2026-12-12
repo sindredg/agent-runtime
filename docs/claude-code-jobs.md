@@ -61,7 +61,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 
 The container reaches one TCP port, `MODEL_PROXY_PORT`, on the worker's address
 on `MODEL_PROXY_NETWORK`, and nothing else: [ADR 0049](adr/0049-give-a-claude-code-container-one-tcp-port-on-its-worker.md).
-It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list). The worker's [model proxy](model-proxy.md) and [runtime tools](runtime-tools.md) listen there.
+It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list). The worker's [model proxy](model-proxy.md) and [runtime tools](runtime-tools.md), the [forge tools](forge-tools.md) among them, listen there.
 
 - A guard not ready within 15 s drops the job. The worker reads its address
   at its start: restart it after reattaching it to the network.

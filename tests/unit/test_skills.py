@@ -347,6 +347,26 @@ def test_an_entry_changed_after_the_listing_is_an_error_not_a_refusal(
     assert time.monotonic() - started < 5
 
 
+def test_a_directory_changed_to_a_link_after_the_listing_is_not_read_through(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The link's target holds a file of the listed name and size: only the link differs."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "run.sh").write_bytes(b"x" * len("#!/bin/sh\necho hello > hello.txt\n"))
+
+    def directory_to_outside(hello: Path) -> None:
+        shutil.rmtree(hello / "scripts")
+        (hello / "scripts").symlink_to(outside)
+
+    changed_after_listing(monkeypatch, root / "hello", directory_to_outside)
+
+    with pytest.raises(OSError) as raised:
+        hashes(root, "hello")
+
+    assert isinstance(raised.value, SkillChanged)
+
+
 def test_a_walk_past_its_deadline_is_an_error_not_a_refusal(root: Path) -> None:
     with pytest.raises(TimeoutError):
         skill_hashes(root, ["hello"], deadline=time.monotonic() - 1, stop=threading.Event())

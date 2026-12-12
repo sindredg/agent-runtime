@@ -28,7 +28,7 @@ flowchart LR
 | `tests/integration` | `make up`, then `make integration` | The store on real Postgres, the worker against the fakes, the API over HTTP, the sandbox and `claude_code` jobs against Docker |
 | `tests/escape` | `make escape` | Attempts to get out of the sandbox, and scoped calls against two targets |
 | `tests/chaos` | `make chaos` | Workers that are killed, paused, crashed or stopped while jobs run |
-| `tests/lab` | `make lab` | A worker stopped in a call to Gitea ([Lab demo](lab-demo.md)) |
+| `tests/lab` | `make lab` | A worker stopped in a call to Gitea, and the forge tools on it ([Lab demo](lab-demo.md)) |
 | `tests/kills` | `make kills` | Killed workers, judged without a reference run ([Kill runs](kill-runs.md)) |
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
 | `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
@@ -57,7 +57,7 @@ A test that checks what happened outside a job does not read the job's own
 step log. It reads:
 
 - The request logs of the fake provider (an answer's four token counts, each request's headers from an allowlist without the key,
-  and `x-claude-code-session-id` as `session_id`) and the fake receiver, and the fake tracker's or Gitea's list of issues.
+  and `x-claude-code-session-id` as `session_id`) and the fake receiver, the fake tracker's or Gitea's issues, and the fake forge's branches and create requests.
 - The `crash_worker` tool's log file, and a worker's container log.
 - The records of a stand-in provider or tool, and Docker's list of containers.
 - The Postgres log, and a canary file on the host in the escape suite.

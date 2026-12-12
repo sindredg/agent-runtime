@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
+from fake_forge.app import create_app as create_forge
 from fake_provider.app import create_app as create_provider
 from fake_receiver.app import create_app as create_receiver
 from fake_tracker.app import create_app as create_tracker
@@ -42,10 +43,18 @@ RECEIVER_REQUESTS: list[tuple[str, str, Any]] = [
     ("POST", "/_fake/answers", {"answers": [{"status": 500}]}),
     ("GET", "/healthz", None),
 ]
+FORGE_REQUESTS: list[tuple[str, str, Any]] = [
+    ("GET", "/_fake/requests", None),
+    ("POST", "/_fake/clear", None),
+    ("POST", "/_fake/seed", {"kind": "commit", "user": "x"}),
+    ("POST", "/api/v1/repos/acme/app/pulls", {"head": "a", "base": "main", "title": "t"}),
+    ("GET", "/healthz", None),
+]
 CASES = (
     [("fake-provider", create_provider, *r) for r in PROVIDER_REQUESTS]
     + [("fake-tracker", lambda: create_tracker({}), *r) for r in TRACKER_REQUESTS]
     + [("fake-receiver", create_receiver, *r) for r in RECEIVER_REQUESTS]
+    + [("fake-forge", create_forge, *r) for r in FORGE_REQUESTS]
 )
 
 
@@ -79,6 +88,7 @@ def test_a_refused_request_changes_nothing() -> None:
         (create_provider, "/_fake/busy"),
         (lambda: create_tracker({}), "/issues"),
         (create_receiver, "/notifications"),
+        (create_forge, "/_fake/clear"),
     ],
 )
 @pytest.mark.parametrize(
@@ -116,12 +126,19 @@ def test_a_change_from_the_fakes_own_origin_is_not_refused(
     assert response.status_code < 400
 
 
+def test_the_fake_forges_clear_from_its_own_origin_is_not_refused() -> None:
+    own = "http://localhost:8004"
+    client = TestClient(create_forge(), base_url=own)
+    assert client.post("/_fake/clear", headers={"origin": own}).status_code == 204
+
+
 @pytest.mark.parametrize(
     ("app", "own_name", "other_fake"),
     [
         (create_provider(), "fake-provider", "fake-tracker"),
         (create_tracker({}), "fake-tracker", "fake-provider"),
         (create_receiver(), "fake-receiver", "fake-tracker"),
+        (create_forge(), "fake-forge", "fake-tracker"),
     ],
 )
 def test_each_fake_answers_its_own_name_and_localhost_only(

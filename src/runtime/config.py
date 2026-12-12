@@ -80,7 +80,7 @@ def _positive_float(env: Mapping[str, str], name: str, default: float) -> float:
     return value
 
 
-def _http_url(env: Mapping[str, str], name: str) -> str | None:
+def http_url(env: Mapping[str, str], name: str) -> str | None:
     """An optional http or https URL, without a trailing slash.
 
     Paths are appended to it, so a query or a fragment would swallow them.
@@ -168,10 +168,10 @@ TRACKER_KINDS = ("fake", "gitea")
 # Gitea's names for a repository's owner and name.
 # A name of dots only would make a path like `/repos/../..` of the URL.
 _GITEA_NAME = r"(?!\.+(?:/|$))[A-Za-z0-9_.-]+"
-_GITEA_REPO = re.compile(rf"{_GITEA_NAME}/{_GITEA_NAME}")
+GITEA_REPO = re.compile(rf"{_GITEA_NAME}/{_GITEA_NAME}")
 # Letters and digits only: a token that could break a header line could end
 # up in an error message, and from there in the step log.
-_GITEA_TOKEN = re.compile(r"[A-Za-z0-9]+")
+GITEA_TOKEN = re.compile(r"[A-Za-z0-9]+")
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,7 +191,7 @@ class TrackerConfig:
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> TrackerConfig | None:
         """None when TRACKER_URL is not set: the tool is then not offered."""
-        url = _http_url(env, "TRACKER_URL")
+        url = http_url(env, "TRACKER_URL")
         kind = env.get("TRACKER_KIND") or "fake"
         if kind not in TRACKER_KINDS:
             raise ConfigError(
@@ -202,9 +202,9 @@ class TrackerConfig:
         if kind == "fake":
             return cls(kind, url)
         repo, token = _required(env, "TRACKER_REPO"), _required(env, "TRACKER_TOKEN")
-        if not _GITEA_REPO.fullmatch(repo):
+        if not GITEA_REPO.fullmatch(repo):
             raise ConfigError(f"TRACKER_REPO must be owner/name, got {repo!r}")
-        if not _GITEA_TOKEN.fullmatch(token):
+        if not GITEA_TOKEN.fullmatch(token):
             # The value is not repeated: it is a secret.
             raise ConfigError("TRACKER_TOKEN must be letters and digits only")
         return cls(kind, url, repo, token)

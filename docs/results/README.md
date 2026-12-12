@@ -4,7 +4,7 @@ Each tested guarantee has a test with a pass line fixed before the run, and
 a run with the mechanism switched off to show that the test can fail.
 
 The table with one line per guarantee is in the
-[README](../../README.md#results). The evidence is on six pages:
+[README](../../README.md#results). The evidence is on seven pages:
 
 - [Durability](durability.md): lost workers, unsafe calls, the step log.
 - [Scope and sandbox](sandbox.md): what a tool can reach.
@@ -12,6 +12,7 @@ The table with one line per guarantee is in the
 - [Switched-off runs](switched-off.md): each mechanism removed, and the result.
 - [A parked job tells the operator](notify.md): the question to `NOTIFY_URL`.
 - [A job longer than its context window](long-job.md): summaries and takeovers.
+- [A push and a pull request run once](forge-tools.md): a `claude_code` job's forge tools.
 
 Jobs on a real model, named in the README's Real model column; no status rests on them:
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).

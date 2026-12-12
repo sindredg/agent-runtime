@@ -16,8 +16,8 @@ flowchart LR
 ```
 
 - `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
-- The stack publishes the API on 8000, Postgres on 5432, the fake provider on 8001,
-  the fake tracker on 8002 and the fake receiver on 8003, all on `127.0.0.1` only.
+- The stack publishes the API on 8000, Postgres on 5432, and the fakes' provider, tracker,
+  receiver and forge on 8001 to 8004, all on `127.0.0.1` only.
 - The stack against the Claude API, and its settings: [The Claude API](claude-api.md).
 
 ## Worker: job and provider
@@ -54,9 +54,9 @@ flowchart LR
 | `TRACKER_REPO` | unset | Gitea only: the repository, as `owner/name` |
 | `TRACKER_TOKEN` | unset | Gitea only: a token with `write:issue` and `read:user`. The check counts only its user's issues. |
 
-The [lab demo](lab-demo.md) sets these for Gitea. `tests/lab` reads
-`LAB_GITEA_PORT` (3000) and `LAB_GITEA_PASSWORD` (Gitea's admin; unset, a new
-random one each run) from the shell. Compose reads the port from `.env` too.
+The [lab demo](lab-demo.md) sets these for Gitea, with one token as `TRACKER_TOKEN` and `FORGE_TOKEN`:
+there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_PORT` (3000) and
+`LAB_GITEA_PASSWORD` (Gitea's admin; unset, a new random one each run) from the shell. Compose reads the port from `.env` too.
 
 ## Worker: workspace and sandbox
 
@@ -100,14 +100,14 @@ random one each run) from the shell. Compose reads the port from `.env` too.
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
+| `FORGE_URL`, `FORGE_REPO`, `FORGE_TOKEN` | unset | The [forge tools'](forge-tools.md#what-the-operator-sets) Gitea repository and a bot's token (`write:repository`, `read:user`). All or none: a worker that claims `claude_code` stops on one or two. |
 | `SKILLS_VOLUME`, `SKILLS_ROOT` | unset | The volume of [skill folders](skills.md) and its mount in the worker, used only with `CLAUDE_CODE_IMAGE`. One alone stops the worker, image or not. |
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
   worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
 - Docker refuses a container that asks for more CPUs than the host has. On a
   one-CPU host every job's container is refused: set 1 there (not tested).
-- What the coding agent's sessions were measured to need: [the limits](claude-code-image.md#the-limits).
-- The workspace limits are the sandbox's, raised for a coding job's dependencies: [its size](claude-code-workspace.md#its-size).
+- Measured needs: [the limits](claude-code-image.md#the-limits). The workspace limits are the sandbox's, raised: [its size](claude-code-workspace.md#its-size).
 - The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
 

@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="748" viewBox="0 0 760 748" role="img" aria-labelledby="forge-tools-push-title forge-tools-push-desc">
+  <title id="forge-tools-push-title">A push and a pull request, and the check after a takeover</title>
+  <desc id="forge-tools-push-desc">The CLI in the container calls push. The worker writes tool_intent, reads the workspace without following links, and sends every file as one commit on a new branch through Gitea's files API, the call's marker as the commit message's last line. The pull request carries the marker as its body's last line. After a takeover the same call is sent again: the worker waits out the call's bound, asks Gitea for the branch and a commit by the token's user with that marker, and answers with the first result.</desc>
+  <defs>
+    <marker id="forge-tools-push-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+    <marker id="forge-tools-push-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="748" rx="8" fill="#0d1117"/>
+  <g stroke="#657382" stroke-dasharray="3 5" fill="none">
+    <path d="M100 54V664 M300 54V664 M480 54V664 M660 54V664"/>
+  </g>
+  <path d="M20 436H740" stroke="#657382" stroke-width="1"/>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="30" y="16" width="140" height="38" rx="5"/>
+    <rect x="215" y="16" width="170" height="38" rx="5" fill="#322722" stroke="#f3a579"/>
+    <rect x="410" y="16" width="140" height="38" rx="5"/>
+    <rect x="590" y="16" width="140" height="38" rx="5"/>
+  </g>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#forge-tools-push-arrow)">
+    <path d="M100 92H298"/>
+    <path d="M300 172H478"/>
+    <path d="M300 210H658"/>
+    <path d="M660 248H302" stroke-dasharray="5 4"/>
+    <path d="M100 324H298"/>
+    <path d="M300 362H658"/>
+    <path d="M300 400H102" stroke-dasharray="5 4"/>
+    <path d="M100 490H298"/>
+    <path d="M300 570H658"/>
+    <path d="M660 608H302" stroke-dasharray="5 4"/>
+  </g>
+  <g fill="none" stroke="#f3a579" stroke-width="1.5" marker-end="url(#forge-tools-push-accent)">
+    <path d="M300 286H102"/>
+    <path d="M300 646H102"/>
+  </g>
+  <g fill="#28313d">
+    <rect x="180" y="110" width="240" height="34" rx="4"/>
+    <rect x="180" y="508" width="240" height="34" rx="4"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="#eef2f6">
+    <g font-size="16" font-weight="600">
+      <text x="100" y="41">CLI in container</text>
+      <text x="300" y="41" fill="#ffb991">push in the worker</text>
+      <text x="480" y="41">Workspace</text>
+      <text x="660" y="41">Gitea</text>
+    </g>
+    <text x="200" y="84">push app/hello</text>
+    <text x="300" y="132">tool_intent, then the walk</text>
+    <text x="390" y="164">Each file, no link</text>
+    <text x="480" y="202">One commit, new branch</text>
+    <text x="480" y="240">201, the commit id</text>
+    <text x="200" y="278" fill="#ffb991" font-weight="600">pushed 4 files</text>
+    <text x="200" y="316">open_pull_request</text>
+    <text x="480" y="354">POST pulls, marker last</text>
+    <text x="200" y="392">opened pull request 1</text>
+    <text x="200" y="482">The same push</text>
+    <text x="300" y="530">Wait out 32 s from the intent</text>
+    <text x="480" y="562">Branch? The marker?</text>
+    <text x="480" y="600">By the token's user</text>
+    <text x="200" y="638" fill="#ffb991" font-weight="600">pushed 4 files, again</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" fill="#d6dfe9" letter-spacing="1">
+    <text x="20" y="460">AFTER A TAKEOVER</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#d6dfe9">
+    <text x="20" y="700">The commit message and the pull request's body end with the call's marker line.</text>
+    <text x="20" y="722">.home and .runtime are not sent. Gitea refuses a branch or pull request twice.</text>
+  </g>
+</svg>

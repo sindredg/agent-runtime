@@ -164,8 +164,9 @@ switched-off-rehearsal:
 	uv run --frozen python scripts/switched_off.py rehearse "$$SWITCHED_OFF"
 
 # The lab demo: create_issue against Gitea in a container, and a worker that
-# stops itself in the middle of the call. Sets Gitea up (users, repository,
-# a token that can only write issues), then runs the two cases. Fake provider.
+# stops itself in the middle of the call; then push and open_pull_request.
+# Sets Gitea up (users, repository, a token that writes issues and the
+# repository), then runs the three cases. Fake provider.
 # At the end Gitea stops, its data kept, and the normal stack is back.
 lab:
 	docker compose -f docker-compose.yml -f docker-compose.lab.yml build

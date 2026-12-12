@@ -52,9 +52,9 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   edited or wrote below, and can be fooled. It trusts that the issue count Gitea
   sends with each page counts the list that page came from ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
 - The operation id protects a call the runtime runs again. In an `agent` job, a model told a call failed that asks again makes a new call with a new id.
-- A `claude_code` job's [runtime tools](runtime-tools.md#limits) key a call by its content: the same input is one call. A check that cannot tell gets no person, and every job gets every tool.
-- A tool in the worker process that is running when its worker loses the
-  lease, or when its job is halted, runs to its end. Its result is dropped.
+- A `claude_code` job's [runtime tools](runtime-tools.md#limits) key a call by its content: the same input is one call. A check that cannot tell gets no person, and every job gets every tool. A push makes a new branch only, with no deletion, mode or link ([forge tools](forge-tools.md#limits)).
+- A push holds at most 32 MiB of files and 1 MiB of paths, each file's and directory's whole path added up. 31.5 MiB of files raised the worker's peak memory by about 165 MiB on the fake forge; 0.94 MiB of paths in 9,808 files, 15 MiB more. A claim may run 2 tool calls at once; the worker has no memory limit in compose.
+- A tool in the worker process that is running when its worker loses the lease, or when its job is halted, runs to its end. Its result is dropped.
 - `read_file`, `crash_worker` and the lookup of `create_issue` have no general
   timeout. One that outlasts the stop grace period is killed with its worker.
 - A worker told to stop while it writes a `tool_intent` still runs the tool.
