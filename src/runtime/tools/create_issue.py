@@ -36,6 +36,8 @@ MARGIN = 2.0
 # The characters an operation id may have here. A tracker finds the issue by
 # the id, so an id with a space or a line break could match another call's.
 _SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+# Characters of the call's title that the result repeats. Past them it is cut.
+TITLE_IN_RESULT = 256
 
 
 def _created(issue: Issue, title: str) -> ToolResult:
@@ -43,8 +45,11 @@ def _created(issue: Issue, title: str) -> ToolResult:
 
     The number is the tracker's. The title is the call's own: whoever can
     edit the issue in the tracker would otherwise write into the model's
-    conversation, through a result nobody is asked about.
+    conversation, through a result nobody is asked about. It is cut to
+    TITLE_IN_RESULT characters, so the result stays short whatever was sent.
     """
+    if len(title) > TITLE_IN_RESULT:
+        title = f"{title[:TITLE_IN_RESULT]}..."
     return ToolResult(f"created issue {issue.number}: {title}")
 
 
@@ -112,7 +117,7 @@ def create_issue_tool(
             return look_up(call, f"the tracker could not be reached: {type(error).__name__}")
         except (
             httpx2.InvalidURL,  # A redirect in the answer that the client cannot read.
-            ValueError,
+            ValueError,  # TooLong and Encoded too: an answer over the bound, or compressed.
             LookupError,
             TypeError,
             ArithmeticError,
