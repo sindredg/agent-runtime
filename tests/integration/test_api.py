@@ -6,6 +6,7 @@ decide exactly when each step appears.
 """
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -22,7 +23,8 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.api.app import create_app
-from runtime.config import ApiConfig
+from runtime.api.body import MAX_BODY_BYTES
+from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
 from runtime.store import held
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
@@ -126,13 +128,16 @@ class Api:
 
 
 @asynccontextmanager
-async def serving(database_url: str, **options: Any) -> AsyncIterator[Api]:
+async def serving(
+    database_url: str, *, max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS, **options: Any
+) -> AsyncIterator[Api]:
     config = ApiConfig(
         database_url=database_url,
         default_token_budget=5000,
         default_timeout_seconds=600,
         host="127.0.0.1",
         port=0,
+        max_event_streams=max_event_streams,
     )
     app = create_app(config, **{"poll_interval": 0.02, **options})
     server = uvicorn.Server(
@@ -163,6 +168,28 @@ def api_test[T](database_url: str, body: Callable[[Api], Awaitable[T]], **option
 
 
 # POST /jobs
+
+
+def test_a_body_declared_over_the_cap_is_refused_before_it_is_asked_for(
+    database_url: str,
+) -> None:
+    """With `Expect: 100-continue` the server asks for the body only when the app reads it."""
+
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            f"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {MAX_BODY_BYTES + 1}\r\nExpect: 100-continue\r\n\r\n".encode()
+        )
+        await writer.drain()
+        answer = await reader.read()
+        writer.close()
+        return answer
+
+    answer = api_test(database_url, body)
+    assert answer.startswith(b"HTTP/1.1 413 "), answer[:40]
+    assert b"100 Continue" not in answer
 
 
 def test_submit_stores_a_queued_job_and_returns_it(database_url: str) -> None:
@@ -562,6 +589,44 @@ async def parked_for_approval(api: Api) -> Job:
         new_status=JobStatus.NEEDS_APPROVAL,
         question=held.Question(2, held.QuestionReason.INTERRUPTED),
     )
+
+
+def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_url: str) -> None:
+    """Open streams of a job that waits for a person. A closed stream frees its place."""
+    limit = 3
+    full = f"{limit} event streams are open, the most the API serves at once"
+
+    async def body(api: Api) -> tuple[list[int], tuple[int, bytes], int, list[int]]:
+        job = await parked_for_approval(api)
+        url = f"/jobs/{job.id}/events"
+
+        async def opens() -> int:
+            async with api.client.stream("GET", url) as response:
+                return response.status_code
+
+        async with contextlib.AsyncExitStack() as streams:
+            opened = [
+                (await streams.enter_async_context(api.client.stream("GET", url))).status_code
+                for _ in range(limit)
+            ]
+            async with api.client.stream("GET", url) as past:
+                # A stream that opened would not end: its text is read only on a refusal.
+                refusal = (await past.aread()) if past.status_code == 429 else b""
+            answered = await api.client.post(f"/jobs/{job.id}/approve", json=QUESTION_2)
+        # Each stream is closed now. The server frees a place when it sees that.
+        later = []
+        for _ in range(200):
+            later.append(await opens())
+            if later[-1] != 429:
+                break
+            await asyncio.sleep(0.05)
+        return opened, (past.status_code, refusal), answered.status_code, later
+
+    opened, past, answered, later = api_test(database_url, body, max_event_streams=limit)
+    assert opened == [200] * limit
+    assert past == (429, json.dumps({"detail": full}, separators=(",", ":")).encode())
+    assert answered == 200
+    assert later[-1] == 200
 
 
 def test_event_stream_says_that_a_job_waits_for_approval_and_goes_on_when_it_is_given(

@@ -138,7 +138,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - Anyone who reaches the API can list every job, also on the status page,
   with its error and open question's reason, both text a target can write. A listed id gives the
   job's spec and every step.
-- The size of a request body is not capped. Only the fields are limited.
+- A request body over 72 MiB is refused ([API](api.md#refusals)). The fields have their own limits.
 
 ## Images
 

@@ -162,7 +162,9 @@ def _commit_entry(commit: Commit) -> dict[str, Any]:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="fake-forge")
+    # No schema, Swagger UI or ReDoc page: the pages load a script from a
+    # CDN, and a script at this origin passes the Origin check.
+    app = FastAPI(title="fake-forge", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AllowedHosts, hosts=HOSTS)
     state = {"forge": _fresh()}
 

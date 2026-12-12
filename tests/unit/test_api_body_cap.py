@@ -1,0 +1,189 @@
+"""A request body over the cap is refused with 413 before it is parsed.
+
+The cap is set from the largest valid `POST /jobs` body: every field at its
+limit, every character at its longest JSON escape.
+"""
+
+import asyncio
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+from starlette.types import Message
+
+from runtime.api.app import create_app
+from runtime.api.body import MAX_BODY_BYTES, BodyLimit
+from runtime.api.models import MAX_TIMEOUT_SECONDS, JobSubmission
+from runtime.config import ApiConfig
+from runtime.scope import MAX_PORTS, MAX_TARGETS
+from runtime.spec import (
+    MAX_FILES_BYTES,
+    MAX_FILES_ENTRIES,
+    MAX_GATED_TOOLS,
+    MAX_TEXT_LENGTH,
+    MAX_TOOL_NAME_LENGTH,
+)
+
+CONFIG = ApiConfig(
+    database_url="postgresql+asyncpg://unused/unused",
+    default_token_budget=1000,
+    default_timeout_seconds=60,
+    host="127.0.0.1",
+    port=8000,
+    allowed_hosts=("localhost", "127.0.0.1"),
+)
+# Bytes between the largest valid body and the cap, at most.
+SLACK = 1024 * 1024
+
+
+def escaped(text: str) -> str:
+    """Every UTF-16 unit of `text` as `\\uXXXX`: the longest way JSON can write it."""
+    units = text.encode("utf-16-be")
+    return "".join("\\u" + units[i : i + 2].hex() for i in range(0, len(units), 2))
+
+
+def string(text: str) -> str:
+    return '"' + escaped(text) + '"'
+
+
+def repeated(text: str, count: int) -> str:
+    return '"' + escaped(text) * count + '"'
+
+
+def obj(pairs: list[tuple[str, str]]) -> str:
+    return "{" + ",".join(string(key) + ":" + value for key, value in pairs) + "}"
+
+
+def array(items: list[str]) -> str:
+    return "[" + ",".join(items) + "]"
+
+
+def host(i: int) -> str:
+    """A host name of 253 characters, the longest a target takes, one per `i`."""
+    first = chr(ord("a") + i % 26) + chr(ord("a") + i // 26)
+    return ".".join([first + "a" * 61, "b" * 63, "c" * 63, "d" * 61])
+
+
+def largest_body() -> bytes:
+    """The largest valid body, with no whitespace between tokens.
+
+    An agent job: it takes `system`, `scope` and `needs_approval`, which a
+    `claude_code` job does not, and those weigh far more than its `skills`.
+    A character outside the Basic Multilingual Plane takes 12 bytes, as an
+    escaped pair. A byte of `files` takes 6 at most, as `\\u0001`.
+    """
+    wide = "\U0001f600"
+    names = [f"{i:04d}" for i in range(MAX_FILES_ENTRIES)]
+    left, extra = divmod(MAX_FILES_BYTES - sum(len(n) for n in names), len(names))
+    files = [(n, repeated("\x01", left + (i < extra))) for i, n in enumerate(names)]
+    ports = array([str(65535 - j) for j in range(MAX_PORTS)])
+    scope = [obj([("host", string(host(i))), ("ports", ports)]) for i in range(MAX_TARGETS)]
+    gated = [repeated(chr(0x10000 + i), MAX_TOOL_NAME_LENGTH) for i in range(MAX_GATED_TOOLS)]
+    return obj(
+        [
+            ("kind", string("agent")),
+            ("prompt", repeated(wide, MAX_TEXT_LENGTH)),
+            ("system", repeated(wide, MAX_TEXT_LENGTH)),
+            ("model", repeated(wide, 200)),
+            ("files", obj(files)),
+            ("scope", array(scope)),
+            ("needs_approval", array(gated)),
+            ("token_budget", str(2**63 - 1)),
+            ("timeout_seconds", str(MAX_TIMEOUT_SECONDS)),
+        ]
+    ).encode()
+
+
+def test_the_largest_valid_body_is_just_under_the_cap() -> None:
+    body = largest_body()
+
+    submission = JobSubmission.model_validate_json(body)
+    assert (len(submission.prompt), len(submission.files)) == (MAX_TEXT_LENGTH, MAX_FILES_ENTRIES)
+    assert MAX_BODY_BYTES - SLACK < len(body) <= MAX_BODY_BYTES
+
+
+def client() -> TestClient:
+    # The lifespan, which connects to the database, does not run.
+    return TestClient(create_app(CONFIG), base_url="http://127.0.0.1:8000")
+
+
+def test_a_job_body_one_byte_over_the_cap_is_413() -> None:
+    body = b"{}" + b" " * (MAX_BODY_BYTES - 1)
+
+    response = client().post("/jobs", content=body, headers={"content-type": "application/json"})
+
+    assert len(body) == MAX_BODY_BYTES + 1
+    assert response.status_code == 413
+    assert response.json() == {"detail": f"the request body is over {MAX_BODY_BYTES} bytes"}
+
+
+def test_a_job_body_at_the_cap_is_parsed() -> None:
+    """`{}` and spaces: parsed and refused for its missing prompt, not for its size."""
+    body = b"{}" + b" " * (MAX_BODY_BYTES - 2)
+
+    response = client().post("/jobs", content=body, headers={"content-type": "application/json"})
+
+    assert len(body) == MAX_BODY_BYTES
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "prompt"]
+
+
+class Inner:
+    """An application that records what it was handed."""
+
+    def __init__(self) -> None:
+        self.bodies: list[bytes] = []
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        message = await receive()
+        self.bodies.append(message["body"])
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+
+def call(
+    chunks: list[bytes], *, length: int | None = None, limit: int = 10
+) -> tuple[Inner, int, int]:
+    """Run BodyLimit over a request sent as `chunks`: the app, the status and the reads."""
+    inner = Inner()
+    headers = [] if length is None else [(b"content-length", str(length).encode())]
+    messages = [
+        {"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1}
+        for i, chunk in enumerate(chunks)
+    ]
+    reads = 0
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        nonlocal reads
+        reads += 1
+        return messages.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/jobs", "headers": headers}
+    asyncio.run(BodyLimit(inner, limit=limit)(scope, receive, send))
+    return inner, sent[0]["status"], reads
+
+
+@pytest.mark.parametrize("chunks", [[b"x" * 11], [b"xxxx", b"xxxx", b"xxx"], [b"", b"x" * 11]])
+def test_a_body_without_a_length_is_counted_and_refused_one_byte_over(chunks: list[bytes]) -> None:
+    inner, status, _ = call(chunks)
+    assert (status, inner.bodies) == (413, [])
+
+
+@pytest.mark.parametrize("chunks", [[b"x" * 10], [b"xxxx", b"xxxx", b"xx"], [b""]])
+def test_a_body_at_the_limit_reaches_the_app_whole(chunks: list[bytes]) -> None:
+    inner, status, _ = call(chunks)
+    assert (status, inner.bodies) == (200, [b"".join(chunks)])
+
+
+def test_a_declared_length_over_the_limit_is_refused_before_the_body_is_read() -> None:
+    inner, status, reads = call([b"x" * 11], length=11)
+    assert (status, inner.bodies, reads) == (413, [], 0)
+
+
+def test_a_declared_length_at_the_limit_is_read() -> None:
+    inner, status, reads = call([b"x" * 10], length=10)
+    assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
