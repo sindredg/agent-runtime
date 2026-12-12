@@ -30,6 +30,7 @@ import logging
 import math
 import multiprocessing
 import re
+import resource
 import secrets
 import socket
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
@@ -105,6 +106,10 @@ MAX_DEPTH = 32
 # Processes that check request bodies, for all claims of the worker. A
 # claim has at most IN_FLIGHT checks running at once.
 CHECK_PROCESSES = 4
+# The address space of each check process. A body of long strings at
+# MAX_BODY, text or image data in any characters, peaked at 420 MiB; one of
+# many small nested values at 1.75 GiB. A check past the limit fails.
+CHECK_MEMORY = 512 * MIB
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
 # The largest answer read, and the largest error body passed on.
@@ -417,8 +422,13 @@ def _ready() -> bool:
     return True
 
 
-def check_processes() -> ProcessPoolExecutor:
-    """The processes that check request bodies.
+def _limit_memory() -> None:
+    """Hold a check process to CHECK_MEMORY of address space: past it, an allocation fails."""
+    resource.setrlimit(resource.RLIMIT_AS, (CHECK_MEMORY, CHECK_MEMORY))
+
+
+def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
+    """The processes that check request bodies, each held to CHECK_MEMORY.
 
     Started by `forkserver`: a fork of the worker would copy its event loop,
     its threads and their locks in whatever state they are in. The server
@@ -426,7 +436,7 @@ def check_processes() -> ProcessPoolExecutor:
     """
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload([__name__])
-    return ProcessPoolExecutor(CHECK_PROCESSES, mp_context=context)
+    return ProcessPoolExecutor(processes, mp_context=context, initializer=_limit_memory)
 
 
 def _context_edits(management: Any) -> None:
@@ -1284,6 +1294,10 @@ class ModelProxy:
             # A check process died: the pool is made anew for the next call.
             self._rebuilt(pool)
             result = ("failed", "BrokenProcessPool")
+        except Exception as error:
+            # Raised in the check process outside `check_body`: out of memory
+            # while sending the checked body back, for one.
+            result = ("failed", type(error).__name__)
         if isinstance(result, Checked):
             return result
         outcome, text = result
