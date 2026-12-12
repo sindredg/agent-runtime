@@ -311,6 +311,12 @@ def test_a_name_the_forge_may_rewrite_is_refused(
         (".git\u200dattributes", "a format character"),
         ("\ufeffREADME.md", "a format character"),
         ("main\u202e.py", "a format character"),
+        ("a\x85b", "a control character"),
+        ("\x9bx.py", "a control character"),
+        ("x\x80", "a control character"),
+        ("a\x9fb", "a control character"),
+        ("a\u2028b", "a line or paragraph separator"),
+        ("a\u2029b", "a line or paragraph separator"),
     ],
 )
 @pytest.mark.parametrize("where", ["top", "deep"])
@@ -322,7 +328,10 @@ def test_a_name_a_forge_may_trim_to_another_is_refused(
     refused(forge, workspace, text)
 
 
-@pytest.mark.parametrize("name", ["a b.txt", "x.y", "étude.md", "日本.txt", ".env", "...x"])
+# U+00A0 and U+00A1 sit just past C1: letters and spaces are sent inside a name.
+@pytest.mark.parametrize(
+    "name", ["a b.txt", "x.y", "étude.md", "日本.txt", ".env", "...x", "a\u00a0b", "\u00a1x", "~x"]
+)
 def test_a_name_with_inner_spaces_dots_or_letters_of_any_script_is_sent(
     workspace: Path, name: str
 ) -> None:

@@ -8,12 +8,13 @@ passed over, and so are the copies of them the worker moved aside
 
 Refused, with nothing sent: a link, a FIFO, a device or a socket anywhere;
 an entry the worker cannot read; a name that is not UTF-8, holds `\\`, a
-control character or a format character (Unicode category Cf), starts or
-ends with whitespace, or ends with `.`, which a forge may trim or drop and so
-write as another name; a part named `.git`; a `.gitattributes` or
-`.gitmodules` anywhere; a workflow directory at the top (`.gitea`,
-`.github`, `.forgejo`), whose files could run on the forge's runners; no
-file at all; and each bound, the length of a path in bytes among them.
+control character (Unicode category Cc, C1 included), a format character
+(Cf) or a line or paragraph separator (Zl, Zp), starts or ends with
+whitespace, or ends with `.`, which a forge may trim or drop and so write
+as another name; a part named `.git`; a `.gitattributes` or `.gitmodules`
+anywhere; a workflow directory at the top (`.gitea`, `.github`,
+`.forgejo`), whose files could run on the forge's runners; no file at all;
+and each bound, the length of a path in bytes among them.
 """
 
 import os
@@ -97,10 +98,14 @@ def _check_name(parts: tuple[str, ...]) -> None:
         raise _BadName(parts, "a name that is not UTF-8") from None
     if "\\" in name:
         raise _BadName(parts, "a name that holds '\\'")
-    if any(ord(char) < 32 or ord(char) == 127 for char in name):
+    # Category Cc: C0, DEL and C1 (U+0080 to U+009F).
+    if any(unicodedata.category(char) == "Cc" for char in name):
         raise _BadName(parts, "a name that holds a control character")
     if any(unicodedata.category(char) == "Cf" for char in name):
         raise _BadName(parts, "a name that holds a format character")
+    # Categories Zl and Zp: U+2028 and U+2029 break a line where a name is shown.
+    if any(unicodedata.category(char) in ("Zl", "Zp") for char in name):
+        raise _BadName(parts, "a name that holds a line or paragraph separator")
     if name[0].isspace() or name[-1].isspace():
         raise _BadName(parts, "a name that starts or ends with whitespace")
     if name.endswith("."):
