@@ -89,8 +89,8 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB |
-| 429 | An event stream past the limit of open streams |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
+| 429 | An event stream past the limit of open streams |
 | 500 | A database error, with fixed text. The log names its type and SQLSTATE, not the server's text, which can quote a row |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
@@ -107,6 +107,8 @@ steps. It takes the list's parameters and loads again every 5 s.
 - A request body over 72 MiB is refused with 413 before it is parsed. The
   largest valid job file is about 71.3 MiB with each character at its longest
   JSON escape. Whitespace between tokens counts.
+- A client that sends a large body without `Expect: 100-continue` may see the
+  connection closed instead of the 413.
 
 ## The event stream
 
