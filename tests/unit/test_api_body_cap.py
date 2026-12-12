@@ -5,13 +5,16 @@ limit, every character at its longest JSON escape.
 """
 
 import asyncio
+import contextlib
 import json
+import tracemalloc
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
 from starlette.types import Message
 
+from runtime.api import body as body_module
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES, BodyLimit
 from runtime.api.models import MAX_TIMEOUT_SECONDS, JobSubmission
@@ -197,3 +200,114 @@ def test_a_declared_length_over_the_limit_is_refused_before_the_body_is_read() -
 def test_a_declared_length_at_the_limit_is_read() -> None:
     inner, status, reads = call([b"x" * 10], length=10)
     assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
+
+
+def through_the_api(
+    method: str, path: str, *, host: bytes, length: int, stall: bool = False
+) -> tuple[int | None, int]:
+    """One request through the whole API: the status (None if none came) and the body reads.
+
+    The body is sent in one piece unless `stall`: then one byte comes and the
+    rest never does.
+    """
+    reads = 0
+    sent: list[Message] = []
+
+    async def receive() -> Message:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            piece = b"x" * (1 if stall else length)
+            return {"type": "http.request", "body": piece, "more_body": stall}
+        await asyncio.Event().wait()
+        raise AssertionError("never reached")
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.3"},
+        "http_version": "1.1",
+        "method": method,
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "query_string": b"",
+        "root_path": "",
+        "headers": [(b"host", host), (b"content-length", str(length).encode())],
+        "client": ("127.0.0.1", 50000),
+        "server": ("127.0.0.1", 8000),
+    }
+
+    async def run() -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(create_app(CONFIG)(scope, receive, send), 5)
+
+    asyncio.run(run())
+    starts = [m["status"] for m in sent if m["type"] == "http.response.start"]
+    return (starts[0] if starts else None), reads
+
+
+def test_a_foreign_host_is_refused_before_a_body_over_the_cap_is_read() -> None:
+    """The host check runs first: a body is never read for a name the API does not answer to."""
+    assert through_the_api(
+        "POST", "/jobs", host=b"rebound.example:8000", length=MAX_BODY_BYTES + 1
+    ) == (400, 0)
+
+
+@pytest.mark.parametrize(
+    ("method", "path"),
+    [
+        ("GET", "/healthz"),
+        ("POST", "/jobs/01a1d655-88bd-7468-afc4-5ca3a1947906/approve"),
+        ("POST", "/jobs/01a1d655-88bd-7468-afc4-5ca3a1947906/cancel"),
+        ("GET", "/no-such-route"),
+    ],
+)
+def test_the_cap_holds_on_every_route(method: str, path: str) -> None:
+    assert through_the_api(method, path, host=b"127.0.0.1:8000", length=MAX_BODY_BYTES + 1) == (
+        413,
+        0,
+    )
+
+
+def test_a_body_that_stops_coming_is_answered_408(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(body_module, "BODY_READ_SECONDS", 0.05)
+    status, reads = through_the_api("POST", "/jobs", host=b"127.0.0.1:8000", length=100, stall=True)
+    assert (status, reads) == (408, 2)
+
+
+def test_the_read_bound_is_thirty_seconds() -> None:
+    assert BodyLimit(Inner()).seconds == body_module.BODY_READ_SECONDS == 30.0
+
+
+def test_a_body_in_small_pieces_is_held_once() -> None:
+    """The pieces are not kept beside the whole body while the application runs."""
+    size, piece = 1024 * 1024, 64
+    held: list[int] = []
+    left = size
+
+    async def app(scope: Any, receive: Any, send: Any) -> None:
+        held.append(tracemalloc.get_traced_memory()[0])
+        assert len((await receive())["body"]) == size
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def receive() -> Message:
+        nonlocal left
+        count = min(piece, left)
+        left -= count
+        return {"type": "http.request", "body": bytes(count), "more_body": left > 0}
+
+    async def send(message: Message) -> None:
+        return None
+
+    scope = {"type": "http", "method": "POST", "path": "/jobs", "headers": []}
+    tracemalloc.start()
+    try:
+        start = tracemalloc.get_traced_memory()[0]
+        asyncio.run(BodyLimit(app, limit=2 * size)(scope, receive, send))
+    finally:
+        tracemalloc.stop()
+    assert held[0] - start < 1.25 * size

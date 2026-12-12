@@ -87,6 +87,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 400 | A `Host` that is not one of the allowed names |
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
+| 408 | A request body not in within 30 s |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
