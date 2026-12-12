@@ -55,7 +55,7 @@ EOF
 ## Rules
 
 - One call per action. After a success, the same input again returns that
-  result and changes nothing.
+  result and changes nothing, up to a limit; past it, an error says so.
 - A call that was interrupted, or whose result was an error, can be sent
   again with the same input. The runtime first checks whether it happened,
   where the tool can tell; the call may then run again. After an error,

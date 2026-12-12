@@ -550,9 +550,10 @@ def test_a_claim_that_is_ending_starts_no_tool_call(
 
 
 def test_an_interrupted_call_whose_check_cannot_tell_gets_an_error_and_no_step(
-    clock: Clock,
+    clock: Clock, caplog: pytest.LogCaptureFixture
 ) -> None:
     fake = Fake(check_answer=CheckOutcome.UNKNOWN)
+    caplog.set_level(logging.INFO, logger="runtime.worker")
 
     async def scenario() -> tuple[Claim, list[Answered]]:
         claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
@@ -562,9 +563,12 @@ def test_an_interrupted_call_whose_check_cannot_tell_gets_an_error_and_no_step(
     assert [result_of(each) for each in answered] == [(UNKNOWN_TEXT, True)] * 2
     assert claim.writer.steps == []
     assert fake.runs == []
-    # The same call later asks the check again. Each answer is a refusal.
+    # The same call later asks the check again. Each answer is a refusal, and logs one.
     assert len(fake.checks) == 2
     assert claim.state.refusals == 2
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
+    logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
+    assert logged == [(200, "check_unknown")] * 2
 
 
 def test_a_check_that_raises_is_unknown_and_its_text_stays_in_the_log(

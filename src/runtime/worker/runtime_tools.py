@@ -88,7 +88,9 @@ REPLAY_CAP = 100
 UNKNOWN_TEXT = "the check could not tell whether the call happened; nothing was sent"
 FAILED_TEXT = "the tool failed"
 CAP_TEXT = "this job made the most runtime tool calls allowed"
-REPLAY_TEXT = "this claim was answered from stored results the most times allowed"
+REPLAY_TEXT = (
+    "this call succeeded earlier, and its result was answered the most times allowed for this run"
+)
 
 # The log lines a test counts.
 REFUSED_LINE = "runtime tool call refused"
@@ -506,6 +508,7 @@ class RuntimeTools:
             # No step: the same call later asks again. Counted as a refusal, so
             # a loop of checks that cannot tell ends the claim.
             state.refused()
+            _log_refusal(running.job.id, 200, "check_unknown")
             return ToolResult(UNKNOWN_TEXT, is_error=True), "check"
         return await self._first(state, claim, tool, call, request), "run"
 

@@ -105,8 +105,8 @@ own text: `create_issue`'s names the tracker's HTTP status.
 | `tool_intent` | `operation_id`, `name`, `input`, `ends_within` |
 | `tool_result` | `operation_id`, `content`, `is_error`, and `truncated` or `recovered` when set |
 
-The worker logs `runtime tool call answered` for each call, with its source,
-and `runtime tool call checked` with the check's decision.
+The worker logs `runtime tool call answered`, with its source, for each call
+but one refused or stopped at a cap, and `runtime tool call checked` with the check's decision.
 
 ## Adding a tool
 
