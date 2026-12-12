@@ -22,6 +22,7 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.api.app import create_app
+from runtime.api.body import MAX_BODY_BYTES
 from runtime.config import ApiConfig
 from runtime.store import held
 from runtime.store.engine import create_engine
@@ -163,6 +164,28 @@ def api_test[T](database_url: str, body: Callable[[Api], Awaitable[T]], **option
 
 
 # POST /jobs
+
+
+def test_a_body_declared_over_the_cap_is_refused_before_it_is_asked_for(
+    database_url: str,
+) -> None:
+    """With `Expect: 100-continue` the server asks for the body only when the app reads it."""
+
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            f"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {MAX_BODY_BYTES + 1}\r\nExpect: 100-continue\r\n\r\n".encode()
+        )
+        await writer.drain()
+        answer = await reader.read()
+        writer.close()
+        return answer
+
+    answer = api_test(database_url, body)
+    assert answer.startswith(b"HTTP/1.1 413 "), answer[:40]
+    assert b"100 Continue" not in answer
 
 
 def test_submit_stores_a_queued_job_and_returns_it(database_url: str) -> None:

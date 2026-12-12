@@ -88,6 +88,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
+| 413 | A request body over 72 MiB |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 500 | A database error, with fixed text. The log names its type and SQLSTATE, not the server's text, which can quote a row |
 
@@ -102,7 +103,9 @@ steps. It takes the list's parameters and loads again every 5 s.
 - `prompt` and `system` are limited to 1,000,000 characters each, `files` to
   8 MiB of paths and contents, 10,000 entries and 32 levels
   ([ADR 0032](adr/0032-seed-files-up-to-8-mib.md)).
-  The size of a request body is not capped.
+- A request body over 72 MiB is refused with 413 before it is parsed. The
+  largest valid job file is about 71.3 MiB with each character at its longest
+  JSON escape. Whitespace between tokens counts.
 
 ## The event stream
 
