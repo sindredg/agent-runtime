@@ -568,6 +568,9 @@ class WorkerConfig:
 
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
+# Each stream's poll takes one connection of the API's pool, which holds 15
+# (SQLAlchemy's 5 and 10 more on demand). 10 streams leave 5 for the other routes.
+DEFAULT_MAX_EVENT_STREAMS = 10
 _HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
 
 
@@ -596,6 +599,8 @@ class ApiConfig:
     port: int
     # The names a request may address the API by, in its Host and Origin.
     allowed_hosts: tuple[str, ...] = DEFAULT_ALLOWED_HOSTS
+    # Event streams open at once; the next is refused with 429.
+    max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ApiConfig:
@@ -607,4 +612,7 @@ class ApiConfig:
             host=env.get("API_HOST") or "127.0.0.1",
             port=_positive_int(env, "API_PORT", 8000),
             allowed_hosts=allowed_hosts(env),
+            max_event_streams=_positive_int(
+                env, "API_MAX_EVENT_STREAMS", DEFAULT_MAX_EVENT_STREAMS
+            ),
         )

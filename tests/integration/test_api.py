@@ -6,6 +6,7 @@ decide exactly when each step appears.
 """
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -23,7 +24,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES
-from runtime.config import ApiConfig
+from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
 from runtime.store import held
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
@@ -127,13 +128,16 @@ class Api:
 
 
 @asynccontextmanager
-async def serving(database_url: str, **options: Any) -> AsyncIterator[Api]:
+async def serving(
+    database_url: str, *, max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS, **options: Any
+) -> AsyncIterator[Api]:
     config = ApiConfig(
         database_url=database_url,
         default_token_budget=5000,
         default_timeout_seconds=600,
         host="127.0.0.1",
         port=0,
+        max_event_streams=max_event_streams,
     )
     app = create_app(config, **{"poll_interval": 0.02, **options})
     server = uvicorn.Server(
@@ -585,6 +589,43 @@ async def parked_for_approval(api: Api) -> Job:
         new_status=JobStatus.NEEDS_APPROVAL,
         question=held.Question(2, held.QuestionReason.INTERRUPTED),
     )
+
+
+def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_url: str) -> None:
+    """Open streams of a job that waits for a person. A closed stream frees its place."""
+    limit = 3
+    full = f"{limit} event streams are open, the most the API serves at once"
+
+    async def body(api: Api) -> tuple[list[int], httpx2.Response, int, list[int]]:
+        job = await parked_for_approval(api)
+        url = f"/jobs/{job.id}/events"
+
+        async def opens() -> int:
+            async with api.client.stream("GET", url) as response:
+                return response.status_code
+
+        async with contextlib.AsyncExitStack() as streams:
+            opened = [
+                (await streams.enter_async_context(api.client.stream("GET", url))).status_code
+                for _ in range(limit)
+            ]
+            async with api.client.stream("GET", url) as past:
+                await past.aread()
+            answered = await api.client.post(f"/jobs/{job.id}/approve", json=QUESTION_2)
+        # Each stream is closed now. The server frees a place when it sees that.
+        later = []
+        for _ in range(200):
+            later.append(await opens())
+            if later[-1] != 429:
+                break
+            await asyncio.sleep(0.05)
+        return opened, past, answered.status_code, later
+
+    opened, past, answered, later = api_test(database_url, body, max_event_streams=limit)
+    assert opened == [200] * limit
+    assert (past.status_code, past.json()) == (429, {"detail": full})
+    assert answered == 200
+    assert later[-1] == 200
 
 
 def test_event_stream_says_that_a_job_waits_for_approval_and_goes_on_when_it_is_given(

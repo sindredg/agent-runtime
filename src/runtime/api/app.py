@@ -10,7 +10,7 @@ import asyncio
 import json
 import os
 import time
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from typing import Annotated
@@ -20,6 +20,7 @@ from fastapi import FastAPI, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncEngine
+from starlette.types import Receive, Scope, Send
 
 from allowed_hosts import AllowedHosts
 from runtime.api import page
@@ -62,6 +63,24 @@ KEEP_ALIVE_SECONDS = 15.0
 # Jobs in one page of the list: the most, and the number when none is asked for.
 MAX_JOBS = 200
 DEFAULT_JOBS = 50
+
+
+class EventStream(StreamingResponse):
+    """A streaming response that calls `free` once it ends, however it ends."""
+
+    def __init__(self, content: AsyncIterator[bytes], free: Callable[[], None]) -> None:
+        super().__init__(
+            content,
+            media_type="text/event-stream",
+            headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
+        )
+        self.free = free
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            self.free()
 
 
 def _event(name: str, data: str, event_id: int | None = None) -> bytes:
@@ -115,6 +134,32 @@ def create_app(
     def engine() -> AsyncEngine:
         found: AsyncEngine = app.state.engine
         return found
+
+    # Event streams open now. One process serves the API.
+    open_streams = 0
+
+    def take_stream() -> Callable[[], None]:
+        """Count one more open event stream, or refuse it with 429 at the limit.
+
+        Returns the call that frees it; a second call does nothing.
+        """
+        nonlocal open_streams
+        limit: int = app.state.config.max_event_streams
+        if open_streams >= limit:
+            raise HTTPException(
+                status_code=429,
+                detail=f"{limit} event streams are open, the most the API serves at once",
+            )
+        open_streams += 1
+        freed = False
+
+        def free() -> None:
+            nonlocal open_streams, freed
+            if not freed:
+                freed = True
+                open_streams -= 1
+
+        return free
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> Response:
@@ -299,11 +344,18 @@ def create_app(
         stays open: the job goes on when
         a person approves or denies the call. Without the event a client would wait and
         could not tell why.
+
+        At most `max_event_streams` are open at once; the next is refused with 429.
         """
         start = last_event_id if last_event_id is not None else after
-        async with engine().connect() as conn:
-            if await read_progress(conn, job_id, after_seq=start, limit=1) is None:
-                raise HTTPException(status_code=404, detail="job not found")
+        free = take_stream()
+        try:
+            async with engine().connect() as conn:
+                if await read_progress(conn, job_id, after_seq=start, limit=1) is None:
+                    raise HTTPException(status_code=404, detail="job not found")
+        except BaseException:
+            free()
+            raise
 
         async def events() -> AsyncIterator[bytes]:
             last = start
@@ -350,10 +402,6 @@ def create_app(
                     quiet_since = time.monotonic()
                 await asyncio.sleep(poll_interval)
 
-        return StreamingResponse(
-            events(),
-            media_type="text/event-stream",
-            headers={"cache-control": "no-cache", "x-accel-buffering": "no"},
-        )
+        return EventStream(events(), free)
 
     return app

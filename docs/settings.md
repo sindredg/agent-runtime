@@ -16,8 +16,7 @@ flowchart LR
 ```
 
 - `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
-- The stack publishes the API on 8000, Postgres on 5432, and the fakes' provider, tracker,
-  receiver and forge on 8001 to 8004, all on `127.0.0.1` only.
+- The stack publishes the API on 8000, Postgres on 5432, and the fakes on 8001 to 8004, all on `127.0.0.1` only.
 - The stack against the Claude API, and its settings: [The Claude API](claude-api.md).
 
 ## Worker: job and provider
@@ -119,6 +118,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | `DEFAULT_TIMEOUT_SECONDS` | api | 3600 | For a submission without `timeout_seconds` |
 | `API_HOST`, `API_PORT` | api | `127.0.0.1`, `8000` | Where the API listens |
 | `API_ALLOWED_HOSTS` | api | `localhost,127.0.0.1` | The names a request may use in `Host`. No ports, no wildcards, no IPv6. |
+| `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](api.md#the-event-stream) open at once. The next gets 429. |
 | `APP_DATABASE_PASSWORD` | migrate | required; the stack sets `runtime-app-dev` | Sets the login of `runtime_app`, the role of the API and the worker. In the stack's URLs too, so URL-safe characters only. |
 | `RUNTIME_API_URL` | CLI | `http://127.0.0.1:8000` | Where the CLI finds the API |
 | `RUNTIME_DATABASE_URL` | `runtime verify` | the stack's `runtime_app` on `127.0.0.1:5432` | The database whose step log it checks. The app role is enough. |
