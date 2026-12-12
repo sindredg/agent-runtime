@@ -48,11 +48,14 @@ from runtime.worker.model_proxy import (
     ModelProxy,
 )
 from runtime.worker.runtime_tools import (
+    ANSWERED_LINE,
     CAP_TEXT,
     CHECKED_LINE,
     FAILED_TEXT,
     MAX_INPUT,
     REFUSED_LINE,
+    REPLAY_CAP,
+    REPLAY_TEXT,
     UNKNOWN_TEXT,
     WRITE_CAP,
     RuntimeTools,
@@ -1062,6 +1065,51 @@ def test_a_stored_success_is_answered_without_the_check(
     assert not [r for r in caplog.records if r.getMessage() == CHECKED_LINE]
 
 
+def test_a_claim_gets_the_replay_cap_of_stored_answers_and_the_next_is_refused_and_counted(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    fake = Fake()
+    caplog.set_level(logging.INFO, logger="runtime.worker")
+
+    async def scenario() -> tuple[Claim, list[Answered], Answered]:
+        steps = earlier(intent(), result("noted before", is_error=False))
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        replays = [await ask(claim, INPUT) for _ in range(REPLAY_CAP + 1)]
+        # Only answers from a stored result are capped: a new call still runs.
+        return claim, replays, await ask(claim, {"other": 1})
+
+    claim, replays, other = in_loop(scenario)
+    assert [result_of(each) for each in replays] == [("noted before", False)] * REPLAY_CAP + [
+        (REPLAY_TEXT, True)
+    ]
+    assert claim.state.refusals == 1
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
+    logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
+    assert logged == [(200, "replay_cap")]
+    assert result_of(other) == ("noted", False)
+    assert len(fake.runs) == 1
+    assert len(claim.writer.of(StepKind.TOOL_INTENT)) == 1
+
+
+def test_replays_past_the_cap_end_the_claim_at_the_refusal_cap(clock: Clock) -> None:
+    fake = Fake()
+
+    async def scenario() -> Claim:
+        steps = earlier(intent(), result("noted before", is_error=False))
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        for _ in range(REPLAY_CAP + REFUSAL_CAP - 1):
+            await ask(claim, INPUT)
+        assert claim.state.failure() is None
+        await ask(claim, INPUT)
+        return claim
+
+    claim = in_loop(scenario)
+    failure = claim.state.failure()
+    assert isinstance(failure, JobFailed)
+    assert str(failure) == REFUSAL_CAP_TEXT
+    assert (claim.writer.steps, fake.runs) == ([], [])
+
+
 # What ends the claim from a call's task
 
 
@@ -1300,20 +1348,18 @@ def test_a_result_from_the_check_counts_toward_the_cap(clock: Clock) -> None:
     # The check finds the call done, with an error result: each repeat asks again.
     fake = Fake(check_answer=ToolResult("found, with an error", is_error=True))
 
-    async def scenario() -> tuple[Claim, list[Answered]]:
+    async def scenario() -> tuple[Claim, list[Answered], Answered]:
         steps = earlier(
             *(intent({"n": n}) for n in range(WRITE_CAP - 2)),
             intent(),
             result("the tracker did not answer", is_error=True),
         )
         claim = a_claim(clock, fake.tool(), steps=steps)
-        return claim, [await ask(claim, INPUT) for _ in range(2)]
+        return claim, [await ask(claim, INPUT) for _ in range(2)], await ask(claim, {"other": 1})
 
-    claim, answered = in_loop(scenario)
-    assert [result_of(each) for each in answered] == [
-        ("found, with an error", True),
-        (CAP_TEXT, True),
-    ]
+    claim, answered, other = in_loop(scenario)
+    # The second is found at the cap: answered, with no step.
+    assert [result_of(each) for each in answered] == [("found, with an error", True)] * 2
     assert claim.writer.of(StepKind.TOOL_RESULT) == [
         {
             "operation_id": OPERATION,
@@ -1322,6 +1368,38 @@ def test_a_result_from_the_check_counts_toward_the_cap(clock: Clock) -> None:
             "recovered": True,
         }
     ]
+    # The write took the last of the cap: a new call gets the cap.
+    assert result_of(other) == (CAP_TEXT, True)
+    assert fake.runs == []
+
+
+def test_a_result_the_check_finds_at_the_cap_is_answered_and_the_tool_does_not_run(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The call happened. Told it failed, the model may make it again under other input."""
+    fake = Fake(check_answer=ToolResult("noted, found"))
+    caplog.set_level(logging.INFO, logger="runtime.worker")
+
+    async def scenario() -> tuple[Claim, Answered]:
+        steps = earlier(
+            *(intent({"n": n}) for n in range(WRITE_CAP - 1)),
+            intent(),
+            result("the tracker did not answer", is_error=True),
+        )
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert result_of(answered) == ("noted, found", False)
+    assert (fake.runs, len(fake.checks)) == ([], 1)
+    # No step past the cap, and counted as a refusal: a loop of checks ends the claim.
+    assert (claim.writer.steps, claim.state.refusals) == ([], 1)
+    (line,) = [r for r in caplog.records if r.getMessage() == ANSWERED_LINE]
+    assert getattr(line, "source", None) == "check_at_cap"
+    # Each counted refusal logs one line, this one too.
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
+    logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
+    assert logged == [(200, "check_at_cap")]
 
 
 # Other guards of the route

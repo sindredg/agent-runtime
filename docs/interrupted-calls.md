@@ -111,6 +111,11 @@ still arrive
 connection breaks, the tracker answers with a 5xx, or the answer is not an
 issue. A 4xx is a refusal and is reported as it is.
 
+Each answer, the lookup's too, is asked uncompressed and read up to 4 MiB.
+One over that, or sent compressed, is read no further: it is not an issue,
+and in the lookup an unclear answer. The result repeats the call's own
+title, cut after 256 characters.
+
 | The lookup finds | The result |
 |---|---|
 | The issue | Says the issue was created |
