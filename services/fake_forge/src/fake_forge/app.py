@@ -5,7 +5,10 @@ refuses as Gitea 28.4.0 does: 422 for a `new_branch` that exists, 404 for a
 base or head it does not hold, 409 for a second open pull request of one
 head and base. Without `new_branch`, or with it equal to `branch`, the
 commit goes onto the base, as in Gitea. A pull request can be closed and
-opened again. A list holds at most PAGE_ITEMS entries a page, newest first,
+opened again, beside an open one of its pair too, as Gitea 28.4.0 takes it.
+A branch can be deleted; a pull request whose head branch is gone answers
+`refs/pull/<n>/head` as its head's ref and keeps the name in its label, as
+Gitea does. A list holds at most PAGE_ITEMS entries a page, newest first,
 with its whole count in `X-Total-Count`.
 
 It records every create request it is sent (`POST .../contents`,
@@ -326,10 +329,12 @@ def create_app() -> FastAPI:
         return _page([_commit_entry(each) for each in reversed(commits)], limit, page)
 
     def pull_entry(pull: dict[str, Any]) -> dict[str, Any]:
+        there = pull["head"] in forge().branches
+        ref = pull["head"] if there else f"refs/pull/{pull['number']}/head"
         return {
             "number": pull["number"], "title": pull["title"], "body": pull["body"],
             "state": pull["state"], "user": {"login": pull["user"]},
-            "head": {"ref": pull["head"]}, "base": {"ref": pull["base"]},
+            "head": {"ref": ref, "label": pull["head"]}, "base": {"ref": pull["base"]},
         }  # fmt: skip
 
     def open_pull(user: str, head: str, base: str, title: str, body: str) -> dict[str, Any]:
@@ -413,21 +418,34 @@ def create_app() -> FastAPI:
         owner: str, name: str, index: int, change: PullState,
         authorization: Annotated[str | None, Header()] = None,
     ) -> Response:  # fmt: skip
-        """Close a pull request, or open it again. 201, as Gitea 28.4.0 answers an edit."""
+        """Close a pull request, or open it again. 201, as Gitea 28.4.0 answers an edit.
+
+        Gitea 28.4.0 opens one again beside an open one of its pair: so does the fake.
+        """
         if not authorized(authorization):
             return _error("token is required", 401)
         pulls = forge().pulls if ours(owner, name) else []
         if not 0 < index <= len(pulls):
             return _error("pull request does not exist", 404)
         pull = pulls[index - 1]
-        if change.state == "open" and pull["state"] == "closed":
-            for other in pulls:
-                if (other["head"], other["base"], other["state"]) == (
-                    pull["head"], pull["base"], "open",
-                ):  # fmt: skip
-                    return _error("a pull request of the same head and base is open", 409)
         pull["state"] = change.state
         return _json(pull_entry(pull), 201)
+
+    @app.delete("/api/v1/repos/{owner}/{name}/branches/{branch:path}")
+    async def delete_branch(
+        owner: str, name: str, branch: str,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> Response:  # fmt: skip
+        """Delete a branch, as Gitea does: 204, its pull requests kept."""
+        if not authorized(authorization):
+            return _error("token is required", 401)
+        if not ours(owner, name) or branch not in forge().branches:
+            return _error("branch does not exist", 404)
+        if branch == "main":
+            # The fake's own rule: every test starts from main.
+            return _error("the default branch is not deleted", 403)
+        del forge().branches[branch]
+        return Response(status_code=204)
 
     @app.get("/api/v1/repos/{owner}/{name}/pulls/{base}/{head:path}")
     async def pull_by_branches(

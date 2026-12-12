@@ -75,6 +75,13 @@ class FakeForge:
         )
         return stored.status_code
 
+    def delete_branch(self, branch: str) -> None:
+        """Delete `branch`, as its owner would in Gitea."""
+        gone = self.client.delete(
+            f"/api/v1/repos/{REPO}/branches/{branch}", headers={"Authorization": f"token {TOKEN}"}
+        )
+        gone.raise_for_status()
+
     def close(self, number: int) -> None:
         """Close pull request `number`, as its owner would in Gitea."""
         closed = self.client.patch(

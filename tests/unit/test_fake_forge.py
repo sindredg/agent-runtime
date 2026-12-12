@@ -146,18 +146,41 @@ def test_the_pull_of_a_head_and_base_is_the_first_one_in_any_state(client: TestC
     assert client.get(f"{REPO}/pulls/main/other", headers=AUTH).status_code == 404
 
 
-def test_a_closed_pull_request_lets_another_open_and_cannot_open_again_beside_it(
+def test_a_closed_pull_request_lets_another_open_and_opens_again_beside_it(
     client: TestClient,
 ) -> None:
+    # Gitea 28.4.0 refuses a second create of the pair while one is open, and
+    # takes a reopen beside it.
     client.post(f"{REPO}/contents", json=change("x"), headers=AUTH)
     first = open_pull(client, "x")
     close(client, first)
-    open_pull(client, "x")
+    second = open_pull(client, "x")
+    pull = {"head": "x", "base": "main", "title": "t", "body": "b"}
+    assert client.post(f"{REPO}/pulls", json=pull, headers=AUTH).status_code == 409
     again = client.patch(f"{REPO}/pulls/{first}", json={"state": "open"}, headers=AUTH)
-    assert again.status_code == 409
+    assert (again.status_code, again.json()["state"]) == (201, "open")
+    listed = client.get(f"{REPO}/pulls", headers=AUTH).json()
+    assert [each["number"] for each in listed] == [second, first]
     closing = {"state": "closed"}
     assert client.patch(f"{REPO}/pulls/9", json=closing, headers=AUTH).status_code == 404
     assert client.patch(f"{REPO}/pulls/{first}", json=closing).status_code == 401
+
+
+def test_a_pull_request_whose_head_branch_is_gone_answers_a_pull_ref_and_keeps_the_label(
+    client: TestClient,
+) -> None:
+    client.post(f"{REPO}/contents", json=change("x/y"), headers=AUTH)
+    number = open_pull(client, "x/y")
+    assert client.delete(f"{REPO}/branches/x/y").status_code == 401
+    assert client.delete(f"{REPO}/branches/x/y", headers=AUTH).status_code == 204
+    assert client.get(f"{REPO}/branches/x/y", headers=AUTH).status_code == 404
+    found = client.get(f"{REPO}/pulls/main/x/y", headers=AUTH)
+    listed = client.get(f"{REPO}/pulls", headers=AUTH).json()
+    for entry in (found.json(), listed[0]):
+        assert entry["number"] == number
+        assert entry["head"] == {"ref": f"refs/pull/{number}/head", "label": "x/y"}
+    assert client.delete(f"{REPO}/branches/x/y", headers=AUTH).status_code == 404
+    assert client.delete(f"{REPO}/branches/main", headers=AUTH).status_code == 403
 
 
 def test_the_pull_list_filters_by_state_base_and_poster(client: TestClient) -> None:
