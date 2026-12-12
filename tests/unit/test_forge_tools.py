@@ -398,15 +398,22 @@ def paged(*pages: tuple[list[dict[str, Any]], str | None]) -> Any:
     """A hook that lists the commits a page at a time: entries and `X-Total-Count`.
 
     Past the pages given, every page is empty, with the last page's count.
+    Each answer waits for the event loop once, as a network answer does, so
+    the check's deadline can end a list that never ends.
     """
 
-    def hook(request: httpx2.Request) -> httpx2.Response | None:
+    def hook(request: httpx2.Request) -> Any:
         if "/commits" not in request.url.path:
             return None
         number = int(request.url.params["page"])
         entries, total = pages[number - 1] if number <= len(pages) else ([], pages[-1][1])
         headers = {} if total is None else {"X-Total-Count": total}
-        return httpx2.Response(200, json=entries, headers=headers)
+
+        async def later() -> httpx2.Response:
+            await asyncio.sleep(0)
+            return httpx2.Response(200, json=entries, headers=headers)
+
+        return later()
 
     return hook
 
