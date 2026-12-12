@@ -1396,6 +1396,10 @@ def test_a_result_the_check_finds_at_the_cap_is_answered_and_the_tool_does_not_r
     assert (claim.writer.steps, claim.state.refusals) == ([], 1)
     (line,) = [r for r in caplog.records if r.getMessage() == ANSWERED_LINE]
     assert getattr(line, "source", None) == "check_at_cap"
+    # Each counted refusal logs one line, this one too.
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
+    logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
+    assert logged == [(200, "check_at_cap")]
 
 
 # Other guards of the route

@@ -489,6 +489,7 @@ class RuntimeTools:
                 # The call happened: answered as it is, with no step. Counted as
                 # a refusal, so a loop of checks at the cap ends the claim.
                 state.refused()
+                _log_refusal(running.job.id, 200, "check_at_cap")
                 return found.result, "check_at_cap"
             await claim.write(
                 StepKind.TOOL_RESULT,
