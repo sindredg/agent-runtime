@@ -1301,7 +1301,7 @@ def test_a_result_from_the_check_counts_toward_the_cap(clock: Clock) -> None:
     # The check finds the call done, with an error result: each repeat asks again.
     fake = Fake(check_answer=ToolResult("found, with an error", is_error=True))
 
-    async def scenario() -> tuple[Claim, list[Answered]]:
+    async def scenario() -> tuple[Claim, list[Answered], Answered]:
         steps = earlier(
             *(intent({"n": n}) for n in range(WRITE_CAP - 2)),
             intent(),
