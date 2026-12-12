@@ -4,7 +4,9 @@ A check finds its call by the marker line and the token's user. Only the
 tools' own texts reach the container: never the forge's body, a URL or the token.
 """
 
+import asyncio
 import gzip
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -17,11 +19,11 @@ from fake_forge_client import FORGE, TOKEN, URL, FakeForge
 from forge_tools import push as push_module
 from forge_tools import runtime_tools
 from forge_tools.config import ForgeConfig
-from forge_tools.forge import MAX_ANSWER
+from forge_tools.forge import CHECK_WITHIN, MARGIN, MAX_ANSWER
 from forge_tools.names import branch_problem
-from forge_tools.pull_request import pull_request_tool
-from forge_tools.push import FILES_LINE, push_tool
-from forge_tools.snapshot import snapshot
+from forge_tools.pull_request import MAX_PULLS, PULL_WITHIN, pull_request_tool
+from forge_tools.push import COMMITS, FILES_LINE, PUSH_WITHIN, push_tool
+from forge_tools.snapshot import WALK_WITHIN, snapshot
 from runtime.config import ConfigError
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
 from runtime.tools.registration import load_tools
@@ -85,6 +87,28 @@ class _Point:
 
     def load(self) -> Any:
         return runtime_tools
+
+
+CLI = Path(__file__).resolve().parents[2] / "skills" / "runtime-tools" / "runtime-tool.pl"
+
+
+def test_a_repeat_ends_before_the_cli_gives_up() -> None:
+    # A repeat waits out the first call's ends_within, then asks the check;
+    # on "not done" the rerun sends within its bound, then asks its own check.
+    found = re.search(r"^my \$LIMIT = (\d+);$", CLI.read_text(), re.MULTILINE)
+    assert found is not None
+    limit = int(found.group(1))
+    push, pull = runtime_tools(ENV)
+    worst = {}
+    for tool, within in ((push, PUSH_WITHIN), (pull, PULL_WITHIN)):
+        assert tool.ends_within is not None
+        worst[tool.name] = tool.ends_within + CHECK_WITHIN + within + CHECK_WITHIN
+    assert all(seconds < limit for seconds in worst.values()), (worst, limit)
+    # The numbers docs/forge-tools.md states.
+    assert (worst, limit) == ({"push": 92.0, "open_pull_request": 52.0}, 110)
+    # The walk is inside the push's own bound.
+    assert WALK_WITHIN < PUSH_WITHIN
+    assert (push.ends_within, pull.ends_within) == (PUSH_WITHIN + MARGIN, PULL_WITHIN + MARGIN)
 
 
 def test_no_setting_offers_no_tool() -> None:
@@ -326,13 +350,14 @@ def test_the_push_check_finds_the_commit_under_a_later_one(
 
 
 @pytest.mark.parametrize(
-    ("on_top", "outcome"), [(47, CheckOutcome.NOT_DONE), (48, CheckOutcome.UNKNOWN)]
+    ("on_top", "outcome"), [(48, CheckOutcome.NOT_DONE), (49, CheckOutcome.UNKNOWN)]
 )
-def test_a_full_page_of_commits_without_the_marker_is_unknown(
+def test_commits_past_the_bound_without_the_marker_are_unknown(
     forge: FakeForge, workspace: Path, on_top: int, outcome: CheckOutcome
 ) -> None:
     # The branch holds main's first commit, another call's push and `on_top`
-    # more: 49 is a short page, 50 a full one of the 50 the check reads.
+    # more: 50 are all read, 51 one more than the COMMITS the check reads.
+    assert COMMITS == 50
     push, _ = tools(forge)
     push.run(call(workspace, PUSH, OTHER))
     for number in range(on_top):
@@ -340,15 +365,96 @@ def test_a_full_page_of_commits_without_the_marker_is_unknown(
     assert check(push, call(workspace, PUSH)) is outcome
 
 
+@pytest.mark.parametrize("page_items", [1, 10, 49])
+def test_the_push_check_reads_on_when_the_forges_page_is_smaller(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch, page_items: int
+) -> None:
+    # The call's commit under 30 later ones: past the first page of a forge
+    # whose page holds fewer than the check asks for.
+    monkeypatch.setattr("fake_forge.app.PAGE_ITEMS", page_items)
+    push, _ = tools(forge)
+    first = push.run(call(workspace, PUSH))
+    for number in range(30):
+        forge.seed(kind="commit", user="someone", branch="app/one", message=f"c{number}")
+    assert check(push, call(workspace, PUSH)) == first
+    # 32 commits on the branch: the check reads them all, a page at a time.
+    asked = [r for r in forge.seen if r.url.path.endswith("/commits")]
+    assert len(asked) == -(-32 // page_items)
+    assert {r.url.params["limit"] for r in asked} == {"50"}
+
+
 def commits_hook(entry: dict[str, Any]) -> Any:
     """A hook that lists `entry` as the branch's one commit."""
 
     def hook(request: httpx2.Request) -> httpx2.Response | None:
         if "/commits" in request.url.path:
-            return httpx2.Response(200, json=[entry])
+            return httpx2.Response(200, json=[entry], headers={"X-Total-Count": "1"})
         return None
 
     return hook
+
+
+def paged(*pages: tuple[list[dict[str, Any]], str | None]) -> Any:
+    """A hook that lists the commits a page at a time: entries and `X-Total-Count`.
+
+    Past the pages given, every page is empty, with the last page's count.
+    Each answer waits for the event loop once, as a network answer does, so
+    the check's deadline can end a list that never ends.
+    """
+
+    def hook(request: httpx2.Request) -> Any:
+        if "/commits" not in request.url.path:
+            return None
+        number = int(request.url.params["page"])
+        entries, total = pages[number - 1] if number <= len(pages) else ([], pages[-1][1])
+        headers = {} if total is None else {"X-Total-Count": total}
+
+        async def later() -> httpx2.Response:
+            await asyncio.sleep(0)
+            return httpx2.Response(200, json=entries, headers=headers)
+
+        return later()
+
+    return hook
+
+
+def other(number: int) -> dict[str, Any]:
+    """A commit of another user's, without a marker."""
+    return {"sha": f"{number:040x}", "commit": {"message": "m"}, "author": {"login": "someone"}}
+
+
+@pytest.mark.parametrize(
+    ("hook", "pages"),
+    [
+        (paged(([other(1)], None)), 1),
+        (paged(([other(1)], "abc")), 1),
+        # Each of these would add up to the count without its guard.
+        (paged(([other(1)], "3"), ([other(2)], "2")), 2),
+        (paged(([other(1)], "2"), ([other(1)], "2")), 2),
+        (paged(([other(1), other(2)], "1")), 2),
+        (paged(([other(1)], "3")), 2),
+    ],
+    ids=["no-count", "count-not-a-number", "count-changed", "listed-twice", "over-the-count",
+         "empty-page-early"],
+)  # fmt: skip
+def test_a_list_the_push_check_cannot_read_whole_is_unknown(
+    forge: FakeForge, workspace: Path, hook: Any, pages: int
+) -> None:
+    push, _ = tools(forge, check_within=2.0)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = hook
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
+    # An empty page ends the list: a forge that answers empty pages is not asked on.
+    asked = [r for r in forge.seen if r.url.path.endswith("/commits")]
+    assert len(asked) == pages, f"asked {len(asked)} pages"
+
+
+def test_a_list_read_whole_over_two_pages_is_not_done(forge: FakeForge, workspace: Path) -> None:
+    # The hooks above against one that reads well: the same shapes, only consistent.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = paged(([other(1)], "2"), ([other(2)], "2"))
+    assert check(push, call(workspace, PUSH)) is CheckOutcome.NOT_DONE
 
 
 def commit(message: str, author: Any) -> dict[str, Any]:
@@ -420,6 +526,88 @@ def test_the_users_pull_request_without_the_marker_is_not_the_calls(
     assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
 
 
+@pytest.mark.parametrize("closed_by", [USER, "someone"])
+def test_the_pull_request_check_finds_the_call_after_a_closed_one_of_the_pair(
+    forge: FakeForge, workspace: Path, closed_by: str
+) -> None:
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.seed(kind="pull", user=closed_by, branch="app/one", body=marked("b", OTHER))
+    forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    assert first == ToolResult("opened pull request 2: Add the app")
+    # Gitea answers the closed one for the head and base: the check lists on.
+    oldest = forge.client.get(
+        "/api/v1/repos/acme/app/pulls/main/app/one", headers={"Authorization": f"token {TOKEN}"}
+    )
+    assert (oldest.json()["number"], oldest.json()["state"]) == (1, "closed")
+    assert check(pull, call(workspace, PULL)) == first
+    assert check(pull, call(workspace, PULL, "job-2:never")) is CheckOutcome.NOT_DONE
+
+
+def test_the_pull_request_check_finds_a_closed_one_of_the_call(
+    forge: FakeForge, workspace: Path
+) -> None:
+    # Another user's closed pull request of the pair, the call's closed after
+    # it, and another call's open one: the call's is neither the oldest nor open.
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.seed(kind="pull", user="someone", branch="app/one", body="b")
+    forge.close(1)
+    first = pull.run(call(workspace, PULL))
+    assert first == ToolResult("opened pull request 2: Add the app")
+    forge.close(2)
+    pull.run(call(workspace, PULL, OTHER))
+    assert check(pull, call(workspace, PULL)) == first
+    assert check(pull, call(workspace, PULL, OTHER)) == ToolResult(
+        "opened pull request 3: Add the app"
+    )
+
+
+@pytest.mark.parametrize("page_items", [50, 3])
+def test_the_pull_request_check_lists_only_the_users_into_the_base_from_the_head(
+    forge: FakeForge, workspace: Path, monkeypatch: pytest.MonkeyPatch, page_items: int
+) -> None:
+    monkeypatch.setattr("fake_forge.app.PAGE_ITEMS", page_items)
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    push.run(call(workspace, {**PUSH, "branch": "app/two"}, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    forge.close(1)
+    # The call's marker on pull requests of another head, another base and another user.
+    body = marked("b", OPERATION)
+    forge.seed(kind="pull", user=USER, branch="app/two", body=body)
+    forge.seed(kind="pull", user=USER, branch="app/one", base="app/two", body=body)
+    forge.seed(kind="pull", user="someone", branch="app/one", body=body)
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.NOT_DONE
+    listed = [
+        r for r in forge.seen if r.method == "GET" and r.url.path == "/api/v1/repos/acme/app/pulls"
+    ]
+    assert {(r.url.params["state"], r.url.params["base_branch"]) for r in listed} == {
+        ("all", "main")
+    }
+    assert {r.url.params["poster"] for r in listed} == {USER}
+
+
+@pytest.mark.parametrize(
+    ("more", "outcome"), [(MAX_PULLS - 1, CheckOutcome.NOT_DONE), (MAX_PULLS, CheckOutcome.UNKNOWN)]
+)
+def test_pull_requests_past_the_bound_without_the_calls_are_unknown(
+    forge: FakeForge, workspace: Path, more: int, outcome: CheckOutcome
+) -> None:
+    # Another call's closed pull request of the pair and `more` of the user's
+    # into main: MAX_PULLS are all read, MAX_PULLS + 1 one more than the bound.
+    assert MAX_PULLS == 100
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    forge.close(1)
+    for number in range(more):
+        forge.seed(kind="commit", user=USER, branch=f"b{number}", message="m")
+        forge.seed(kind="pull", user=USER, branch=f"b{number}", body="b")
+    assert check(pull, call(workspace, PULL)) is outcome
+
+
 def answer(status: int, content: bytes = b"", *, on: str = "") -> Any:
     """A hook that answers every request whose path holds `on` with `status`."""
 
@@ -478,6 +666,38 @@ def test_an_unclear_answer_to_the_pull_request_check_is_unknown(
     push, pull = tools(forge)
     push.run(call(workspace, PUSH, OTHER))
     pull.run(call(workspace, PULL))
+    forge.hook = hook
+    assert check(pull, call(workspace, PULL)) is CheckOutcome.UNKNOWN
+
+
+@pytest.mark.parametrize(
+    ("status", "content", "count"),
+    [
+        (500, b"", "1"),
+        (200, b"{}", "1"),
+        (200, b"[]", None),
+        (200, b'[{"number": 2}]', "1"),
+        (200, b'[{"number": 2, "head": {"ref": "app/one"}, "base": {"ref": "main"}, "body": 1}]',
+         "1"),
+    ],
+    ids=["list-500", "not-a-list", "no-count", "not-a-pull", "body-not-text"],
+)  # fmt: skip
+def test_an_unclear_list_to_the_pull_request_check_is_unknown(
+    forge: FakeForge, workspace: Path, status: int, content: bytes, count: str | None
+) -> None:
+    # The oldest of the pair is another call's, closed: the check reads the list.
+    push, pull = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    pull.run(call(workspace, PULL, OTHER))
+    forge.close(1)
+    pull.run(call(workspace, PULL))
+
+    def hook(request: httpx2.Request) -> httpx2.Response | None:
+        if request.url.path.endswith("/pulls") and request.method == "GET":
+            headers = {} if count is None else {"X-Total-Count": count}
+            return httpx2.Response(status, content=content, headers=headers)
+        return None
+
     forge.hook = hook
     assert check(pull, call(workspace, PULL)) is CheckOutcome.UNKNOWN
 
@@ -543,49 +763,65 @@ def test_a_check_past_its_deadline_is_unknown(forge: FakeForge, workspace: Path)
 # An answer that does not say: the run asks the check
 
 
-def test_a_push_whose_answer_is_lost_after_the_commit_answers_from_the_check(
-    forge: FakeForge, workspace: Path
+def made_then(forge: FakeForge, lost: str) -> Any:
+    """A hook that lets the forge make the change, then answers the create as `lost` says."""
+
+    def hook(request: httpx2.Request) -> Any:
+        if request.method != "POST":
+            return None
+        assert forge.store(request) == 201
+        match lost:
+            case "deadline":
+
+                async def late() -> httpx2.Response:
+                    await asyncio.sleep(1.0)
+                    raise AssertionError("answered after the deadline")
+
+                return late()
+            case "no-answer":
+                raise httpx2.ReadError(SECRET)
+            case "unreadable":
+                return httpx2.Response(201, content=SECRET.encode())
+            case "over-long":
+                return httpx2.Response(201, content=padded(b'{"number": 1}'))
+            case "no-id":
+                return httpx2.Response(201, content=b'{"commit": {"sha": 1}, "number": "x"}')
+            case _:
+                return httpx2.Response(502, content=SECRET.encode())
+
+    return hook
+
+
+LOST = ["deadline", "no-answer", "unreadable", "over-long", "no-id", "server-error"]
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_a_push_whose_answer_does_not_say_answers_from_the_check(
+    forge: FakeForge, workspace: Path, lost: str
 ) -> None:
-    push, _ = tools(forge)
-
-    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
-        if request.method == "POST":
-            stored = forge.client.post(str(request.url), content=request.content,
-                                       headers=request.headers)  # fmt: skip
-            assert stored.status_code == 201
-            return httpx2.Response(502, content=SECRET.encode())
-        return None
-
-    forge.hook = lose_the_answer
-    result = push.run(call(workspace, PUSH))
-    assert result == pushed(forge)
-
-
-def test_a_pull_request_whose_answer_is_lost_after_it_opened_answers_from_the_check(
-    forge: FakeForge, workspace: Path
-) -> None:
-    push, pull = tools(forge)
-    push.run(call(workspace, PUSH, OTHER))
-
-    def lose_the_answer(request: httpx2.Request) -> httpx2.Response | None:
-        if request.method == "POST":
-            forge.client.post(str(request.url), content=request.content, headers=request.headers)
-            raise httpx2.ReadError(SECRET)
-        return None
-
-    forge.hook = lose_the_answer
-    assert pull.run(call(workspace, PULL)) == ToolResult("opened pull request 1: Add the app")
-
-
-def test_a_push_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:
     push, _ = tools(forge, push_within=0.3)
-
-    forge.delay = ("POST", 1.0)
+    forge.hook = made_then(forge, lost)
     result = push.run(call(workspace, PUSH))
-    assert result == ToolResult(
-        "the forge did not answer within 0.3 s. The branch may exist all the same.",
-        is_error=True,
-    )
+    # Only the check can know the commit: the run had no answer that names it.
+    assert result == pushed(forge)
+    asked = [r.url.path for r in forge.seen]
+    assert asked[0].endswith("/contents")
+    assert asked[-1].endswith("/commits")
+
+
+@pytest.mark.parametrize("lost", LOST)
+def test_a_pull_request_whose_answer_does_not_say_answers_from_the_check(
+    forge: FakeForge, workspace: Path, lost: str
+) -> None:
+    push, pull = tools(forge, pull_within=0.3)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.seen.clear()
+    forge.hook = made_then(forge, lost)
+    result = pull.run(call(workspace, PULL))
+    assert result == ToolResult("opened pull request 1: Add the app")
+    asked = [r.url.path for r in forge.seen]
+    assert asked[0].endswith("/pulls")
+    assert asked[-1].endswith("/pulls/main/app/one")
 
 
 def test_a_pull_request_past_its_deadline_asks_the_check(forge: FakeForge, workspace: Path) -> None:

@@ -4,10 +4,11 @@ A lab worker builds the two tools from its own FORGE_URL, FORGE_REPO and
 FORGE_TOKEN, as a worker of `claude_code` jobs would, and runs them on a
 temporary workspace in its container: one push and one pull request, then
 each again under a new call, which Gitea refuses. Then it asks each call's
-check as after an interruption, and for a call that never ran. The token
+check as after an interruption, and for a call that never ran. A second case
+opens a pull request after a closed one of the same head and base. The token
 never leaves the worker. What Gitea holds is read with
-the admin login, which closes the pull request and deletes the branch at the
-end, so a kept volume does not grow.
+the admin login, which closes the pull requests and deletes the branches at
+the end, so a kept volume does not grow.
 
 The end-to-end path through the coding agent's CLI runs on the fake forge
 (`tests/integration/test_forge_tools.py`).
@@ -16,10 +17,12 @@ The end-to-end path through the coding agent's CLI runs on the fake forge
 import base64
 import json
 import secrets
+from typing import Any
 
+from forge_tools.pull_request import MAX_PULLS
 from stack_helpers import docker
 
-from .conftest import ADMIN, COMPOSE, REPO, Lab, say
+from .conftest import ADMIN, BOT, COMPOSE, REPO, Lab, say
 
 # Runs in the worker's container, by the worker image's Python. Prints one
 # JSON object: each answer's text, or the check's outcome.
@@ -115,9 +118,15 @@ def test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_a
         # As after an interruption: each check finds its call and answers the run's result.
         assert answers["push_check"] == answers["push"]
         assert answers["pull_check"] == answers["pull"]
-        # A call that never ran: not done, also with the pull request of its head and base there.
+        # A call that never ran: not done, also with the pull request of its head
+        # and base there, once the check has read all the bot's into main.
         assert answers["never_pushed"] == "not_done"
-        assert answers["never_opened"] == "not_done"
+        into_main = lab.gitea.get(
+            f"{repo}/pulls", params={"state": "all", "base_branch": "main", "poster": BOT}
+        )
+        bots = int(into_main.raise_for_status().headers["X-Total-Count"])
+        say(f"Gitea: {bots} pull requests of {BOT} into main")
+        assert answers["never_opened"] == ("not_done" if bots <= MAX_PULLS else "unknown")
         assert never.status_code == 404
         assert "logo.bin" in sizes
         # An empty file is sent with empty content, and Gitea keeps it.
@@ -131,3 +140,118 @@ def test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_a
             number = opened.json()["number"]
             lab.gitea.patch(f"{repo}/pulls/{number}", json={"state": "closed"})
         lab.gitea.delete(f"{repo}/branches/{branch}")
+
+
+# Runs in the worker's container. Step `open`: a push of a base and of a head
+# branch from it, and a pull request. Step `again`, after that pull request is
+# closed: a second one of the same head and base, then the checks.
+AGAIN_SCRIPT = """
+import json, os, sys, tempfile
+from pathlib import Path
+from forge_tools import runtime_tools
+from runtime.tools.base import ToolCall, ToolResult
+
+push, pull = runtime_tools(os.environ)
+run, step = sys.argv[1], sys.argv[2]
+base, head = f"lab-base-{run}", f"lab/{run}-again"
+with tempfile.TemporaryDirectory() as top:
+    workspace = Path(top)
+    (workspace / "app.py").write_text(f"print('again {run}')\\n")
+
+    def pulling(name):
+        value = {"head": head, "base": base, "title": f"Pull {name}", "body": "Tested."}
+        return ToolCall(workspace, value, f"lab-{run}:{name}", 1)
+
+    def pushing(name, branch, start):
+        value = {"branch": branch, "message": "m", "base": start}
+        return ToolCall(workspace, value, f"lab-{run}:push-{name}", 1)
+
+    if step == "open":
+        answers = {"base": push.run(pushing("base", base, "main"))}
+        # The head differs from its base, so the pull request has a change.
+        (workspace / "head.py").write_text("print('head')\\n")
+        answers["head"] = push.run(pushing("head", head, base))
+        answers["first"] = pull.run(pulling("first"))
+    else:
+        answers = {
+            "second": pull.run(pulling("second")),
+            "second_check": pull.check(pulling("second")),
+            "first_check": pull.check(pulling("first")),
+            "never": pull.check(pulling("never")),
+        }
+shown = {
+    name: [answer.content, answer.is_error] if isinstance(answer, ToolResult) else answer.value
+    for name, answer in answers.items()
+}
+print(json.dumps(shown))
+"""
+
+
+def listed_whole(lab: Lab, path: str, params: dict[str, str], page: int) -> list[Any]:
+    """Every entry of a Gitea list, `page` a page, read until an empty page.
+
+    Each page must carry the same `X-Total-Count`, and the entries add up to it.
+    """
+    entries: list[Any] = []
+    counts = set()
+    for number in range(1, 1000):
+        answer = lab.gitea.get(path, params={**params, "limit": page, "page": number})
+        found = answer.raise_for_status().json()
+        counts.add(answer.headers["X-Total-Count"])
+        if not found:
+            break
+        assert len(found) <= page
+        entries += found
+    assert counts == {str(len(entries))}, (counts, len(entries))
+    return entries
+
+
+def test_a_pull_request_after_a_closed_one_of_its_head_and_base_is_found_by_its_check(
+    lab: Lab,
+) -> None:
+    print("\n\nForge tools: a pull request after a closed one of its head and base.", flush=True)
+    lab.workers_up()
+    run = secrets.token_hex(6)
+    base, head = f"lab-base-{run}", f"lab/{run}-again"
+    worker = docker(*COMPOSE, "ps", "--quiet", "worker").split()[0]
+    repo = f"/repos/{ADMIN}/{REPO}"
+    try:
+        opened = json.loads(docker("docker", "exec", worker, "python", "-c", AGAIN_SCRIPT, run,
+                                   "open"))  # fmt: skip
+        first = lab.gitea.get(f"{repo}/pulls/{base}/{head}").raise_for_status().json()
+        lab.gitea.patch(f"{repo}/pulls/{first['number']}", json={"state": "closed"})
+        again = json.loads(docker("docker", "exec", worker, "python", "-c", AGAIN_SCRIPT, run,
+                                  "again"))  # fmt: skip
+        for name, answer in {**opened, **again}.items():
+            say(f"{name}: {answer}")
+        oldest = lab.gitea.get(f"{repo}/pulls/{base}/{head}").raise_for_status().json()
+        pulls = listed_whole(
+            lab, f"{repo}/pulls", {"state": "all", "base_branch": base, "poster": BOT}, 1
+        )
+        commits = listed_whole(lab, f"{repo}/commits", {"sha": head, "stat": "false"}, 5)
+
+        assert [opened["base"][1], opened["head"][1]] == [False, False], "a push failed"
+        assert opened["first"] == [f"opened pull request {first['number']}: Pull first", False]
+        second = again["second"]
+        assert second[1] is False, "the second pull request was not opened"
+        # Gitea answers the oldest of the pair, closed: why the check lists on.
+        assert (oldest["number"], oldest["state"]) == (first["number"], "closed")
+        # The list holds both, newest first, by the bot, into the base.
+        assert [(each["head"]["ref"], each["state"]) for each in pulls] == [
+            (head, "open"),
+            (head, "closed"),
+        ]
+        assert second[0] == f"opened pull request {pulls[0]['number']}: Pull second"
+        # Each check finds its call; a call that never ran is not done.
+        assert again["second_check"] == second
+        assert again["first_check"] == opened["first"]
+        assert again["never"] == "not_done"
+        # The commit list pages as the check reads it, at a page below 50: the
+        # head's commit first, the entries adding up to the count.
+        assert commits[0]["commit"]["message"].rstrip().endswith(f"lab-{run}:push-head")
+        assert len({each["sha"] for each in commits}) == len(commits)
+    finally:
+        for number in [each["number"] for each in lab.pulls_of(head)]:
+            lab.gitea.patch(f"{repo}/pulls/{number}", json={"state": "closed"})
+        for branch in (head, base):
+            lab.gitea.delete(f"{repo}/branches/{branch}")

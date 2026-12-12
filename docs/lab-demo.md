@@ -76,7 +76,12 @@ each sent twice, then each check. It passes when all of these hold:
   request the one for its 409. The branch's head and `main` do not move.
 - Each check answers its call's result; for a call that never ran, not done.
 
-The case then closes the pull request and deletes the branch.
+A fourth case opens a pull request, closes it, and opens a second one of the
+same head and base. Gitea answers the closed one for the pair, and each check
+still finds its own call. Gitea's lists, read a page of 1 or 5 at a time, add
+up to their `X-Total-Count`.
+
+The cases then close their pull requests and delete their branches.
 
 ## The setup
 

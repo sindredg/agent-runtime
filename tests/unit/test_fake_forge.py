@@ -117,12 +117,89 @@ def test_a_pull_request_needs_both_branches(client: TestClient) -> None:
     assert client.post(f"{REPO}/pulls", json=pull, headers=AUTH).status_code == 404
 
 
+def open_pull(client: TestClient, head: str, body: str = "b") -> int:
+    pull = {"head": head, "base": "main", "title": "t", "body": body}
+    opened = client.post(f"{REPO}/pulls", json=pull, headers=AUTH)
+    assert opened.status_code == 201
+    number: int = opened.json()["number"]
+    return number
+
+
+def close(client: TestClient, number: int) -> None:
+    closed = client.patch(f"{REPO}/pulls/{number}", json={"state": "closed"}, headers=AUTH)
+    assert (closed.status_code, closed.json()["state"]) == (201, "closed")
+
+
 def test_the_pull_of_a_head_and_base_is_the_first_one_in_any_state(client: TestClient) -> None:
     client.post(f"{REPO}/contents", json=change("x/y"), headers=AUTH)
-    client.post("/_fake/seed", json={"kind": "pull", "user": "someone", "branch": "x/y"})
+    first = open_pull(client, "x/y", "first")
+    close(client, first)
+    second = open_pull(client, "x/y", "second")
     found = client.get(f"{REPO}/pulls/main/x/y", headers=AUTH)
-    assert (found.status_code, found.json()["user"]["login"]) == (200, "someone")
+    assert found.status_code == 200
+    assert (found.json()["number"], found.json()["state"]) == (first, "closed")
+    listed = client.get(f"{REPO}/pulls", params={"state": "all"}, headers=AUTH).json()
+    assert [(each["number"], each["state"]) for each in listed] == [
+        (second, "open"),
+        (first, "closed"),
+    ]
     assert client.get(f"{REPO}/pulls/main/other", headers=AUTH).status_code == 404
+
+
+def test_a_closed_pull_request_lets_another_open_and_cannot_open_again_beside_it(
+    client: TestClient,
+) -> None:
+    client.post(f"{REPO}/contents", json=change("x"), headers=AUTH)
+    first = open_pull(client, "x")
+    close(client, first)
+    open_pull(client, "x")
+    again = client.patch(f"{REPO}/pulls/{first}", json={"state": "open"}, headers=AUTH)
+    assert again.status_code == 409
+    closing = {"state": "closed"}
+    assert client.patch(f"{REPO}/pulls/9", json=closing, headers=AUTH).status_code == 404
+    assert client.patch(f"{REPO}/pulls/{first}", json=closing).status_code == 401
+
+
+def test_the_pull_list_filters_by_state_base_and_poster(client: TestClient) -> None:
+    client.post(f"{REPO}/contents", json=change("x"), headers=AUTH)
+    client.post(f"{REPO}/contents", json=change("y"), headers=AUTH)
+    mine = open_pull(client, "x")
+    close(client, mine)
+    client.post("/_fake/seed", json={"kind": "pull", "user": "someone", "branch": "y"})
+    client.post("/_fake/seed", json={"kind": "pull", "user": USER, "branch": "y", "base": "x"})
+
+    def numbers(**params: str) -> list[int]:
+        listed = client.get(f"{REPO}/pulls", params=params, headers=AUTH)
+        assert listed.headers["X-Total-Count"] == str(len(listed.json()))
+        return [each["number"] for each in listed.json()]
+
+    assert numbers() == [3, 2]
+    assert numbers(state="all") == [3, 2, 1]
+    assert numbers(state="closed") == [1]
+    assert numbers(state="all", base_branch="main") == [2, 1]
+    assert numbers(state="all", poster=USER.upper()) == [3, 1]
+
+
+@pytest.mark.parametrize("route", ["commits", "pulls"])
+def test_a_page_is_cut_to_the_forges_page_size_and_counts_the_whole_list(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, route: str
+) -> None:
+    for number in range(4):
+        client.post(f"{REPO}/contents", json=change(f"b{number}"), headers=AUTH)
+        client.post("/_fake/seed", json={"kind": "commit", "user": USER, "branch": "b0"})
+        open_pull(client, f"b{number}")
+    monkeypatch.setattr("fake_forge.app.PAGE_ITEMS", 3)
+    params = {"sha": "b0", "state": "all"}
+    pages = [
+        client.get(f"{REPO}/{route}", params={**params, "limit": 50, "page": page}, headers=AUTH)
+        for page in (1, 2, 3)
+    ]
+    # b0: main's commit, the push and four seeded commits. Four pull requests.
+    total = 6 if route == "commits" else 4
+    assert [len(page.json()) for page in pages] == [3, total - 3, 0]
+    assert {page.headers["X-Total-Count"] for page in pages} == {str(total)}
+    keys = [each.get("sha", each.get("number")) for page in pages for each in page.json()]
+    assert len(set(keys)) == total
 
 
 def test_a_branch_with_a_slash_is_found(client: TestClient) -> None:

@@ -4,7 +4,9 @@ It answers in Gitea's shapes, so the same client runs against both, and
 refuses as Gitea 28.4.0 does: 422 for a `new_branch` that exists, 404 for a
 base or head it does not hold, 409 for a second open pull request of one
 head and base. Without `new_branch`, or with it equal to `branch`, the
-commit goes onto the base, as in Gitea.
+commit goes onto the base, as in Gitea. A pull request can be closed and
+opened again. A list holds at most PAGE_ITEMS entries a page, newest first,
+with its whole count in `X-Total-Count`.
 
 It records every create request it is sent (`POST .../contents`,
 `POST .../pulls`), whatever it answers, with its status and the operation id
@@ -47,6 +49,10 @@ MAIN_FILES = {"README.md": b"# app\n", "LICENSE": b"Apache-2.0\n"}
 MARKER = "agent-runtime operation-id: "
 # Gitea lists at most this many files in a push's answer.
 LISTED_FILES = 30
+# Entries of one page of a list: a larger `limit` is cut to it, as Gitea
+# cuts it to its MAX_RESPONSE_ITEMS. 30 when no `limit` is given.
+PAGE_ITEMS = 50
+DEFAULT_LIMIT = 30
 # Bounds on what a test run can store: bytes of a request, requests kept.
 MAX_REQUEST = 64 * 1024 * 1024
 MAX_REQUESTS = 10_000
@@ -74,6 +80,10 @@ class NewPull(_Strict):
     base: str
     title: str = Field(min_length=1, max_length=255)
     body: str = ""
+
+
+class PullState(_Strict):
+    state: Literal["open", "closed"]
 
 
 class Seed(_Strict):
@@ -159,6 +169,13 @@ def _commit_entry(commit: Commit) -> dict[str, Any]:
         "committer": {"login": commit.author},
         "parents": [{"sha": commit.parent}] if commit.parent else [],
     }
+
+
+def _page(entries: list[Any], limit: int, page: int) -> Response:
+    """One page of `entries`, as Gitea pages a list: the limit cut to PAGE_ITEMS."""
+    size = min(limit if limit > 0 else DEFAULT_LIMIT, PAGE_ITEMS)
+    start = (max(page, 1) - 1) * size
+    return _json(entries[start : start + size], headers={"X-Total-Count": str(len(entries))})
 
 
 def create_app() -> FastAPI:
@@ -297,8 +314,8 @@ def create_app() -> FastAPI:
     async def list_commits(
         owner: str, name: str,
         sha: Annotated[str, Query()] = "main",
-        limit: Annotated[int, Query(ge=1, le=50)] = 30,
-        page: Annotated[int, Query(ge=1)] = 1,
+        limit: Annotated[int, Query()] = DEFAULT_LIMIT,
+        page: Annotated[int, Query()] = 1,
         authorization: Annotated[str | None, Header()] = None,
     ) -> Response:  # fmt: skip
         if not authorized(authorization):
@@ -306,12 +323,7 @@ def create_app() -> FastAPI:
         commits = forge().branches.get(sha) if ours(owner, name) else None
         if not commits:
             return _error(f"object does not exist [id: {sha}]", 404)
-        newest = list(reversed(commits))
-        shown = newest[(page - 1) * limit : page * limit]
-        return _json(
-            [_commit_entry(each) for each in shown],
-            headers={"X-Total-Count": str(len(newest))},
-        )
+        return _page([_commit_entry(each) for each in reversed(commits)], limit, page)
 
     def pull_entry(pull: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -370,6 +382,51 @@ def create_app() -> FastAPI:
                 )
         pull = open_pull(USER, new.head, new.base, new.title, new.body)
         done(201)
+        return _json(pull_entry(pull), 201)
+
+    @app.get("/api/v1/repos/{owner}/{name}/pulls")
+    async def list_pulls(
+        owner: str, name: str,
+        state: Annotated[Literal["open", "closed", "all"], Query()] = "open",
+        base_branch: Annotated[str | None, Query()] = None,
+        poster: Annotated[str | None, Query()] = None,
+        limit: Annotated[int, Query()] = DEFAULT_LIMIT,
+        page: Annotated[int, Query()] = 1,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> Response:  # fmt: skip
+        """The repository's pull requests, newest first, as Gitea lists them without `sort`."""
+        if not authorized(authorization):
+            return _error("token is required", 401)
+        if not ours(owner, name):
+            return _error("repository does not exist", 404)
+        shown = [
+            pull_entry(pull)
+            for pull in reversed(forge().pulls)
+            if state in ("all", pull["state"])
+            and base_branch in (None, pull["base"])
+            and (poster is None or poster.lower() == pull["user"].lower())
+        ]
+        return _page(shown, limit, page)
+
+    @app.patch("/api/v1/repos/{owner}/{name}/pulls/{index}")
+    async def edit_pull(
+        owner: str, name: str, index: int, change: PullState,
+        authorization: Annotated[str | None, Header()] = None,
+    ) -> Response:  # fmt: skip
+        """Close a pull request, or open it again. 201, as Gitea 28.4.0 answers an edit."""
+        if not authorized(authorization):
+            return _error("token is required", 401)
+        pulls = forge().pulls if ours(owner, name) else []
+        if not 0 < index <= len(pulls):
+            return _error("pull request does not exist", 404)
+        pull = pulls[index - 1]
+        if change.state == "open" and pull["state"] == "closed":
+            for other in pulls:
+                if (other["head"], other["base"], other["state"]) == (
+                    pull["head"], pull["base"], "open",
+                ):  # fmt: skip
+                    return _error("a pull request of the same head and base is open", 409)
+        pull["state"] = change.state
         return _json(pull_entry(pull), 201)
 
     @app.get("/api/v1/repos/{owner}/{name}/pulls/{base}/{head:path}")
