@@ -596,7 +596,7 @@ def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_u
     limit = 3
     full = f"{limit} event streams are open, the most the API serves at once"
 
-    async def body(api: Api) -> tuple[list[int], httpx2.Response, int, list[int]]:
+    async def body(api: Api) -> tuple[list[int], tuple[int, bytes], int, list[int]]:
         job = await parked_for_approval(api)
         url = f"/jobs/{job.id}/events"
 
@@ -610,7 +610,8 @@ def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_u
                 for _ in range(limit)
             ]
             async with api.client.stream("GET", url) as past:
-                await past.aread()
+                # A stream that opened would not end: its text is read only on a refusal.
+                refusal = (await past.aread()) if past.status_code == 429 else b""
             answered = await api.client.post(f"/jobs/{job.id}/approve", json=QUESTION_2)
         # Each stream is closed now. The server frees a place when it sees that.
         later = []
@@ -619,11 +620,11 @@ def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_u
             if later[-1] != 429:
                 break
             await asyncio.sleep(0.05)
-        return opened, past, answered.status_code, later
+        return opened, (past.status_code, refusal), answered.status_code, later
 
     opened, past, answered, later = api_test(database_url, body, max_event_streams=limit)
     assert opened == [200] * limit
-    assert (past.status_code, past.json()) == (429, {"detail": full})
+    assert past == (429, json.dumps({"detail": full}, separators=(",", ":")).encode())
     assert answered == 200
     assert later[-1] == 200
 

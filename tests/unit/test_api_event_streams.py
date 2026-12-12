@@ -113,6 +113,12 @@ class Stream:
         self.gone.set()
         await asyncio.wait_for(self.task, 5)
 
+    async def answer(self) -> int:
+        """The status, and the client leaves: a stream that opened does not stay open."""
+        status = await self.opened()
+        await self.leave()
+        return status
+
     async def finished(self) -> int:
         await asyncio.wait_for(self.task, 5)
         return self.status
@@ -130,7 +136,7 @@ def test_streams_up_to_the_limit_open_and_the_next_is_429(app: FastAPI) -> None:
         streams = [Stream(app, KNOWN) for _ in range(LIMIT)]
         opened = [await stream.opened() for stream in streams]
         past = Stream(app, KNOWN)
-        status = await past.finished()
+        status = await past.answer()
         for stream in streams:
             await stream.leave()
         return opened, status, past.body
@@ -199,7 +205,7 @@ def test_another_limit_is_taken_from_the_config(monkeypatch: pytest.MonkeyPatch)
 
     async def run() -> list[int]:
         first = Stream(served, KNOWN)
-        statuses = [await first.opened(), await Stream(served, KNOWN).finished()]
+        statuses = [await first.opened(), await Stream(served, KNOWN).answer()]
         await first.leave()
         return statuses
 
