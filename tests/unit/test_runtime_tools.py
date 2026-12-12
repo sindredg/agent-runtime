@@ -48,8 +48,8 @@ from runtime.worker.model_proxy import (
     ModelProxy,
 )
 from runtime.worker.runtime_tools import (
-    CAP_TEXT,
     ANSWERED_LINE,
+    CAP_TEXT,
     CHECKED_LINE,
     FAILED_TEXT,
     MAX_INPUT,
