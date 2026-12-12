@@ -118,7 +118,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | `DEFAULT_TIMEOUT_SECONDS` | api | 3600 | For a submission without `timeout_seconds` |
 | `API_HOST`, `API_PORT` | api | `127.0.0.1`, `8000` | Where the API listens |
 | `API_ALLOWED_HOSTS` | api | `localhost,127.0.0.1` | The names a request may use in `Host`. No ports, no wildcards, no IPv6. |
-| `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](api.md#the-event-stream) open at once. The next gets 429. |
+| `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](api.md#the-event-stream) open at once, at most 10. The next gets 429; a larger value stops the API at start. |
 | `APP_DATABASE_PASSWORD` | migrate | required; the stack sets `runtime-app-dev` | Sets the login of `runtime_app`, the role of the API and the worker. In the stack's URLs too, so URL-safe characters only. |
 | `RUNTIME_API_URL` | CLI | `http://127.0.0.1:8000` | Where the CLI finds the API |
 | `RUNTIME_DATABASE_URL` | `runtime verify` | the stack's `runtime_app` on `127.0.0.1:5432` | The database whose step log it checks. The app role is enough. |

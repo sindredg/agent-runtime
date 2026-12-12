@@ -141,5 +141,5 @@ sequenceDiagram
   database error ended without `end`. `Last-Event-ID` wins when both are given.
 - The API polls the database for new steps. Nothing is pushed.
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
-  next gets 429. Each poll takes one of the API's 15 database connections, so
-  10 streams leave 5 for the other routes.
+  next gets 429. Each poll takes one of the API's 15 database connections (5
+  kept, 10 on demand). The limit can be at most 10, so 5 stay for the other routes.

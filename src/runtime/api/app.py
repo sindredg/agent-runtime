@@ -36,7 +36,7 @@ from runtime.api.models import (
     StepList,
     StepView,
 )
-from runtime.config import ApiConfig, allowed_hosts
+from runtime.config import API_POOL_OVERFLOW, API_POOL_SIZE, ApiConfig, allowed_hosts
 from runtime.store.engine import create_engine
 from runtime.store.jobs import (
     InvalidTransition,
@@ -106,7 +106,10 @@ def create_app(
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.config = config or ApiConfig.from_env()
         app.state.engine = create_engine(
-            app.state.config.database_url, application_name="runtime-api"
+            app.state.config.database_url,
+            application_name="runtime-api",
+            pool_size=API_POOL_SIZE,
+            max_overflow=API_POOL_OVERFLOW,
         )
         try:
             # Before the first request: an API connected as the owner

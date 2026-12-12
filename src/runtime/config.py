@@ -568,9 +568,27 @@ class WorkerConfig:
 
 
 DEFAULT_ALLOWED_HOSTS = ("localhost", "127.0.0.1")
-# Each stream's poll takes one connection of the API's pool, which holds 15
-# (SQLAlchemy's 5 and 10 more on demand). 10 streams leave 5 for the other routes.
+# The API's database pool: 5 connections kept open and 10 more on demand.
+API_POOL_SIZE = 5
+API_POOL_OVERFLOW = 10
+# Each event stream's poll takes one connection of the pool. The limit on
+# open streams leaves at least this many connections for the other routes.
+API_POOL_LEFT_FOR_ROUTES = 5
+MAX_EVENT_STREAMS_CEILING = API_POOL_SIZE + API_POOL_OVERFLOW - API_POOL_LEFT_FOR_ROUTES
 DEFAULT_MAX_EVENT_STREAMS = 10
+
+
+def _max_event_streams(env: Mapping[str, str]) -> int:
+    value = _positive_int(env, "API_MAX_EVENT_STREAMS", DEFAULT_MAX_EVENT_STREAMS)
+    if value > MAX_EVENT_STREAMS_CEILING:
+        raise ConfigError(
+            f"API_MAX_EVENT_STREAMS must be at most {MAX_EVENT_STREAMS_CEILING}, got {value}:"
+            f" the streams would leave fewer than {API_POOL_LEFT_FOR_ROUTES} of the pool's"
+            f" {API_POOL_SIZE + API_POOL_OVERFLOW} connections to the other routes"
+        )
+    return value
+
+
 _HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
 
 
@@ -612,7 +630,5 @@ class ApiConfig:
             host=env.get("API_HOST") or "127.0.0.1",
             port=_positive_int(env, "API_PORT", 8000),
             allowed_hosts=allowed_hosts(env),
-            max_event_streams=_positive_int(
-                env, "API_MAX_EVENT_STREAMS", DEFAULT_MAX_EVENT_STREAMS
-            ),
+            max_event_streams=_max_event_streams(env),
         )

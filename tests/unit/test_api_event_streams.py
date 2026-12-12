@@ -14,12 +14,20 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from starlette.types import Message
 
 from runtime.api import app as api_app
 from runtime.api.app import create_app
-from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
+from runtime.config import (
+    API_POOL_OVERFLOW,
+    API_POOL_SIZE,
+    DEFAULT_MAX_EVENT_STREAMS,
+    MAX_EVENT_STREAMS_CEILING,
+    ApiConfig,
+    ConfigError,
+)
 from runtime.store.status import JobStatus
 
 LIMIT = 2
@@ -44,6 +52,9 @@ class Engine:
     @contextlib.asynccontextmanager
     async def connect(self) -> AsyncIterator[None]:
         yield None
+
+    async def dispose(self) -> None:
+        return None
 
 
 async def read_progress(
@@ -129,6 +140,34 @@ def test_the_limit_defaults_to_ten_and_is_read_from_the_environment() -> None:
     assert DEFAULT_MAX_EVENT_STREAMS == 10
     assert ApiConfig.from_env(env).max_event_streams == 10
     assert ApiConfig.from_env({**env, "API_MAX_EVENT_STREAMS": "3"}).max_event_streams == 3
+
+
+def test_a_limit_that_leaves_the_other_routes_fewer_than_five_connections_is_refused() -> None:
+    env = {"DATABASE_URL": "postgresql://unused/unused"}
+    assert MAX_EVENT_STREAMS_CEILING == API_POOL_SIZE + API_POOL_OVERFLOW - 5 == 10
+    at = ApiConfig.from_env({**env, "API_MAX_EVENT_STREAMS": "10"})
+    assert at.max_event_streams == 10
+    with pytest.raises(ConfigError, match="API_MAX_EVENT_STREAMS must be at most 10, got 11"):
+        ApiConfig.from_env({**env, "API_MAX_EVENT_STREAMS": "11"})
+
+
+def test_the_api_sets_its_pool_where_it_makes_its_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """5 kept and 10 on demand, set by the API, not left to the library's defaults."""
+    made: list[dict[str, Any]] = []
+
+    def create_engine(url: str, **options: Any) -> Engine:
+        made.append(options)
+        return Engine()
+
+    async def check_app_role(conn: Any) -> None:
+        return None
+
+    monkeypatch.setattr(api_app, "create_engine", create_engine)
+    monkeypatch.setattr(api_app, "check_app_role", check_app_role)
+    with TestClient(create_app(CONFIG)):
+        pass
+    assert [(m["pool_size"], m["max_overflow"]) for m in made] == [(5, 10)]
+    assert (API_POOL_SIZE, API_POOL_OVERFLOW) == (5, 10)
 
 
 def test_streams_up_to_the_limit_open_and_the_next_is_429(app: FastAPI) -> None:
