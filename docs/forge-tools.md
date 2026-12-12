@@ -23,9 +23,8 @@ holds the CLI ([Skills](skills.md)).
 | `push` | `branch`, `message` (1 to 4,000 characters), `base` (default `main`) | `pushed 4 files to app/todo as 1d6608e05a` |
 | `open_pull_request` | `head`, `base`, `title` (1 to 200), `body` (up to 32 KiB) | `opened pull request 3: <title>` |
 
-A branch name is 1 to 100 of `A-Z a-z 0-9 . _ / -`, with no `..` or `//`,
-no part that starts with `.` or ends in `.lock`, not `HEAD`, and no `-` or
-`/` first or `/` or `.` last. A pull request's base has no `/`.
+A branch name is a bounded subset of git's (`forge_tools/names.py`), 1 to
+100 of `A-Z a-z 0-9 . _ / -`. A pull request's base has no `/`.
 
 ## The snapshot
 
@@ -45,10 +44,9 @@ the copies of them the worker moved aside, and empty directories.
 | No file at all | Nothing to push |
 | A walk past 5 s, or an entry changed while it was read | The error says so |
 
-A refusal about one entry names its path, cut to 200 characters: a link, a
-special file, a name, an unreadable entry, a path's depth or length. The
-others name none. `branch` equal to `base` in any case is refused before
-the walk: Gitea would commit onto the base.
+A refusal about one entry names its path, cut to 200 characters. `branch`
+equal to `base` in any case is refused before the walk: Gitea would commit
+onto the base.
 
 ## The commit and the pull request
 
@@ -100,8 +98,9 @@ check: at most 92 s for `push`, under the CLI's 110 s.
 ## The fake forge and the tests
 
 `services/fake_forge` speaks the part of Gitea's API the tools use, in
-Gitea's shapes. It refuses as Gitea does: 422 for a branch that exists,
-404 for a missing base, 409 for a second open pull request.
+Gitea's shapes, lists paged as Gitea pages them. It refuses as Gitea does: 422
+for a branch that exists, 404 for a missing base, 409 for a second open pull
+request. A pull request can be closed.
 
 It records every create request, whatever it answers (401, 413 and a body it
 cannot read too), with its status and operation id: `GET /_fake/requests`.

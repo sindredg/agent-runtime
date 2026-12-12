@@ -19,8 +19,8 @@ URL = "http://fake-forge:8000"
 REPO = "acme/app"
 TOKEN = "notarealtoken"  # noqa: S105 - made up
 FORGE = Forge(URL, REPO, TOKEN)
-# A hook may answer a request itself; None passes it on to the app.
-type Hook = Callable[[httpx2.Request], httpx2.Response | None]
+# A hook may answer a request itself, at once or later; None passes it on to the app.
+type Hook = Callable[[httpx2.Request], httpx2.Response | Awaitable[httpx2.Response] | None]
 
 
 class FakeForge:
@@ -41,12 +41,13 @@ class FakeForge:
 
             async def later() -> httpx2.Response:
                 await asyncio.sleep(seconds)
-                return self._answer(request)
+                answer = self._answer(request)
+                return answer if isinstance(answer, httpx2.Response) else await answer
 
             return later()
         return self._answer(request)
 
-    def _answer(self, request: httpx2.Request) -> httpx2.Response:
+    def _answer(self, request: httpx2.Request) -> httpx2.Response | Awaitable[httpx2.Response]:
         self.seen.append(request)
         if self.hook is not None and (answer := self.hook(request)) is not None:
             return answer
@@ -66,6 +67,22 @@ class FakeForge:
     def pulls(self) -> list[dict[str, Any]]:
         found: list[dict[str, Any]] = self.client.get("/_fake/pulls").json()
         return found
+
+    def store(self, request: httpx2.Request) -> int:
+        """Send `request` to the app as it is, for a hook that answers otherwise. Its status."""
+        stored = self.client.request(
+            request.method, str(request.url), content=request.content, headers=request.headers
+        )
+        return stored.status_code
+
+    def close(self, number: int) -> None:
+        """Close pull request `number`, as its owner would in Gitea."""
+        closed = self.client.patch(
+            f"/api/v1/repos/{REPO}/pulls/{number}",
+            json={"state": "closed"},
+            headers={"Authorization": f"token {TOKEN}"},
+        )
+        closed.raise_for_status()
 
     def seed(self, **fields: Any) -> None:
         self.client.post("/_fake/seed", json=fields).raise_for_status()
