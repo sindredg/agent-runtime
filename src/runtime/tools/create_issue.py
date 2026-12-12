@@ -16,6 +16,8 @@ before it asks the tracker (ADR 0025).
 """
 
 import asyncio
+import json
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -24,7 +26,18 @@ import httpx2
 
 from runtime.config import TrackerConfig
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
-from runtime.tools.trackers import Issue, Network, Refused, Tracker, tracker_for
+from runtime.tools.trackers import (
+    Encoded,
+    Issue,
+    Network,
+    Refused,
+    TooLong,
+    TooSlow,
+    Tracker,
+    tracker_for,
+)
+
+log = logging.getLogger("runtime.tools")
 
 # Seconds for the request that opens an issue: connecting, sending and the
 # answer. Counted from before the intent was written.
@@ -38,6 +51,18 @@ MARGIN = 2.0
 _SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 # Characters of the call's title that the result repeats. Past them it is cut.
 TITLE_IN_RESULT = 256
+# Bytes of the body as JSON, the most the tool sends. A lookup page of 50
+# issues the tool opened then fits its bound (`trackers.MAX_ANSWER`): Gitea
+# 28.4.0 writes a body as this count does, with no HTML escaping.
+MAX_BODY = 64 * 1024
+BODY_TEXT = f"not sent: the body is over {MAX_BODY} bytes as JSON; shorten it"
+# Logged for a lookup answer that is over its bound, late or compressed.
+REFUSED_ANSWER_LINE = "tracker answer refused"
+
+
+def json_bytes(text: str) -> int:
+    """The bytes of `text` as a JSON string, without its quotes: UTF-8, only what JSON escapes."""
+    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
 
 
 def _created(issue: Issue, title: str) -> ToolResult:
@@ -80,10 +105,15 @@ def create_issue_tool(
         title, body = call.input.get("title"), call.input.get("body")
         if not isinstance(title, str) or not title or not isinstance(body, str):
             return None
+        if json_bytes(body) > MAX_BODY:
+            return None
         return title, body
 
     def run(call: ToolCall) -> ToolResult:
         sent = sendable(call)
+        body = call.input.get("body")
+        if sent is None and isinstance(body, str) and json_bytes(body) > MAX_BODY:
+            return ToolResult(BODY_TEXT, is_error=True)
         if sent is None:
             return ToolResult(
                 "input must have a non-empty string `title` and a string `body`", True
@@ -117,7 +147,7 @@ def create_issue_tool(
             return look_up(call, f"the tracker could not be reached: {type(error).__name__}")
         except (
             httpx2.InvalidURL,  # A redirect in the answer that the client cannot read.
-            ValueError,  # TooLong and Encoded too: an answer over the bound, or compressed.
+            ValueError,  # TooLong, TooSlow, Encoded too: over its bound, late or compressed.
             LookupError,
             TypeError,
             ArithmeticError,
@@ -151,7 +181,10 @@ def create_issue_tool(
         try:
             with tracker.client(transport) as http:
                 found = tracker.find(http, call.operation_id)
-        except Exception:  # Any failure to ask is an unclear answer.
+        except Exception as error:  # Any failure to ask is an unclear answer.
+            if isinstance(error, TooLong | TooSlow | Encoded):
+                # The type only: nothing of the answer, and no URL.
+                log.warning(REFUSED_ANSWER_LINE, extra={"error_type": type(error).__name__})
             return CheckOutcome.UNKNOWN
         if found is None:
             return CheckOutcome.NOT_DONE
@@ -167,7 +200,8 @@ def create_issue_tool(
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "One line that names the problem"},
-                "body": {"type": "string", "description": "The evidence, for example log lines"},
+                # The long job's windows count the request's bytes: keep this length.
+                "body": {"type": "string", "description": "Evidence, at most 65,536 JSON bytes"},
             },
             "required": ["title", "body"],
             "additionalProperties": False,

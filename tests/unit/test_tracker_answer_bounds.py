@@ -1,13 +1,20 @@
-"""What create_issue reads of a tracker's answer, and what its result repeats.
+"""What create_issue reads of a tracker's answer, what it sends, and what its result repeats.
 
-A broken or hostile tracker can answer with a body of any size. The tool
-reads at most MAX_ANSWER bytes of each answer, asks for it uncompressed,
-and refuses one sent compressed before its body is read. Each is an answer
-that is not an issue. The result repeats the call's title, cut to a fixed length.
+A broken or hostile tracker can answer with a body of any size, at any pace.
+The tool reads a list page up to MAX_ANSWER bytes and any other answer up
+to MAX_ONE, within READ_WITHIN seconds, into one buffer. It asks for each
+answer uncompressed and refuses one sent compressed before its body is
+read. Each is an answer that is not an issue. The body it sends is at most
+MAX_BODY bytes as JSON, so a page of 50 issues it opened always reads.
+The result repeats the call's title, cut to a fixed length.
 """
 
+import asyncio
 import gzip
 import json
+import logging
+import time
+import tracemalloc
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 from typing import Any
@@ -15,9 +22,26 @@ from typing import Any
 import httpx2
 import pytest
 
+from runtime.tools import trackers
 from runtime.tools.base import CheckOutcome, ToolCall, ToolResult
-from runtime.tools.create_issue import TITLE_IN_RESULT, create_issue_tool
-from runtime.tools.trackers import MAX_ANSWER, FakeTracker, GiteaTracker, marked
+from runtime.tools.create_issue import (
+    BODY_TEXT,
+    MAX_BODY,
+    REFUSED_ANSWER_LINE,
+    TITLE_IN_RESULT,
+    create_issue_tool,
+    json_bytes,
+)
+from runtime.tools.trackers import (
+    MAX_ANSWER,
+    MAX_ONE,
+    FakeTracker,
+    GiteaTracker,
+    TooSlow,
+    marked,
+    read,
+    read_async,
+)
 
 URL, OPERATION, BOT = "http://tracker.test", "job-1:toolu_1", "bot"
 CALL = ToolCall(Path("unused"), {"title": "CI is red", "body": "b"}, OPERATION, 1)
@@ -101,12 +125,13 @@ class Shaped:
         self.kind = kind
         self.bodies: dict[str, bytes | httpx2.SyncByteStream] = {}
         self.headers: dict[str, dict[str, str]] = {}
+        self.status: dict[str, int] = {}
         self.seen: list[httpx2.Request] = []
 
     def __call__(self, request: httpx2.Request) -> httpx2.Response:
         self.seen.append(request)
         what = which(request)
-        status = 201 if what == "create" else 200
+        status = self.status.get(what, 201 if what == "create" else 200)
         headers = {"X-Total-Count": "1", **self.headers.get(what, {})}
         body = self.bodies.get(what, good(self.kind, what))
         if isinstance(body, bytes):
@@ -142,21 +167,22 @@ def test_a_10_mb_title_in_the_answers_is_a_failed_result_read_no_further_than_th
     assert failed
     assert length < 200
     assert "TooLong" in result.content
-    # The lookup asked too, and read no further than the bound either.
-    assert 0 < created.read <= MAX_ANSWER + CHUNK
+    # The lookup asked too, and read no further than its bound either.
+    assert 0 < created.read <= MAX_ONE + CHUNK
     assert 0 < listed.read <= MAX_ANSWER + CHUNK
 
 
 @each_tracker
-@pytest.mark.parametrize("size", [MAX_ANSWER, MAX_ANSWER + 1], ids=["at", "past"])
+@pytest.mark.parametrize("size", [MAX_ONE, MAX_ONE + 1], ids=["at", "past"])
 def test_a_created_answer_of_the_bound_is_read_and_one_past_it_is_not_an_issue(
     kind: str, size: int
 ) -> None:
+    """One issue: a bound far below a list page's."""
     tracker = Shaped(kind)
     tracker.bodies["create"] = padded(good(kind, "create"), size)
     tracker.nothing_listed()
     result = tracker.tool().run(CALL)
-    if size == MAX_ANSWER:
+    if size == MAX_ONE:
         assert result == CREATED
     else:
         assert result.is_error
@@ -164,17 +190,19 @@ def test_a_created_answer_of_the_bound_is_read_and_one_past_it_is_not_an_issue(
 
 
 CHECKED = [("fake", "list"), ("gitea", "list"), ("gitea", "user")]
+# A list page's bound, and the token's user's: one user, far below a page.
+BOUNDS = {"list": MAX_ANSWER, "user": MAX_ONE}
 
 
 @pytest.mark.parametrize(("kind", "what"), CHECKED)
-@pytest.mark.parametrize("size", [MAX_ANSWER, MAX_ANSWER + 1], ids=["at", "past"])
+@pytest.mark.parametrize("past", [0, 1], ids=["at", "past"])
 def test_a_checked_answer_of_the_bound_is_read_and_one_past_it_is_unknown(
-    kind: str, what: str, size: int
+    kind: str, what: str, past: int
 ) -> None:
     tracker = Shaped(kind)
-    tracker.bodies[what] = padded(good(kind, what), size)
+    tracker.bodies[what] = padded(good(kind, what), BOUNDS[what] + past)
     answer = tracker.tool().check(CALL)
-    assert answer == (CREATED if size == MAX_ANSWER else CheckOutcome.UNKNOWN)
+    assert answer == (CheckOutcome.UNKNOWN if past else CREATED)
 
 
 @pytest.mark.parametrize(("kind", "what"), [("fake", "create"), ("gitea", "create"), *CHECKED])
@@ -225,3 +253,187 @@ def test_the_title_in_the_result_is_cut_past_a_fixed_length(
     assert ran == checked
     sent = json.loads(tracker.seen[0].content)["title"]
     assert len(sent) == size
+
+
+class Dripped(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """`body` in chunks of `size` bytes, `pause` seconds apart."""
+
+    def __init__(self, body: bytes, size: int, pause: float = 0.0) -> None:
+        self.body, self.size, self.pause = body, size, pause
+        self.read = 0
+
+    def chunks(self) -> Iterator[bytes]:
+        for start in range(0, len(self.body), self.size):
+            if self.pause:
+                time.sleep(self.pause)
+            chunk = self.body[start : start + self.size]
+            self.read += len(chunk)
+            yield chunk
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield from self.chunks()
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for chunk in self.chunks():
+            yield chunk
+
+
+def served(stream: Dripped, status: int = 200) -> httpx2.MockTransport:
+    return httpx2.MockTransport(lambda request: httpx2.Response(status, stream=stream))
+
+
+def read_both(transport: httpx2.MockTransport, which: str, limit: int) -> trackers.Answer:
+    """One answer through `read` or `read_async`."""
+    if which == "sync":
+        with httpx2.Client(base_url=URL, transport=transport) as http:
+            return read(http, "GET", "/x", wanted=200, limit=limit)
+
+    async def through() -> trackers.Answer:
+        async with httpx2.AsyncClient(base_url=URL, transport=transport) as http:
+            return await read_async(http, "GET", "/x", wanted=200, limit=limit)
+
+    return asyncio.run(through())
+
+
+# 256 KiB sent two bytes at a time: 131,072 chunks. Held as a list of
+# chunks, about 5.5 MiB; in one buffer, the bytes and one copy.
+SMALL_CHUNKS = 256 * 1024
+HELD_AT_MOST = 2 * 1024 * 1024
+
+
+@pytest.mark.parametrize("which", ["sync", "async"])
+def test_an_answer_in_two_byte_chunks_holds_about_its_bytes(which: str) -> None:
+    body = b"x" * SMALL_CHUNKS
+    stream = Dripped(body, 2)
+    tracemalloc.start()
+    try:
+        tracemalloc.reset_peak()
+        answer = read_both(served(stream), which, MAX_ANSWER)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert answer.content == body
+    assert peak < HELD_AT_MOST
+
+
+@pytest.mark.parametrize("which", ["sync", "async"])
+def test_an_answer_not_read_within_the_time_is_given_up(
+    which: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trackers, "READ_WITHIN", 0.2)
+    stream = Dripped(b"[" + b" " * 98 + b"]", 5, pause=0.05)
+    with pytest.raises(TooSlow):
+        read_both(served(stream), which, MAX_ANSWER)
+    # Given up after about 0.2 s of 1.0 s.
+    assert stream.read < 100
+
+
+@each_tracker
+def test_a_late_answer_is_not_an_issue_and_a_late_lookup_cannot_tell(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(trackers, "READ_WITHIN", 0.2)
+    tracker = Shaped(kind)
+    created = Dripped(padded(good(kind, "create"), 100), 5, pause=0.05)
+    listed = Dripped(padded(good(kind, "list"), 100), 5, pause=0.05)
+    tracker.bodies.update(create=created, list=listed)
+    result = tracker.tool().run(CALL)
+    assert result.is_error
+    assert result.content.startswith("the tracker's answer was not an issue: TooSlow")
+    assert created.read < 100
+    assert listed.read < 100
+
+
+@pytest.mark.parametrize("case", ["too-long", "compressed", "late"])
+@each_tracker
+def test_a_lookup_answer_refused_logs_one_line_with_its_type_only(
+    kind: str, case: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.WARNING, logger="runtime.tools")
+    tracker = Shaped(kind)
+    if case == "too-long":
+        tracker.bodies["list"] = padded(good(kind, "list"), MAX_ANSWER + 1)
+    elif case == "compressed":
+        tracker.bodies["list"] = gzip.compress(good(kind, "list"))
+        tracker.headers["list"] = {"Content-Encoding": "gzip"}
+    else:
+        monkeypatch.setattr(trackers, "READ_WITHIN", 0.2)
+        tracker.bodies["list"] = Dripped(padded(good(kind, "list"), 100), 5, pause=0.05)
+    assert tracker.tool().check(CALL) is CheckOutcome.UNKNOWN
+    (line,) = [r for r in caplog.records if r.getMessage() == REFUSED_ANSWER_LINE]
+    kinds = {"too-long": "TooLong", "compressed": "Encoded", "late": "TooSlow"}
+    assert getattr(line, "error_type", None) == kinds[case]
+    # Nothing of the answer and no address: the record holds the line and the type.
+    assert URL.removeprefix("http://") not in json.dumps(line.__dict__, default=str)
+
+
+@each_tracker
+def test_a_redirect_is_not_followed(kind: str) -> None:
+    hosts: list[str] = []
+
+    def elsewhere(request: httpx2.Request) -> httpx2.Response:
+        hosts.append(request.url.host)
+        if request.url.path.endswith("/user"):
+            return httpx2.Response(200, json={"login": BOT})
+        return httpx2.Response(
+            307, headers={"Location": f"http://elsewhere.test{request.url.path}"}
+        )
+
+    built: Any = create_issue_tool(TRACKERS[kind], transport=httpx2.MockTransport(elsewhere))
+    assert built.run(CALL).is_error
+    assert built.check(CALL) is CheckOutcome.UNKNOWN
+    assert set(hosts) == {"tracker.test"}
+
+
+@each_tracker
+def test_a_refusal_is_answered_from_its_status_with_its_body_unread(kind: str) -> None:
+    tracker = Shaped(kind)
+    body = Titled(kind, "create", TEN_MB)
+    tracker.bodies["create"] = body
+    tracker.status["create"] = 422
+    result = tracker.tool().run(CALL)
+    assert (result.content, result.is_error) == ("the tracker answered 422", True)
+    assert body.read == 0
+
+
+@pytest.mark.parametrize("width", [1, 2, 3, 6], ids=["lt", "quote", "u2028", "control"])
+@pytest.mark.parametrize("past", [0, 1], ids=["at", "past"])
+def test_a_body_is_sent_up_to_its_bound_as_json(width: int, past: int) -> None:
+    char = {1: "<", 2: '"', 3: "\u2028", 6: "\x01"}[width]
+    assert json_bytes(char) == width
+    body = char * (MAX_BODY // width + past)
+    tracker = Shaped("gitea")
+    result = tracker.tool().run(
+        ToolCall(Path("unused"), {"title": "t", "body": body}, OPERATION, 1)
+    )
+    if past:
+        assert (result.content, result.is_error) == (BODY_TEXT, True)
+        assert tracker.seen == []
+    else:
+        assert result == ToolResult("created issue 1: t")
+
+
+# Gitea's other fields of one list entry: 1,209 bytes on 28.4.0 in the lab,
+# taken as 4 KiB for longer names, URLs and labels.
+GITEA_FIELDS = 4096
+
+
+def test_a_page_of_50_issues_the_tool_opened_reads_at_their_largest() -> None:
+    """Each body at the bound, written as Gitea writes it; titles as long as Gitea keeps."""
+    entries = [
+        {
+            "number": number,
+            "title": "\x01" * 255,
+            "body": marked("<" * MAX_BODY, f"job-{number}:{'f' * 160}"),
+            "user": {"login": BOT},
+            "fields": "x" * GITEA_FIELDS,
+        }
+        for number in range(50, 0, -1)
+    ]
+    entries[-1]["body"] = marked("<" * MAX_BODY, OPERATION)
+    page = json.dumps(entries, ensure_ascii=False).encode()
+    assert len(page) <= MAX_ANSWER
+    tracker = Shaped("gitea")
+    tracker.bodies["list"] = page
+    tracker.headers["list"] = {"X-Total-Count": "50"}
+    assert tracker.tool().check(CALL) == CREATED

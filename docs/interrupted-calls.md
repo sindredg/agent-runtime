@@ -111,10 +111,15 @@ still arrive
 connection breaks, the tracker answers with a 5xx, or the answer is not an
 issue. A 4xx is a refusal and is reported as it is.
 
-Each answer, the lookup's too, is asked uncompressed and read up to 4 MiB.
-One over that, or sent compressed, is read no further: it is not an issue,
-and in the lookup an unclear answer. The result repeats the call's own
-title, cut after 256 characters.
+Each answer, the lookup's too, is asked uncompressed and read within 10 s:
+a list page up to 4 MiB, any other answer up to 128 KiB. An answer of an
+error status is not read. One over its bound, late, or sent compressed is
+not an issue; in the lookup it cannot tell, and logs `tracker answer refused`.
+
+The body is sent only up to 65,536 bytes as JSON, so a page of 50 issues
+the tool opened reads (3.6 MB at most). A longer page answers "cannot
+tell" in every lookup that reaches it ([Known limits](limits.md#tool-calls)).
+The result repeats the call's own title, cut after 256 characters.
 
 | The lookup finds | The result |
 |---|---|
