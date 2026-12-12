@@ -11,13 +11,16 @@ import hashlib
 import ipaddress
 import json
 import logging
+import os
+import resource
 import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -39,6 +42,7 @@ from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     BUDGET_TEXT,
     CANCEL_TEXT,
+    CHECK_MEMORY,
     CHECK_PROCESSES,
     DEADLINE_TEXT,
     IMAGE_BOUND,
@@ -1387,6 +1391,53 @@ def test_a_tokenless_malformed_request_logs_no_warning(caplog: pytest.LogCapture
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
+class Kept(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.records: list[logging.LogRecord] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append(record)
+
+
+def test_the_proxy_logs_one_line_when_it_listens_and_one_once_it_has_stopped() -> None:
+    """On the root logger, as the worker's JSON log reads them: the server's own lines are
+    errors only."""
+    kept = Kept()
+    root = logging.getLogger()
+    level = root.level
+
+    def lines() -> list[tuple[str, Any, Any]]:
+        return [
+            (r.getMessage(), getattr(r, "address", None), getattr(r, "port", None))
+            for r in kept.records
+            if r.getMessage().startswith("model proxy")
+        ]
+
+    async def scenario() -> tuple[int, list[tuple[str, Any, Any]], bool]:
+        server = ModelProxy(PROVIDER, checks=checks()).server()
+        sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+        port = sock.getsockname()[1]
+        try:
+            serving = await model_proxy.start(server, sock)
+            listening = lines()
+            await model_proxy.shut(server, serving)
+            return port, listening, serving.done()
+        finally:
+            sock.close()
+
+    root.addHandler(kept)
+    root.setLevel(logging.INFO)
+    try:
+        port, listening, ended = in_loop(scenario)
+    finally:
+        root.removeHandler(kept)
+        root.setLevel(level)
+    assert listening == [("model proxy listening", "127.0.0.1", port)]
+    assert ended
+    assert lines() == [*listening, ("model proxy stopped", None, None)]
+
+
 def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
 
@@ -2248,6 +2299,110 @@ def test_a_check_process_that_dies_gets_400_counted_and_the_next_call_a_new_pool
     assert claim.state.refusals == 1
     assert renewed
     assert after.status == 200
+
+
+# The check processes' memory
+
+
+def four_byte_text() -> bytes:
+    """31 MiB of four-byte characters: each is escaped to twelve bytes upstream. The
+    largest body of long strings: its check peaks at about 420 MiB."""
+    return b'"' + "\U0001f600".encode() * (31 * MIB // 4) + b'"'
+
+
+def nested_lists() -> bytes:
+    """Lists nested 25 deep, about 640,000 side by side: 16 million lists to build."""
+    chain = b"[" * 25 + b"]" * 25
+    return b"[" + b",".join([chain] * (31 * MIB // (len(chain) + 1))) + b"]"
+
+
+def peak(status: str) -> int:
+    """The VmPeak of a /proc status text, in bytes: the most address space the process held."""
+    (line,) = [line for line in status.splitlines() if line.startswith("VmPeak:")]
+    return int(line.split()[1]) * 1024
+
+
+def test_each_check_process_is_held_to_its_address_space_limit() -> None:
+    pool = check_processes()
+    try:
+        limits = [pool.submit(resource.getrlimit, resource.RLIMIT_AS) for _ in range(4)]
+        assert {each.result() for each in limits} == {(CHECK_MEMORY, CHECK_MEMORY)}
+    finally:
+        pool.shutdown()
+
+
+def test_the_largest_body_of_strings_is_checked_and_one_past_the_limit_fails_in_its_process() -> (
+    None
+):
+    """At the limit: 32 MiB of strings. Past it: a body of nested lists, about 1.7 GiB
+    unbounded. The same process then checks the largest body again."""
+    largest, past = hostile(four_byte_text), hostile(nested_lists)
+    pool = check_processes(1)
+    try:
+        first = pool.submit(os.getpid).result()
+        at_limit = pool.submit(model_proxy._check, largest, MODEL).result()
+        failed = pool.submit(model_proxy._check, past, MODEL).result()
+        highest = peak(pool.submit(Path("/proc/self/status").read_text).result())
+        again = pool.submit(model_proxy._check, largest, MODEL).result()
+        last = pool.submit(os.getpid).result()
+    finally:
+        pool.shutdown()
+    assert isinstance(at_limit, model_proxy.Checked)
+    assert highest <= CHECK_MEMORY
+    assert failed == ("failed", "MemoryError")
+    assert isinstance(again, model_proxy.Checked)
+    assert last == first
+
+
+def test_a_body_past_the_memory_limit_gets_400_counted_and_the_pool_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            await claim.proxy.ready()
+            first = claim.proxy.checks
+            refused = await ask(claim, hostile(nested_lists))
+            after = await ask(claim, raw(a_body()))
+            return claim, refused, after, claim.proxy.checks is first
+        finally:
+            await claim.proxy.aclose()
+
+    claim, refused, after, kept = in_loop(scenario)
+    assert refused.status == 400
+    assert refused.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    (record,) = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert getattr(record, "error_type", None) == "MemoryError"
+    assert after.status == 200
+    assert kept
+
+
+class Failing(ThreadPoolExecutor):
+    """A pool whose work fails in the process, outside the check: as a result too large
+    to send back."""
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        failed: Future[Any] = Future()
+        failed.set_exception(MemoryError())
+        return failed
+
+
+def test_an_error_raised_outside_the_check_in_its_process_gets_400_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = Failing(1)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    assert claim.upstream.sent == []
+    (record,) = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert getattr(record, "error_type", None) == "MemoryError"
 
 
 @pytest.mark.parametrize("threads", [1, 2])

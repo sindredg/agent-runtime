@@ -18,8 +18,8 @@ is made until the claim's calls end. The real key is in no part of its body.
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
 2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-3. In one of the worker's 4 check processes: parse, check, bound, and build the
-   bytes sent upstream. The slot is held until the check ends, client gone or not.
+3. In one of the worker's 4 check processes, each held to 512 MiB of address space: parse,
+   check, bound, and build the bytes sent upstream. The slot is held until the check ends, client gone or not.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
 5. In a task the claim owns: the `model_request` step, then the provider.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
@@ -34,7 +34,7 @@ A body is refused (400) for:
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
   `redacted_thinking`, or `image` with a `base64` source;
-- any other error in the check, logged with its type and not the body.
+- any other error in the check, logged with its type and not the body: one that needs over 512 MiB too, as a body of millions of small nested values can.
 
 A header value outside printable ASCII is a counted 400. Upstream go only
 `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
