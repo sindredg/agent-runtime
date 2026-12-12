@@ -78,12 +78,16 @@ requests. Past that, or on an unclear answer, it cannot tell.
 
 | Tool | Asks | Done | Not done |
 |---|---|---|---|
-| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or a list of under 50 commits without this call's |
-| `open_pull_request` | `GET pulls/<base>/<head>` | By the token's user, its body ending in the marker | 404, or another pull request |
+| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or all its commits read without this call's |
+| `open_pull_request` | `GET pulls/<base>/<head>`, then the user's pull requests into the base, up to 100 | One from the head by the token's user, its body ending in the marker | 404, or all the user's read without this call's |
 
-The commit's author is the token's user, as measured on Gitea 28.4.0. Done
-answers with the run's result; a full page of 50 without the marker cannot tell.
-A call the run refuses is not done, without a request to Gitea.
+`pulls/<base>/<head>` answers the oldest of the pair, a closed one too, and
+Gitea lists no pull requests by head: hence the list, open and closed. A
+list is whole when its entries reach `X-Total-Count`, however short a page.
+
+Done answers with the run's result. Past the bound, on a changed count, an
+entry listed twice or a page over 1 MiB (20 pull requests with bodies JSON
+escapes heavily), it cannot tell. A call the run refuses is not done, unasked.
 
 ## Times
 
@@ -138,11 +142,8 @@ Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake i
   it is then. A refusal waits out `ends_within` before the same input runs again.
 - Gitea refuses a second branch or open pull request: the guard under the
   runtime's. A request still arriving when the check says "not done" meets it.
-- `GET pulls/<base>/<head>` answers the oldest pull request of the pair. With
-  a closed one before the call's, the check says not done; Gitea refuses the
-  rerun while the call's is open, as an error, not a duplicate.
-- A commit's author is matched by Gitea's user for its email. A user whose
-  commits Gitea cannot match gets "not done", then Gitea's refusal.
+- A commit's author is the token's user (measured on Gitea 28.4.0), matched by
+  its email. A user Gitea cannot match gets "not done", then Gitea's refusal.
 - The pull request body's 32 KiB is in characters; the route takes 64 KiB as
   sent, escapes included.
 - A job may make 100 pushes of up to 32 MiB each: the forge holds them.

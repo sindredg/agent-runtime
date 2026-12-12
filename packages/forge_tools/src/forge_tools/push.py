@@ -27,6 +27,7 @@ from forge_tools.forge import (
     Forge,
     ask,
     fetch,
+    listed,
     same_user,
     time_left,
     user,
@@ -43,7 +44,8 @@ MAX_MESSAGE = 4_000
 SHORT_SHA = 10
 # The line before the marker: the number of files the run sent.
 FILES_LINE = "agent-runtime files: "
-# Commits of the branch the check reads: one page.
+# Commits of the branch the check reads, newest first: one page, or more when
+# the forge holds fewer on a page.
 COMMITS = 50
 _KEYS = frozenset({"branch", "message", "base"})
 _SHA = re.compile(r"[0-9a-f]{40}")
@@ -187,9 +189,9 @@ def push_tool(
 
         The branch missing: not done. Found, with a commit by the token's
         user whose message ends with this call's marker among its latest
-        COMMITS: done, with the run's result. Found without one, on a page
-        shorter than COMMITS: not done; the forge refuses the branch again
-        anyway. A full page without one, or anything else: unknown.
+        COMMITS: done, with the run's result. Found without one, all its
+        commits read: not done; the forge refuses the branch again anyway.
+        More than COMMITS without one, or anything else: unknown.
         """
         parsed = _parsed(call.input)
         if isinstance(parsed, str) or not SENDABLE_ID.fullmatch(call.operation_id):
@@ -204,25 +206,15 @@ def push_tool(
                 return CheckOutcome.NOT_DONE
             if head.status_code != 200:
                 return CheckOutcome.UNKNOWN
-            listed = await fetch(
+            commits = await listed(
                 http,
-                "GET",
                 f"/repos/{forge.repo}/commits",
-                params={
-                    "sha": branch,
-                    "limit": COMMITS,
-                    "page": 1,
-                    "stat": "false",
-                    "verification": "false",
-                    "files": "false",
-                },
+                {"sha": branch, "stat": "false", "verification": "false", "files": "false"},
+                page=COMMITS,
+                most=COMMITS,
+                key=lambda entry: entry["sha"],
             )
-            if listed.status_code != 200:
-                return CheckOutcome.UNKNOWN
-            entries = listed.json()
-            if not isinstance(entries, list):
-                return CheckOutcome.UNKNOWN
-            for entry in entries:
+            for entry in commits.entries:
                 message = entry["commit"]["message"]
                 if not isinstance(message, str) or not marks(message, call.operation_id):
                     continue
@@ -233,10 +225,8 @@ def push_tool(
                 if count is None:
                     return CheckOutcome.UNKNOWN
                 return _pushed(count, branch, _sha({"commit": entry}))
-            if len(entries) >= COMMITS:
-                # A full page: the call's commit may be on the next one.
-                return CheckOutcome.UNKNOWN
-            return CheckOutcome.NOT_DONE
+            # Not all of them read: the call's commit may be further down.
+            return CheckOutcome.NOT_DONE if commits.whole else CheckOutcome.UNKNOWN
 
         return ask(forge, transport, check_within, find)
 
