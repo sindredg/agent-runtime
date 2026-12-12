@@ -463,7 +463,13 @@ class RuntimeTools:
             # The claim may have begun to end during the check.
             if (ended := _ending(state)) is not None:
                 raise ended
-            claim.take()
+            try:
+                claim.take()
+            except Capped:
+                # The call happened: answered as it is, with no step. Counted as
+                # a refusal, so a loop of checks at the cap ends the claim.
+                state.refused()
+                return found.result, "check_at_cap"
             await claim.write(
                 StepKind.TOOL_RESULT,
                 {

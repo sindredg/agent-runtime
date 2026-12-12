@@ -52,8 +52,7 @@ the claim's token.
 8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The
    answer goes out once the result is committed.
 
-The call runs in a task the claim owns. A CLI that goes away loses the
-answer, not the steps: the same call again gets it.
+A CLI that goes away loses the answer, not the steps: the same call again gets it.
 
 ## The same call again
 
@@ -65,7 +64,8 @@ answer, not the steps: the same call again gets it.
 An idempotent tool runs again without a check. A tool with no check gets
 the fixed error of "cannot tell". The check's answer:
 
-- **Done**: its result, as a `tool_result` with `recovered: true`.
+- **Done**: its result, as a `tool_result` with `recovered: true`. At the
+  job's cap, its result with no step, counted as a refusal.
 - **Not done**: a new intent, and the tool runs.
 - **Cannot tell**: a fixed error, "the check could not tell whether the call
   happened; nothing was sent". No step. Nobody is asked. It counts as a
