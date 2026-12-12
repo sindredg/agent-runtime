@@ -5,6 +5,7 @@ tools' own texts reach the container: never the forge's body, a URL or the token
 """
 
 import gzip
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -17,11 +18,11 @@ from fake_forge_client import FORGE, TOKEN, URL, FakeForge
 from forge_tools import push as push_module
 from forge_tools import runtime_tools
 from forge_tools.config import ForgeConfig
-from forge_tools.forge import MAX_ANSWER
+from forge_tools.forge import CHECK_WITHIN, MARGIN, MAX_ANSWER
 from forge_tools.names import branch_problem
-from forge_tools.pull_request import pull_request_tool
-from forge_tools.push import FILES_LINE, push_tool
-from forge_tools.snapshot import snapshot
+from forge_tools.pull_request import PULL_WITHIN, pull_request_tool
+from forge_tools.push import FILES_LINE, PUSH_WITHIN, push_tool
+from forge_tools.snapshot import WALK_WITHIN, snapshot
 from runtime.config import ConfigError
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
 from runtime.tools.registration import load_tools
@@ -85,6 +86,28 @@ class _Point:
 
     def load(self) -> Any:
         return runtime_tools
+
+
+CLI = Path(__file__).resolve().parents[2] / "skills" / "runtime-tools" / "runtime-tool.pl"
+
+
+def test_a_repeat_ends_before_the_cli_gives_up() -> None:
+    # A repeat waits out the first call's ends_within, then asks the check;
+    # on "not done" the rerun sends within its bound, then asks its own check.
+    found = re.search(r"^my \$LIMIT = (\d+);$", CLI.read_text(), re.MULTILINE)
+    assert found is not None
+    limit = int(found.group(1))
+    push, pull = runtime_tools(ENV)
+    worst = {}
+    for tool, within in ((push, PUSH_WITHIN), (pull, PULL_WITHIN)):
+        assert tool.ends_within is not None
+        worst[tool.name] = tool.ends_within + CHECK_WITHIN + within + CHECK_WITHIN
+    assert all(seconds < limit for seconds in worst.values()), (worst, limit)
+    # The numbers docs/forge-tools.md states.
+    assert (worst, limit) == ({"push": 92.0, "open_pull_request": 52.0}, 110)
+    # The walk is inside the push's own bound.
+    assert WALK_WITHIN < PUSH_WITHIN
+    assert (push.ends_within, pull.ends_within) == (PUSH_WITHIN + MARGIN, PULL_WITHIN + MARGIN)
 
 
 def test_no_setting_offers_no_tool() -> None:
