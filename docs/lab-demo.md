@@ -81,6 +81,11 @@ same head and base. Gitea answers the closed one for the pair, and each check
 still finds its own call. Gitea's lists, read a page of 1 or 5 at a time, add
 up to their `X-Total-Count`.
 
+Beside them, another user's pull request carries the marker of a call that
+never ran: the list by `poster` leaves it out, in either case of the login,
+and that call is not done. A third of the pair gets the tool's text for the
+409. Once the head branch is deleted, each check still finds its call.
+
 The cases then close their pull requests and delete their branches.
 
 ## The setup
