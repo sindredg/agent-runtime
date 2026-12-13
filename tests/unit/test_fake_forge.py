@@ -166,7 +166,7 @@ def test_a_closed_pull_request_lets_another_open_and_opens_again_beside_it(
     assert client.patch(f"{REPO}/pulls/{first}", json=closing).status_code == 401
 
 
-def test_a_pull_request_whose_head_branch_is_gone_answers_a_pull_ref_and_keeps_the_label(
+def test_a_pull_request_whose_head_branch_is_gone_is_closed_and_keeps_its_label(
     client: TestClient,
 ) -> None:
     client.post(f"{REPO}/contents", json=change("x/y"), headers=AUTH)
@@ -175,10 +175,12 @@ def test_a_pull_request_whose_head_branch_is_gone_answers_a_pull_ref_and_keeps_t
     assert client.delete(f"{REPO}/branches/x/y", headers=AUTH).status_code == 204
     assert client.get(f"{REPO}/branches/x/y", headers=AUTH).status_code == 404
     found = client.get(f"{REPO}/pulls/main/x/y", headers=AUTH)
-    listed = client.get(f"{REPO}/pulls", headers=AUTH).json()
+    listed = client.get(f"{REPO}/pulls", params={"state": "all"}, headers=AUTH).json()
     for entry in (found.json(), listed[0]):
         assert entry["number"] == number
         assert entry["head"] == {"ref": f"refs/pull/{number}/head", "label": "x/y"}
+        # Gitea 28.4.0 closes it once its head branch is deleted.
+        assert entry["state"] == "closed"
     assert client.delete(f"{REPO}/branches/x/y", headers=AUTH).status_code == 404
     assert client.delete(f"{REPO}/branches/main", headers=AUTH).status_code == 403
 

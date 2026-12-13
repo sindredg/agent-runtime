@@ -18,6 +18,7 @@ The end-to-end path through the coding agent's CLI runs on the fake forge
 import base64
 import json
 import secrets
+import time
 from typing import Any
 
 from forge_tools.pull_request import MAX_PULLS
@@ -295,6 +296,13 @@ def test_a_pull_request_after_a_closed_one_of_its_head_and_base_is_found_by_its_
         # The head branch deleted: Gitea names the head `refs/pull/<n>/head`,
         # and each check still finds its call.
         lab.gitea.delete(f"{repo}/branches/{head}").raise_for_status()
+        # Gitea closes the open pull request from it, a moment after the delete.
+        for _ in range(60):
+            states = [each["state"] for each in lab.pulls_of(head)]
+            if states == ["closed", "closed"]:
+                break
+            time.sleep(0.5)
+        assert states == ["closed", "closed"]
         gone = step("gone")
         renamed = listed_whole(
             lab, f"{repo}/pulls", {"state": "all", "base_branch": base, "poster": BOT}, 50

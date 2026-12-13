@@ -6,10 +6,11 @@ base or head it does not hold, 409 for a second open pull request of one
 head and base. Without `new_branch`, or with it equal to `branch`, the
 commit goes onto the base, as in Gitea. A pull request can be closed and
 opened again, beside an open one of its pair too, as Gitea 28.4.0 takes it.
-A branch can be deleted; a pull request whose head branch is gone answers
-`refs/pull/<n>/head` as its head's ref and keeps the name in its label, as
-Gitea does. A list holds at most PAGE_ITEMS entries a page, newest first,
-with its whole count in `X-Total-Count`.
+A branch can be deleted, which closes the open pull requests from it; one
+whose head branch is gone answers `refs/pull/<n>/head` as its head's ref
+and keeps the name in its label, as Gitea 28.4.0 does. A list holds at
+most PAGE_ITEMS entries a page, newest first, with its whole count in
+`X-Total-Count`.
 
 It records every create request it is sent (`POST .../contents`,
 `POST .../pulls`), whatever it answers, with its status and the operation id
@@ -436,7 +437,7 @@ def create_app() -> FastAPI:
         owner: str, name: str, branch: str,
         authorization: Annotated[str | None, Header()] = None,
     ) -> Response:  # fmt: skip
-        """Delete a branch, as Gitea does: 204, its pull requests kept."""
+        """Delete a branch, as Gitea 28.4.0 does: 204, the open pull requests from it closed."""
         if not authorized(authorization):
             return _error("token is required", 401)
         if not ours(owner, name) or branch not in forge().branches:
@@ -445,6 +446,9 @@ def create_app() -> FastAPI:
             # The fake's own rule: every test starts from main.
             return _error("the default branch is not deleted", 403)
         del forge().branches[branch]
+        for pull in forge().pulls:
+            if pull["head"] == branch and pull["state"] == "open":
+                pull["state"] = "closed"
         return Response(status_code=204)
 
     @app.get("/api/v1/repos/{owner}/{name}/pulls/{base}/{head:path}")
