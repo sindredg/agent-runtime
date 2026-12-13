@@ -91,7 +91,9 @@ def create_app(env: Mapping[str, str] | None = None) -> FastAPI:
     first = first_issue(env)
     # Set, the last number the tracker gives. Unset, there is none.
     last = first + MAX_ISSUES - 1 if env.get("FAKE_TRACKER_FIRST_ISSUE") else None
-    app = FastAPI(title="fake-tracker")
+    # No schema, Swagger UI or ReDoc page: the pages load a script from a
+    # CDN, and a script at this origin passes the Origin check.
+    app = FastAPI(title="fake-tracker", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AllowedHosts, hosts=HOSTS)
     issues: list[dict[str, Any]] = []
     next_number = first
