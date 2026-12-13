@@ -466,6 +466,13 @@ def test_a_lookup_answer_that_goes_silent_ends_at_the_read_timeout(
         loop.close()
 
 
+@each_tracker
+def test_each_step_of_a_lookup_request_waits_at_most_10_s(kind: str) -> None:
+    """The bound the silent answers above run with patched small."""
+    with at(kind, URL).client(None) as http:
+        assert http.timeout == httpx2.Timeout(10.0)
+
+
 # The fields of every log record, and those the capture adds.
 RECORD_FIELDS = {*logging.makeLogRecord({}).__dict__, "message", "asctime"}
 
@@ -524,9 +531,24 @@ def test_a_refusal_is_answered_from_its_status_with_its_body_unread(kind: str) -
     assert body.read == 0
 
 
-# A character of each width as the body bound counts it, and two more of
-# 6 bytes: control characters that Python's encoder writes in 2.
-WIDTHS = {"lt": "<", "quote": '"', "u2028": "\u2028", "control": "\x01", "bs": "\b", "nl": "\n"}
+# A character of each width as the body bound counts it, and the control
+# characters that Python's encoder writes in 2 bytes and others in 6.
+WIDTHS = {
+    "lt": "<",
+    "quote": '"',
+    "u2028": "\u2028",
+    "control": "\x01",
+    "bs": "\b",
+    "ff": "\f",
+    "nl": "\n",
+    "cr": "\r",
+    "tab": "\t",
+}
+
+
+def test_each_control_character_of_a_body_counts_at_its_longest_escape() -> None:
+    """`\\u0000` to `\\u001f`: 6 bytes each, however an encoder writes it."""
+    assert [json_bytes(chr(code)) for code in range(0x20)] == [6] * 0x20
 
 
 @pytest.mark.parametrize("char", WIDTHS.values(), ids=WIDTHS)
@@ -593,7 +615,7 @@ def listed(number: int, body: str) -> str:
 
 
 # Each character a body can be made of at the bound, at its longest.
-LONGEST = {**WIDTHS, "gt": ">", "amp": "&", "u2029": "\u2029", "backslash": "\\", "ff": "\f"}
+LONGEST = {**WIDTHS, "gt": ">", "amp": "&", "u2029": "\u2029", "backslash": "\\"}
 
 
 @pytest.mark.parametrize("char", LONGEST.values(), ids=LONGEST)
