@@ -12,6 +12,7 @@ import hashlib
 import ipaddress
 import json
 import logging
+import multiprocessing
 import os
 import resource
 import threading
@@ -2449,8 +2450,6 @@ def test_a_body_past_the_memory_limit_gets_400_counted_and_the_pool_goes_on(
 
 
 CHAIN = b"[" * 25 + b"]" * 25
-# Chain counts that bring a check near the limit when the deep part begins.
-DEEP_CHAINS = (292_000, 294_000, 296_000)
 
 
 def deep(chains: int) -> bytes:
@@ -2479,33 +2478,83 @@ def beside(claim: Claim) -> Claim:
     return Claim(claim.proxy, claim.upstream, claim.proxy.register(running, MODEL), writer, running)
 
 
+def under_the_address_limit(chains: int) -> str:
+    """The deep body's check in a fresh check process held to CHECK_MEMORY of address
+    space, stack included: "ended" if the process ended, else what came back."""
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload([model_proxy.__name__])
+    limit = (resource.RLIMIT_AS, (CHECK_MEMORY, CHECK_MEMORY))
+    pool = ProcessPoolExecutor(
+        1, mp_context=context, initializer=resource.setrlimit, initargs=limit
+    )
+    try:
+        result = pool.submit(model_proxy._check, deep(chains), MODEL).result()
+    except BrokenProcessPool:
+        return "ended"
+    finally:
+        pool.shutdown()
+    return "checked" if isinstance(result, model_proxy.Checked) else result[0]
+
+
+def a_deep_body_the_address_limit_ends() -> int:
+    """Chains for a deep body that ends its process under an address-space limit on
+    this host, found by halving the range between a refused body and one that runs
+    out of memory first. It must end the process twice."""
+    low, high = 100_000, 600_000
+    tried = []
+    while high - low > 100:
+        chains = (low + high) // 2
+        outcome = under_the_address_limit(chains)
+        tried.append((chains, outcome))
+        if outcome == "ended" and under_the_address_limit(chains) == "ended":
+            return chains
+        if outcome == "refused":
+            low = chains
+        else:
+            high = chains
+    pytest.fail(f"no deep body ends a process under the address-space limit here: {tried}")
+
+
+# A deep body's check takes a few seconds; the bound is many times that.
+DEEP_SECONDS = 120
+
+
 def test_a_deep_body_near_the_limit_is_refused_in_its_process_and_a_call_beside_it_passes(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    async def scenario() -> tuple[Claim, list[tuple[Answered, Answered]], bool]:
+    """A body that ends its process under an address-space limit of the same size is
+    refused in its process here: no check fails, and the pool goes on."""
+    body = deep(a_deep_body_the_address_limit_ends())
+
+    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
         claim = a_claim(Upstream(), own_checks=True)
         other = beside(claim)
         try:
             await claim.proxy.ready()
             first = claim.proxy.checks
-            answers = []
-            for chains in DEEP_CHAINS:
-                refused = asyncio.ensure_future(ask(claim, deep(chains)))
-                passed = await ask(other, raw(a_body()))
-                answers.append((await refused, passed))
-            return claim, answers, claim.proxy.checks is first
+            refused = asyncio.ensure_future(ask(claim, body))
+            passed = await ask(other, raw(a_body()))
+            return claim, await refused, passed, claim.proxy.checks is first
         finally:
             await claim.proxy.aclose()
 
-    claim, answers, kept = in_loop(scenario)
+    async def bounded() -> tuple[Claim, Answered, Answered, bool] | None:
+        try:
+            async with asyncio.timeout(DEEP_SECONDS):
+                return await scenario()
+        except TimeoutError:
+            return None
+
+    answers = asyncio.run(bounded())
+    if answers is None:
+        pytest.fail(f"no answer within {DEEP_SECONDS} s: a slow host, the outcome is not known")
+    claim, refused, passed, kept = answers
     # Refused by the check in its process: no check failed, no process ended.
     failed = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
     assert [getattr(r, "error_type", None) for r in failed] == []
-    assert [(each.status, other.status) for each, other in answers] == [(400, 200)] * 3
-    assert [each.error["message"] for each, _ in answers] == [
-        "the request body is not JSON the runtime reads"
-    ] * 3
-    assert claim.state.refusals == 3
+    assert (refused.status, passed.status) == (400, 200)
+    assert refused.error["message"] == "the request body is not JSON the runtime reads"
+    assert claim.state.refusals == 1
     assert kept
 
 
