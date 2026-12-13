@@ -103,8 +103,9 @@ EDIT_PREFIX = "clear_"
 MAX_NUMBER_LENGTH = 100
 # The deepest a request body may nest, in objects and arrays anywhere.
 MAX_DEPTH = 32
-# Processes that check request bodies, for all claims of the worker. A
-# claim has at most IN_FLIGHT checks running at once.
+# Processes that check request bodies, for all claims of the worker: a
+# claim's IN_FLIGHT model calls and its runtime tool calls. At most
+# CHECK_PROCESSES x CHECK_MEMORY, 3.5 GiB, of data at once.
 CHECK_PROCESSES = 4
 # The data of each check process, the whole process: its heap and private
 # mappings, about 100 MiB of them idle. Its stack keeps its own limit. The
@@ -440,8 +441,12 @@ def _raised_here(done: Future[Any]) -> bool:
 
 
 def _limit_memory() -> None:
-    """Hold a check process's data to CHECK_MEMORY: past it, an allocation fails."""
+    """Hold a check process's data to CHECK_MEMORY: past it, an allocation fails.
+
+    No core file either: a process that ends writes none of the body it held.
+    """
     resource.setrlimit(resource.RLIMIT_DATA, (CHECK_MEMORY, CHECK_MEMORY))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
 def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
@@ -453,11 +458,11 @@ def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
 
     Started by `forkserver`: a fork of the worker would copy its event loop,
     its threads and their locks in whatever state they are in. The server
-    imports this module once, and a main script run by path, and each
-    process is a fork of that server.
+    imports this module once, and each process is a fork of that server.
+    The worker runs as a module, so its main module is not imported again.
     """
     context = multiprocessing.get_context("forkserver")
-    context.set_forkserver_preload([__name__, "__main__"])
+    context.set_forkserver_preload([__name__])
     return ProcessPoolExecutor(
         processes, mp_context=context, initializer=_limit_memory, max_tasks_per_child=1
     )

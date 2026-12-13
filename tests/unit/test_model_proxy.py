@@ -2360,15 +2360,41 @@ def data(status: str) -> int:
     return int(line.split()[1]) * 1024
 
 
-def test_every_check_process_is_held_to_the_data_limit_and_runs_one_check() -> None:
+def limits_and_pid() -> tuple[tuple[int, int], tuple[int, int], int]:
+    """A check process's data and core limits, and its pid."""
+    data = resource.getrlimit(resource.RLIMIT_DATA)
+    return data, resource.getrlimit(resource.RLIMIT_CORE), os.getpid()
+
+
+def test_every_check_process_is_held_to_the_data_limit_writes_no_core_and_runs_one_check() -> None:
     pool = check_processes()
     try:
-        limits = [pool.submit(resource.getrlimit, resource.RLIMIT_DATA) for _ in range(8)]
-        pids = [pool.submit(os.getpid) for _ in range(8)]
-        assert {each.result() for each in limits} == {(CHECK_MEMORY, CHECK_MEMORY)}
-        assert len({each.result() for each in pids}) == 8
+        read = [each.result() for each in [pool.submit(limits_and_pid) for _ in range(8)]]
     finally:
         pool.shutdown()
+    assert {(data, core) for data, core, _ in read} == {((CHECK_MEMORY, CHECK_MEMORY), (0, 0))}
+    assert len({pid for _, _, pid in read}) == 8
+
+
+def test_the_check_processes_of_a_proxy_hold_at_most_3_5_gib_of_data_at_once() -> None:
+    """The pool a proxy makes, and the one it makes after a process ends: CHECK_PROCESSES
+    processes, each held to CHECK_MEMORY. The total is the one the docs state."""
+
+    async def scenario() -> list[int]:
+        proxy = ModelProxy(PROVIDER)
+        try:
+            totals = []
+            for _ in range(2):
+                pool = proxy.checks
+                assert isinstance(pool, ProcessPoolExecutor)
+                data, _, _ = await asyncio.wrap_future(pool.submit(limits_and_pid))
+                totals.append(pool._max_workers * data[0])  # type: ignore[attr-defined]
+                proxy._rebuilt(pool)
+            return totals
+        finally:
+            await proxy.aclose()
+
+    assert in_loop(scenario) == [3584 * MIB] * 2
 
 
 @pytest.mark.parametrize("body", [delete_characters, lines_with_escapes])
