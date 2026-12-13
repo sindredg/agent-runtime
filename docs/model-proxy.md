@@ -34,7 +34,7 @@ A body is refused (400) for:
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
   `redacted_thinking`, or `image` with a `base64` source;
-- any other error in the check, logged with its type and not the body. A check fails this way once its process would hold over 896 MiB of data (heap and private mappings, about 100 MiB idle; not the stack), as a body of millions of small nested values does. The widest valid body needed 698 MiB.
+- any other error in the check, logged with its type and not the body. A check fails this way once its process would hold over 896 MiB of data (heap and private mappings, about 100 MiB idle; not the stack), as a body of millions of small nested values does. The widest valid body needed 698 MiB in the worker image.
 
 A header value outside printable ASCII is a counted 400. Upstream go only
 `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,

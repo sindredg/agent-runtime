@@ -109,9 +109,9 @@ CHECK_PROCESSES = 4
 # The data of each check process, the whole process: its heap and private
 # mappings, about 100 MiB of them idle. Its stack keeps its own limit. The
 # widest valid body at MAX_BODY, U+007F (each sent upstream as a six-byte
-# escape) with one four-byte character, needed 698 MiB; one of real shape,
-# images and text, 296 MiB. One of many small nested values needs about
-# 1.7 GiB: its check fails.
+# escape) with one four-byte character, needed 698 MiB in the worker image,
+# so the limit is 28 percent over it; one of real shape, images and text,
+# 296 MiB. One of many small nested values needs about 1.7 GiB: its check fails.
 CHECK_MEMORY = 896 * MIB
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
@@ -435,7 +435,8 @@ def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
     """The processes that check request bodies, each held to CHECK_MEMORY of data.
 
     Each runs one check and is replaced: a check that failed leaves no
-    process with less room. The cost is a new process per check.
+    process with less room. The cost is a fork of the fork server per check,
+    with this module already imported.
 
     Started by `forkserver`: a fork of the worker would copy its event loop,
     its threads and their locks in whatever state they are in. The server
