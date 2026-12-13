@@ -13,11 +13,13 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy.exc import IntegrityError
 from starlette.types import Message
 
+from runtime.api import __main__ as api_main
 from runtime.api import app as api_app
 from runtime.api.app import create_app
 from runtime.config import (
@@ -80,7 +82,8 @@ def app(monkeypatch: pytest.MonkeyPatch) -> FastAPI:
 class Stream:
     """One `GET /jobs/{id}/events`, open until `leave` is called."""
 
-    def __init__(self, app: FastAPI, job_id: uuid.UUID) -> None:
+    def __init__(self, app: FastAPI, job_id: uuid.UUID, *, leaves_mid_body: bool = False) -> None:
+        self.leaves_mid_body = leaves_mid_body
         self.gone = asyncio.Event()
         self.started = asyncio.Event()
         self.status = 0
@@ -106,7 +109,9 @@ class Stream:
     async def receive(self) -> Message:
         if not self.sent_request:
             self.sent_request = True
-            return {"type": "http.request", "body": b"", "more_body": False}
+            return {"type": "http.request", "body": b"", "more_body": self.leaves_mid_body}
+        if self.leaves_mid_body:
+            return {"type": "http.disconnect"}
         await self.gone.wait()
         return {"type": "http.disconnect"}
 
@@ -171,17 +176,52 @@ def test_the_api_sets_its_pool_where_it_makes_its_engine(monkeypatch: pytest.Mon
     assert (API_POOL_SIZE, API_POOL_OVERFLOW) == (5, 10)
 
 
-def test_the_engine_takes_the_pool_it_is_given() -> None:
-    """Values other than the library's 5 and 10, so a pool left to its defaults fails here.
+def test_the_engine_takes_the_pool_it_is_given(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The pool's numbers reach SQLAlchemy's engine; without them it would use its own."""
+    given: list[dict[str, Any]] = []
 
-    Making the engine opens no connection.
-    """
-    engine = store_engine.create_engine(
-        "postgresql://unused:unused@127.0.0.1:1/unused", pool_size=2, max_overflow=3
-    )
-    pool = engine.sync_engine.pool
-    # SQLAlchemy's queue pool keeps the overflow bound in `_max_overflow`, with no public reader.
-    assert (pool.size(), pool._max_overflow) == (2, 3)  # type: ignore[attr-defined]
+    def create_async_engine(url: Any, **options: Any) -> None:
+        given.append(options)
+
+    monkeypatch.setattr(store_engine, "create_async_engine", create_async_engine)
+    store_engine.create_engine("postgresql://unused/unused", pool_size=2, max_overflow=3)
+    assert [(o.get("pool_size"), o.get("max_overflow")) for o in given] == [(2, 3)]
+
+
+def test_a_limit_out_of_range_is_refused_where_the_settings_are_built() -> None:
+    """Also for settings made in code, as the tests and `create_app` take them."""
+    assert replace(CONFIG, max_event_streams=10).max_event_streams == 10
+    with pytest.raises(ConfigError, match="API_MAX_EVENT_STREAMS must be at most 10, got 11"):
+        replace(CONFIG, max_event_streams=11)
+    with pytest.raises(ConfigError, match="API_MAX_EVENT_STREAMS must be at least 1, got 0"):
+        replace(CONFIG, max_event_streams=0)
+
+
+def test_the_entry_point_refuses_more_than_one_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stream count and the pool are per process: `WEB_CONCURRENCY=2` starts nothing."""
+    served: list[dict[str, Any]] = []
+
+    def run(app: Any, **options: Any) -> None:
+        served.append(options)
+
+    async def database_ready(url: str) -> bool:
+        return True
+
+    monkeypatch.setattr(uvicorn, "run", run)
+    monkeypatch.setattr(api_main, "database_ready", database_ready)
+    monkeypatch.setattr(api_main, "configure_logging", lambda: None)
+    monkeypatch.delenv("API_MAX_EVENT_STREAMS", raising=False)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused/unused")
+    monkeypatch.setenv("WEB_CONCURRENCY", "2")
+    refused = ""
+    try:
+        api_main.main()
+    except ConfigError as error:
+        refused = str(error)
+    assert (served, refused.startswith("WEB_CONCURRENCY must be 1")) == ([], True)
+    monkeypatch.setenv("WEB_CONCURRENCY", "1")
+    api_main.main()
+    assert len(served) == 1
 
 
 def test_streams_up_to_the_limit_open_and_the_next_is_429(app: FastAPI) -> None:
@@ -213,6 +253,21 @@ def test_a_stream_whose_client_left_frees_its_place(app: FastAPI) -> None:
         return statuses
 
     assert asyncio.run(run()) == [200, 200, 200]
+
+
+def test_a_client_that_leaves_mid_body_takes_no_place(app: FastAPI) -> None:
+    async def run() -> list[int]:
+        statuses = [
+            await Stream(app, KNOWN, leaves_mid_body=True).finished() for _ in range(LIMIT + 1)
+        ]
+        streams = [Stream(app, KNOWN) for _ in range(LIMIT)]
+        statuses += [await stream.opened() for stream in streams]
+        for stream in streams:
+            await stream.leave()
+        return statuses
+
+    # 0: no answer, the client is gone.
+    assert asyncio.run(run()) == [0] * (LIMIT + 1) + [200] * LIMIT
 
 
 @pytest.mark.parametrize(("job_id", "refused"), [(UNKNOWN, 404), (BROKEN, 500)])

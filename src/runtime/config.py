@@ -578,15 +578,17 @@ MAX_EVENT_STREAMS_CEILING = API_POOL_SIZE + API_POOL_OVERFLOW - API_POOL_LEFT_FO
 DEFAULT_MAX_EVENT_STREAMS = 10
 
 
-def _max_event_streams(env: Mapping[str, str]) -> int:
-    value = _positive_int(env, "API_MAX_EVENT_STREAMS", DEFAULT_MAX_EVENT_STREAMS)
-    if value > MAX_EVENT_STREAMS_CEILING:
+def _one_process(env: Mapping[str, str]) -> None:
+    """The API runs as one process: its stream count and its pool are per process.
+
+    uvicorn reads `WEB_CONCURRENCY` for its number of worker processes.
+    """
+    value = env.get("WEB_CONCURRENCY")
+    if value is not None and value.strip() != "1":
         raise ConfigError(
-            f"API_MAX_EVENT_STREAMS must be at most {MAX_EVENT_STREAMS_CEILING}, got {value}:"
-            f" the streams would leave fewer than {API_POOL_LEFT_FOR_ROUTES} of the pool's"
-            f" {API_POOL_SIZE + API_POOL_OVERFLOW} connections to the other routes"
+            f"WEB_CONCURRENCY must be 1 or unset, got {value!r}: the API runs as one process,"
+            " and its event stream limit and database pool are per process"
         )
-    return value
 
 
 _HOST_NAME = re.compile(r"[a-z0-9]([a-z0-9.-]*[a-z0-9])?")
@@ -620,9 +622,23 @@ class ApiConfig:
     # Event streams open at once; the next is refused with 429.
     max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS
 
+    def __post_init__(self) -> None:
+        if self.max_event_streams < 1:
+            raise ConfigError(
+                f"API_MAX_EVENT_STREAMS must be at least 1, got {self.max_event_streams}"
+            )
+        if self.max_event_streams > MAX_EVENT_STREAMS_CEILING:
+            raise ConfigError(
+                f"API_MAX_EVENT_STREAMS must be at most {MAX_EVENT_STREAMS_CEILING},"
+                f" got {self.max_event_streams}: the streams would leave fewer than"
+                f" {API_POOL_LEFT_FOR_ROUTES} of the pool's {API_POOL_SIZE + API_POOL_OVERFLOW}"
+                " connections to the other routes"
+            )
+
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ApiConfig:
         env = os.environ if env is None else env
+        _one_process(env)
         return cls(
             database_url=_required(env, "DATABASE_URL"),
             default_token_budget=_positive_int(env, "DEFAULT_TOKEN_BUDGET", 1_000_000),
@@ -630,5 +646,7 @@ class ApiConfig:
             host=env.get("API_HOST") or "127.0.0.1",
             port=_positive_int(env, "API_PORT", 8000),
             allowed_hosts=allowed_hosts(env),
-            max_event_streams=_max_event_streams(env),
+            max_event_streams=_positive_int(
+                env, "API_MAX_EVENT_STREAMS", DEFAULT_MAX_EVENT_STREAMS
+            ),
         )
