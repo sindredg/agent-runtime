@@ -2,17 +2,20 @@
 
 A broken or hostile tracker can answer with a body of any size, at any pace.
 The tool reads a list page up to MAX_ANSWER bytes and any other answer up
-to MAX_ONE, within READ_WITHIN seconds, into one buffer. It asks for each
-answer uncompressed and refuses one sent compressed before its body is
-read. Each is an answer that is not an issue. The body it sends is at most
-MAX_BODY bytes as JSON, so a page of 50 issues it opened always reads.
-The result repeats the call's title, cut to a fixed length.
+to MAX_ONE, into one buffer. The create's answer is under its deadline; a
+lookup answer waits TIMEOUT for each read, and READ_WITHIN for its body. It
+asks for each answer uncompressed and refuses one sent compressed before its
+body is read. Each is an answer that is not an issue. The body it sends is
+at most MAX_BODY bytes as JSON, so a page of 50 issues it
+opened always reads. The result repeats the call's title, cut to a fixed length.
 """
 
 import asyncio
 import gzip
 import json
 import logging
+import socket
+import threading
 import time
 import tracemalloc
 from collections.abc import AsyncIterator, Iterator
@@ -345,6 +348,128 @@ def test_a_late_answer_is_not_an_issue_and_a_late_lookup_cannot_tell(
     assert listed.read < 100
 
 
+class Loopback:
+    """A tracker on a loopback port: each answer's parts, each sent after its pause.
+
+    `answers` maps what a request asks (`which`) to the parts of its answer.
+    The network stand-in hands over a whole answer at once; this one can be
+    late in its headers, or go silent within its body.
+    """
+
+    def __init__(self, answers: dict[str, list[tuple[float, bytes]]]) -> None:
+        self.answers = answers
+        self.asked: list[str] = []
+        # Parts sent, by what was asked.
+        self.sent: dict[str, int] = {}
+        self.done = threading.Event()
+        self.server = socket.create_server(("127.0.0.1", 0))
+        self.url = f"http://127.0.0.1:{self.server.getsockname()[1]}"
+        threading.Thread(target=self.serve, daemon=True).start()
+
+    def serve(self) -> None:
+        while True:
+            try:
+                connection, _ = self.server.accept()
+            except OSError:
+                return
+            threading.Thread(target=self.answer, args=(connection,), daemon=True).start()
+
+    def answer(self, connection: socket.socket) -> None:
+        with connection:
+            head = b""
+            while b"\r\n\r\n" not in head:
+                if not (data := connection.recv(65536)):
+                    return
+                head += data
+            method, path = head.decode("latin-1").split(" ")[:2]
+            what = "create" if method == "POST" else ("user" if path.endswith("/user") else "list")
+            self.asked.append(what)
+            for pause, part in self.answers[what]:
+                if self.done.wait(pause):
+                    return
+                try:
+                    connection.sendall(part)
+                except OSError:
+                    return
+                self.sent[what] = self.sent.get(what, 0) + 1
+
+    def close(self) -> None:
+        self.done.set()
+        self.server.close()
+
+
+def http_answer(status: str, body: bytes, *headers: str) -> tuple[bytes, bytes]:
+    """The head and the body of an answer, apart."""
+    lines = [f"HTTP/1.1 {status}", f"Content-Length: {len(body)}", "X-Total-Count: 1"]
+    # One request per connection: the next one finds its own answers.
+    lines += ["Connection: close", *headers]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode(), body
+
+
+def at(kind: str, url: str) -> Any:
+    """A tracker of `kind` at `url`."""
+    return FakeTracker(url) if kind == "fake" else GiteaTracker(url, "owner/repo", "token123")
+
+
+def whole(status: str, body: bytes) -> list[tuple[float, bytes]]:
+    """An answer sent at once."""
+    return [(0.0, b"".join(http_answer(status, body)))]
+
+
+# Header lines of a late create answer, one every 0.3 s: 6 s in all.
+LATE_LINES = 20
+
+
+@each_tracker
+def test_a_create_answer_with_late_headers_is_given_up_at_the_deadline(kind: str) -> None:
+    """The create's deadline covers the whole answer, its headers too, not only its body."""
+    head, body = http_answer("201 Created", good(kind, "create"))
+    status_line = head.index(b"\r\n") + 2
+    dripped = [(0.0, head[:status_line])] + [(0.3, b"X-Late: 1\r\n")] * LATE_LINES
+    dripped.append((0.0, head[status_line:] + body))
+    loop = Loopback(
+        {
+            "create": dripped,
+            "user": whole("200 OK", good(kind, "user")),
+            "list": whole("200 OK", b"[]"),
+        }
+    )
+    try:
+        result = create_issue_tool(at(kind, loop.url), create_within=2.0).run(CALL)
+    finally:
+        loop.close()
+    assert result.content.startswith("the tracker did not answer within 2 s")
+    assert result.is_error
+    # Given up within the headers: the status line went out, the body did not.
+    assert loop.asked[0] == "create"
+    assert 1 <= loop.sent.get("create", 0) <= LATE_LINES
+
+
+@pytest.mark.parametrize("where", ["before-headers", "within-body"])
+@each_tracker
+def test_a_lookup_answer_that_goes_silent_ends_at_the_read_timeout(
+    kind: str, where: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each read of a lookup answer, its headers too, waits at most the client's timeout."""
+    monkeypatch.setattr(trackers, "TIMEOUT", 0.3)
+    head, body = http_answer("200 OK", good(kind, "list"))
+    if where == "before-headers":
+        silent = [(1.5, head + body)]
+    else:
+        silent = [(0.0, head + body[:1]), (1.5, body[1:])]
+    loop = Loopback({"user": whole("200 OK", good(kind, "user")), "list": silent})
+    tracker = at(kind, loop.url)
+    try:
+        with tracker.client(None) as http, pytest.raises(httpx2.ReadTimeout):
+            tracker.find(http, OPERATION)
+    finally:
+        loop.close()
+
+
+# The fields of every log record, and those the capture adds.
+RECORD_FIELDS = {*logging.makeLogRecord({}).__dict__, "message", "asctime"}
+
+
 @pytest.mark.parametrize("case", ["too-long", "compressed", "late"])
 @each_tracker
 def test_a_lookup_answer_refused_logs_one_line_with_its_type_only(
@@ -365,6 +490,8 @@ def test_a_lookup_answer_refused_logs_one_line_with_its_type_only(
     kinds = {"too-long": "TooLong", "compressed": "Encoded", "late": "TooSlow"}
     assert getattr(line, "error_type", None) == kinds[case]
     # Nothing of the answer and no address: the record holds the line and the type.
+    assert (line.msg, line.args, line.exc_info) == (REFUSED_ANSWER_LINE, (), None)
+    assert set(line.__dict__) - RECORD_FIELDS == {"error_type"}
     assert URL.removeprefix("http://") not in json.dumps(line.__dict__, default=str)
 
 

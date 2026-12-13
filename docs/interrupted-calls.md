@@ -111,10 +111,10 @@ still arrive
 connection breaks, the tracker answers with a 5xx, or the answer is not an
 issue. A 4xx is a refusal and is reported as it is.
 
-Each answer, the lookup's too, is asked uncompressed and read within 10 s:
-a list page up to 4 MiB, any other answer up to 128 KiB. An answer of an
-error status is not read. One over its bound, late, or sent compressed is
-not an issue; in the lookup it cannot tell, and logs `tracker answer refused`.
+Each answer is asked uncompressed and read up to its bound: a list page
+4 MiB, any other answer 128 KiB. An answer of an error status is not read.
+One over its bound, late, or sent compressed is not an issue; in the lookup
+it cannot tell, and logs `tracker answer refused`.
 
 The body is sent only up to 65,536 bytes as JSON, so a page of 50 issues
 the tool opened reads (3.6 MB at most). A longer page answers "cannot
@@ -126,6 +126,9 @@ The result repeats the call's own title, cut after 256 characters.
 | The issue | Says the issue was created |
 | Nothing, or gets no clear answer | An error that says the issue may exist |
 
-The model is then not told that a call failed which went through. The
-request that opens the issue has 10 s in all. Each request of the lookup has
-10 s for each connect, write and read, with no limit on the whole.
+The model is then not told that a call failed which went through.
+
+The request that opens the issue, its whole answer included, has 10 s.
+Each step of the lookup, a connect, a write or a wait for the answer's
+bytes, has 10 s, with no limit on the whole. A late answer is never taken
+as an issue.

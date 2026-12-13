@@ -9,11 +9,13 @@ The request that creates an issue goes through a client of its own, one that
 can be given up: the tool puts one deadline on the whole request (ADR 0025).
 
 Every answer is asked uncompressed and read as a stream into one buffer:
-a list page up to MAX_ANSWER bytes, any other answer up to MAX_ONE, each
-within READ_WITHIN seconds. An answer of another status than the one wanted
-is not read. One sent compressed is refused before its body is read. An
-answer over its bound, late or compressed is not an issue. Redirects are
-not followed.
+a list page up to MAX_ANSWER bytes, any other answer up to MAX_ONE. The
+create's whole answer, headers included, is under the tool's deadline. A
+lookup answer waits at most TIMEOUT seconds for each read, and its body is
+given up once it is still arriving READ_WITHIN seconds after the request.
+An answer of another status than the one wanted is not read. One sent
+compressed is refused before its body is read. An answer over its bound,
+late or compressed is not an issue. Redirects are not followed.
 """
 
 import json
@@ -27,7 +29,8 @@ import httpx2
 
 from runtime.config import TrackerConfig
 
-# Seconds for one request to the tracker.
+# Seconds of the lookup's client for each step of a request: the connect,
+# each write, and each wait for bytes of the answer, its headers included.
 TIMEOUT = 10.0
 # Bytes of one list page. A page of Gitea's list holds 50 issues with their
 # whole bodies: 50 that `create_issue` opened fit, each body at most its
@@ -35,7 +38,8 @@ TIMEOUT = 10.0
 MAX_ANSWER = 4 * 1024 * 1024
 # Bytes of any other answer: the token's user, or one issue.
 MAX_ONE = 128 * 1024
-# Seconds to read one answer, counted from before its request is sent.
+# Seconds to read one answer's body, counted from before its request is
+# sent. Looked at as each chunk of the body arrives.
 READ_WITHIN = TIMEOUT
 # Asked of every answer: a compressed chunk can grow far past MAX_ANSWER
 # when it is decoded.
@@ -84,7 +88,7 @@ class TooLong(ValueError):
 
 
 class TooSlow(ValueError):
-    """An answer not read within READ_WITHIN seconds: read no further, and not an issue."""
+    """An answer's body still arriving READ_WITHIN seconds after the request: not an issue."""
 
 
 class Encoded(ValueError):
@@ -192,13 +196,13 @@ class Tracker(Protocol):
         self, http: httpx2.AsyncClient, title: str, body: str, operation_id: str
     ) -> Issue:
         """Open the issue. Raises `Refused`, `httpx2.HTTPError`, `OSError` (a TLS error), or
-        on a malformed answer `httpx2.InvalidURL`, `ValueError` (`TooLong` and `Encoded` too),
-        `LookupError` or `TypeError`."""
+        on a malformed answer `httpx2.InvalidURL`, `ValueError` (`TooLong`, `TooSlow` and
+        `Encoded` too), `LookupError` or `TypeError`."""
         ...
 
     def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
         """The issue of this operation id, or None after a clear answer without one.
-        Raises `Unclear`, `TooLong`, `Encoded` or `httpx2.HTTPError` otherwise."""
+        Raises `Unclear`, `TooLong`, `TooSlow`, `Encoded` or `httpx2.HTTPError` otherwise."""
         ...
 
 
