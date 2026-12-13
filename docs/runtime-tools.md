@@ -46,8 +46,8 @@ the claim's token.
    parses one, in its check processes, and must be an object the log can store.
 5. The key: SHA-256 of the name and the input, in a canonical JSON form.
    `operation_id` is the job's id and the key's first 32 hex digits.
-6. One call per key at a time. A stored success is answered as it is, up
-   to 100 times per claim. Past that the call gets a fixed error.
+6. One call per key at a time. A stored success is answered as it is, 100
+   times per claim over all keys. Past that the call gets a fixed error.
 7. Else the cap: a job makes 100 calls that write to the log, each
    `tool_intent` and each result from a check. A call past them gets a fixed error.
 8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The
@@ -105,8 +105,10 @@ own text: `create_issue`'s names the tracker's HTTP status.
 | `tool_intent` | `operation_id`, `name`, `input`, `ends_within` |
 | `tool_result` | `operation_id`, `content`, `is_error`, and `truncated` or `recovered` when set |
 
-The worker logs `runtime tool call answered`, with its source, for each call
-but one refused or stopped at a cap, and `runtime tool call checked` with the check's decision.
+Every call answered 200 logs `runtime tool call answered` with its source,
+after `runtime tool call checked` when a check decided: a check that cannot
+tell and a found result at the cap log both. A call that gets a cap's fixed
+error, or is refused with another status, logs neither.
 
 ## Adding a tool
 
@@ -128,11 +130,6 @@ What a tool's author is trusted with:
   without following links.
 - The route does not enforce `input_schema`: the tool checks its input.
 - `idempotent`, `ends_within` and the check are the tool's own claims.
-
-## The tests
-
-`tests/unit/test_runtime_tools.py` and `test_runtime_tool_cli.py` run against a fake tool;
-`tests/integration/test_runtime_tools.py` runs the real image on the fake provider.
 
 ## Limits
 

@@ -1075,22 +1075,25 @@ def test_a_claim_gets_the_replay_cap_of_stored_answers_and_the_next_is_refused_a
     fake = Fake()
     caplog.set_level(logging.INFO, logger="runtime.worker")
 
-    async def scenario() -> tuple[Claim, list[Answered], Answered]:
+    async def scenario() -> tuple[Claim, list[Answered], Answered, Answered]:
         steps = earlier(intent(), result("noted before", is_error=False))
         claim = a_claim(clock, fake.tool(), steps=steps)
         replays = [await ask(claim, INPUT) for _ in range(REPLAY_CAP + 1)]
         # Only answers from a stored result are capped: a new call still runs.
-        return claim, replays, await ask(claim, {"other": 1})
+        other = await ask(claim, {"other": 1})
+        # The cap is the claim's, not the key's: the new call's first repeat is past it.
+        return claim, replays, other, await ask(claim, {"other": 1})
 
-    claim, replays, other = in_loop(scenario)
+    claim, replays, other, repeated = in_loop(scenario)
     assert [result_of(each) for each in replays] == [("noted before", False)] * REPLAY_CAP + [
         (REPLAY_TEXT, True)
     ]
-    assert claim.state.refusals == 1
+    assert claim.state.refusals == 2
     refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
     logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
-    assert logged == [(200, "replay_cap")]
+    assert logged == [(200, "replay_cap")] * 2
     assert result_of(other) == ("noted", False)
+    assert result_of(repeated) == (REPLAY_TEXT, True)
     assert len(fake.runs) == 1
     assert len(claim.writer.of(StepKind.TOOL_INTENT)) == 1
 

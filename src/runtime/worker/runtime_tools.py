@@ -80,8 +80,9 @@ TOOL_SLOTS = 2
 # The most calls of one job that write to its log: each `tool_intent`, and
 # each `tool_result` from a check. Counted from the log, once each.
 WRITE_CAP = 100
-# The most calls of one claim answered from a stored result. Each costs the
-# worker a parse and a hash, and writes nothing that would count it.
+# The most calls of one claim answered from a stored result: one count for
+# the claim, whatever the call. Each costs the worker a parse and a hash, and
+# writes nothing that would count it.
 REPLAY_CAP = 100
 
 # The texts of the runtime's own that reach the container.
@@ -89,7 +90,7 @@ UNKNOWN_TEXT = "the check could not tell whether the call happened; nothing was 
 FAILED_TEXT = "the tool failed"
 CAP_TEXT = "this job made the most runtime tool calls allowed"
 REPLAY_TEXT = (
-    "this call succeeded earlier, and its result was answered the most times allowed for this run"
+    "this call succeeded earlier, and this run has answered repeated calls the most times allowed"
 )
 
 # The log lines a test counts.
