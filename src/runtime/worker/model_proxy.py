@@ -1177,7 +1177,10 @@ class ModelProxy:
         self.claims.pop(state.token, None)
 
     async def ready(self) -> None:
-        """Start the check processes, before the first call needs them."""
+        """Start the fork server, which imports this module, before the first call.
+
+        Each of these checks uses up a process; a call's check forks its own.
+        """
         started = [self.checks.submit(_ready) for _ in range(CHECK_PROCESSES)]
         await asyncio.gather(*(asyncio.wrap_future(each) for each in started))
 
