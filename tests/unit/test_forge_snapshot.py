@@ -319,12 +319,17 @@ def test_a_name_the_forge_may_rewrite_is_refused(
         ("a\u2029b", "a line or paragraph separator"),
     ],
 )
-@pytest.mark.parametrize("where", ["top", "deep"])
+@pytest.mark.parametrize("where", ["top", "deep", "directory"])
 def test_a_name_a_forge_may_trim_to_another_is_refused(
     forge: FakeForge, workspace: Path, name: str, text: str, where: str
 ) -> None:
-    parent = workspace if where == "top" else workspace / "app"
-    (parent / name).write_text("x")
+    if where == "directory":
+        # The name on a directory, its file's own name a plain one.
+        (workspace / "app" / name).mkdir()
+        (workspace / "app" / name / "x.txt").write_text("x")
+    else:
+        parent = workspace if where == "top" else workspace / "app"
+        (parent / name).write_text("x")
     refused(forge, workspace, text)
 
 
