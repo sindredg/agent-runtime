@@ -2341,12 +2341,14 @@ LINE = b"abcdefghijklmnopqrstuvwxyz0123456789 abcdefghijklmnopqrstuvwxyz01234567
 
 def delete_characters() -> bytes:
     """U+007F, one byte each, sent upstream as six, and one four-byte character, which
-    makes Python hold the text at four bytes a character. The widest valid body."""
+    makes Python hold the text at four bytes a character. The widest valid body: 698 MiB
+    of data in the worker image."""
     return a_text_body(b"\x7f" * (ROOM - len(EMOJI)) + EMOJI)
 
 
 def lines_with_escapes() -> bytes:
-    """25.5 MiB of ASCII, then lines with `\\n` escapes, then one four-byte character."""
+    """25.5 MiB of ASCII, then lines with `\\n` escapes, then one four-byte character:
+    465 MiB of data in the worker image."""
     head = b"a" * (51 * MIB // 2)
     room = ROOM - len(head) - len(EMOJI)
     return a_text_body(head + LINE * (room // len(LINE)) + EMOJI)
@@ -2471,9 +2473,13 @@ def test_a_deep_body_near_the_limit_is_refused_in_its_process_and_a_call_beside_
 
     claim, answers, kept = in_loop(scenario)
     assert [(each.status, other.status) for each, other in answers] == [(400, 200)] * 3
+    # Refused by the check in its process: no check failed, no process ended.
+    assert [each.error["message"] for each, _ in answers] == [
+        "the request body is not JSON the runtime reads"
+    ] * 3
+    assert [r for r in caplog.records if r.getMessage() == "model call body check failed"] == []
     assert claim.state.refusals == 3
     assert kept
-    assert "BrokenProcessPool" not in caplog.text
 
 
 class Raising(ThreadPoolExecutor):
@@ -2585,6 +2591,35 @@ def test_a_pool_the_worker_cannot_rebuild_gets_503_not_counted(
     assert answered.status == 503
     assert claim.state.refusals == 0
     assert not_started(caplog) == [(logging.ERROR, "OSError")]
+
+
+def test_a_dead_check_process_whose_pool_the_worker_cannot_rebuild_gets_400_and_an_error_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The check's end is the body's, counted. The failed rebuild is the worker's: an
+    error line with its type, and the next call tries again."""
+
+    def refused(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
+        raise OSError("no fork server")
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), own_checks=True)
+        unused = claim.proxy.checks
+        assert isinstance(unused, ProcessPoolExecutor)
+        unused.shutdown()
+        claim.proxy.checks = Raising(BrokenProcessPool)
+        monkeypatch.setattr(model_proxy, "check_processes", refused)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    assert [
+        (r.levelno, getattr(r, "error_type", None))
+        for r in caplog.records
+        if r.getMessage() == "model call check processes not rebuilt"
+    ] == [(logging.ERROR, "OSError")]
 
 
 @pytest.mark.parametrize("threads", [1, 2])
