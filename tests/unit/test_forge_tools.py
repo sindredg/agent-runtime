@@ -432,7 +432,7 @@ def other(number: int) -> dict[str, Any]:
         (paged(([other(1)], "abc")), 1),
         # Each of these would add up to the count without its guard.
         (paged(([other(1)], "3"), ([other(2)], "2")), 2),
-        (paged(([other(1)], "2"), ([other(1)], "2")), 2),
+        (paged(([other(1)], "2"), ([other(1), other(2)], "2")), 2),
         (paged(([other(1), other(2)], "1")), 2),
         (paged(([other(1)], "3")), 2),
     ],
