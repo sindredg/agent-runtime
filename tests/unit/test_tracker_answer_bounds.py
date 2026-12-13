@@ -520,8 +520,10 @@ def test_a_lookup_answer_whose_end_is_late_cannot_tell_and_logs_it(
     else:
         late = [(0.0, chunked_head() + body), (1.5, b"")]
     loop = Loopback({"user": whole("200 OK", good(kind, "user")), "list": late})
+    check = create_issue_tool(at(kind, loop.url)).check
+    assert check is not None
     try:
-        answer = create_issue_tool(at(kind, loop.url)).check(CALL)
+        answer = check(CALL)
     finally:
         loop.close()
     assert answer is CheckOutcome.UNKNOWN
