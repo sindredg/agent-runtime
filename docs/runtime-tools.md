@@ -86,7 +86,7 @@ does not send it again itself. The skill tells the model to send it again.
 | 400 | A header outside printable ASCII, or a body that is not a JSON object the log can store | Yes |
 | 413, 408 | A body over 64 KiB, or not read within 30 s | Yes |
 | 429 | A third tool call at once, with `retry-after: 1` | Yes |
-| 200, `is_error` | The job's cap, the claim's cap on stored answers, or a check that cannot tell | Yes |
+| 200 | With `is_error`: the job's cap, the claim's cap on stored answers, a check that cannot tell. A found result at the cap, as it is ([above](#the-same-call-again)). | Yes |
 
 Counted refusals share the claim's cap of 100 with the model calls. Each
 logs `runtime tool call refused` with the job, status and error type only.
