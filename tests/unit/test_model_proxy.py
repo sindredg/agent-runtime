@@ -2746,13 +2746,13 @@ def test_a_body_whose_check_cannot_start_is_never_checked(
 
     claim, refused, after, queued, renewed = in_loop(scenario)
     assert refused.status == 503
+    # Its check never ran: cancelled, or left in a pool that never started a process.
+    assert len(queued) == 1
+    assert queued[0].cancelled() or not queued[0].done()
     assert claim.state.refusals == 0
     assert not_started(caplog) == [(logging.ERROR, "OSError")]
     assert after.status == 200
     assert renewed
-    # Its check never ran: cancelled, or left in a pool that never started a process.
-    assert len(queued) == 1
-    assert queued[0].cancelled() or not queued[0].done()
 
 
 def test_a_dead_check_process_whose_pool_the_worker_cannot_rebuild_gets_400_and_an_error_line(
