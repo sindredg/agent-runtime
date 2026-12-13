@@ -22,6 +22,7 @@ import pytest
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.api import app as api_app
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES
 from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
@@ -29,7 +30,7 @@ from runtime.store import held
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
 from runtime.store.status import JobStatus
-from runtime.store.steps import StepKind, append_step, read_steps
+from runtime.store.steps import StepKind, append_step, read_progress, read_steps
 
 from .conftest import ask
 
@@ -192,15 +193,23 @@ def test_a_body_declared_over_the_cap_is_refused_before_it_is_asked_for(
     assert first.startswith(b"HTTP/1.1 413 "), first
 
 
-def test_a_chunked_body_over_the_cap_is_refused_as_it_comes_in(database_url: str) -> None:
-    """No length is declared, so the body is counted; the answer comes before it ends."""
+@pytest.mark.parametrize("declared", ["", "Content-Length: 5\r\n"])
+def test_a_chunked_body_over_the_cap_is_refused_as_it_comes_in(
+    database_url: str, declared: str
+) -> None:
+    """The body is counted; the answer comes before it ends.
+
+    With a `Content-Length` beside `Transfer-Encoding: chunked`, the server
+    reads the body as chunked, and the count holds.
+    """
 
     async def body(api: Api) -> bytes:
         url = api.client.base_url
         reader, writer = await asyncio.open_connection(url.host, url.port)
         writer.write(
             b"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
-            b"Transfer-Encoding: chunked\r\n\r\n"
+            + declared.encode()
+            + b"Transfer-Encoding: chunked\r\n\r\n"
         )
         piece = 1024 * 1024
         chunk = f"{piece:x}\r\n".encode() + b" " * piece + b"\r\n"
@@ -222,6 +231,34 @@ def test_a_chunked_body_over_the_cap_is_refused_as_it_comes_in(database_url: str
 
     first = api_test(database_url, body)
     assert first.startswith(b"HTTP/1.1 413 "), first
+
+
+@pytest.mark.parametrize(
+    ("digits", "status"),
+    [
+        # Over the cap: refused before the body is asked for.
+        (20, b"413"),
+        # The server refuses a length this long before the API sees the request.
+        (5000, b"400"),
+    ],
+)
+def test_a_declared_length_of_many_digits_is_refused(
+    database_url: str, digits: int, status: bytes
+) -> None:
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            b"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            b"Content-Length: " + b"9" * digits + b"\r\n\r\n"
+        )
+        await writer.drain()
+        first = await reader.readline()
+        writer.close()
+        return first
+
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 " + status + b" "), first
 
 
 def test_submit_stores_a_queued_job_and_returns_it(database_url: str) -> None:
@@ -666,6 +703,55 @@ def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_u
     assert past == (429, json.dumps({"detail": full}, separators=(",", ":")).encode())
     assert answered == 200
     assert later[-1] == 200
+
+
+def test_streams_at_the_default_limit_leave_the_other_routes_a_connection(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the default settings, each open stream holds a connection, and the routes still answer.
+
+    Each stream's poll is held open until the routes have answered: the most a
+    stream can take of the pool. The pool's connections beyond the limit are
+    what the routes get.
+    """
+    streams_open = DEFAULT_MAX_EVENT_STREAMS
+    polls: dict[str, Any] = {"held": 0}
+
+    async def held_poll(conn: Any, job_id: UUID, **options: Any) -> Any:
+        # A stream's first look reads one step; its polls read a page.
+        if options.get("limit") != 1 and not polls["release"].is_set():
+            polls["held"] += 1
+            if polls["held"] == streams_open:
+                polls["all_held"].set()
+            await polls["release"].wait()
+        return await read_progress(conn, job_id, **options)
+
+    monkeypatch.setattr(api_app, "read_progress", held_poll)
+
+    async def body(api: Api) -> list[int | str]:
+        polls["release"], polls["all_held"] = asyncio.Event(), asyncio.Event()
+        job = await parked_for_approval(api)
+        url = f"/jobs/{job.id}/events"
+        answers: list[int | str] = []
+        async with contextlib.AsyncExitStack() as streams:
+            for _ in range(streams_open):
+                await streams.enter_async_context(api.client.stream("GET", url))
+            await asyncio.wait_for(polls["all_held"].wait(), 10)
+            for method, path, payload in [
+                ("POST", f"/jobs/{job.id}/approve", QUESTION_2),
+                ("GET", f"/jobs/{job.id}", None),
+                ("POST", f"/jobs/{job.id}/cancel", None),
+            ]:
+                try:
+                    async with asyncio.timeout(10):
+                        answer = await api.client.request(method, path, json=payload)
+                    answers.append(answer.status_code)
+                except TimeoutError:
+                    answers.append(f"{method} {path}: no answer within 10 s")
+            polls["release"].set()
+        return answers
+
+    assert api_test(database_url, body) == [200, 200, 200]
 
 
 def test_event_stream_says_that_a_job_waits_for_approval_and_goes_on_when_it_is_given(

@@ -155,11 +155,15 @@ class Inner:
 
 
 def call(
-    chunks: list[bytes], *, length: int | None = None, limit: int = 10
+    chunks: list[bytes], *, length: int | bytes | None = None, limit: int = 10
 ) -> tuple[Inner, int, int]:
-    """Run BodyLimit over a request sent as `chunks`: the app, the status and the reads."""
+    """Run BodyLimit over a request sent as `chunks`: the app, the status and the reads.
+
+    A `length` given as bytes is sent as it is.
+    """
     inner = Inner()
-    headers = [] if length is None else [(b"content-length", str(length).encode())]
+    declared = str(length).encode() if isinstance(length, int) else length
+    headers = [] if declared is None else [(b"content-length", declared)]
     messages = [
         {"type": "http.request", "body": chunk, "more_body": i < len(chunks) - 1}
         for i, chunk in enumerate(chunks)
@@ -200,6 +204,41 @@ def test_a_declared_length_over_the_limit_is_refused_before_the_body_is_read() -
 def test_a_declared_length_at_the_limit_is_read() -> None:
     inner, status, reads = call([b"x" * 10], length=10)
     assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
+
+
+@pytest.mark.parametrize("length", [b"1e3", b"-1", b"0x10", b"\xd9\xa1"])
+def test_a_length_that_is_not_digits_is_passed_over_and_the_body_counted(length: bytes) -> None:
+    """The server refuses such a length first; past it, the count still holds."""
+    over, over_status, _ = call([b"x" * 6, b"x" * 5], length=length)
+    within, within_status, _ = call([b"x" * 10], length=length)
+    assert (over_status, over.bodies, within_status, within.bodies) == (413, [], 200, [b"x" * 10])
+
+
+def test_a_client_that_leaves_mid_body_is_not_answered_and_its_buffer_is_freed() -> None:
+    size = 1024 * 1024
+    inner = Inner()
+    sent: list[Message] = []
+    messages: list[Message] = [
+        {"type": "http.request", "body": bytes(size), "more_body": True},
+        {"type": "http.disconnect"},
+    ]
+
+    async def receive() -> Message:
+        return messages.pop(0)
+
+    async def send(message: Message) -> None:
+        sent.append(message)
+
+    scope = {"type": "http", "method": "POST", "path": "/jobs", "headers": []}
+    tracemalloc.start()
+    try:
+        start = tracemalloc.get_traced_memory()[0]
+        asyncio.run(BodyLimit(inner, limit=2 * size)(scope, receive, send))
+        held = tracemalloc.get_traced_memory()[0] - start
+    finally:
+        tracemalloc.stop()
+    assert (inner.bodies, sent) == ([], [])
+    assert held < size // 4
 
 
 def through_the_api(
