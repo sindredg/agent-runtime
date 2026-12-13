@@ -2513,18 +2513,45 @@ def test_an_error_raised_outside_the_check_in_its_process_gets_400_counted(
     assert getattr(record, "error_type", None) == "MemoryError"
 
 
-@pytest.mark.parametrize("error", [MemoryError, BrokenProcessPool])
+def unpicklable(raw: bytes, model: str) -> None:
+    """Not a module's function: the worker cannot send it to a check process."""
+
+
+async def a_process_that_ends(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """A body that takes seconds to check, whose process is killed while it checks."""
+    await claim.proxy.ready()
+    pool = claim.proxy.checks
+    assert isinstance(pool, ProcessPoolExecutor)
+    asking = asyncio.ensure_future(ask(claim, hostile(hostile_floats)))
+    await asyncio.sleep(0.3)
+    for process in list(pool._processes.values()):
+        process.kill()
+    return await asking
+
+
+async def a_body_not_sent(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """The worker fails to send the body: the check is not a module's function."""
+    monkeypatch.setattr(model_proxy, "_check", lambda raw, model: unpicklable(raw, model))
+    return await ask(claim, b"x" * (16 * MIB))
+
+
+@pytest.mark.parametrize(("fails", "status"), [(a_process_that_ends, 400), (a_body_not_sent, 503)])
 def test_a_failed_checks_body_is_freed_without_the_cyclic_collector(
-    error: type[BaseException],
+    monkeypatch: pytest.MonkeyPatch,
+    fails: Callable[[Claim, pytest.MonkeyPatch], Awaitable[Answered]],
+    status: int,
 ) -> None:
-    """Counted: the memory the proxy's module allocated and still holds, its copy of
-    the body among it."""
+    """Through a real pool, once it is shut: a pool's thread that sends bodies holds the
+    last one it tried until it sends another. Counted: the memory the proxy's module
+    allocated and still holds, its copy of the body among it."""
     in_the_proxy = [tracemalloc.Filter(True, model_proxy.__file__)]
 
     async def scenario() -> tuple[Answered, int]:
-        claim = a_claim(Upstream())
-        claim.proxy.checks = Raising(error)
-        answered = await ask(claim, b"x" * (16 * MIB))
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            answered = await fails(claim, monkeypatch)
+        finally:
+            await claim.proxy.aclose()
         held = tracemalloc.take_snapshot().filter_traces(in_the_proxy)
         return answered, sum(stat.size for stat in held.statistics("filename"))
 
@@ -2535,7 +2562,7 @@ def test_a_failed_checks_body_is_freed_without_the_cyclic_collector(
     finally:
         tracemalloc.stop()
         gc.enable()
-    assert answered.status == 400
+    assert answered.status == status
     assert kept < MIB, kept
 
 
@@ -2592,6 +2619,65 @@ def test_a_pool_the_worker_cannot_rebuild_gets_503_not_counted(
     assert answered.status == 503
     assert claim.state.refusals == 0
     assert not_started(caplog) == [(logging.ERROR, "OSError")]
+
+
+def test_a_body_the_worker_cannot_send_gets_503_not_counted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Pickling the body for the check process fails in the worker: the worker's error."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            return claim, await a_body_not_sent(claim, monkeypatch)
+        finally:
+            await claim.proxy.aclose()
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert answered.error == {"type": "api_error", "message": model_proxy.CHECK_NOT_STARTED}
+    assert claim.state.refusals == 0
+    assert claim.upstream.sent == []
+    assert [level for level, _ in not_started(caplog)] == [logging.ERROR]
+
+
+def test_a_body_whose_check_cannot_start_is_never_checked(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Starting a check process fails once, after the pool has queued the body: the
+    body goes with its pool, and the next call gets a new one."""
+
+    async def scenario() -> tuple[Claim, Answered, Answered, list[Future[Any]], bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        first = claim.proxy.checks
+        assert isinstance(first, ProcessPoolExecutor)
+        queued: list[Future[Any]] = []
+        spawn = first._spawn_process  # type: ignore[attr-defined]
+
+        def once() -> None:
+            if not queued:
+                queued.extend(item.future for item in first._pending_work_items.values())
+                raise OSError("no process")
+            spawn()
+
+        first._spawn_process = once  # type: ignore[attr-defined]
+        try:
+            refused = await ask(claim, raw(a_body()))
+            after = await ask(claim, raw(a_body()))
+            return claim, refused, after, queued, claim.proxy.checks is not first
+        finally:
+            await claim.proxy.aclose()
+            first.shutdown(cancel_futures=True)
+
+    claim, refused, after, queued, renewed = in_loop(scenario)
+    assert refused.status == 503
+    assert claim.state.refusals == 0
+    assert not_started(caplog) == [(logging.ERROR, "OSError")]
+    assert after.status == 200
+    assert renewed
+    # Its check never ran: cancelled, or left in a pool that never started a process.
+    assert len(queued) == 1
+    assert queued[0].cancelled() or not queued[0].done()
 
 
 def test_a_dead_check_process_whose_pool_the_worker_cannot_rebuild_gets_400_and_an_error_line(

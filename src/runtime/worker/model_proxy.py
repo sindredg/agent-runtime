@@ -34,7 +34,7 @@ import resource
 import secrets
 import socket
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from concurrent.futures import Executor, ProcessPoolExecutor
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
@@ -424,6 +424,19 @@ def _check(raw: bytes, model: str) -> Checked | tuple[str, str]:
 
 def _ready() -> bool:
     return True
+
+
+def _raised_here(done: Future[Any]) -> bool:
+    """Whether a check's error was raised in the worker's own process.
+
+    An error the check process sends back, or its end, arrives rebuilt and
+    never raised: it has no traceback. One raised in the worker (pickling the
+    body to send it, for one) has. Read when the future is set.
+    """
+    if done.cancelled():
+        return False
+    error = done.exception()
+    return error is not None and error.__traceback__ is not None
 
 
 def _limit_memory() -> None:
@@ -1286,9 +1299,10 @@ class ModelProxy:
         """`check_body` in a check process. Raises Refused.
 
         Any error that comes back from the check process, or its end, is a
-        counted 400. An error of the worker's own while it starts the check
-        is a 503, not counted: the coding agent may send the call again. The
-        check goes on when the client goes away, and holds the call's slot.
+        counted 400. An error of the worker's own, while it starts the check
+        or sends the body, is a 503, not counted: the coding agent may send
+        the call again. The check goes on when the client goes away, and
+        holds the call's slot.
         """
         result: Checked | tuple[str, str]
         pool = self.checks
@@ -1299,11 +1313,13 @@ class ModelProxy:
                 pool = self._rebuilt(pool)
                 work = pool.submit(_check, raw, state.model)
         except Exception as error:
-            log.error(
-                "model call body check not started",
-                extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
-            )
-            raise Refused(503, "api_error", CHECK_NOT_STARTED, counted=False) from None
+            # The body may be queued in the pool before the error: it goes with
+            # its pool, so that no check runs for it once the slot is free.
+            self._rebuilt_or_logged(state, pool)
+            raise self._not_checked(state, error) from None
+        worker_error: list[bool] = []
+        # Before the future is wrapped, so before anything here raises its error.
+        work.add_done_callback(lambda done: worker_error.append(_raised_here(done)))
         call.check = asyncio.wrap_future(work)
         try:
             result = await asyncio.shield(call.check)
@@ -1315,6 +1331,8 @@ class ModelProxy:
             result = ("failed", "BrokenProcessPool")
             self._rebuilt_or_logged(state, pool)
         except Exception as error:
+            if any(worker_error):
+                raise self._not_checked(state, error) from None
             # Raised in the check process outside `check_body`: out of memory
             # while sending the checked body back, for one.
             result = ("failed", type(error).__name__)
@@ -1334,6 +1352,14 @@ class ModelProxy:
             extra={"job_id": state.running.job.id, "error_type": text},
         )
         raise _invalid("the request body could not be checked")
+
+    def _not_checked(self, state: ClaimState, error: Exception) -> Refused:
+        """The worker's own error before the body reached a check process: a 503."""
+        log.error(
+            "model call body check not started",
+            extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
+        )
+        return Refused(503, "api_error", CHECK_NOT_STARTED, counted=False)
 
     def _rebuilt_or_logged(self, state: ClaimState, broken: Executor) -> None:
         """A new pool in place of `broken`. A failure is the worker's, logged: the next
@@ -1370,8 +1396,9 @@ class ModelProxy:
     def _rebuilt(self, broken: Executor) -> Executor:
         """A new pool in place of `broken`, once; a given pool is kept."""
         if self._own_checks and self.checks is broken:
-            self.checks = check_processes()
+            # Shut first: a body queued in it and not yet sent is cancelled.
             broken.shutdown(wait=False, cancel_futures=True)
+            self.checks = check_processes()
         return self.checks
 
     async def _reserve(
