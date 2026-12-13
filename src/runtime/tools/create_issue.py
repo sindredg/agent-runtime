@@ -51,18 +51,30 @@ MARGIN = 2.0
 _SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
 # Characters of the call's title that the result repeats. Past them it is cut.
 TITLE_IN_RESULT = 256
-# Bytes of the body as JSON, the most the tool sends. A lookup page of 50
-# issues the tool opened then fits its bound (`trackers.MAX_ANSWER`): Gitea
-# 28.4.0 writes a body as this count does, with no HTML escaping.
+# Bytes of the body as JSON, counted by `json_bytes`: the most the tool
+# sends. A lookup page of 50 issues the tool opened then fits its bound
+# (`trackers.MAX_ANSWER`), whichever way a tracker escapes a control character.
 MAX_BODY = 64 * 1024
-BODY_TEXT = f"not sent: the body is over {MAX_BODY} bytes as JSON; shorten it"
+BODY_TEXT = (
+    f"not sent: the body is over {MAX_BODY} bytes as JSON, "
+    "each control character counted as 6; shorten it"
+)
+# Control characters that Python's encoder writes in 2 bytes, `\n` for one,
+# and other encoders as `\u000a`, in 6.
+_SHORT_ESCAPES = "\b\f\n\r\t"
 # Logged for a lookup answer that is over its bound, late or compressed.
 REFUSED_ANSWER_LINE = "tracker answer refused"
 
 
 def json_bytes(text: str) -> int:
-    """The bytes of `text` as a JSON string, without its quotes: UTF-8, only what JSON escapes."""
-    return len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+    """The bytes of `text` as a JSON string, without its quotes, at their most.
+
+    UTF-8, with every control character at 6 bytes. `<`, `>`, `&`, U+2028 and
+    U+2029, which some encoders escape too, count as Gitea 28.4.0 writes them,
+    measured in the lab: as they are.
+    """
+    plain = len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+    return plain + 4 * sum(map(text.count, _SHORT_ESCAPES))
 
 
 def _created(issue: Issue, title: str) -> ToolResult:

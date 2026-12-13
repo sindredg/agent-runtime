@@ -116,17 +116,18 @@ Each answer is asked uncompressed and read up to its bound: a list page
 One over its bound, late, or sent compressed is not an issue; in the lookup
 it cannot tell, and logs `tracker answer refused`.
 
-The body is sent only up to 65,536 bytes as JSON, so a page of 50 issues
-the tool opened reads (3.6 MB at most). A longer page answers "cannot
-tell" in every lookup that reaches it ([Known limits](limits.md#tool-calls)).
-The result repeats the call's own title, cut after 256 characters.
+A body over 65,536 bytes as JSON, each control character counted as 6, is
+refused and nothing is sent. A page of 50 issues the tool opened then reads
+(3.6 MB at most on Gitea 28.4.0). A longer page answers "cannot tell" in
+every lookup that reaches it ([Known limits](limits.md#tool-calls)).
 
 | The lookup finds | The result |
 |---|---|
 | The issue | Says the issue was created |
 | Nothing, or gets no clear answer | An error that says the issue may exist |
 
-The model is then not told that a call failed which went through.
+The model is then not told that a call failed which went through. The
+result repeats the call's own title, cut after 256 characters.
 
 The request that opens the issue, its whole answer included, has 10 s.
 Each step of the lookup, a connect, a write or a wait for the answer's

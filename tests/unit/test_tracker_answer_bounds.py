@@ -6,7 +6,7 @@ to MAX_ONE, into one buffer. The create's answer is under its deadline; a
 lookup answer waits TIMEOUT for each read, and READ_WITHIN for its body. It
 asks for each answer uncompressed and refuses one sent compressed before its
 body is read. Each is an answer that is not an issue. The body it sends is
-at most MAX_BODY bytes as JSON, so a page of 50 issues it
+at most MAX_BODY bytes as JSON at its longest, so a page of 50 issues it
 opened always reads. The result repeats the call's title, cut to a fixed length.
 """
 
@@ -524,10 +524,15 @@ def test_a_refusal_is_answered_from_its_status_with_its_body_unread(kind: str) -
     assert body.read == 0
 
 
-@pytest.mark.parametrize("width", [1, 2, 3, 6], ids=["lt", "quote", "u2028", "control"])
+# A character of each width as the body bound counts it, and two more of
+# 6 bytes: control characters that Python's encoder writes in 2.
+WIDTHS = {"lt": "<", "quote": '"', "u2028": "\u2028", "control": "\x01", "bs": "\b", "nl": "\n"}
+
+
+@pytest.mark.parametrize("char", WIDTHS.values(), ids=WIDTHS)
 @pytest.mark.parametrize("past", [0, 1], ids=["at", "past"])
-def test_a_body_is_sent_up_to_its_bound_as_json(width: int, past: int) -> None:
-    char = {1: "<", 2: '"', 3: "\u2028", 6: "\x01"}[width]
+def test_a_body_is_sent_up_to_its_bound_as_json(char: str, past: int) -> None:
+    width = {"<": 1, '"': 2, "\u2028": 3}.get(char, 6)
     assert json_bytes(char) == width
     body = char * (MAX_BODY // width + past)
     tracker = Shaped("gitea")
@@ -565,23 +570,44 @@ def test_the_fake_tracker_answers_a_create_at_the_bound_of_non_ascii_text_within
 # Gitea's other fields of one list entry: 1,209 bytes on 28.4.0 in the lab,
 # taken as 4 KiB for longer names, URLs and labels.
 GITEA_FIELDS = 4096
+# A title as long as Gitea keeps it, of the widest character.
+WIDEST_TITLE = "\x01" * 255
 
 
-def test_a_page_of_50_issues_the_tool_opened_reads_at_their_largest() -> None:
-    """Each body at the bound, written as Gitea writes it; titles as long as Gitea keeps."""
+def written(text: str) -> str:
+    """`text` inside a JSON string at its longest: each control character as `\\uXXXX`.
+
+    `<`, `>`, `&`, U+2028 and U+2029 as they are: so Gitea 28.4.0 writes them.
+    """
+    return "".join(
+        f"\\u{ord(char):04x}" if char < " " else f"\\{char}" if char in '"\\' else char
+        for char in text
+    )
+
+
+def listed(number: int, body: str) -> str:
+    """One list entry, its title and body written at their longest."""
+    fields = {"number": number, "user": {"login": BOT}, "fields": "x" * GITEA_FIELDS}
+    start = json.dumps(fields, ensure_ascii=False)[:-1]
+    return f'{start}, "title": "{written(WIDEST_TITLE)}", "body": "{written(body)}"}}'
+
+
+# Each character a body can be made of at the bound, at its longest.
+LONGEST = {**WIDTHS, "gt": ">", "amp": "&", "u2029": "\u2029", "backslash": "\\", "ff": "\f"}
+
+
+@pytest.mark.parametrize("char", LONGEST.values(), ids=LONGEST)
+def test_a_page_of_50_issues_the_tool_opened_reads_at_their_largest(char: str) -> None:
+    """Each body at the bound, written at its longest, not by Python's encoder."""
+    at_bound = char * (MAX_BODY // json_bytes(char))
     entries = [
-        {
-            "number": number,
-            "title": "\x01" * 255,
-            "body": marked("<" * MAX_BODY, f"job-{number}:{'f' * 160}"),
-            "user": {"login": BOT},
-            "fields": "x" * GITEA_FIELDS,
-        }
-        for number in range(50, 0, -1)
+        listed(number, marked(at_bound, f"job-{number}:{'f' * 160}")) for number in range(50, 1, -1)
     ]
-    entries[-1]["body"] = marked("<" * MAX_BODY, OPERATION)
-    page = json.dumps(entries, ensure_ascii=False).encode()
-    assert len(page) <= MAX_ANSWER
+    entries.append(listed(1, marked(at_bound, OPERATION)))
+    page = f"[{','.join(entries)}]".encode()
+    # Plain values: on a failure pytest would print the whole page.
+    size = len(page)
+    assert size <= MAX_ANSWER
     tracker = Shaped("gitea")
     tracker.bodies["list"] = page
     tracker.headers["list"] = {"X-Total-Count": "50"}
