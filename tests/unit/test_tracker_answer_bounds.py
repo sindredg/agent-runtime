@@ -282,7 +282,7 @@ class Dripped(httpx2.SyncByteStream, httpx2.AsyncByteStream):
             yield chunk
 
 
-def served(stream: Dripped, status: int = 200) -> httpx2.MockTransport:
+def served(stream: Any, status: int = 200) -> httpx2.MockTransport:
     return httpx2.MockTransport(lambda request: httpx2.Response(status, stream=stream))
 
 
@@ -330,6 +330,31 @@ def test_an_answer_not_read_within_the_time_is_given_up(
         read_both(served(stream), which, MAX_ANSWER)
     # Given up after about 0.2 s of 1.0 s.
     assert stream.read < 100
+
+
+class LateEnd(httpx2.SyncByteStream, httpx2.AsyncByteStream):
+    """`body` at once, and the end of the stream `pause` seconds later."""
+
+    def __init__(self, body: bytes, pause: float) -> None:
+        self.body, self.pause = body, pause
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield self.body
+        time.sleep(self.pause)
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield self.body
+        await asyncio.sleep(self.pause)
+
+
+@pytest.mark.parametrize("which", ["sync", "async"])
+def test_an_answer_whose_stream_ends_late_is_given_up(
+    which: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every byte of the body in time is not enough: the end is late."""
+    monkeypatch.setattr(trackers, "READ_WITHIN", 0.2)
+    with pytest.raises(TooSlow):
+        read_both(served(LateEnd(b"[]", 1.0)), which, MAX_ANSWER)
 
 
 @each_tracker
@@ -467,10 +492,41 @@ def test_a_lookup_answer_that_goes_silent_ends_at_the_read_timeout(
 
 
 @each_tracker
-def test_each_step_of_a_lookup_request_waits_at_most_10_s(kind: str) -> None:
-    """The bound the silent answers above run with patched small."""
+def test_each_step_of_a_lookup_request_waits_at_most_10_s_and_its_answer_10_s(kind: str) -> None:
+    """The bounds the late and silent answers here run with patched small."""
     with at(kind, URL).client(None) as http:
         assert http.timeout == httpx2.Timeout(10.0)
+    assert trackers.READ_WITHIN == 10.0
+
+
+def chunked_head(*headers: str) -> bytes:
+    """The head of a list answer with no length: its body chunked, or up to the close."""
+    lines = ["HTTP/1.1 200 OK", "X-Total-Count: 1", "Connection: close", *headers]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode()
+
+
+@pytest.mark.parametrize("end", ["last-chunk", "close"])
+@each_tracker
+def test_a_lookup_answer_whose_end_is_late_cannot_tell_and_logs_it(
+    kind: str, end: str, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The issue's whole entry in time, the end of the answer 1.5 s later: not an issue."""
+    monkeypatch.setattr(trackers, "READ_WITHIN", 0.5)
+    caplog.set_level(logging.WARNING, logger="runtime.tools")
+    body = good(kind, "list")
+    if end == "last-chunk":
+        chunk = f"{len(body):x}\r\n".encode() + body + b"\r\n"
+        late = [(0.0, chunked_head("Transfer-Encoding: chunked") + chunk), (1.5, b"0\r\n\r\n")]
+    else:
+        late = [(0.0, chunked_head() + body), (1.5, b"")]
+    loop = Loopback({"user": whole("200 OK", good(kind, "user")), "list": late})
+    try:
+        answer = create_issue_tool(at(kind, loop.url)).check(CALL)
+    finally:
+        loop.close()
+    assert answer is CheckOutcome.UNKNOWN
+    refused = [r for r in caplog.records if r.getMessage() == REFUSED_ANSWER_LINE]
+    assert [getattr(r, "error_type", None) for r in refused] == ["TooSlow"]
 
 
 # The fields of every log record, and those the capture adds.

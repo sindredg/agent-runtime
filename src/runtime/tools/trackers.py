@@ -11,8 +11,9 @@ can be given up: the tool puts one deadline on the whole request (ADR 0025).
 Every answer is asked uncompressed and read as a stream into one buffer:
 a list page up to MAX_ANSWER bytes, any other answer up to MAX_ONE. The
 create's whole answer, headers included, is under the tool's deadline. A
-lookup answer waits at most TIMEOUT seconds for each read, and its body is
-given up once it is still arriving READ_WITHIN seconds after the request.
+lookup answer waits at most TIMEOUT seconds for each read, and is given up
+once its body, or the end of its stream, is still to come READ_WITHIN
+seconds after the request.
 An answer of another status than the one wanted is not read. One sent
 compressed is refused before its body is read. An answer over its bound,
 late or compressed is not an issue. Redirects are not followed.
@@ -38,8 +39,8 @@ TIMEOUT = 10.0
 MAX_ANSWER = 4 * 1024 * 1024
 # Bytes of any other answer: the token's user, or one issue.
 MAX_ONE = 128 * 1024
-# Seconds to read one answer's body, counted from before its request is
-# sent. Looked at as each chunk of the body arrives.
+# Seconds to read one answer's body to the end of its stream, counted from
+# before its request is sent. Looked at as each chunk arrives, and at the end.
 READ_WITHIN = TIMEOUT
 # Asked of every answer: a compressed chunk can grow far past MAX_ANSWER
 # when it is decoded.
@@ -88,7 +89,7 @@ class TooLong(ValueError):
 
 
 class TooSlow(ValueError):
-    """An answer's body still arriving READ_WITHIN seconds after the request: not an issue."""
+    """An answer's body or its end still to come READ_WITHIN seconds after the request."""
 
 
 class Encoded(ValueError):
@@ -122,11 +123,20 @@ class _Body:
         if len(self.buffer) + len(chunk) > self.limit:
             raise TooLong(f"an answer over {self.limit} bytes")
         self.buffer += chunk
-        if time.monotonic() > self.deadline:
-            raise TooSlow(f"an answer not read within {READ_WITHIN:g} s")
+        self._in_time()
 
     def answer(self, response: httpx2.Response) -> Answer:
+        """The whole answer, once its stream has ended. Raises TooSlow if it ended late.
+
+        The end, a last chunk, trailers or the close, can come long after
+        the last byte of the body.
+        """
+        self._in_time()
         return Answer(response.status_code, response.headers, bytes(self.buffer))
+
+    def _in_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise TooSlow(f"an answer not read within {READ_WITHIN:g} s")
 
 
 def _unread(response: httpx2.Response, wanted: int) -> Answer | None:
