@@ -624,6 +624,18 @@ def test_a_body_is_sent_up_to_its_bound_as_json(char: str, past: int) -> None:
         assert result == ToolResult("created issue 1: t")
 
 
+@each_tracker
+def test_the_check_takes_a_found_issue_whatever_the_size_of_the_calls_body(kind: str) -> None:
+    """The operation id is the call's own: a call sent before the body cap is recovered."""
+    call = ToolCall(
+        Path("unused"), {"title": "CI is red", "body": "x" * (MAX_BODY + 1)}, OPERATION, 1
+    )
+    tracker = Shaped(kind)
+    built = tracker.tool()
+    assert built.run(call).content == BODY_TEXT
+    assert built.check(call) == CREATED
+
+
 def test_the_fake_tracker_answers_a_create_at_the_bound_of_non_ascii_text_within_its_bound() -> (
     None
 ):

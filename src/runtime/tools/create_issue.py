@@ -112,20 +112,18 @@ def create_issue_tool(
         async with asyncio.timeout(within), tracker.sender(transport) as http:
             return await tracker.create(http, title, body, operation_id)
 
-    def sendable(call: ToolCall) -> tuple[str, str] | None:
-        """The title and body the run sends, or None for input it sends nothing for."""
+    def shaped(call: ToolCall) -> tuple[str, str] | None:
+        """The title and body, or None for input of another shape: nothing is sent for it."""
         title, body = call.input.get("title"), call.input.get("body")
         if not isinstance(title, str) or not title or not isinstance(body, str):
-            return None
-        if json_bytes(body) > MAX_BODY:
             return None
         return title, body
 
     def run(call: ToolCall) -> ToolResult:
-        sent = sendable(call)
         body = call.input.get("body")
-        if sent is None and isinstance(body, str) and json_bytes(body) > MAX_BODY:
+        if isinstance(body, str) and json_bytes(body) > MAX_BODY:
             return ToolResult(BODY_TEXT, is_error=True)
+        sent = shaped(call)
         if sent is None:
             return ToolResult(
                 "input must have a non-empty string `title` and a string `body`", True
@@ -200,9 +198,10 @@ def create_issue_tool(
             return CheckOutcome.UNKNOWN
         if found is None:
             return CheckOutcome.NOT_DONE
-        sent = sendable(call)
-        # The run sends nothing for such input, so an issue with this id is
-        # not this call's. A person is asked.
+        # The operation id is this call's own, so the issue is this call's
+        # whatever its body's size: a call sent before the body cap is found
+        # too. Nothing is sent for input of another shape: a person is asked.
+        sent = shaped(call)
         return CheckOutcome.UNKNOWN if sent is None else _created(found, sent[0])
 
     return Tool(
