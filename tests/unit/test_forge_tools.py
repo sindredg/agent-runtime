@@ -22,7 +22,14 @@ from forge_tools import runtime_tools
 from forge_tools.config import ForgeConfig
 from forge_tools.forge import CHECK_WITHIN, MARGIN, MAX_ANSWER, fetch
 from forge_tools.names import branch_problem
-from forge_tools.pull_request import MAX_PULLS, MAX_TITLE, PULL_WITHIN, PULLS, pull_request_tool
+from forge_tools.pull_request import (
+    ENTRY_FIELDS,
+    MAX_PULLS,
+    MAX_TITLE,
+    PULL_WITHIN,
+    PULLS,
+    pull_request_tool,
+)
 from forge_tools.push import COMMITS, FILES_LINE, PUSH_WITHIN, push_tool
 from forge_tools.snapshot import WALK_WITHIN, snapshot
 from runtime.config import ConfigError
@@ -691,7 +698,7 @@ def worst_pull(number: int, body_end: str) -> dict[str, Any]:
 
     Gitea writes the title and body as sent (UTF-8, measured on 28.4.0), so
     together they are at most the route's MAX_INPUT bytes of input; its own
-    fields took about 6.4 KB there, padded here to 8 KiB.
+    fields took about 6.4 KB there, padded here to ENTRY_FIELDS.
     """
     value = {"head": "h" * 100, "base": "b" * 100, "title": "\u00e9" * MAX_TITLE, "body": ""}
     room = MAX_INPUT - len(compact({**value, "body": body_end}))
@@ -701,7 +708,7 @@ def worst_pull(number: int, body_end: str) -> dict[str, Any]:
     entry = {"number": number, "title": value["title"], "body": body, "state": "closed",
              "user": {"login": USER}, "head": {"ref": "h" * 100, "label": "h" * 100},
              "base": {"ref": "b" * 100}}  # fmt: skip
-    pad = 8 * 1024 - len(json.dumps({**entry, "title": "", "body": ""}).encode())
+    pad = ENTRY_FIELDS - len(json.dumps({**entry, "title": "", "body": ""}).encode())
     return {**entry, "fields": "x" * pad}
 
 

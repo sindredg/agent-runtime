@@ -7,7 +7,8 @@ each again under a new call, which Gitea refuses. Then it asks each call's
 check as after an interruption, and for a call that never ran. A second case
 opens a pull request after a closed one of the same head and base, beside
 another user's with a call's marker, and asks the checks again once the head
-branch is deleted. The token never leaves the worker. What Gitea holds is
+branch is deleted; then it opens one at the route's bound and reads its size
+in Gitea's list. The token never leaves the worker. What Gitea holds is
 read with the admin login, which closes the pull requests and deletes the
 branches at the end, so a kept volume does not grow.
 
@@ -21,7 +22,8 @@ import secrets
 import time
 from typing import Any
 
-from forge_tools.pull_request import MAX_PULLS
+from forge_tools.pull_request import ENTRY_FIELDS, MAX_PULLS
+from runtime.worker.runtime_tools import MAX_INPUT
 from stack_helpers import docker
 
 from .conftest import ADMIN, BOT, COMPOSE, REPO, Lab, say
@@ -148,6 +150,8 @@ def test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_a
 # branch from it, and a pull request. Step `again`, after that pull request is
 # closed: a second one of the same head and base, a third beside it, then the
 # checks. Step `gone`, after the head branch is deleted: the checks again.
+# Step `large`: a pull request whose input is at the route's bound, in each
+# form Gitea may write longer, and its entry's bytes in a page of the list.
 AGAIN_SCRIPT = """
 import json, os, sys, tempfile
 from pathlib import Path
@@ -183,14 +187,46 @@ with tempfile.TemporaryDirectory() as top:
             "first_check": pull.check(pulling("first")),
             "never": pull.check(pulling("never")),
         }
-    else:
+    elif step == "gone":
         answers = {
             "second_check": pull.check(pulling("second")),
             "first_check": pull.check(pulling("first")),
             "never": pull.check(pulling("never")),
         }
+    else:
+        import httpx2
+        from forge_tools.pull_request import MAX_BODY
+        from runtime.worker.runtime_tools import MAX_INPUT
+
+        large = f"lab/{run}-large"
+        answers = {"branch": push.run(pushing("large", large, base))}
+        value = {"head": large, "base": base, "title": "\\u00e9" * 200, "body": ""}
+
+        def size(each):
+            return len(json.dumps(each, ensure_ascii=False, separators=(",", ":")).encode())
+
+        # '<' (an HTML escape), U+2028, a control character, an astral one,
+        # a letter of two bytes and a short escape, to the route's bound.
+        unit, body = "<\\u2028\\x01\\U0001f600\\u00e9\\b", ""
+        while size({**value, "body": body + unit}) <= MAX_INPUT and len(body + unit) <= MAX_BODY:
+            body += unit
+        value["body"] = body
+        answers["pull"] = pull.run(ToolCall(workspace, value, f"lab-{run}:large", 1))
+        token = os.environ["FORGE_TOKEN"]
+        with httpx2.Client(base_url=os.environ["FORGE_URL"] + "/api/v1",
+                           headers={"Authorization": f"token {token}",
+                                    "Accept-Encoding": "identity"}) as http:
+            page = http.get(f"/repos/{os.environ['FORGE_REPO']}/pulls",
+                            params={"state": "all", "base_branch": base, "limit": 1})
+        entry = page.json()[0]
+        answers["number"] = entry["number"]
+        answers["body_kept"] = entry["body"].startswith(body)
+        answers["input_bytes"] = size(value)
+        # The page is `[` the entry `]`.
+        answers["entry_bytes"] = len(page.content) - 2
 shown = {
-    name: [answer.content, answer.is_error] if isinstance(answer, ToolResult) else answer.value
+    name: [answer.content, answer.is_error] if isinstance(answer, ToolResult)
+    else answer if isinstance(answer, (int, bool)) else answer.value
     for name, answer in answers.items()
 }
 print(json.dumps(shown))
@@ -313,8 +349,20 @@ def test_a_pull_request_after_a_closed_one_of_its_head_and_base_is_found_by_its_
         assert gone == {
             "second_check": second, "first_check": opened["first"], "never": "not_done",
         }  # fmt: skip
+
+        # The largest pull request the route lets the tool open: Gitea's entry
+        # is at most its input and ENTRY_FIELDS, the bound a page is sized by.
+        largest = step("large")
+        assert largest["branch"][1] is False, "the push failed"
+        number = largest["number"]
+        title = "\u00e9" * 200
+        assert largest["pull"] == [f"opened pull request {number}: {title}", False]
+        assert largest["body_kept"] is True
+        assert MAX_INPUT - 18 < largest["input_bytes"] <= MAX_INPUT
+        assert largest["entry_bytes"] <= largest["input_bytes"] + ENTRY_FIELDS
     finally:
-        for number in [each["number"] for each in lab.pulls_of(head) + lab.pulls_of(other)]:
+        pulls_left = lab.pulls_of(head) + lab.pulls_of(other) + lab.pulls_of(f"lab/{run}-large")
+        for number in [each["number"] for each in pulls_left]:
             lab.gitea.patch(f"{repo}/pulls/{number}", json={"state": "closed"})
-        for branch in (head, other, base):
+        for branch in (head, other, f"lab/{run}-large", base):
             lab.gitea.delete(f"{repo}/branches/{branch}")

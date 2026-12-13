@@ -41,11 +41,13 @@ PULL_WITHIN = 10.0
 MAX_TITLE = 200
 # Characters. The route takes at most 64 KiB of input as sent, escapes included.
 MAX_BODY = 32 * 1024
+# Bytes of Gitea's own fields in a pull request of its list: about 6.4 KB on
+# Gitea 28.4.0, rounded up. Gitea writes a title and body as sent, so an
+# entry of this tool's is at most the route's 64 KiB of input and these.
+ENTRY_FIELDS = 8 * 1024
 # Pull requests a page of the check's list asks for, and the most it reads.
-# A page of pull requests this tool opened always fits in MAX_ANSWER: Gitea
-# writes a title and body as sent, so together at most the route's 64 KiB
-# of input, and its own fields took about 6.4 KB on Gitea 28.4.0. 10 of
-# them stay under 740 KB, which leaves room for longer fields.
+# A page of pull requests this tool opened always fits in MAX_ANSWER: 10 of
+# 72 KiB are 720 KiB, which leaves room for longer fields.
 PULLS = 10
 MAX_PULLS = 100
 _KEYS = frozenset({"head", "base", "title", "body"})
