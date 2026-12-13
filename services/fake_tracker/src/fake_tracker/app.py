@@ -51,9 +51,11 @@ class NewIssue(BaseModel):
 
 
 def _json(content: Any, status: int = 200) -> Response:
-    # json.dumps escapes everything outside ASCII, so text that is not valid
-    # Unicode, which a request can carry, does not break the answer.
-    return Response(content=json.dumps(content), status_code=status, media_type="application/json")
+    # UTF-8 with no escapes but JSON's own, as Gitea writes it: an answer of
+    # non-ASCII text is as long as the request's. Text that is not valid
+    # Unicode, which a request can carry, is written as a JSON escape.
+    written = json.dumps(content, ensure_ascii=False).encode("utf-8", "backslashreplace")
+    return Response(content=written, status_code=status, media_type="application/json")
 
 
 def first_issue(env: Mapping[str, str]) -> int:

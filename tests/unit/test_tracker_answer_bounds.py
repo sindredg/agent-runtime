@@ -22,6 +22,7 @@ from typing import Any
 import httpx2
 import pytest
 
+from fake_tracker.app import create_app
 from runtime.tools import trackers
 from runtime.tools.base import CheckOutcome, ToolCall, ToolResult
 from runtime.tools.create_issue import (
@@ -411,6 +412,27 @@ def test_a_body_is_sent_up_to_its_bound_as_json(width: int, past: int) -> None:
         assert tracker.seen == []
     else:
         assert result == ToolResult("created issue 1: t")
+
+
+def test_the_fake_tracker_answers_a_create_at_the_bound_of_non_ascii_text_within_its_bound() -> (
+    None
+):
+    """The fake writes UTF-8 as Gitea does, not an ASCII escape of 6 bytes a character."""
+    app = create_app({})
+    asked: list[str] = []
+
+    async def counted(scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] == "http":
+            asked.append(f"{scope['method']} {scope['path']}")
+        await app(scope, receive, send)
+
+    body = "\u00e9" * (MAX_BODY // 2)
+    assert json_bytes(body) == MAX_BODY
+    network: Any = httpx2.ASGITransport(app=counted)
+    built = create_issue_tool(FakeTracker("http://fake-tracker"), transport=network)
+    result = built.run(ToolCall(Path("unused"), {"title": "t", "body": body}, OPERATION, 1))
+    assert result == ToolResult("created issue 1: t")
+    assert asked == ["POST /issues"]
 
 
 # Gitea's other fields of one list entry: 1,209 bytes on 28.4.0 in the lab,
