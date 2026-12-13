@@ -28,6 +28,7 @@ from runtime.config import (
     ApiConfig,
     ConfigError,
 )
+from runtime.store import engine as store_engine
 from runtime.store.status import JobStatus
 
 LIMIT = 2
@@ -168,6 +169,19 @@ def test_the_api_sets_its_pool_where_it_makes_its_engine(monkeypatch: pytest.Mon
         pass
     assert [(m["pool_size"], m["max_overflow"]) for m in made] == [(5, 10)]
     assert (API_POOL_SIZE, API_POOL_OVERFLOW) == (5, 10)
+
+
+def test_the_engine_takes_the_pool_it_is_given() -> None:
+    """Values other than the library's 5 and 10, so a pool left to its defaults fails here.
+
+    Making the engine opens no connection.
+    """
+    engine = store_engine.create_engine(
+        "postgresql://unused:unused@127.0.0.1:1/unused", pool_size=2, max_overflow=3
+    )
+    pool = engine.sync_engine.pool
+    # SQLAlchemy's queue pool keeps the overflow bound in `_max_overflow`, with no public reader.
+    assert (pool.size(), pool._max_overflow) == (2, 3)  # type: ignore[attr-defined]
 
 
 def test_streams_up_to_the_limit_open_and_the_next_is_429(app: FastAPI) -> None:
