@@ -25,6 +25,7 @@ from forge_tools.forge import (
     MARGIN,
     SENDABLE_ID,
     Forge,
+    Unclear,
     ask,
     fetch,
     same_user,
@@ -49,6 +50,8 @@ FILES_LINE = "agent-runtime files: "
 COMMITS = 50
 _KEYS = frozenset({"branch", "message", "base"})
 _SHA = re.compile(r"[0-9a-f]{40}")
+# A commit id in a list: SHA-1 or SHA-256.
+_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _FILES = re.compile(rf"{re.escape(FILES_LINE)}([0-9]{{1,6}})")
 
 
@@ -77,6 +80,17 @@ def _sha(answer: Any) -> str:
     sha = answer["commit"]["sha"]
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
         raise ValueError("the answer has no commit id")
+    return sha
+
+
+def _id(entry: Any) -> str:
+    """A listed commit's id, the key that tells entries apart. Raises Unclear."""
+    try:
+        sha = entry["sha"]
+    except (LookupError, TypeError) as error:
+        raise Unclear("an entry is not a commit") from error
+    if not isinstance(sha, str) or not _ID.fullmatch(sha):
+        raise Unclear("a commit's id is not 40 or 64 hex characters")
     return sha
 
 
@@ -209,7 +223,10 @@ def push_tool(
 
             def ours(entry: Any) -> CheckAnswer | None:
                 message = entry["commit"]["message"]
-                if not isinstance(message, str) or not marks(message, call.operation_id):
+                if not isinstance(message, str):
+                    # As a pull request's body: an entry it cannot read is no answer.
+                    raise Unclear("a commit's message is not text")
+                if not marks(message, call.operation_id):
                     return None
                 if not same_user(entry, "author", login):
                     # Another user's commit with this marker is not this call's.
@@ -225,7 +242,7 @@ def push_tool(
                 {"sha": branch, "stat": "false", "verification": "false", "files": "false"},
                 page=COMMITS,
                 most=COMMITS,
-                key=lambda entry: entry["sha"],
+                key=_id,
                 match=ours,
             )
             if commits.found is not None:

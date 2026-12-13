@@ -473,6 +473,31 @@ def test_a_found_branch_with_no_commits_listed_is_unknown(
     assert check(push, call(workspace, PUSH)) is CheckOutcome.UNKNOWN
 
 
+@pytest.mark.parametrize(
+    ("sha", "outcome"),
+    [
+        ("a" * 40, CheckOutcome.NOT_DONE),
+        ("a" * 64, CheckOutcome.NOT_DONE),
+        ("a" * 39, CheckOutcome.UNKNOWN),
+        ("a" * 41, CheckOutcome.UNKNOWN),
+        ("a" * 63, CheckOutcome.UNKNOWN),
+        ("A" * 40, CheckOutcome.UNKNOWN),
+        ("g" * 40, CheckOutcome.UNKNOWN),
+        (40, CheckOutcome.UNKNOWN),
+        (None, CheckOutcome.UNKNOWN),
+    ],
+)
+def test_a_listed_commit_is_told_apart_by_an_id_of_40_or_64_hex_characters(
+    forge: FakeForge, workspace: Path, sha: Any, outcome: CheckOutcome
+) -> None:
+    # The list's one entry is another commit: read whole with a valid id,
+    # unclear with any other key.
+    push, _ = tools(forge)
+    push.run(call(workspace, PUSH, OTHER))
+    forge.hook = commits_hook({**other(1), "sha": sha})
+    assert check(push, call(workspace, PUSH)) is outcome
+
+
 def test_a_list_read_whole_over_two_pages_is_not_done(forge: FakeForge, workspace: Path) -> None:
     # The hooks above against one that reads well: the same shapes, only consistent.
     push, _ = tools(forge)
@@ -749,6 +774,8 @@ def answer(status: int, content: bytes = b"", *, on: str = "") -> Any:
         answer(500, on="/commits"),
         answer(200, b"{}", on="/commits"),
         commits_hook({"sha": "0123456789abcdef0123456789abcdef01234567", "commit": 3}),
+        commits_hook({**other(1), "commit": {"message": None}}),
+        commits_hook({**other(1), "commit": {"message": 3}}),
         answer(200, b"not json", on="/commits"),
         answer(200, b"{}", on="/user"),
     ],
@@ -758,6 +785,8 @@ def answer(status: int, content: bytes = b"", *, on: str = "") -> Any:
         "commits-500",
         "not-a-list",
         "bad-entry",
+        "message-null",
+        "message-not-text",
         "not-json",
         "no-login",
     ],
