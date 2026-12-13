@@ -138,7 +138,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - Anyone who reaches the API can list every job, also on the status page, with its error and open
   question's reason, both text a target can write. A listed id gives the job's spec and every step.
 - A request body over 72 MiB, or not in within 30 s, is refused ([API](api.md#refusals)).
-- One client can hold every [event stream](api.md#the-event-stream) place by not reading. The count is per process; the entry point starts only one.
+- One client can hold every [event stream](api.md#the-event-stream) place by not reading. The count is per process; the API refuses to start more than one.
 
 ## Images
 

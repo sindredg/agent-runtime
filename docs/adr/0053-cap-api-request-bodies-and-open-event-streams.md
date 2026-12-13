@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-12-12.
 
-![A request passes the host check (400), then its body is read whole: over 72 MiB it gets 413, not in within 30 s 408. An event stream past the limit gets 429. A database error in a route gets a 500 with fixed text.](../diagrams/api-request-limits.svg)
+![A request passes the Host and Origin check (400 or 403), then its body is read whole before any route: over 72 MiB it gets 413, not in within 30 s 408. In the route, an event stream past API_MAX_EVENT_STREAMS gets 429, and a database error gets a 500 with fixed text.](../diagrams/api-request-limits.svg)
 
 ## Context
 
@@ -27,12 +27,15 @@ fields were limited ([0032](0032-seed-files-up-to-8-mib.md) bounds `files`).
   71.4 MiB. A body not in within 30 s gets 408.
 - At most `API_MAX_EVENT_STREAMS` streams (default 10) are open per process;
   the next gets 429. The API sets its pool to 15 connections and refuses a
-  limit over 10 at start, so 5 stay for the other routes.
+  limit over 10 at start, so 5 stay for the other routes. It runs as one
+  process: `WEB_CONCURRENCY` above 1 stops it at start.
 
 ## Consequences
 
 - 0032's line that the body of `POST /jobs` is not capped no longer holds.
 - Whitespace, numbers or ports padded with zeros, or repeated keys can take a valid body past the cap.
+- The 30 s is for the whole body: one at its limits needs about 20 Mbit/s, and a
+  slower client gets 408.
 - One client can hold every stream place. Parsing a body under the cap still
   costs many times its size in memory.
 - Details: [API](../api.md#refusals), [the event stream](../api.md#the-event-stream).

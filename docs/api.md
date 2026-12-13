@@ -87,7 +87,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 400 | A `Host` that is not one of the allowed names |
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
-| 408 | A request body not in within 30 s |
+| 408 | A request body not in within 30 s. The 30 s is for the whole body: one near 72 MiB needs about 20 Mbit/s. |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
@@ -106,9 +106,9 @@ steps. It takes the list's parameters and loads again every 5 s.
   8 MiB of paths and contents, 10,000 entries and 32 levels
   ([ADR 0032](adr/0032-seed-files-up-to-8-mib.md)).
 - A request body over 72 MiB is refused with 413 before it is parsed. The
-  largest valid job file is about 71.4 MiB with each character and port at
+  largest valid job body is about 71.4 MiB with each character and port at
   its longest JSON escape. Whitespace, numbers or ports padded with zeros and
-  repeated keys can still take a valid job file past the cap
+  repeated keys can still take a valid job body past the cap
   ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
