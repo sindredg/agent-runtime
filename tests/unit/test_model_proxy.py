@@ -2472,12 +2472,13 @@ def test_a_deep_body_near_the_limit_is_refused_in_its_process_and_a_call_beside_
             await claim.proxy.aclose()
 
     claim, answers, kept = in_loop(scenario)
-    assert [(each.status, other.status) for each, other in answers] == [(400, 200)] * 3
     # Refused by the check in its process: no check failed, no process ended.
+    failed = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert [getattr(r, "error_type", None) for r in failed] == []
+    assert [(each.status, other.status) for each, other in answers] == [(400, 200)] * 3
     assert [each.error["message"] for each, _ in answers] == [
         "the request body is not JSON the runtime reads"
     ] * 3
-    assert [r for r in caplog.records if r.getMessage() == "model call body check failed"] == []
     assert claim.state.refusals == 3
     assert kept
 
