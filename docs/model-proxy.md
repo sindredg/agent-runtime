@@ -20,6 +20,7 @@ is made until the claim's calls end. The real key is in no part of its body.
 2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
 3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
    build the bytes sent upstream. The slot is held until the check ends, client gone or not.
+   The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
 5. In a task the claim owns: the `model_request` step, then the provider.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
@@ -36,8 +37,7 @@ A body is refused (400) for:
   `redacted_thinking`, or `image` with a `base64` source;
 - any other error in the check, logged with its type and not the body. A check fails so
   once its process holds over 896 MiB of data (heap and private mappings, 100 MiB idle;
-  not the stack), as millions of small nested values need. The widest valid body needs
-  698 MiB. Together the 4 hold up to 3.5 GiB, filled by a claim's 2 model and 2 tool calls.
+  not the stack), as millions of small nested values need. The widest valid body needs 698 MiB.
 
 A header value outside printable ASCII is a counted 400. Upstream go only
 `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
