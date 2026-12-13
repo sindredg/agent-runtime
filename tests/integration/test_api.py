@@ -6,6 +6,7 @@ decide exactly when each step appears.
 """
 
 import asyncio
+import contextlib
 import json
 import time
 import uuid
@@ -21,13 +22,15 @@ import pytest
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.api import app as api_app
 from runtime.api.app import create_app
-from runtime.config import ApiConfig
+from runtime.api.body import MAX_BODY_BYTES
+from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
 from runtime.store import held
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
 from runtime.store.status import JobStatus
-from runtime.store.steps import StepKind, append_step, read_steps
+from runtime.store.steps import StepKind, append_step, read_progress, read_steps
 
 from .conftest import ask
 
@@ -126,13 +129,16 @@ class Api:
 
 
 @asynccontextmanager
-async def serving(database_url: str, **options: Any) -> AsyncIterator[Api]:
+async def serving(
+    database_url: str, *, max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS, **options: Any
+) -> AsyncIterator[Api]:
     config = ApiConfig(
         database_url=database_url,
         default_token_budget=5000,
         default_timeout_seconds=600,
         host="127.0.0.1",
         port=0,
+        max_event_streams=max_event_streams,
     )
     app = create_app(config, **{"poll_interval": 0.02, **options})
     server = uvicorn.Server(
@@ -163,6 +169,96 @@ def api_test[T](database_url: str, body: Callable[[Api], Awaitable[T]], **option
 
 
 # POST /jobs
+
+
+def test_a_body_declared_over_the_cap_is_refused_before_it_is_asked_for(
+    database_url: str,
+) -> None:
+    """With `Expect: 100-continue` the server asks for the body only when the app reads it."""
+
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            f"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            f"Content-Length: {MAX_BODY_BYTES + 1}\r\nExpect: 100-continue\r\n\r\n".encode()
+        )
+        await writer.drain()
+        # The first line: `100 Continue` here would mean the body was asked for.
+        first = await reader.readline()
+        writer.close()
+        return first
+
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 413 "), first
+
+
+@pytest.mark.parametrize("declared", ["", "Content-Length: 5\r\n"])
+def test_a_chunked_body_over_the_cap_is_refused_as_it_comes_in(
+    database_url: str, declared: str
+) -> None:
+    """The body is counted; the answer comes before it ends.
+
+    With a `Content-Length` beside `Transfer-Encoding: chunked`, the server
+    reads the body as chunked, and the count holds.
+    """
+
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            b"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            + declared.encode()
+            + b"Transfer-Encoding: chunked\r\n\r\n"
+        )
+        piece = 1024 * 1024
+        chunk = f"{piece:x}\r\n".encode() + b" " * piece + b"\r\n"
+
+        async def send_more_than_the_cap() -> None:
+            # The server closes the connection after its answer; writing then fails.
+            with contextlib.suppress(ConnectionError):
+                for _ in range(MAX_BODY_BYTES // piece + 1):
+                    writer.write(chunk)
+                    await writer.drain()
+                writer.write(b"0\r\n\r\n")
+                await writer.drain()
+
+        sending = asyncio.create_task(send_more_than_the_cap())
+        first = await reader.readline()
+        await sending
+        writer.close()
+        return first
+
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 413 "), first
+
+
+@pytest.mark.parametrize(
+    ("digits", "status"),
+    [
+        # Over the cap: refused before the body is asked for.
+        (20, b"413"),
+        # The server refuses a length this long before the API sees the request.
+        (5000, b"400"),
+    ],
+)
+def test_a_declared_length_of_many_digits_is_refused(
+    database_url: str, digits: int, status: bytes
+) -> None:
+    async def body(api: Api) -> bytes:
+        url = api.client.base_url
+        reader, writer = await asyncio.open_connection(url.host, url.port)
+        writer.write(
+            b"POST /jobs HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n"
+            b"Content-Length: " + b"9" * digits + b"\r\n\r\n"
+        )
+        await writer.drain()
+        first = await reader.readline()
+        writer.close()
+        return first
+
+    first = api_test(database_url, body)
+    assert first.startswith(b"HTTP/1.1 " + status + b" "), first
 
 
 def test_submit_stores_a_queued_job_and_returns_it(database_url: str) -> None:
@@ -562,6 +658,100 @@ async def parked_for_approval(api: Api) -> Job:
         new_status=JobStatus.NEEDS_APPROVAL,
         question=held.Question(2, held.QuestionReason.INTERRUPTED),
     )
+
+
+def test_one_event_stream_past_the_limit_is_429_while_approve_answers(database_url: str) -> None:
+    """Open streams of a job that waits for a person. A closed stream frees its place.
+
+    The limit is set small. The 429 is what shows the limit: with a pool of 15,
+    the other routes would answer here with or without it.
+    """
+    limit = 3
+    full = f"{limit} event streams are open, the most the API serves at once"
+
+    async def body(api: Api) -> tuple[list[int], tuple[int, bytes], int, list[int]]:
+        job = await parked_for_approval(api)
+        url = f"/jobs/{job.id}/events"
+
+        async def opens() -> int:
+            async with api.client.stream("GET", url) as response:
+                return response.status_code
+
+        async with contextlib.AsyncExitStack() as streams:
+            opened = [
+                (await streams.enter_async_context(api.client.stream("GET", url))).status_code
+                for _ in range(limit)
+            ]
+            async with api.client.stream("GET", url) as past:
+                # A stream that opened would not end: its text is read only on a refusal.
+                refusal = (await past.aread()) if past.status_code == 429 else b""
+            # The other routes answer while every place is taken.
+            assert (await api.client.get(f"/jobs/{job.id}")).status_code == 200
+            assert (await api.client.get("/healthz")).status_code == 200
+            answered = await api.client.post(f"/jobs/{job.id}/approve", json=QUESTION_2)
+        # Each stream is closed now. The server frees a place when it sees that.
+        later = []
+        for _ in range(200):
+            later.append(await opens())
+            if later[-1] != 429:
+                break
+            await asyncio.sleep(0.05)
+        return opened, (past.status_code, refusal), answered.status_code, later
+
+    opened, past, answered, later = api_test(database_url, body, max_event_streams=limit)
+    assert opened == [200] * limit
+    assert past == (429, json.dumps({"detail": full}, separators=(",", ":")).encode())
+    assert answered == 200
+    assert later[-1] == 200
+
+
+def test_streams_at_the_default_limit_leave_the_other_routes_a_connection(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At the default settings, each open stream holds a connection, and the routes still answer.
+
+    Each stream's poll is held open until the routes have answered: the most a
+    stream can take of the pool. The pool's connections beyond the limit are
+    what the routes get.
+    """
+    streams_open = DEFAULT_MAX_EVENT_STREAMS
+    polls: dict[str, Any] = {"held": 0}
+
+    async def held_poll(conn: Any, job_id: UUID, **options: Any) -> Any:
+        # A stream's first look reads one step; its polls read a page.
+        if options.get("limit") != 1 and not polls["release"].is_set():
+            polls["held"] += 1
+            if polls["held"] == streams_open:
+                polls["all_held"].set()
+            await polls["release"].wait()
+        return await read_progress(conn, job_id, **options)
+
+    monkeypatch.setattr(api_app, "read_progress", held_poll)
+
+    async def body(api: Api) -> list[int | str]:
+        polls["release"], polls["all_held"] = asyncio.Event(), asyncio.Event()
+        job = await parked_for_approval(api)
+        url = f"/jobs/{job.id}/events"
+        answers: list[int | str] = []
+        async with contextlib.AsyncExitStack() as streams:
+            for _ in range(streams_open):
+                await streams.enter_async_context(api.client.stream("GET", url))
+            await asyncio.wait_for(polls["all_held"].wait(), 10)
+            for method, path, payload in [
+                ("POST", f"/jobs/{job.id}/approve", QUESTION_2),
+                ("GET", f"/jobs/{job.id}", None),
+                ("POST", f"/jobs/{job.id}/cancel", None),
+            ]:
+                try:
+                    async with asyncio.timeout(10):
+                        answer = await api.client.request(method, path, json=payload)
+                    answers.append(answer.status_code)
+                except TimeoutError:
+                    answers.append(f"{method} {path}: no answer within 10 s")
+            polls["release"].set()
+        return answers
+
+    assert api_test(database_url, body) == [200, 200, 200]
 
 
 def test_event_stream_says_that_a_job_waits_for_approval_and_goes_on_when_it_is_given(
