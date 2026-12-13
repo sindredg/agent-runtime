@@ -1087,13 +1087,14 @@ def test_a_created_answer_without_a_valid_id_asks_the_check(
         ("1" + "0" * 18, None),
         ("12a", None),
         ("", None),
-        # Arabic-Indic one and two, sent as UTF-8: digits to `isdigit`, not ASCII.
-        ("\u0661\u0662".encode(), None),
+        # Arabic-Indic one and two: digits to `isdigit`, not ASCII.
+        ("\u0661\u0662", None),
     ],
 )
-def test_a_count_is_up_to_18_ascii_digits(count: str | bytes, total: int | None) -> None:
+def test_a_count_is_up_to_18_ascii_digits(count: str, total: int | None) -> None:
     def answer_with(request: httpx2.Request) -> httpx2.Response:
-        return httpx2.Response(200, json=[], headers={"X-Total-Count": count})
+        # Sent as UTF-8 bytes, as a forge would.
+        return httpx2.Response(200, json=[], headers={b"X-Total-Count": count.encode()})
 
     async def fetched() -> int | None:
         async with httpx2.AsyncClient(transport=httpx2.MockTransport(answer_with)) as http:
