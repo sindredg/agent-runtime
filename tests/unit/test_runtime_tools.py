@@ -569,6 +569,13 @@ def test_an_interrupted_call_whose_check_cannot_tell_gets_an_error_and_no_step(
     refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
     logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
     assert logged == [(200, "check_unknown")] * 2
+    # Answered too, after the check's own line.
+    lines = [r.getMessage() for r in caplog.records if r.getMessage() != REFUSED_LINE]
+    assert lines == [CHECKED_LINE, ANSWERED_LINE] * 2
+    sources = [
+        getattr(r, "source", None) for r in caplog.records if r.getMessage() == ANSWERED_LINE
+    ]
+    assert sources == ["check"] * 2
 
 
 def test_a_check_that_raises_is_unknown_and_its_text_stays_in_the_log(
@@ -1092,6 +1099,9 @@ def test_a_claim_gets_the_replay_cap_of_stored_answers_and_the_next_is_refused_a
     refused = [r for r in caplog.records if r.getMessage() == REFUSED_LINE]
     logged = [(getattr(r, "status", None), getattr(r, "error_type", None)) for r in refused]
     assert logged == [(200, "replay_cap")] * 2
+    # A cap's fixed error logs the refusal line only.
+    answered = [r for r in caplog.records if r.getMessage() == ANSWERED_LINE]
+    assert [getattr(r, "source", None) for r in answered] == ["log"] * REPLAY_CAP + ["run"]
     assert result_of(other) == ("noted", False)
     assert result_of(repeated) == (REPLAY_TEXT, True)
     assert len(fake.runs) == 1

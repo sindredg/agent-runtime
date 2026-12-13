@@ -105,10 +105,10 @@ own text: `create_issue`'s names the tracker's HTTP status.
 | `tool_intent` | `operation_id`, `name`, `input`, `ends_within` |
 | `tool_result` | `operation_id`, `content`, `is_error`, and `truncated` or `recovered` when set |
 
-Every call answered 200 logs `runtime tool call answered` with its source,
-after `runtime tool call checked` when a check decided: a check that cannot
-tell and a found result at the cap log both. A call that gets a cap's fixed
-error, or is refused with another status, logs neither.
+A result, from a run, the log or a check, logs `runtime tool call answered`
+with its source, after `runtime tool call checked` for a check. A cap's
+fixed error logs only the refusal line. A check that cannot tell and a found
+result at the cap log both: answered, and refused.
 
 ## Adding a tool
 
