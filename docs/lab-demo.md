@@ -84,7 +84,12 @@ up to their `X-Total-Count`.
 Beside them, another user's pull request carries the marker of a call that
 never ran: the list by `poster` leaves it out, in either case of the login,
 and that call is not done. A third of the pair gets the tool's text for the
-409. Once the head branch is deleted, each check still finds its call.
+409. Once the head branch is deleted, Gitea closes its pull requests, and
+each check still finds its call.
+
+Last, the tool opens a pull request at the route's 64 KiB of input, in each
+form Gitea may write longer. Its entry in Gitea's list is at most that input
+and 8 KiB, the size a page of the check's list is set by.
 
 The cases then close their pull requests and delete their branches.
 
