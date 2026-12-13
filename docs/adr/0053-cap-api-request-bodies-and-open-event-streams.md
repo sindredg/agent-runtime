@@ -32,7 +32,7 @@ fields were limited ([0032](0032-seed-files-up-to-8-mib.md) bounds `files`).
 ## Consequences
 
 - 0032's line that the body of `POST /jobs` is not capped no longer holds.
-- Whitespace, padded numbers or repeated keys can take a valid body past the cap.
+- Whitespace, numbers or ports padded with zeros, or repeated keys can take a valid body past the cap.
 - One client can hold every stream place. Parsing a body under the cap still
   costs many times its size in memory.
 - Details: [API](../api.md#refusals), [the event stream](../api.md#the-event-stream).

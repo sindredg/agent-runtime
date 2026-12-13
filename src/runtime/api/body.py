@@ -11,9 +11,9 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 # field at its limit, each character and each port sent as the longest JSON
 # escape, no whitespace between tokens. A character outside the Basic
 # Multilingual Plane is 12 bytes as an escaped pair, and one byte of a file is
-# 6 at most (`\u0001`). Whitespace, numbers padded with zeros and repeated
-# keys can make a valid body longer still; such a body is refused. The test
-# that builds the largest body is `tests/unit/test_api_body_cap.py`.
+# 6 at most (`\u0001`). Whitespace, numbers or ports padded with zeros and
+# repeated keys can make a valid body longer still; such a body is refused.
+# The test that builds the largest body is `tests/unit/test_api_body_cap.py`.
 MAX_BODY_BYTES = 72 * 1024 * 1024
 
 
