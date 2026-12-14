@@ -182,9 +182,13 @@ def _answer(result: ToolResult) -> Reply:
     return Reply(200, (("content-type", "application/json"),), body.encode("ascii"))
 
 
-def _log_refusal(job_id: object, status: int, kind: str) -> None:
-    """One line per call the route refuses: its job, the status and the error type."""
-    log.info(REFUSED_LINE, extra={"job_id": job_id, "status": status, "error_type": kind})
+def _log_refusal(state: ClaimState, status: int, kind: str) -> None:
+    """One line per call the route refuses: its job, the status and the error type.
+
+    Within the claim's bound on refusal lines, shared with its model calls
+    (`ClaimState.log_refusal`).
+    """
+    state.log_refusal(REFUSED_LINE, status, kind)
 
 
 def _counted(step: Step) -> bool:
@@ -321,7 +325,7 @@ class RuntimeTools:
     def _refuse(self, state: ClaimState, refused: Refused) -> Reply:
         if refused.counted:
             state.refused()
-        _log_refusal(state.running.job.id, refused.status, refused.kind)
+        _log_refusal(state, refused.status, refused.kind)
         return _refusal(refused)
 
     async def serve(
@@ -424,7 +428,7 @@ class RuntimeTools:
         except Capped as capped:
             # Counted as a refusal: a loop of them ends the claim.
             state.refused()
-            _log_refusal(job_id, 200, capped.kind)
+            _log_refusal(state, 200, capped.kind)
             call.answer(_answer(ToolResult(capped.text, is_error=True)))
         except Refused as refused:
             call.answer(self._refuse(state, refused))
@@ -499,7 +503,7 @@ class RuntimeTools:
                 # The call happened: answered as it is, with no step. Counted as
                 # a refusal, so a loop of checks at the cap ends the claim.
                 state.refused()
-                _log_refusal(running.job.id, 200, "check_at_cap")
+                _log_refusal(state, 200, "check_at_cap")
                 return found.result, "check_at_cap"
             await claim.write(
                 StepKind.TOOL_RESULT,
@@ -516,7 +520,7 @@ class RuntimeTools:
             # No step: the same call later asks again. Counted as a refusal, so
             # a loop of checks that cannot tell ends the claim.
             state.refused()
-            _log_refusal(running.job.id, 200, "check_unknown")
+            _log_refusal(state, 200, "check_unknown")
             return ToolResult(UNKNOWN_TEXT, is_error=True), "check"
         return await self._first(state, claim, tool, call, request), "run"
 

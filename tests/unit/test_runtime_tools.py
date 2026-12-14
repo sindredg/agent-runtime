@@ -45,8 +45,10 @@ from runtime.worker.model_proxy import (
     DEADLINE_TEXT,
     REFUSAL_CAP,
     REFUSAL_CAP_TEXT,
+    UNLOGGED_LINE,
     ModelProxy,
 )
+from runtime.worker.model_proxy import REFUSED_LINE as MODEL_REFUSED_LINE
 from runtime.worker.runtime_tools import (
     ANSWERED_LINE,
     CAP_TEXT,
@@ -552,6 +554,33 @@ def test_a_claim_that_is_ending_starts_no_tool_call(
     # Refused at the top of the route: the body is not read.
     assert answered.read is False
     assert claim.writer.steps == []
+    assert fake.runs == []
+
+
+def test_the_refusal_lines_of_a_claim_ending_for_its_budget_share_one_bound_on_both_ports(
+    clock: Clock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Tool calls answered 503 as the claim ends, then model calls refused for a header."""
+    fake = Fake()
+    tool_calls, model_calls = 60, 60
+    caplog.set_level(logging.INFO, logger="runtime.worker")
+
+    async def scenario() -> list[int]:
+        claim = a_claim(clock, fake.tool())
+        claim.state.over_budget.set_result("over")
+        statuses = [(await ask(claim, INPUT)).status for _ in range(tool_calls)]
+        for _ in range(model_calls):
+            answered = await ask(claim, b"{}", path="/v1/messages", headers=((b"x-app", b"\x01"),))
+            statuses.append(answered.status)
+        return statuses
+
+    statuses = in_loop(scenario)
+    assert statuses == [503] * tool_calls + [400] * model_calls
+    lines = [r.getMessage() for r in caplog.records]
+    assert lines.count(REFUSED_LINE) == tool_calls
+    assert lines.count(MODEL_REFUSED_LINE) == REFUSAL_CAP - tool_calls
+    (unlogged,) = [r for r in caplog.records if r.getMessage() == UNLOGGED_LINE]
+    assert (unlogged.job_id, unlogged.cap) == (JOB, REFUSAL_CAP)  # type: ignore[attr-defined]
     assert fake.runs == []
 
 
