@@ -593,6 +593,22 @@ def test_a_refusal_is_answered_from_its_status_with_its_body_unread(kind: str) -
     assert body.read == 0
 
 
+@each_tracker
+def test_a_lookup_page_of_another_status_is_not_read_and_cannot_tell(
+    kind: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The status alone says the lookup cannot tell: a body past the page bound is not read."""
+    caplog.set_level(logging.WARNING, logger="runtime.tools")
+    tracker = Shaped(kind)
+    body = Titled(kind, "list", TEN_MB)
+    tracker.bodies["list"] = body
+    tracker.status["list"] = 500
+    assert tracker.tool().check(CALL) is CheckOutcome.UNKNOWN
+    assert body.read == 0
+    # Not refused for its size: the line for an answer refused is not logged.
+    assert [r for r in caplog.records if r.getMessage() == REFUSED_ANSWER_LINE] == []
+
+
 # A character of each width as the body bound counts it, and the control
 # characters that Python's encoder writes in 2 bytes and others in 6.
 WIDTHS = {
