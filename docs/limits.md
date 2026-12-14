@@ -55,6 +55,7 @@ refused, but the tool ran. An idempotency key on the other side closes this.
 - The operation id protects a call the runtime runs again. In an `agent` job, a model told a call failed that asks again makes a new call with a new id.
 - A `claude_code` job's [runtime tools](runtime-tools.md#limits) key a call by its content: the same input is one call. A check that cannot tell gets no person, and every job gets every tool. A push makes a new branch only, with no deletion, mode or link ([forge tools](forge-tools.md#limits)).
 - A push holds at most 32 MiB of files and 1 MiB of paths, each file's and directory's whole path added up. 31.5 MiB of files raised the worker's peak memory by about 165 MiB on the fake forge; 0.94 MiB of paths in 9,808 files, 15 MiB more. A claim may run 2 tool calls at once; the worker has no memory limit in compose.
+- The model proxy's 4 check processes can hold 3.5 GiB of data at once, 896 MiB each: a claim's 2 model calls and 2 runtime tool calls can fill them ([model proxy](model-proxy.md#one-call-in-order)).
 - A tool in the worker process that is running when its worker loses the lease, or when its job is halted, runs to its end. Its result is dropped.
 - `read_file`, `crash_worker` and the lookup of `create_issue` have no general timeout. One that outlasts the stop grace period is killed with its worker.
 - A worker told to stop while it writes a `tool_intent` still runs the tool.
@@ -79,9 +80,8 @@ refused, but the tool ran. An idempotency key on the other side closes this.
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
   creates it after that, it stays `created`, without running. The sweep removes no sandbox tool container.
 - What a scope does not cover is on [Scope](scope.md#limits).
-- `read_file` checks paths and symlinks, not hard links. Nothing built so far
-  can create a hard link out of a workspace. It checks the file it opened,
-  so a link swapped in after the path check is refused too.
+- `read_file` checks paths and symlinks, not hard links; nothing built so far makes a
+  hard link out of a workspace. A link swapped in after the path check is refused too.
 - Before a workspace is removed, its directories get mode 700. A link swapped
   in during that walk is followed to the worker's own target, which gets it too.
 

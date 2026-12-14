@@ -18,8 +18,9 @@ is made until the claim's calls end. The real key is in no part of its body.
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
 2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
-3. In one of the worker's 4 check processes: parse, check, bound, and build the
-   bytes sent upstream. The slot is held until the check ends, client gone or not.
+3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
+   build the bytes sent upstream. The slot is held until the check ends, client gone or not.
+   The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
 5. In a task the claim owns: the `model_request` step, then the provider.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
@@ -34,7 +35,9 @@ A body is refused (400) for:
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
   `redacted_thinking`, or `image` with a `base64` source;
-- any other error in the check, logged with its type and not the body.
+- any other error in the check, logged with its type and not the body. A check fails so
+  once its process holds over 896 MiB of data (heap and private mappings, 100 MiB idle;
+  not the stack), as millions of small nested values need. The widest valid body needs 698 MiB.
 
 A header value outside printable ASCII is a counted 400. Upstream go only
 `accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
@@ -87,14 +90,13 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 400 | A body check, the budget, the deadline, a cancel | Yes |
 | 413, 408 | Body over 32 MiB, or not read within 30 s | Yes |
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
-| 503 | The worker stops, the claim's container has ended, or the call could not be recorded | No |
+| 503 | The worker stops, fails to record the call or send its body, or the container ended. The agent may retry. | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's
 calls were refused 100 times". [Runtime tools'](runtime-tools.md#refusals) count too. Refusals
-cost no tokens, so the budget alone would not end a loop of them. Each
-refusal of a model call logs `model call refused`, with the job, status and error type.
+cost no tokens, so the budget alone would not end a loop of them.
 
 None of the texts names `max_tokens` or the context length: the CLI would
 retry such a call with changed values. Only an upstream 400 or 413 whose
@@ -107,7 +109,6 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
 | `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
-- `session_id` is the container's own header, as sent.
 - An error answer, or a call that never reached the provider, is recorded
   with `error_type` and 0 tokens.
 - Any other transport error, a 200 not an event stream, a cut answer or
@@ -144,7 +145,6 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 - The coding agent may send a call refused for the budget again, unchanged. The proxy refuses it at once; it costs nothing.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
-- No PDFs, and no image or file the provider would fetch.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
 - The real CLI ran only on the fake's model names: a real name sent unchanged is not verified.
 - The proxy is a listening surface in the worker, reached only through the [guard](claude-code-jobs.md#the-network).

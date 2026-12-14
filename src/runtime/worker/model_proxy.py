@@ -30,10 +30,11 @@ import logging
 import math
 import multiprocessing
 import re
+import resource
 import secrets
 import socket
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
-from concurrent.futures import Executor, ProcessPoolExecutor
+from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
@@ -102,9 +103,17 @@ EDIT_PREFIX = "clear_"
 MAX_NUMBER_LENGTH = 100
 # The deepest a request body may nest, in objects and arrays anywhere.
 MAX_DEPTH = 32
-# Processes that check request bodies, for all claims of the worker. A
-# claim has at most IN_FLIGHT checks running at once.
+# Processes that check request bodies, for all claims of the worker: a
+# claim's IN_FLIGHT model calls and its runtime tool calls. At most
+# CHECK_PROCESSES x CHECK_MEMORY, 3.5 GiB, of data at once.
 CHECK_PROCESSES = 4
+# The data of each check process, the whole process: its heap and private
+# mappings, about 100 MiB of them idle. Its stack keeps its own limit. The
+# widest valid body at MAX_BODY, U+007F (each sent upstream as a six-byte
+# escape) with one four-byte character, needed 698 MiB in the worker image,
+# so the limit is 28 percent over it; one of real shape, images and text,
+# 296 MiB. One of many small nested values needs about 1.7 GiB: its check fails.
+CHECK_MEMORY = 896 * MIB
 # Calls of one claim at once. The coding agent makes one or two.
 IN_FLIGHT = 2
 # The largest answer read, and the largest error body passed on.
@@ -177,6 +186,7 @@ UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=None)
 BUDGET_TEXT = "the job's token budget has no room for this call"
 DEADLINE_TEXT = "the job is past its deadline"
 CANCEL_TEXT = "the job was cancelled"
+CHECK_NOT_STARTED = "the worker could not check the request body"
 
 
 class Refused(Exception):
@@ -417,16 +427,45 @@ def _ready() -> bool:
     return True
 
 
-def check_processes() -> ProcessPoolExecutor:
-    """The processes that check request bodies.
+def _raised_here(done: Future[Any]) -> bool:
+    """Whether a check's error was raised in the worker's own process.
+
+    An error the check process sends back, or its end, arrives rebuilt and
+    never raised: it has no traceback. One raised in the worker (pickling the
+    body to send it, for one) has. Read when the future is set.
+    """
+    if done.cancelled():
+        return False
+    error = done.exception()
+    return error is not None and error.__traceback__ is not None
+
+
+def _limit_memory() -> None:
+    """Hold a check process's data to CHECK_MEMORY: past it, an allocation fails.
+
+    No core file either: a process that ends writes none of the body it held.
+    """
+    resource.setrlimit(resource.RLIMIT_DATA, (CHECK_MEMORY, CHECK_MEMORY))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def check_processes(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
+    """The processes that check request bodies, each held to CHECK_MEMORY of data.
+
+    Each runs one check and is replaced: a check that failed leaves no
+    process with less room. The cost is a fork of the fork server per check,
+    with this module already imported.
 
     Started by `forkserver`: a fork of the worker would copy its event loop,
     its threads and their locks in whatever state they are in. The server
     imports this module once, and each process is a fork of that server.
+    The worker runs as a module, so its main module is not imported again.
     """
     context = multiprocessing.get_context("forkserver")
     context.set_forkserver_preload([__name__])
-    return ProcessPoolExecutor(CHECK_PROCESSES, mp_context=context)
+    return ProcessPoolExecutor(
+        processes, mp_context=context, initializer=_limit_memory, max_tasks_per_child=1
+    )
 
 
 def _context_edits(management: Any) -> None:
@@ -1138,7 +1177,10 @@ class ModelProxy:
         self.claims.pop(state.token, None)
 
     async def ready(self) -> None:
-        """Start the check processes, before the first call needs them."""
+        """Start the fork server, which imports this module, before the first call.
+
+        Each of these checks uses up a process; a call's check forks its own.
+        """
         started = [self.checks.submit(_ready) for _ in range(CHECK_PROCESSES)]
         await asyncio.gather(*(asyncio.wrap_future(each) for each in started))
 
@@ -1262,9 +1304,13 @@ class ModelProxy:
         await self._relay(call, send)
 
     async def _check(self, state: ClaimState, call: Call, raw: bytes) -> Checked:
-        """`check_body` in a check process. Raises Refused: any error is a counted 400.
+        """`check_body` in a check process. Raises Refused.
 
-        The check goes on when the client goes away, and holds the call's slot.
+        Any error that comes back from the check process, or its end, is a
+        counted 400. An error of the worker's own, while it starts the check
+        or sends the body, is a 503, not counted: the coding agent may send
+        the call again. The check goes on when the client goes away, and
+        holds the call's slot.
         """
         result: Checked | tuple[str, str]
         pool = self.checks
@@ -1274,16 +1320,36 @@ class ModelProxy:
             except BrokenProcessPool:
                 pool = self._rebuilt(pool)
                 work = pool.submit(_check, raw, state.model)
-            call.check = asyncio.wrap_future(work)
-            try:
-                result = await asyncio.shield(call.check)
-            except asyncio.CancelledError:
-                work.cancel()
-                raise
+        except Exception as error:
+            # The body may be queued in the pool before the error: it goes with
+            # its pool, so that no check runs for it once the slot is free.
+            self._rebuilt_or_logged(state, pool)
+            raise self._not_checked(state, error) from None
+        worker_error: list[bool] = []
+        # Before the future is wrapped, so before anything here raises its error.
+        work.add_done_callback(lambda done: worker_error.append(_raised_here(done)))
+        call.check = asyncio.wrap_future(work)
+        try:
+            result = await asyncio.shield(call.check)
+        except asyncio.CancelledError:
+            work.cancel()
+            raise
         except BrokenProcessPool:
             # A check process died: the pool is made anew for the next call.
-            self._rebuilt(pool)
             result = ("failed", "BrokenProcessPool")
+            self._rebuilt_or_logged(state, pool)
+        except Exception as error:
+            if any(worker_error):
+                raise self._not_checked(state, error) from None
+            # Raised in the check process outside `check_body`: out of memory
+            # while sending the checked body back, for one.
+            result = ("failed", type(error).__name__)
+        finally:
+            if call.check.done():
+                # A failed check's error holds this frame, and so the body:
+                # dropped at once, not when the cyclic collector runs.
+                call.check = None
+                del work
         if isinstance(result, Checked):
             return result
         outcome, text = result
@@ -1294,6 +1360,25 @@ class ModelProxy:
             extra={"job_id": state.running.job.id, "error_type": text},
         )
         raise _invalid("the request body could not be checked")
+
+    def _not_checked(self, state: ClaimState, error: Exception) -> Refused:
+        """The worker's own error before the body reached a check process: a 503."""
+        log.error(
+            "model call body check not started",
+            extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
+        )
+        return Refused(503, "api_error", CHECK_NOT_STARTED, counted=False)
+
+    def _rebuilt_or_logged(self, state: ClaimState, broken: Executor) -> None:
+        """A new pool in place of `broken`. A failure is the worker's, logged: the next
+        call tries again."""
+        try:
+            self._rebuilt(broken)
+        except Exception as error:
+            log.error(
+                "model call check processes not rebuilt",
+                extra={"job_id": state.running.job.id, "error_type": type(error).__name__},
+            )
 
     async def off_loop[T](self, work: Callable[..., T], *args: Any) -> T:
         """`work(*args)` in a check process, off the event loop. Raises BrokenProcessPool.
@@ -1319,8 +1404,9 @@ class ModelProxy:
     def _rebuilt(self, broken: Executor) -> Executor:
         """A new pool in place of `broken`, once; a given pool is kept."""
         if self._own_checks and self.checks is broken:
-            self.checks = check_processes()
+            # Shut first: a body queued in it and not yet sent is cancelled.
             broken.shutdown(wait=False, cancel_futures=True)
+            self.checks = check_processes()
         return self.checks
 
     async def _reserve(
@@ -1831,13 +1917,16 @@ def bind(address: IPv4Address, port: int) -> socket.socket:
 
 
 async def start(server: Server, sock: socket.socket) -> asyncio.Task[None]:
-    """Serve on `sock`. Returns the serving task once the server listens."""
+    """Serve on `sock`. Returns the serving task once the server listens, logged with
+    its address and port: the server itself logs errors only."""
     serving = asyncio.create_task(server.serve(sockets=[sock]))
     while not server.started:
         if serving.done():
             serving.result()
             raise RuntimeError("the model proxy did not start")
         await asyncio.sleep(0.01)
+    address, port = sock.getsockname()[:2]
+    log.info("model proxy listening", extra={"address": address, "port": port})
     return serving
 
 
@@ -1850,8 +1939,12 @@ async def watch(serving: asyncio.Task[None], working: asyncio.Future[Any]) -> No
 
 
 async def shut(server: Server, serving: asyncio.Task[None]) -> None:
-    """Stop serving: open connections get MODEL_PROXY_SHUTDOWN_SECONDS, then a cancel."""
+    """Stop serving: open connections get MODEL_PROXY_SHUTDOWN_SECONDS, then a cancel.
+
+    Logged once the server has ended.
+    """
     server.should_exit = True
     await asyncio.wait({serving}, timeout=MODEL_PROXY_SHUTDOWN_SECONDS + 1)
     serving.cancel()
     await asyncio.gather(serving, return_exceptions=True)
+    log.info("model proxy stopped")
