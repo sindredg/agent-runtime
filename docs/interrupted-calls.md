@@ -111,11 +111,33 @@ still arrive
 connection breaks, the tracker answers with a 5xx, or the answer is not an
 issue. A 4xx is a refusal and is reported as it is.
 
+Each answer is asked uncompressed and read up to its bound: a list page
+4 MiB, any other answer 128 KiB. An answer of another status than the one
+wanted is not read.
+
+One over its bound, sent compressed, or not whole within 10 s of its
+request is not an issue; in the lookup it cannot tell, and logs `tracker
+answer refused`.
+
+A body over 65,536 bytes as JSON, each control character counted as 6, is
+refused and nothing is sent. A page of 50 issues the tool opened then reads
+(3.6 MB at most on Gitea 28.4.0). A longer page answers "cannot tell" in
+every lookup that reaches it ([Known limits](limits.md#tool-calls)).
+
 | The lookup finds | The result |
 |---|---|
 | The issue | Says the issue was created |
 | Nothing, or gets no clear answer | An error that says the issue may exist |
 
 The model is then not told that a call failed which went through. The
-request that opens the issue has 10 s in all. Each request of the lookup has
-10 s for each connect, write and read, with no limit on the whole.
+result repeats the call's own title, cut after 256 characters.
+
+The request that opens the issue, its whole answer included, has 10 s.
+Each step of the lookup, a connect, a write or a wait for bytes of the
+head or the body, has 10 s. A lookup answer must end within 10 s of its
+request, looked at from its first body byte to the end of its stream.
+
+A step that waits past 10 s cannot tell either, and logs no line. A
+tracker that keeps sending head lines, each within 10 s, holds the lookup
+with no limit on the whole ([Known limits](limits.md#tool-calls)). A late
+answer is never taken as an issue.

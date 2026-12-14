@@ -7,10 +7,22 @@ the lookup lists issues instead of searching (ADR 0019).
 
 The request that creates an issue goes through a client of its own, one that
 can be given up: the tool puts one deadline on the whole request (ADR 0025).
+
+Every answer is asked uncompressed and read as a stream into one buffer:
+a list page up to MAX_ANSWER bytes, any other answer up to MAX_ONE. The
+create's whole answer, headers included, is under the tool's deadline. A
+lookup answer waits at most TIMEOUT seconds for each read, and is given up
+once its body, or the end of its stream, is still to come READ_WITHIN
+seconds after the request.
+An answer of another status than the one wanted is not read. One sent
+compressed is refused before its body is read. An answer over its bound,
+late or compressed is not an issue. Redirects are not followed.
 """
 
+import json
 import socket
 import struct
+import time
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
@@ -18,8 +30,21 @@ import httpx2
 
 from runtime.config import TrackerConfig
 
-# Seconds for one request to the tracker.
+# Seconds of the lookup's client for each step of a request: the connect,
+# each write, and each wait for bytes of the answer, its headers included.
 TIMEOUT = 10.0
+# Bytes of one list page. A page of Gitea's list holds 50 issues with their
+# whole bodies: 50 that `create_issue` opened fit, each body at most its
+# MAX_BODY, with room for Gitea's other fields.
+MAX_ANSWER = 4 * 1024 * 1024
+# Bytes of any other answer: the token's user, or one issue.
+MAX_ONE = 128 * 1024
+# Seconds to read one answer's body to the end of its stream, counted from
+# before its request is sent. Looked at as each chunk arrives, and at the end.
+READ_WITHIN = TIMEOUT
+# Asked of every answer: a compressed chunk can grow far past MAX_ANSWER
+# when it is decoded.
+UNCOMPRESSED = {"Accept-Encoding": "identity"}
 
 # What replaces the network in tests. It serves both kinds of client.
 type Network = httpx2.MockTransport
@@ -59,6 +84,111 @@ class Unclear(Exception):
     """The tracker's answer does not say whether the issue exists."""
 
 
+class TooLong(ValueError):
+    """An answer over its bound: read no further, and not an issue."""
+
+
+class TooSlow(ValueError):
+    """An answer's body or its end still to come READ_WITHIN seconds after the request."""
+
+
+class Encoded(ValueError):
+    """An answer sent compressed although asked uncompressed: its body unread."""
+
+
+@dataclass(frozen=True, slots=True)
+class Answer:
+    """The status, headers and body of one answer: in full within its bound, or unread."""
+
+    status_code: int
+    headers: httpx2.Headers
+    content: bytes
+
+    def json(self) -> Any:
+        """The body as JSON. Raises ValueError."""
+        return json.loads(self.content)
+
+
+class _Body:
+    """One answer's bytes, in one buffer. Raises TooLong past `limit`, TooSlow past the time."""
+
+    def __init__(self, limit: int, started: float) -> None:
+        # One buffer, not a list of chunks: an answer sent a byte at a time
+        # holds its bytes, not an object per byte.
+        self.buffer = bytearray()
+        self.limit = limit
+        self.deadline = started + READ_WITHIN
+
+    def add(self, chunk: bytes) -> None:
+        if len(self.buffer) + len(chunk) > self.limit:
+            raise TooLong(f"an answer over {self.limit} bytes")
+        self.buffer += chunk
+        self._in_time()
+
+    def answer(self, response: httpx2.Response) -> Answer:
+        """The whole answer, once its stream has ended. Raises TooSlow if it ended late.
+
+        The end, a last chunk, trailers or the close, can come long after
+        the last byte of the body.
+        """
+        self._in_time()
+        return Answer(response.status_code, response.headers, bytes(self.buffer))
+
+    def _in_time(self) -> None:
+        if time.monotonic() > self.deadline:
+            raise TooSlow(f"an answer not read within {READ_WITHIN:g} s")
+
+
+def _unread(response: httpx2.Response, wanted: int) -> Answer | None:
+    """The answer, unread, when its status is not `wanted`. Raises Encoded for a compressed one.
+
+    The status alone says what such an answer means: its body is not needed.
+    """
+    if response.status_code != wanted:
+        return Answer(response.status_code, response.headers, b"")
+    if response.headers.get("Content-Encoding", "identity").strip().lower() != "identity":
+        raise Encoded("an answer sent compressed")
+    return None
+
+
+def read(
+    http: httpx2.Client, method: str, url: str, *, wanted: int, limit: int = MAX_ONE, **sent: Any
+) -> Answer:
+    """Send one request and read its answer. Raises TooLong, TooSlow, Encoded.
+
+    An answer with the status `wanted` is read up to `limit` bytes; any
+    other is not read.
+    """
+    started = time.monotonic()
+    with http.stream(method, url, **sent) as response:
+        if (unread := _unread(response, wanted)) is not None:
+            return unread
+        body = _Body(limit, started)
+        for chunk in response.iter_bytes():
+            body.add(chunk)
+        return body.answer(response)
+
+
+async def read_async(
+    http: httpx2.AsyncClient,
+    method: str,
+    url: str,
+    *,
+    wanted: int,
+    limit: int = MAX_ONE,
+    **sent: Any,
+) -> Answer:
+    """`read` for the client that sends the issue."""
+    started = time.monotonic()
+    async with http.stream(method, url, **sent) as response:
+        if (unread := _unread(response, wanted)) is not None:
+            return unread
+        body = _Body(limit, started)
+        async for chunk in response.aiter_bytes():
+            body.add(chunk)
+        return body.answer(response)
+
+
 # The largest issue number taken from a tracker: Gitea's is a 64-bit integer.
 MAX_ISSUE_NUMBER = 2**63 - 1
 
@@ -76,12 +206,13 @@ class Tracker(Protocol):
         self, http: httpx2.AsyncClient, title: str, body: str, operation_id: str
     ) -> Issue:
         """Open the issue. Raises `Refused`, `httpx2.HTTPError`, `OSError` (a TLS error), or
-        on a malformed answer `httpx2.InvalidURL`, `ValueError`, `LookupError` or `TypeError`."""
+        on a malformed answer `httpx2.InvalidURL`, `ValueError` (`TooLong`, `TooSlow` and
+        `Encoded` too), `LookupError` or `TypeError`."""
         ...
 
     def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
         """The issue of this operation id, or None after a clear answer without one.
-        Raises `Unclear` or `httpx2.HTTPError` otherwise."""
+        Raises `Unclear`, `TooLong`, `TooSlow`, `Encoded` or `httpx2.HTTPError` otherwise."""
         ...
 
 
@@ -106,19 +237,33 @@ class FakeTracker:
     url: str
 
     def client(self, transport: Network | None) -> httpx2.Client:
-        return httpx2.Client(base_url=self.url, timeout=TIMEOUT, transport=transport)
+        return httpx2.Client(
+            base_url=self.url,
+            headers=UNCOMPRESSED,
+            timeout=TIMEOUT,
+            follow_redirects=False,
+            transport=transport,
+        )
 
     def sender(self, transport: Network | None) -> httpx2.AsyncClient:
         # No timeout per step: the tool's one deadline covers the whole request.
         return httpx2.AsyncClient(
-            base_url=self.url, timeout=None, transport=given_up_at_once(transport)
+            base_url=self.url,
+            headers=UNCOMPRESSED,
+            timeout=None,
+            follow_redirects=False,
+            transport=given_up_at_once(transport),
         )
 
     async def create(
         self, http: httpx2.AsyncClient, title: str, body: str, operation_id: str
     ) -> Issue:
-        response = await http.post(
-            "/issues", json={"title": title, "body": body, "operation_id": operation_id}
+        response = await read_async(
+            http,
+            "POST",
+            "/issues",
+            wanted=201,
+            json={"title": title, "body": body, "operation_id": operation_id},
         )
         if response.status_code != 201:
             raise Refused(response.status_code)
@@ -127,7 +272,14 @@ class FakeTracker:
     def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
         # This tracker shows an issue as soon as it has created it, which is
         # what makes an empty answer a clear no.
-        response = http.get("/issues", params={"operation_id": operation_id})
+        response = read(
+            http,
+            "GET",
+            "/issues",
+            wanted=200,
+            limit=MAX_ANSWER,
+            params={"operation_id": operation_id},
+        )
         if response.status_code != 200:
             raise Unclear(f"the tracker answered {response.status_code}")
         try:
@@ -173,7 +325,7 @@ def _number(entry: Any) -> int:
     return number
 
 
-def _count(response: httpx2.Response) -> int:
+def _count(response: Answer) -> int:
     """Gitea's count of all issues the list holds, from `X-Total-Count`."""
     text = response.headers.get("X-Total-Count", "")
     if not (text.isascii() and text.isdigit()):
@@ -191,13 +343,18 @@ class GiteaTracker:
     token: str = field(repr=False)
 
     def _headers(self) -> dict[str, str]:
-        return {"Authorization": f"token {self.token}", "Accept": "application/json"}
+        return {
+            "Authorization": f"token {self.token}",
+            "Accept": "application/json",
+            **UNCOMPRESSED,
+        }
 
     def client(self, transport: Network | None) -> httpx2.Client:
         return httpx2.Client(
             base_url=f"{self.url}/api/v1",
             headers=self._headers(),
             timeout=TIMEOUT,
+            follow_redirects=False,
             transport=transport,
         )
 
@@ -206,14 +363,18 @@ class GiteaTracker:
             base_url=f"{self.url}/api/v1",
             headers=self._headers(),
             timeout=None,
+            follow_redirects=False,
             transport=given_up_at_once(transport),
         )
 
     async def create(
         self, http: httpx2.AsyncClient, title: str, body: str, operation_id: str
     ) -> Issue:
-        response = await http.post(
+        response = await read_async(
+            http,
+            "POST",
             f"/repos/{self.repo}/issues",
+            wanted=201,
             json={"title": title, "body": marked(body, operation_id)},
         )
         if response.status_code != 201:
@@ -256,7 +417,7 @@ class GiteaTracker:
 
     def _user(self, http: httpx2.Client) -> str:
         """The name of the user the token belongs to."""
-        response = http.get("/user")
+        response = read(http, "GET", "/user", wanted=200)
         if response.status_code != 200:
             raise Unclear(f"the tracker answered {response.status_code} for the token's user")
         login = response.json()["login"]
@@ -265,8 +426,12 @@ class GiteaTracker:
         return login
 
     def _page(self, http: httpx2.Client, user: str, page: int) -> tuple[list[Any], int]:
-        response = http.get(
+        response = read(
+            http,
+            "GET",
             f"/repos/{self.repo}/issues",
+            wanted=200,
+            limit=MAX_ANSWER,
             params={
                 "state": "all",
                 "type": "issues",

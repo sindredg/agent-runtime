@@ -16,6 +16,8 @@ before it asks the tracker (ADR 0025).
 """
 
 import asyncio
+import json
+import logging
 import re
 import time
 from collections.abc import Mapping
@@ -24,7 +26,18 @@ import httpx2
 
 from runtime.config import TrackerConfig
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
-from runtime.tools.trackers import Issue, Network, Refused, Tracker, tracker_for
+from runtime.tools.trackers import (
+    Encoded,
+    Issue,
+    Network,
+    Refused,
+    TooLong,
+    TooSlow,
+    Tracker,
+    tracker_for,
+)
+
+log = logging.getLogger("runtime.tools")
 
 # Seconds for the request that opens an issue: connecting, sending and the
 # answer. Counted from before the intent was written.
@@ -36,6 +49,32 @@ MARGIN = 2.0
 # The characters an operation id may have here. A tracker finds the issue by
 # the id, so an id with a space or a line break could match another call's.
 _SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+# Characters of the call's title that the result repeats. Past them it is cut.
+TITLE_IN_RESULT = 256
+# Bytes of the body as JSON, counted by `json_bytes`: the most the tool
+# sends. A lookup page of 50 issues the tool opened then fits its bound
+# (`trackers.MAX_ANSWER`), whichever way a tracker escapes a control character.
+MAX_BODY = 64 * 1024
+BODY_TEXT = (
+    f"not sent: the body is over {MAX_BODY} bytes as JSON, "
+    "each control character counted as 6; shorten it"
+)
+# Control characters that Python's encoder writes in 2 bytes, `\n` for one,
+# and other encoders as `\u000a`, in 6.
+_SHORT_ESCAPES = "\b\f\n\r\t"
+# Logged for a lookup answer that is over its bound, late or compressed.
+REFUSED_ANSWER_LINE = "tracker answer refused"
+
+
+def json_bytes(text: str) -> int:
+    """The bytes of `text` as a JSON string, without its quotes, at their most.
+
+    UTF-8, with every control character at 6 bytes. `<`, `>`, `&`, U+2028 and
+    U+2029, which some encoders escape too, count as Gitea 28.4.0 writes them,
+    measured in the lab: as they are.
+    """
+    plain = len(json.dumps(text, ensure_ascii=False).encode("utf-8", "surrogatepass")) - 2
+    return plain + 4 * sum(map(text.count, _SHORT_ESCAPES))
 
 
 def _created(issue: Issue, title: str) -> ToolResult:
@@ -43,8 +82,11 @@ def _created(issue: Issue, title: str) -> ToolResult:
 
     The number is the tracker's. The title is the call's own: whoever can
     edit the issue in the tracker would otherwise write into the model's
-    conversation, through a result nobody is asked about.
+    conversation, through a result nobody is asked about. It is cut to
+    TITLE_IN_RESULT characters, so the result stays short whatever was sent.
     """
+    if len(title) > TITLE_IN_RESULT:
+        title = f"{title[:TITLE_IN_RESULT]}..."
     return ToolResult(f"created issue {issue.number}: {title}")
 
 
@@ -70,15 +112,18 @@ def create_issue_tool(
         async with asyncio.timeout(within), tracker.sender(transport) as http:
             return await tracker.create(http, title, body, operation_id)
 
-    def sendable(call: ToolCall) -> tuple[str, str] | None:
-        """The title and body the run sends, or None for input it sends nothing for."""
+    def shaped(call: ToolCall) -> tuple[str, str] | None:
+        """The title and body, or None for input of another shape: nothing is sent for it."""
         title, body = call.input.get("title"), call.input.get("body")
         if not isinstance(title, str) or not title or not isinstance(body, str):
             return None
         return title, body
 
     def run(call: ToolCall) -> ToolResult:
-        sent = sendable(call)
+        body = call.input.get("body")
+        if isinstance(body, str) and json_bytes(body) > MAX_BODY:
+            return ToolResult(BODY_TEXT, is_error=True)
+        sent = shaped(call)
         if sent is None:
             return ToolResult(
                 "input must have a non-empty string `title` and a string `body`", True
@@ -112,7 +157,7 @@ def create_issue_tool(
             return look_up(call, f"the tracker could not be reached: {type(error).__name__}")
         except (
             httpx2.InvalidURL,  # A redirect in the answer that the client cannot read.
-            ValueError,
+            ValueError,  # TooLong, TooSlow, Encoded too: over its bound, late or compressed.
             LookupError,
             TypeError,
             ArithmeticError,
@@ -146,13 +191,17 @@ def create_issue_tool(
         try:
             with tracker.client(transport) as http:
                 found = tracker.find(http, call.operation_id)
-        except Exception:  # Any failure to ask is an unclear answer.
+        except Exception as error:  # Any failure to ask is an unclear answer.
+            if isinstance(error, TooLong | TooSlow | Encoded):
+                # The type only: nothing of the answer, and no URL.
+                log.warning(REFUSED_ANSWER_LINE, extra={"error_type": type(error).__name__})
             return CheckOutcome.UNKNOWN
         if found is None:
             return CheckOutcome.NOT_DONE
-        sent = sendable(call)
-        # The run sends nothing for such input, so an issue with this id is
-        # not this call's. A person is asked.
+        # The operation id is this call's own, so the issue is this call's
+        # whatever its body's size: a call sent before the body cap is found
+        # too. Nothing is sent for input of another shape: a person is asked.
+        sent = shaped(call)
         return CheckOutcome.UNKNOWN if sent is None else _created(found, sent[0])
 
     return Tool(
@@ -162,7 +211,8 @@ def create_issue_tool(
             "type": "object",
             "properties": {
                 "title": {"type": "string", "description": "One line that names the problem"},
-                "body": {"type": "string", "description": "The evidence, for example log lines"},
+                # The long job's windows count the request's bytes: keep this length.
+                "body": {"type": "string", "description": "Evidence, at most 65,536 JSON bytes"},
             },
             "required": ["title", "body"],
             "additionalProperties": False,
