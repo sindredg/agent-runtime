@@ -306,7 +306,11 @@ HELD_AT_MOST = 2 * 1024 * 1024
 
 
 @pytest.mark.parametrize("which", ["sync", "async"])
-def test_an_answer_in_two_byte_chunks_holds_about_its_bytes(which: str) -> None:
+def test_an_answer_in_two_byte_chunks_holds_about_its_bytes(
+    which: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # This test guards memory, not time: the time bound has its own tests.
+    monkeypatch.setattr(trackers, "READ_WITHIN", 600.0)
     body = b"x" * SMALL_CHUNKS
     stream = Dripped(body, 2)
     tracemalloc.start()
