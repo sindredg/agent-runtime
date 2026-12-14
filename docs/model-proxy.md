@@ -130,7 +130,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 `tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5. At `e12d881` all passed on x86-64 in [CI run 47928272853](https://github.com/sindredg/agent-runtime/actions/runs/47928272853).
 
-- Over the budget: the fake's tokens within it and equal to `tokens_used`; no refused call sent again with a changed `max_tokens`; the job failed.
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; none of the 5 calls read after the refusal sent again with a changed `max_tokens`; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
 - A worker killed mid-call: the next claim counts the call it never answered.
 - An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
@@ -142,7 +142,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
   claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
-- The coding agent may send a call refused for the budget again. The next 5 calls are read, checked and logged; later ones get the 400 unread, unlogged.
+- The coding agent may send a call refused for the budget again. The next 5 calls, whatever their outcome, are read and checked; later ones get the 400 unread, unlogged.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
