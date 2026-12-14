@@ -357,7 +357,12 @@ CHANGED_SIGNATURES = (
 # The intent written before a tool call runs, removed.
 INTENT_WRITE_OFF = Edit(
     AGENT,
-    "    await writer.append(StepKind.TOOL_INTENT, intent)\n",
+    "    written = await writer.append(StepKind.TOOL_INTENT, intent)\n"
+    "    # For a lookup the run makes itself, after an unclear answer. The intent's\n"
+    "    # time was the database's after `started`: one reading of its clock.\n"
+    "    call = dataclasses.replace(\n"
+    "        call, intent_at=written.created_at, db_clock=(written.created_at, started)\n"
+    "    )\n",
     "    pass  # switched off: no intent\n",
 )
 AFTER_TOOL_RAN = (

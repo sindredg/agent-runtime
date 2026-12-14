@@ -40,7 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from runtime.failpoints import Failpoints
-from runtime.store.clock import seconds_until
+from runtime.store.clock import database_now, seconds_until
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
@@ -469,9 +469,16 @@ class RuntimeTools:
         if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         running.lease.check()
+        # The check asks about the latest run: the time of its intent, and the
+        # database's time now, to check another system's clock by.
+        before = time.monotonic()
+        now = await stored(database_now(running.writer.engine))
+        checked = dataclasses.replace(
+            request, intent_at=entry.intent.created_at, db_clock=(now, before)
+        )
         # The check runs on in its thread after a halt; it only asks.
         _, found = await race(
-            asyncio.to_thread(decide, tool, request, approved=False),
+            asyncio.to_thread(decide, tool, checked, approved=False),
             lease=running.lease,
             halt=running.halt,
         )
@@ -528,8 +535,9 @@ class RuntimeTools:
         claim.take()
         running.lease.check()
         # Read before the write: a takeover counts its wait from the intent.
-        request = dataclasses.replace(request, started=time.monotonic())
-        await claim.write(
+        started = time.monotonic()
+        request = dataclasses.replace(request, started=started)
+        written = await claim.write(
             StepKind.TOOL_INTENT,
             {
                 "operation_id": call.operation_id,
@@ -537,6 +545,11 @@ class RuntimeTools:
                 "input": call.input,
                 "ends_within": tool.ends_within,
             },
+        )
+        # For a lookup the run makes itself, after an unclear answer. The intent's
+        # time was the database's after `started`: one reading of its clock.
+        request = dataclasses.replace(
+            request, intent_at=written.created_at, db_clock=(written.created_at, started)
         )
         takeovers = running.job.takeovers
         claim.failpoints.hit("after_tool_intent", takeovers=takeovers, tool=call.name)

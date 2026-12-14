@@ -3,7 +3,8 @@
 Each tracker can create an issue that carries the call's operation id, and
 find that issue again by the id. The fake tracker stores the id as a field.
 Gitea has no such field, so the id goes into the issue's last body line, and
-the lookup lists issues instead of searching (ADR 0019).
+the lookup lists issues instead of searching (ADR 0019): those updated since
+shortly before the call's intent, when the call has one (ADR 0054).
 
 The request that creates an issue goes through a client of its own, one that
 can be given up: the tool puts one deadline on the whole request (ADR 0025).
@@ -24,6 +25,8 @@ import socket
 import struct
 import time
 from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from email.utils import parsedate_to_datetime
 from typing import Any, Protocol
 
 import httpx2
@@ -210,9 +213,20 @@ class Tracker(Protocol):
         `Encoded` too), `LookupError` or `TypeError`."""
         ...
 
-    def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
+    def find(
+        self,
+        http: httpx2.Client,
+        operation_id: str,
+        since: datetime | None = None,
+        clock: tuple[datetime, float] | None = None,
+    ) -> Issue | None:
         """The issue of this operation id, or None after a clear answer without one.
-        Raises `Unclear`, `TooLong`, `TooSlow`, `Encoded` or `httpx2.HTTPError` otherwise."""
+        Raises `Unclear`, `TooLong`, `TooSlow`, `Encoded` or `httpx2.HTTPError` otherwise.
+
+        `since`: the issue was opened at or after this time, if at all. A
+        tracker may use it to read less. None: at any time. `clock`: a reading
+        of the database clock (`ToolCall.db_clock`), to check the tracker's
+        clock against."""
         ...
 
 
@@ -269,9 +283,16 @@ class FakeTracker:
             raise Refused(response.status_code)
         return _issue(response.json(), "id")
 
-    def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
-        # This tracker shows an issue as soon as it has created it, which is
-        # what makes an empty answer a clear no.
+    def find(
+        self,
+        http: httpx2.Client,
+        operation_id: str,
+        since: datetime | None = None,
+        clock: tuple[datetime, float] | None = None,
+    ) -> Issue | None:
+        # Looked up by the operation id: `since` and `clock` are not needed. This tracker
+        # shows an issue as soon as it has created it, which is what makes an
+        # empty answer a clear no.
         response = read(
             http,
             "GET",
@@ -297,6 +318,18 @@ MARKER = "agent-runtime operation-id: "
 # is unknown.
 PAGE = 50
 MAX_PAGES = 20
+# Taken off the intent's time before the lookup asks Gitea for the issues
+# updated since then. The intent's time is the database's clock, Gitea
+# stamps the issue with its own: this covers the skew between them. A
+# Gitea clock more than this behind when it stamped the issue misses it, and
+# the call runs again (ADR 0054).
+SINCE_MARGIN = timedelta(minutes=15)
+# How far Gitea's clock may be behind the database's when the lookup uses
+# `since`. Further behind, the answer is unknown: an issue it stamps could
+# fall out of the window. Well inside SINCE_MARGIN, so an issue is missed
+# only when the skew was larger at its stamp and has shrunk by more than 10
+# minutes by the lookup.
+MAX_SKEW = timedelta(minutes=5)
 
 
 def marked(body: str, operation_id: str) -> str:
@@ -323,6 +356,36 @@ def _number(entry: Any) -> int:
     if not 0 < number <= MAX_ISSUE_NUMBER:
         raise Unclear("an entry's issue number is out of range")
     return number
+
+
+def since_text(at: datetime) -> str:
+    """A time as Gitea's `since` takes it: RFC 3339 in UTC, in whole seconds.
+
+    The fraction is cut, so the list can only start earlier. Gitea 28.4.0
+    keeps whole seconds and lists an issue updated at `since` itself.
+    """
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _in_step(date: str | None, clock: tuple[datetime, float] | None) -> None:
+    """Raises `Unclear` unless Gitea's `Date` is at most MAX_SKEW behind the database's time.
+
+    The database's time now is taken as the reading plus the monotonic time
+    since: at least the true time, so Gitea can only look further behind.
+    Gitea ahead only widens the window, and is not checked.
+    """
+    if clock is None:
+        raise Unclear("no database time to compare Gitea's clock with")
+    try:
+        gitea_now = parsedate_to_datetime(date or "")
+    except (TypeError, ValueError, IndexError, OverflowError) as error:
+        raise Unclear("Gitea's answer has no readable Date") from error
+    if gitea_now.tzinfo is None:
+        raise Unclear("Gitea's Date has no time zone")
+    read_at, read_on = clock
+    database_now = read_at + timedelta(seconds=time.monotonic() - read_on)
+    if database_now - gitea_now > MAX_SKEW:
+        raise Unclear("Gitea's clock is behind the database's")
 
 
 def _count(response: Answer) -> int:
@@ -381,23 +444,42 @@ class GiteaTracker:
             raise Refused(response.status_code)
         return _issue(response.json(), "number")
 
-    def find(self, http: httpx2.Client, operation_id: str) -> Issue | None:
-        """Read every page of the token's user's issues. Not found only after the whole list.
+    def find(
+        self,
+        http: httpx2.Client,
+        operation_id: str,
+        since: datetime | None = None,
+        clock: tuple[datetime, float] | None = None,
+    ) -> Issue | None:
+        """Read every page of the token's user's issues, those of the window when `since` is given.
+
+        Not found only after the whole list.
 
         Gitea's search goes through a full-text index, which can lag behind
         and does not match an operation id exactly. A plain list reads the
         database. The user comes from the token, so the list holds the
         issues this tool opened, whatever the settings say.
+
+        With `since`, only the issues updated since then: Gitea filters by
+        update time, and an issue is updated when it is opened. So the
+        MAX_PAGES bound counts the issues of that window, not all the user's.
+        Gitea stamps the issue by its own clock, so that clock is checked
+        first against `clock`, the database's.
         """
-        user = self._user(http)
+        user, date = self._user(http)
+        if since is not None:
+            _in_step(date, clock)
+        after = None if since is None else since_text(since)
         # Issue numbers, not entries: an issue listed on two pages would
         # otherwise stand in for one that was never listed (issue 126).
         seen: set[int] = set()
         first_total = None
         for page in range(1, MAX_PAGES + 1):
-            entries, total = self._page(http, user, page)
+            entries, total = self._page(http, user, page, after)
             # A deletion while the list is read moves issues up past the
             # page being read. It also lowers the count, which is how it shows.
+            # Under `since`, an edit or a comment adds the issue to the list,
+            # and raises the count.
             if first_total is not None and total != first_total:
                 raise Unclear(f"the count changed from {first_total} to {total} during the list")
             first_total = total
@@ -415,30 +497,31 @@ class GiteaTracker:
                 return None
         raise Unclear(f"more than {MAX_PAGES * PAGE} issues by {user}")
 
-    def _user(self, http: httpx2.Client) -> str:
-        """The name of the user the token belongs to."""
+    def _user(self, http: httpx2.Client) -> tuple[str, str | None]:
+        """The name of the user the token belongs to, and the answer's `Date`."""
         response = read(http, "GET", "/user", wanted=200)
         if response.status_code != 200:
             raise Unclear(f"the tracker answered {response.status_code} for the token's user")
         login = response.json()["login"]
         if not isinstance(login, str) or not login:
             raise Unclear("the token's user has no name")
-        return login
+        return login, response.headers.get("Date")
 
-    def _page(self, http: httpx2.Client, user: str, page: int) -> tuple[list[Any], int]:
+    def _page(
+        self, http: httpx2.Client, user: str, page: int, since: str | None
+    ) -> tuple[list[Any], int]:
+        params: dict[str, str | int] = {
+            "state": "all",
+            "type": "issues",
+            "created_by": user,
+            "limit": PAGE,
+            "page": page,
+        }
+        if since is not None:
+            # X-Total-Count then counts the filtered list (Gitea 28.4.0).
+            params["since"] = since
         response = read(
-            http,
-            "GET",
-            f"/repos/{self.repo}/issues",
-            wanted=200,
-            limit=MAX_ANSWER,
-            params={
-                "state": "all",
-                "type": "issues",
-                "created_by": user,
-                "limit": PAGE,
-                "page": page,
-            },
+            http, "GET", f"/repos/{self.repo}/issues", wanted=200, limit=MAX_ANSWER, params=params
         )
         if response.status_code != 200:
             raise Unclear(f"the tracker answered {response.status_code}")

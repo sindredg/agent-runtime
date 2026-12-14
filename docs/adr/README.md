@@ -33,7 +33,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0016](0016-verify-reads-the-database-not-the-api.md) | `runtime verify` reads the database, not the API | Yes |
 | [0017](0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md) | Bound the workspace walk, and state what it cannot see | Yes |
 | [0018](0018-wait-out-a-busy-provider-in-the-waiting-status.md) | Wait out a busy provider in the `waiting` status | [Yes](../backoff.md), for one worker and with no shared limiter. One point changed by [0030](0030-wait-out-a-provider-error-up-to-a-cap.md). |
-| [0019](0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md) | Find a Gitea issue by a marker line, not by search | [Yes](../lab-demo.md), in the lab demo |
+| [0019](0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md) | Find a Gitea issue by a marker line, not by search | [Yes](../lab-demo.md), in the lab demo. The list is bounded by the call's intent since [0054](0054-bound-the-gitea-lookup-by-the-calls-intent.md). |
 | [0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md) | Run recorded kill runs and API runs in a manual workflow | [Yes](../results/kill-runs.md#runs), run on the fake provider and three models |
 | [0021](0021-run-switched-off-runs-from-a-reviewed-list.md) | Run switched-off runs from a reviewed list in the Manual runs workflow | Yes, [the entries and their runs](../results/switched-off.md) |
 | [0022](0022-run-switched-off-entries-on-the-claude-api-from-the-list.md) | Run switched-off entries on the Claude API from the reviewed list | Yes, [run once](../results/kill-runs.md#with-the-stored-signature-changed) on `claude-fable-5-2` |
@@ -67,6 +67,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0051](0051-offer-runtime-tools-on-the-model-port-keyed-by-content.md) | Offer runtime tools to a `claude_code` job on its worker's model port, keyed by content. Replaces "over MCP" in 0040 and 0046; narrows 0005. | [Yes](../runtime-tools.md), for `create_issue`, tested with the real image on the fake provider. |
 | [0052](0052-push-a-workspace-as-one-commit-through-the-forges-files-api.md) | Push a `claude_code` job's workspace as one commit on a new branch through the forge's files API, and open a pull request. Adds two tools under 0051. | [Yes](../forge-tools.md), tested with the real image on the fake forge, and on Gitea in the lab. |
 | [0053](0053-cap-api-request-bodies-and-open-event-streams.md) | Cap the API's request bodies at 72 MiB and 30 s, and its open event streams at 10 under a pool of 15. Ends 0032's uncapped body. | [Yes](../api.md#refusals): the 413, the stream limit and the routes beside it on uvicorn. The 408, the single body copy and the pool's numbers by unit tests only. |
+| [0054](0054-bound-the-gitea-lookup-by-the-calls-intent.md) | List only the token user's Gitea issues updated since 15 minutes before the call's intent, after a check of Gitea's clock | The code, by unit tests. Gitea's `since` and `Date`: measured once on 28.4.0, an accepted gap. |
 
 There is no record 0024: it was withdrawn before anything was built.
 
