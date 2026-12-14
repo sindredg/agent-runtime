@@ -142,7 +142,7 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
   claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
-- The coding agent may send a call refused for the budget again. The next 5 calls, whatever their outcome, are read and checked; later ones get the 400 unread, unlogged.
+- The coding agent may send a call refused for the budget again. The next 5 calls that reach their body are read and checked; later ones get the 400 unread, unlogged.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.

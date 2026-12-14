@@ -1729,7 +1729,7 @@ def test_after_a_budget_refusal_the_next_calls_are_read_and_logged_and_later_one
     assert claim.upstream.sent == []
 
 
-def test_a_claim_refused_for_the_budget_logs_within_its_bound_and_keeps_the_budgets_error(
+def test_a_claim_refused_for_the_budget_logs_within_its_bound_and_holds_both_failures(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     """The cap's failure is set too; the budget's error decides the job's
@@ -1823,6 +1823,44 @@ def test_the_next_calls_after_a_budget_refusal_count_whatever_their_check_says(
     # The check's refusals log their line; the later ones none.
     assert len(refusal_lines(caplog)) == 1 + ENDING_READ
     assert claim.state.refusals == 1 + after
+
+
+def test_calls_refused_at_the_early_checks_after_a_budget_refusal_are_not_among_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A bad header, or a third call while IN_FLIGHT are in their check: unread, and the
+    next calls still get their ENDING_READ reads."""
+    release = threading.Event()
+    real = model_proxy.check_body
+
+    def held_check(raw: bytes, model: str) -> Any:
+        release.wait(10)
+        return real(raw, model)
+
+    monkeypatch.setattr(model_proxy, "check_body", held_check)
+    body = a_body()
+
+    async def scenario() -> tuple[list[Answered], list[Answered], Answered]:
+        claim = a_claim(Upstream(), budget=bound_of(body))
+        claim.proxy.checks = pool = ThreadPoolExecutor(IN_FLIGHT)
+        release.set()
+        await ask(claim, raw(body))
+        gate = [await ask(claim, raw(body), headers=((b"x-app", b"\x01"),)) for _ in range(3)]
+        release.clear()
+        asking = [asyncio.ensure_future(ask(claim, raw(body))) for _ in range(IN_FLIGHT)]
+        await until(lambda: claim.state.in_flight == IN_FLIGHT)
+        gate.append(await ask(claim, raw(body)))
+        release.set()
+        read = list(await asyncio.gather(*asking))
+        read += [await ask(claim, raw(body)) for _ in range(ENDING_READ - IN_FLIGHT)]
+        later = await ask(claim, raw(body))
+        pool.shutdown()
+        return gate, read, later
+
+    gate, read, later = in_loop(scenario)
+    assert [(each.status, each.read) for each in gate] == [(400, False)] * 3 + [(429, False)]
+    assert [(each.status, each.read) for each in read] == [(400, True)] * ENDING_READ
+    assert (later.status, later.error["message"], later.read) == (400, BUDGET_TEXT, False)
 
 
 def test_a_halted_claim_past_the_next_calls_gets_its_halts_answer_not_the_budgets() -> None:
@@ -2399,7 +2437,7 @@ def test_the_hundredth_counted_refusal_ends_the_claim_and_429_and_5xx_do_not_cou
         upstream = Upstream()
         claim = a_claim(upstream)
         # Checks in a thread: a check process is forked anew for each check.
-        claim.proxy.checks = ThreadPoolExecutor(1)
+        claim.proxy.checks = pool = ThreadPoolExecutor(1)
         seen: list[BaseException | None] = []
         # The proxy's own refusals.
         for _ in range(REFUSAL_CAP - 2):
@@ -2418,6 +2456,7 @@ def test_the_hundredth_counted_refusal_ends_the_claim_and_429_and_5xx_do_not_cou
         seen.append(claim.state.failure())
         await ask(claim, raw(a_body(model="claude-other")))
         seen.append(claim.state.failure())
+        pool.shutdown()
         return claim, seen
 
     claim, seen = in_loop(scenario)

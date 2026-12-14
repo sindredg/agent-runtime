@@ -126,11 +126,13 @@ PING = b'event: ping\ndata: {"type": "ping"}\n\n'
 # budget would never end a loop of them on the shared key.
 REFUSAL_CAP = 100
 REFUSAL_CAP_TEXT = f"the coding agent's calls were refused {REFUSAL_CAP} times"
-# The calls of a claim after its budget refusal that are still read, whatever
-# their outcome. Each one the check passes is logged as `claim_ending`, with its
-# digest and `max_tokens`: the evidence that no refused call is sent again with
-# another `max_tokens` (tests/integration/test_claude_code_limits.py). Each
-# later call gets the budget 400 before its body is read, counted, with no line.
+# The calls of a claim after its budget refusal that pass the early checks and
+# are still read, whatever the body check says. At most ENDING_READ calls the
+# check passes are logged as `claim_ending`, with their digest and `max_tokens`
+# (a call already past the early checks when the refusal came takes one): the
+# evidence that no refused call is sent again with another `max_tokens`
+# (tests/integration/test_claude_code_limits.py). Each later call gets the
+# budget 400 before its body is read, counted, with no line.
 ENDING_READ = 5
 # The most tokens one image costs on any model the runtime can name: the
 # high-resolution tier's 4,784 visual tokens (Claude 4.7 and later; the
@@ -779,25 +781,13 @@ class Call:
 # The line of each call the proxy refuses itself.
 REFUSED_LINE = "model call refused"
 # The line, once per claim, when its refusals stop being logged.
-UNLOGGED_LINE = "model call refusals no longer logged"
+UNLOGGED_LINE = "refusals of the claim no longer logged"
 
 
 def _log_refusal(state: ClaimState, status: int, kind: str) -> None:
-    """One line per call the proxy refuses: its job, the status and the error type sent.
-
-    At most REFUSAL_CAP lines per claim, counted or not. The first refusal
-    past them logs UNLOGGED_LINE with the job and the cap instead, and any
-    later one logs nothing: REFUSAL_CAP + 1 lines at most. Nothing of the
-    request: no body, no header. Not for an unknown token, which has no job.
-    """
-    if state.refusal_lines > REFUSAL_CAP:
-        return
-    state.refusal_lines += 1
-    job_id = state.running.job.id
-    if state.refusal_lines > REFUSAL_CAP:
-        log.info(UNLOGGED_LINE, extra={"job_id": job_id, "cap": REFUSAL_CAP})
-        return
-    log.info(REFUSED_LINE, extra={"job_id": job_id, "status": status, "error_type": kind})
+    """One REFUSED_LINE per call the proxy refuses, within the claim's bound
+    (`ClaimState.log_refusal`). Not for an unknown token, which has no job."""
+    state.log_refusal(REFUSED_LINE, status, kind)
 
 
 # Why a call was refused for the budget: it did not fit, or the claim was already ending.
@@ -835,8 +825,10 @@ class ClaimState:
         self.reserved = 0
         self.in_flight = 0
         self.refusals = 0
-        # The REFUSED_LINE and `claim_ending` lines logged.
+        # The refusal lines logged (`log_refusal`): the model calls' and the
+        # runtime tools', and the line that says the rest are not.
         self.refusal_lines = 0
+        # The `claim_ending` lines logged.
         self.ending_lines = 0
         # The calls read after the budget refusal.
         self.ending_read = 0
@@ -870,16 +862,36 @@ class ClaimState:
         """The budget refusal. The claim ends, and the job fails with `reason`.
 
         Logged once, with the digest of the refused body and the `max_tokens`
-        it asked for. Of the calls after it, the next ENDING_READ are read and
-        checked, whatever their outcome; at most ENDING_READ are logged as
-        `claim_ending` (`ending`): a coding agent that sends the call again
-        shows, and so does a changed `max_tokens`. Every later one is refused
-        before its body is read, with no line.
+        it asked for. Of the calls after it, the next ENDING_READ that pass the
+        early checks are read and checked, whatever the body check says. At
+        most ENDING_READ calls are logged as `claim_ending` (`ending`): a coding
+        agent that sends the call again shows, and so does a changed
+        `max_tokens`. Every later one is refused before its body is read, with
+        no line.
         """
         if not self.over_budget.done():
             self.over_budget.set_result(reason)
         _log_budget_refusal(self.running.job.id, BUDGET_REFUSAL, digest, max_tokens)
         return _invalid(BUDGET_TEXT)
+
+    def log_refusal(self, line: str, status: int, kind: str) -> None:
+        """Log `line` for a call refused on either port: its job, the status and the error type.
+
+        At most REFUSAL_CAP lines per claim, the model calls' and the runtime
+        tools' together. The bound counts every refusal line, counted toward
+        the cap or not, so on a long claim uncounted ones use it up too. The
+        first refusal past it logs UNLOGGED_LINE with the job and the cap, no
+        status, and any later one logs nothing: REFUSAL_CAP + 1 lines at most.
+        Nothing of the request: no body, no header.
+        """
+        if self.refusal_lines > REFUSAL_CAP:
+            return
+        self.refusal_lines += 1
+        job_id = self.running.job.id
+        if self.refusal_lines > REFUSAL_CAP:
+            log.info(UNLOGGED_LINE, extra={"job_id": job_id, "cap": REFUSAL_CAP})
+            return
+        log.info(line, extra={"job_id": job_id, "status": status, "error_type": kind})
 
     def ending(self, digest: str, max_tokens: int) -> None:
         """Log a call refused as the claim ends for the budget, while fewer than ENDING_READ are."""
