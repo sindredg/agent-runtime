@@ -1737,8 +1737,9 @@ def test_a_claim_refused_for_the_budget_logs_within_its_bound_and_keeps_the_budg
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
         claim = in_loop(scenario)
-    assert budget_lines(caplog) == ["budget"] + ["claim_ending"] * ENDING_READ
-    assert len(refusal_lines(caplog)) == 1 + ENDING_READ
+    # The bound as stated: one budget line and 5 `claim_ending` lines.
+    assert budget_lines(caplog) == ["budget"] + ["claim_ending"] * 5
+    assert len(refusal_lines(caplog)) == 1 + 5
     assert claim.state.refusals == calls
     reason = claim.state.budget_failure()
     assert reason is not None
