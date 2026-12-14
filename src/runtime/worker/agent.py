@@ -325,10 +325,14 @@ async def _next_tool_call(
             # happened stays unknown, and the result says so.
             await refuse(DENIED_RERUN)
             return None
+        # The check asks about the interrupted run: the time of its intent.
+        checked = dataclasses.replace(call, intent_at=state.interrupted_at)
         # Raced: a halt does not wait for a slow check. The check runs on in
         # its thread; it only asks, it changes nothing.
         _, found = await race(
-            asyncio.to_thread(decide, tool, call, approved=answer == "given", gated=needs_person),
+            asyncio.to_thread(
+                decide, tool, checked, approved=answer == "given", gated=needs_person
+            ),
             lease=lease,
             halt=halt,
         )
@@ -432,7 +436,9 @@ async def _next_tool_call(
     # Read before the write: a worker that takes the job over counts from
     # the intent, and the write itself can be slow.
     call = dataclasses.replace(call, started=time.monotonic())
-    await writer.append(StepKind.TOOL_INTENT, intent)
+    written = await writer.append(StepKind.TOOL_INTENT, intent)
+    # For a lookup the run makes itself, after an unclear answer.
+    call = dataclasses.replace(call, intent_at=written.created_at)
     failpoints.hit("after_tool_intent", takeovers=job.takeovers, tool=name)
     # And immediately before the run, in case the write was slow.
     lease.check()

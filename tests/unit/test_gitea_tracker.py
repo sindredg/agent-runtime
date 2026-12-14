@@ -2,11 +2,14 @@
 
 The check is the part that can open a second issue: "not done" lets an
 interrupted call run again. These tests hold it to "not done" only after a
-complete, steady list, and to "unknown" for everything else (ADR 0019).
+complete, steady list, and to "unknown" for everything else (ADR 0019). A
+call with an intent time lists only the issues updated since shortly
+before it (ADR 0054).
 """
 
 import json
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -19,18 +22,45 @@ from runtime.tools.trackers import MARKER, MAX_PAGES, PAGE, GiteaTracker, Unclea
 
 URL, REPO, BOT, TOKEN = "http://gitea.test", "lab-admin/shop", "lab-bot", "token123"
 ISSUES = f"/api/v1/repos/{REPO}/issues"
+# When the database wrote a call's intent, and Gitea's `since` for it: 15
+# minutes before, in whole seconds.
+INTENT = datetime(2026, 12, 14, 19, 17, 21, 620188, tzinfo=UTC)
+SINCE = "2026-12-14T19:02:21Z"
+# The time of issues from long before any intent of these tests.
+LONG_AGO = INTENT - timedelta(days=30)
 
 
-def call(operation_id: str = "job-1:toolu_1", body: str = "test_x failed") -> ToolCall:
-    return ToolCall(Path("unused"), {"title": "CI is red", "body": body}, operation_id, 1)
+def call(
+    operation_id: str = "job-1:toolu_1",
+    body: str = "test_x failed",
+    intent_at: datetime | None = None,
+) -> ToolCall:
+    return ToolCall(
+        Path("unused"), {"title": "CI is red", "body": body}, operation_id, 1, intent_at=intent_at
+    )
+
+
+def stamp(at: datetime) -> str:
+    """A time as Gitea writes it in an issue: UTC, whole seconds."""
+    return at.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def seconds(text: str) -> int:
+    """A time Gitea took, as it compares it: in whole seconds."""
+    return int(datetime.fromisoformat(text).timestamp())
 
 
 class Gitea:
     """Stores issues, answers a POST with 201, a list with pages and X-Total-Count,
-    and `/user` with the token's user. Names are matched without case, as Gitea does."""
+    and `/user` with the token's user. Names are matched without case, as Gitea does.
+
+    `since` lists the issues updated at or after it, and X-Total-Count counts
+    them: Gitea 28.4.0 in the lab. A time without a zone gets 422 there too."""
 
     def __init__(self) -> None:
         self.issues: list[dict[str, Any]] = []
+        # Gitea's clock: the update time of each issue added or opened.
+        self.now = LONG_AGO
         self.requests: list[httpx2.Request] = []
         # The user the token belongs to, as Gitea spells it.
         self.login = BOT
@@ -47,7 +77,7 @@ class Gitea:
         number = len(self.issues) + 1
         self.issues.append(
             {"id": 1000 + number, "number": number, "title": title, "body": body,
-             "user": {"login": author}, "pull_request": None}
+             "user": {"login": author}, "pull_request": None, "updated_at": stamp(self.now)}
         )  # fmt: skip
 
     def issue_requests(self) -> list[httpx2.Request]:
@@ -73,6 +103,11 @@ class Gitea:
             return self.page_answer[page]
         wanted = params["created_by"].lower()
         mine = [i for i in reversed(self.issues) if i["user"]["login"].lower() == wanted]
+        if "since" in params:
+            if datetime.fromisoformat(params["since"]).tzinfo is None:
+                return httpx2.Response(422, json={"message": "parsing time"})
+            since = seconds(params["since"])
+            mine = [i for i in mine if seconds(i["updated_at"]) >= since]
         answer = httpx2.Response(
             200,
             json=mine[(page - 1) * limit : page * limit],
@@ -377,3 +412,115 @@ def test_an_issue_number_out_of_range_is_an_unclear_answer(gitea: Gitea, number:
     tracker = GiteaTracker(URL, REPO, TOKEN)
     with tracker.client(httpx2.MockTransport(gitea)) as http, pytest.raises(Unclear):
         tracker.find(http, "job-1:toolu_1")
+
+
+# The window: issues updated since the intent, less the margin
+
+
+def test_a_call_with_an_intent_time_lists_issues_since_15_minutes_before_it(gitea: Gitea) -> None:
+    fill(gitea, PAGE + 1)
+    tool(gitea).check(call(intent_at=INTENT))
+    asked = [r.url.params for r in gitea.issue_requests()]
+    assert [params.get("since") for params in asked] == [SINCE]
+
+
+def test_the_since_time_is_sent_in_utc_whatever_the_intent_time_s_zone(gitea: Gitea) -> None:
+    """Gitea 28.4.0 takes any RFC 3339 offset. UTC keeps the text one shape."""
+    two_hours_east = INTENT.astimezone(timezone(timedelta(hours=2)))
+    tool(gitea).check(call(intent_at=two_hours_east))
+    assert gitea.issue_requests()[0].url.params["since"] == SINCE
+
+
+def test_a_call_without_an_intent_time_lists_all_the_user_s_issues(gitea: Gitea) -> None:
+    fill(gitea, 3)
+    assert tool(gitea).check(call()) is CheckOutcome.NOT_DONE
+    assert "since" not in gitea.issue_requests()[0].url.params
+
+
+def test_more_older_issues_than_the_page_cap_do_not_hide_the_call_s_issue(gitea: Gitea) -> None:
+    fill(gitea, MAX_PAGES * PAGE + 1)
+    gitea.now = INTENT + timedelta(seconds=2)
+    gitea.add(marked("b", "job-1:toolu_1"))
+    assert tool(gitea).check(call(intent_at=INTENT)) == ToolResult(
+        f"created issue {MAX_PAGES * PAGE + 2}: CI is red"
+    )
+    assert len(gitea.issue_requests()) == 1
+
+
+def test_a_window_without_the_issue_answers_not_done_past_the_page_cap_of_older_ones(
+    gitea: Gitea,
+) -> None:
+    fill(gitea, MAX_PAGES * PAGE + 1)
+    gitea.now = INTENT + timedelta(seconds=2)
+    gitea.add(marked("b", "job-2:toolu_1"))
+    assert tool(gitea).check(call(intent_at=INTENT)) is CheckOutcome.NOT_DONE
+    assert len(gitea.issue_requests()) == 1
+
+
+def test_an_empty_window_answers_not_done(gitea: Gitea) -> None:
+    fill(gitea, 3)
+    assert tool(gitea).check(call(intent_at=INTENT)) is CheckOutcome.NOT_DONE
+
+
+def test_more_issues_in_the_window_than_the_page_cap_is_unknown(gitea: Gitea) -> None:
+    gitea.now = INTENT
+    fill(gitea, MAX_PAGES * PAGE + 1)
+    assert tool(gitea).check(call(intent_at=INTENT)) is CheckOutcome.UNKNOWN
+    assert len(gitea.issue_requests()) == MAX_PAGES
+
+
+@pytest.mark.parametrize(
+    ("stamped", "found"),
+    [
+        # Gitea's clock 10 minutes behind the database's: inside the margin.
+        (INTENT - timedelta(minutes=10), True),
+        # At the bound: Gitea lists an issue updated at `since` itself.
+        (datetime.fromisoformat(SINCE), True),
+        # Past the bound: a clock skewed more than 15 minutes misses the issue.
+        (datetime.fromisoformat(SINCE) - timedelta(seconds=1), False),
+    ],
+    ids=["inside-the-margin", "at-the-bound", "past-the-bound"],
+)
+def test_the_margin_covers_a_tracker_clock_up_to_15_minutes_behind(
+    gitea: Gitea, stamped: datetime, found: bool
+) -> None:
+    fill(gitea, 2)
+    gitea.now = stamped
+    gitea.add(marked("b", "job-1:toolu_1"))
+    answer = tool(gitea).check(call(intent_at=INTENT))
+    assert answer == (ToolResult("created issue 3: CI is red") if found else CheckOutcome.NOT_DONE)
+
+
+def test_an_older_issue_edited_during_the_list_is_unknown(gitea: Gitea) -> None:
+    """An edit or a comment puts the issue in the window: the count rises between pages."""
+    fill(gitea, 1)
+    gitea.now = INTENT + timedelta(seconds=1)
+    fill(gitea, PAGE + 5)
+
+    def edit_the_oldest(page: int) -> None:
+        if page == 1:
+            gitea.issues[0]["updated_at"] = stamp(INTENT + timedelta(seconds=3))
+
+    gitea.after_page = edit_the_oldest
+    assert tool(gitea).check(call(intent_at=INTENT)) is CheckOutcome.UNKNOWN
+    assert len(gitea.issue_requests()) == 2
+
+
+def test_a_run_s_own_lookup_lists_the_window_too(gitea: Gitea) -> None:
+    """After a create that got no answer, with more older issues than the page cap."""
+    fill(gitea, MAX_PAGES * PAGE + 1)
+    gitea.now = INTENT + timedelta(seconds=1)
+
+    def store_then_lose_the_answer(request: httpx2.Request) -> httpx2.Response:
+        answer = gitea(request)
+        if request.method == "POST":
+            raise httpx2.ReadTimeout("slow")
+        return answer
+
+    lost = create_issue_tool(
+        GiteaTracker(URL, REPO, TOKEN), transport=httpx2.MockTransport(store_then_lose_the_answer)
+    )
+    result = lost.run(call(intent_at=INTENT))
+    assert result == ToolResult(f"created issue {MAX_PAGES * PAGE + 2}: CI is red")
+    listed = [r for r in gitea.issue_requests() if r.method == "GET"]
+    assert [r.url.params["since"] for r in listed] == [SINCE]

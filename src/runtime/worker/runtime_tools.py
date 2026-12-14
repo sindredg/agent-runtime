@@ -465,9 +465,11 @@ class RuntimeTools:
         if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         running.lease.check()
+        # The check asks about the latest run: the time of its intent.
+        checked = dataclasses.replace(request, intent_at=entry.intent.created_at)
         # The check runs on in its thread after a halt; it only asks.
         _, found = await race(
-            asyncio.to_thread(decide, tool, request, approved=False),
+            asyncio.to_thread(decide, tool, checked, approved=False),
             lease=running.lease,
             halt=running.halt,
         )
@@ -525,7 +527,7 @@ class RuntimeTools:
         running.lease.check()
         # Read before the write: a takeover counts its wait from the intent.
         request = dataclasses.replace(request, started=time.monotonic())
-        await claim.write(
+        written = await claim.write(
             StepKind.TOOL_INTENT,
             {
                 "operation_id": call.operation_id,
@@ -534,6 +536,8 @@ class RuntimeTools:
                 "ends_within": tool.ends_within,
             },
         )
+        # For a lookup the run makes itself, after an unclear answer.
+        request = dataclasses.replace(request, intent_at=written.created_at)
         takeovers = running.job.takeovers
         claim.failpoints.hit("after_tool_intent", takeovers=takeovers, tool=call.name)
         running.lease.check()

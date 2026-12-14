@@ -54,7 +54,8 @@ the system behind it whether the call already happened.
 | `crash_worker` (failure tests only) | Yes, on purpose | |
 
 The `create_issue` check answers done when the issue is found, not done on a
-clear answer with none, and unknown on anything else.
+clear answer with none, and unknown on anything else. On Gitea it reads the
+issues updated since 15 minutes before the call's intent ([ADR 0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)).
 
 ## Before the decision: a sandboxed call
 

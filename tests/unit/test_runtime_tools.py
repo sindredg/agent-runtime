@@ -980,6 +980,37 @@ def test_the_cap_counts_the_log_and_this_claims_intents(clock: Clock) -> None:
     assert claim.state.refusals == 1
 
 
+# The intent's time, for a check that asks the tracker for changes since then
+
+
+def test_the_check_of_an_interrupted_call_gets_its_intent_s_time(clock: Clock) -> None:
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> Answered:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent(), age=7200))
+        return await ask(claim, INPUT)
+
+    assert result_of(in_loop(scenario)) == ("noted, found", False)
+    ((_, checked),) = fake.checks
+    assert checked.intent_at == NOW - timedelta(seconds=7200)
+
+
+def test_a_run_gets_the_time_of_the_intent_it_wrote(clock: Clock) -> None:
+    """The run asks the tracker itself after an answer that does not say."""
+    fake = Fake()
+
+    async def scenario() -> Claim:
+        claim = a_claim(clock, fake.tool())
+        await ask(claim, INPUT)
+        return claim
+
+    claim = in_loop(scenario)
+    (written, _) = claim.writer.steps
+    assert written.kind is StepKind.TOOL_INTENT
+    (run,) = fake.runs
+    assert run.intent_at == written.created_at
+
+
 # A repeat of a call whose result was an error
 
 
