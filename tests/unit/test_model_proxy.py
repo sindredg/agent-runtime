@@ -2308,6 +2308,8 @@ def test_the_hundredth_counted_refusal_ends_the_claim_and_429_and_5xx_do_not_cou
     async def scenario() -> tuple[Claim, list[BaseException | None]]:
         upstream = Upstream()
         claim = a_claim(upstream)
+        # Checks in a thread: a check process is forked anew for each check.
+        claim.proxy.checks = ThreadPoolExecutor(1)
         seen: list[BaseException | None] = []
         # The proxy's own refusals.
         for _ in range(REFUSAL_CAP - 2):
