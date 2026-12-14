@@ -93,7 +93,9 @@ def _body(raw: bytes | None) -> Any:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="fake-receiver")
+    # No schema, Swagger UI or ReDoc page: the pages load a script from a
+    # CDN, and a script at this origin passes the Origin check.
+    app = FastAPI(title="fake-receiver", docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(AllowedHosts, hosts=HOSTS)
     arrivals: list[dict[str, Any]] = []
     queued: deque[Answer] = deque()

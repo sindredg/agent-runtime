@@ -25,9 +25,11 @@ from forge_tools.forge import (
     MARGIN,
     SENDABLE_ID,
     Forge,
+    Unclear,
     ask,
     fetch,
     same_user,
+    search,
     time_left,
     user,
 )
@@ -43,10 +45,13 @@ MAX_MESSAGE = 4_000
 SHORT_SHA = 10
 # The line before the marker: the number of files the run sent.
 FILES_LINE = "agent-runtime files: "
-# Commits of the branch the check reads: one page.
+# Commits of the branch the check reads, newest first: one page, or more when
+# the forge holds fewer on a page.
 COMMITS = 50
 _KEYS = frozenset({"branch", "message", "base"})
 _SHA = re.compile(r"[0-9a-f]{40}")
+# A commit id in a list: SHA-1 or SHA-256.
+_ID = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 _FILES = re.compile(rf"{re.escape(FILES_LINE)}([0-9]{{1,6}})")
 
 
@@ -75,6 +80,17 @@ def _sha(answer: Any) -> str:
     sha = answer["commit"]["sha"]
     if not isinstance(sha, str) or not _SHA.fullmatch(sha):
         raise ValueError("the answer has no commit id")
+    return sha
+
+
+def _id(entry: Any) -> str:
+    """A listed commit's id, the key that tells entries apart. Raises Unclear."""
+    try:
+        sha = entry["sha"]
+    except (LookupError, TypeError) as error:
+        raise Unclear("an entry is not a commit") from error
+    if not isinstance(sha, str) or not _ID.fullmatch(sha):
+        raise Unclear("a commit's id is not 40 or 64 hex characters")
     return sha
 
 
@@ -187,9 +203,9 @@ def push_tool(
 
         The branch missing: not done. Found, with a commit by the token's
         user whose message ends with this call's marker among its latest
-        COMMITS: done, with the run's result. Found without one, on a page
-        shorter than COMMITS: not done; the forge refuses the branch again
-        anyway. A full page without one, or anything else: unknown.
+        COMMITS: done, with the run's result. Found without one, all its
+        commits read: not done; the forge refuses the branch again anyway.
+        More than COMMITS without one, or anything else: unknown.
         """
         parsed = _parsed(call.input)
         if isinstance(parsed, str) or not SENDABLE_ID.fullmatch(call.operation_id):
@@ -204,39 +220,39 @@ def push_tool(
                 return CheckOutcome.NOT_DONE
             if head.status_code != 200:
                 return CheckOutcome.UNKNOWN
-            listed = await fetch(
-                http,
-                "GET",
-                f"/repos/{forge.repo}/commits",
-                params={
-                    "sha": branch,
-                    "limit": COMMITS,
-                    "page": 1,
-                    "stat": "false",
-                    "verification": "false",
-                    "files": "false",
-                },
-            )
-            if listed.status_code != 200:
-                return CheckOutcome.UNKNOWN
-            entries = listed.json()
-            if not isinstance(entries, list):
-                return CheckOutcome.UNKNOWN
-            for entry in entries:
+
+            def ours(entry: Any) -> CheckAnswer | None:
                 message = entry["commit"]["message"]
-                if not isinstance(message, str) or not marks(message, call.operation_id):
-                    continue
+                if not isinstance(message, str):
+                    # As a pull request's body: an entry it cannot read is no answer.
+                    raise Unclear("a commit's message is not text")
+                if not marks(message, call.operation_id):
+                    return None
                 if not same_user(entry, "author", login):
                     # Another user's commit with this marker is not this call's.
-                    continue
+                    return None
                 count = _count(message)
                 if count is None:
                     return CheckOutcome.UNKNOWN
                 return _pushed(count, branch, _sha({"commit": entry}))
-            if len(entries) >= COMMITS:
-                # A full page: the call's commit may be on the next one.
+
+            commits = await search(
+                http,
+                f"/repos/{forge.repo}/commits",
+                {"sha": branch, "stat": "false", "verification": "false", "files": "false"},
+                page=COMMITS,
+                most=COMMITS,
+                key=_id,
+                match=ours,
+            )
+            if commits.found is not None:
+                found: CheckAnswer = commits.found
+                return found
+            if commits.total == 0:
+                # A branch has a commit: an empty list of one is no answer.
                 return CheckOutcome.UNKNOWN
-            return CheckOutcome.NOT_DONE
+            # Not all of them read: the call's commit may be further down.
+            return CheckOutcome.NOT_DONE if commits.whole else CheckOutcome.UNKNOWN
 
         return ask(forge, transport, check_within, find)
 
