@@ -52,8 +52,9 @@ class NewIssue(BaseModel):
 
 def _json(content: Any, status: int = 200) -> Response:
     # UTF-8 with no escapes but JSON's own, as Gitea writes it: an answer of
-    # non-ASCII text is as long as the request's. Text that is not valid
-    # Unicode, which a request can carry, is written as a JSON escape.
+    # non-ASCII text is as long as the request's. The escape of text that is
+    # not valid Unicode is defensive: the request model refuses a lone
+    # surrogate (422), so no stored entry holds one.
     written = json.dumps(content, ensure_ascii=False).encode("utf-8", "backslashreplace")
     return Response(content=written, status_code=status, media_type="application/json")
 
