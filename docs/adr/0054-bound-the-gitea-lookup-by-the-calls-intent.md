@@ -2,15 +2,19 @@
 
 Status: accepted, 2026-12-14.
 
-![The check lists the token user's issues updated since the call's intent less 15 minutes. Older issues are not listed. Issues opened, edited or commented on in the window are, at most 1,000.](../diagrams/gitea-lookup-window.svg)
+![The check lists the token user's issues updated since the call's intent less 15 minutes, at most 1,000. Older issues are not listed. A Gitea clock more than 5 minutes behind the database's gives "cannot tell".](../diagrams/gitea-lookup-window.svg)
 
 ## Context
 
 The `create_issue` check on Gitea lists every issue of the token's user, 20
-pages of 50, and answers "unknown" past that ([0019](0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
+pages of 50 ([0019](0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
 Runtime tools ([0051](0051-offer-runtime-tools-on-the-model-port-keyed-by-content.md))
-let a job open up to 100 issues, so a few jobs reach 1,000. From then on no
-interrupted call is recovered.
+let a job open up to 100 issues, so a few jobs reach 1,000.
+
+Past that, an issue that exists is still found: it is the newest, on
+page 1. One never opened gives "unknown" instead of "not done", so the call
+does not run again on its own: an agent job asks a person, a `claude_code`
+call gets an error.
 
 ## Options
 
@@ -22,28 +26,26 @@ interrupted call is recovered.
 
 ## Decision
 
-- A tool call carries `intent_at`: the `created_at` of its `tool_intent`
-  step. That is the database's `now()`, the start of the writing
-  transaction, so at or before the write and the request.
-- Every check gets it: after a takeover (the interrupted intent), on the
-  runtime tools' route (the operation's latest intent), and in a run's own
-  lookup (the intent it wrote). A call without it lists everything.
+- A tool call carries `intent_at`, the `created_at` of its `tool_intent`
+  step: the database's `now()` at the start of the writing transaction, so
+  at or before the request. Each check gets it, and a run's own lookup.
 - The check sends Gitea `since` = `intent_at` less 15 minutes, in UTC and
-  whole seconds. Measured on Gitea 28.4.0: it filters by update time,
-  includes its own second, and `X-Total-Count` counts the filtered list.
-- The rest of 0019's scan stays, the 20-page cap included.
+  whole seconds. The rest of 0019's scan stays, the 20-page cap included.
+- First, the `Date` of Gitea's answer to `/user` is compared with the
+  database's time now. More than 5 minutes behind, or no readable `Date`,
+  gives "unknown". The call carries one reading of the database clock for it.
 
 ## Consequences
 
 - "Not done" now means: no issue of this call among the user's issues
   updated in the window, not in the user's whole history.
-- More than 1,000 issues updated in the window give "unknown". The window
-  also reads 15 minutes of the user's other issues.
-- An edit or a comment on any of the user's issues in the window, during
-  the scan, changes the count: "unknown". A busy tracker user gets more.
-- A Gitea clock more than 15 minutes behind the database's misses the
-  issue. The check answers "not done", and the call runs again: a second issue.
+- More than 1,000 issues in the window give "unknown". An older issue edited
+  or commented on during the read enters the window and changes the count:
+  "unknown" too. A busy tracker user gets more of both.
+- A Gitea clock more than 15 minutes behind when it stamps the issue, and
+  back within 5 minutes by the check, is not seen: the call runs again.
 - An earlier run's issue stored over 15 minutes before the latest intent is
-  not seen. A rerun follows "not done" at once, so this takes a request
-  still on its way that long ([issue 103](https://github.com/sindredg/agent-runtime/issues/103)),
-  or a rerun a person approved later, whose next check asks a person again.
+  not seen ([issue 103](https://github.com/sindredg/agent-runtime/issues/103)).
+  A rerun follows "not done" at once; one a person approved asks again.
+- Accepted gap: Gitea's `since` filter and its `Date` on `/user` were measured
+  once, by a probe of 28.4.0. No test runs against them: an upgrade is unguarded.

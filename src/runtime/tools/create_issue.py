@@ -187,8 +187,9 @@ def create_issue_tool(
         and a person is asked.
 
         The request went after the intent, so the issue cannot be older:
-        only issues since the intent, less SINCE_MARGIN, are asked for.
-        A call with no intent time asks for all.
+        only issues since the intent, less SINCE_MARGIN, are asked for, by a
+        tracker whose clock is in step with the database's. A call with no
+        intent time asks for all.
         """
         if not _SENDABLE_ID.fullmatch(call.operation_id):
             # The run sent nothing for such an id, but say so only to a person.
@@ -196,7 +197,7 @@ def create_issue_tool(
         since = None if call.intent_at is None else call.intent_at - SINCE_MARGIN
         try:
             with tracker.client(transport) as http:
-                found = tracker.find(http, call.operation_id, since)
+                found = tracker.find(http, call.operation_id, since, call.db_clock)
         except Exception as error:  # Any failure to ask is an unclear answer.
             if isinstance(error, TooLong | TooSlow | Encoded):
                 # The type only: nothing of the answer, and no URL.

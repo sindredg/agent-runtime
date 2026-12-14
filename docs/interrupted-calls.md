@@ -49,13 +49,14 @@ the system behind it whether the call already happened.
 |---|---|---|
 | `read_file` | Yes | |
 | `list_dir` | Yes | |
-| `create_issue` | No | Asks the tracker for the issue of the operation id. On Gitea it lists the bot user's issues ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)). |
+| `create_issue` | No | Asks the tracker for the issue of the operation id. On Gitea it lists the bot user's issues updated since 15 minutes before the intent ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md), [0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)). |
 | `run_shell` | No | None: an interrupted command needs a person |
 | `crash_worker` (failure tests only) | Yes, on purpose | |
 
 The `create_issue` check answers done when the issue is found, not done on a
-clear answer with none, and unknown on anything else. On Gitea it reads the
-issues updated since 15 minutes before the call's intent ([ADR 0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)).
+clear answer with none, and unknown on anything else. On Gitea the window
+starts 15 minutes before the call's intent, by the database's clock; a Gitea
+clock more than 5 minutes behind it answers unknown.
 
 ## Before the decision: a sandboxed call
 

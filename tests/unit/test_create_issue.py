@@ -283,18 +283,24 @@ def test_the_check_answers_unknown_when_the_tracker_cannot_be_asked(
 
 
 class Asked:
-    """A tracker that records the `since` of each lookup and finds nothing."""
+    """A tracker that records the `since` and the clock of each lookup, and finds nothing."""
 
     def __init__(self) -> None:
         self.since: list[datetime | None] = []
+        self.clocks: list[tuple[datetime, float] | None] = []
 
     def client(self, transport: Any) -> httpx2.Client:
         return httpx2.Client()
 
     def find(
-        self, http: httpx2.Client, operation_id: str, since: datetime | None = None
+        self,
+        http: httpx2.Client,
+        operation_id: str,
+        since: datetime | None = None,
+        clock: tuple[datetime, float] | None = None,
     ) -> Issue | None:
         self.since.append(since)
+        self.clocks.append(clock)
         return None
 
 
@@ -302,9 +308,13 @@ def test_the_check_asks_for_issues_since_15_minutes_before_the_intent() -> None:
     asked = Asked()
     built: Any = create_issue_tool(cast(Any, asked))
     intent_at = datetime(2026, 12, 14, 19, 17, 21, 620188, tzinfo=UTC)
-    assert built.check(dataclasses.replace(CALL, intent_at=intent_at)) is CheckOutcome.NOT_DONE
+    clock = (intent_at + timedelta(minutes=1), 12.5)
+    checked = dataclasses.replace(CALL, intent_at=intent_at, db_clock=clock)
+    assert built.check(checked) is CheckOutcome.NOT_DONE
     assert built.check(CALL) is CheckOutcome.NOT_DONE
     assert asked.since == [datetime(2026, 12, 14, 19, 2, 21, 620188, tzinfo=UTC), None]
+    # The tracker gets the call's reading of the database clock, to check its own by.
+    assert asked.clocks == [clock, None]
     assert timedelta(minutes=15) == SINCE_MARGIN
 
 

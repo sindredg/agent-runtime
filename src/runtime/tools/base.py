@@ -62,6 +62,12 @@ class ToolCall:
     # worker reads it. A check can ask for changes since then (ADR 0054).
     # None when there is no intent.
     intent_at: datetime | None = None
+    # One reading of the database clock: its time, and this worker's
+    # monotonic clock read at or before it. Later, the database's time is at
+    # most the first plus the monotonic time since, so another system's clock
+    # compared with that sum can only look further behind (ADR 0054). None
+    # outside a worker.
+    db_clock: tuple[datetime, float] | None = None
 
 
 def operation_id(job_id: object, tool_use_id: str) -> str:

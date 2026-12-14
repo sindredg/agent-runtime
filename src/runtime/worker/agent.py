@@ -37,7 +37,7 @@ from runtime.sandbox.runner import ends_within
 from runtime.scope import ScopeRefused, Target, resolve
 from runtime.spec import JobSpec
 from runtime.store import held
-from runtime.store.clock import seconds_until
+from runtime.store.clock import database_now, seconds_until
 from runtime.store.held import Wait
 from runtime.store.jobs import Job
 from runtime.store.payload import InvalidPayload, check_json
@@ -325,8 +325,11 @@ async def _next_tool_call(
             # happened stays unknown, and the result says so.
             await refuse(DENIED_RERUN)
             return None
-        # The check asks about the interrupted run: the time of its intent.
-        checked = dataclasses.replace(call, intent_at=state.interrupted_at)
+        # The check asks about the interrupted run: the time of its intent,
+        # and the database's time now, to check another system's clock by.
+        before = time.monotonic()
+        now = await stored(database_now(writer.engine))
+        checked = dataclasses.replace(call, intent_at=state.interrupted_at, db_clock=(now, before))
         # Raced: a halt does not wait for a slow check. The check runs on in
         # its thread; it only asks, it changes nothing.
         _, found = await race(
@@ -435,10 +438,14 @@ async def _next_tool_call(
     halt.check()
     # Read before the write: a worker that takes the job over counts from
     # the intent, and the write itself can be slow.
-    call = dataclasses.replace(call, started=time.monotonic())
+    started = time.monotonic()
+    call = dataclasses.replace(call, started=started)
     written = await writer.append(StepKind.TOOL_INTENT, intent)
-    # For a lookup the run makes itself, after an unclear answer.
-    call = dataclasses.replace(call, intent_at=written.created_at)
+    # For a lookup the run makes itself, after an unclear answer. The intent's
+    # time was the database's after `started`: one reading of its clock.
+    call = dataclasses.replace(
+        call, intent_at=written.created_at, db_clock=(written.created_at, started)
+    )
     failpoints.hit("after_tool_intent", takeovers=job.takeovers, tool=name)
     # And immediately before the run, in case the write was slow.
     lease.check()

@@ -8,8 +8,10 @@ before it (ADR 0054).
 """
 
 import json
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
+from email.utils import format_datetime
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +20,16 @@ import pytest
 
 from runtime.tools.base import CheckOutcome, ToolCall, ToolResult
 from runtime.tools.create_issue import create_issue_tool
-from runtime.tools.trackers import MARKER, MAX_PAGES, PAGE, GiteaTracker, Unclear, marked, marks
+from runtime.tools.trackers import (
+    MARKER,
+    MAX_PAGES,
+    MAX_SKEW,
+    PAGE,
+    GiteaTracker,
+    Unclear,
+    marked,
+    marks,
+)
 
 URL, REPO, BOT, TOKEN = "http://gitea.test", "lab-admin/shop", "lab-bot", "token123"
 ISSUES = f"/api/v1/repos/{REPO}/issues"
@@ -28,15 +39,25 @@ INTENT = datetime(2026, 12, 14, 19, 17, 21, 620188, tzinfo=UTC)
 SINCE = "2026-12-14T19:02:21Z"
 # The time of issues from long before any intent of these tests.
 LONG_AGO = INTENT - timedelta(days=30)
+# The database's time when a check reads it, and Gitea's by default.
+CHECKED = INTENT + timedelta(minutes=1)
 
 
 def call(
     operation_id: str = "job-1:toolu_1",
     body: str = "test_x failed",
     intent_at: datetime | None = None,
+    read_ago: float = 0.0,
 ) -> ToolCall:
+    """A call. With an intent time, the database's clock read at CHECKED, `read_ago` seconds ago."""
+    clock = None if intent_at is None else (CHECKED, time.monotonic() - read_ago)
     return ToolCall(
-        Path("unused"), {"title": "CI is red", "body": body}, operation_id, 1, intent_at=intent_at
+        Path("unused"),
+        {"title": "CI is red", "body": body},
+        operation_id,
+        1,
+        intent_at=intent_at,
+        db_clock=clock,
     )
 
 
@@ -61,6 +82,9 @@ class Gitea:
         self.issues: list[dict[str, Any]] = []
         # Gitea's clock: the update time of each issue added or opened.
         self.now = LONG_AGO
+        # The `Date` of the answer to `/user`: CHECKED plus `skew`, or `date` itself.
+        self.skew = timedelta(0)
+        self.date: str | None = None
         self.requests: list[httpx2.Request] = []
         # The user the token belongs to, as Gitea spells it.
         self.login = BOT
@@ -87,7 +111,13 @@ class Gitea:
         self.requests.append(request)
         assert request.headers["Authorization"] == f"token {TOKEN}"
         if request.url.path == "/api/v1/user":
-            return self.user_answer or httpx2.Response(200, json={"login": self.login})
+            date = self.date
+            if date is None:
+                date = format_datetime(CHECKED + self.skew, usegmt=True)
+            headers = {"Date": date} if date else {}
+            return self.user_answer or httpx2.Response(
+                200, json={"login": self.login}, headers=headers
+            )
         assert request.url.path == ISSUES
         if request.method == "POST":
             sent = json.loads(request.content)
@@ -437,7 +467,11 @@ def test_a_call_without_an_intent_time_lists_all_the_user_s_issues(gitea: Gitea)
     assert "since" not in gitea.issue_requests()[0].url.params
 
 
-def test_more_older_issues_than_the_page_cap_do_not_hide_the_call_s_issue(gitea: Gitea) -> None:
+def test_the_call_s_issue_is_found_on_the_first_page_whatever_the_history(gitea: Gitea) -> None:
+    """Gitea lists the newest first, and the call's issue is the newest.
+
+    Found with or without `since`: the bound guards the "not done" answer.
+    """
     fill(gitea, MAX_PAGES * PAGE + 1)
     gitea.now = INTENT + timedelta(seconds=2)
     gitea.add(marked("b", "job-1:toolu_1"))
@@ -450,6 +484,7 @@ def test_more_older_issues_than_the_page_cap_do_not_hide_the_call_s_issue(gitea:
 def test_a_window_without_the_issue_answers_not_done_past_the_page_cap_of_older_ones(
     gitea: Gitea,
 ) -> None:
+    """The bound of issue 442: listed whole, 1,001 older issues answer "cannot tell"."""
     fill(gitea, MAX_PAGES * PAGE + 1)
     gitea.now = INTENT + timedelta(seconds=2)
     gitea.add(marked("b", "job-2:toolu_1"))
@@ -524,3 +559,66 @@ def test_a_run_s_own_lookup_lists_the_window_too(gitea: Gitea) -> None:
     assert result == ToolResult(f"created issue {MAX_PAGES * PAGE + 2}: CI is red")
     listed = [r for r in gitea.issue_requests() if r.method == "GET"]
     assert [r.url.params["since"] for r in listed] == [SINCE]
+
+
+# Gitea's clock, against the database's, when the lookup uses `since`
+
+
+@pytest.mark.parametrize(
+    ("skew", "answer"),
+    [
+        (-timedelta(minutes=6), CheckOutcome.UNKNOWN),
+        (-timedelta(minutes=4), "found"),
+        (timedelta(hours=1), "found"),
+    ],
+    ids=["6-min-behind", "4-min-behind", "1-hour-ahead"],
+)
+def test_a_gitea_clock_more_than_5_minutes_behind_cannot_tell(
+    gitea: Gitea, skew: timedelta, answer: Any
+) -> None:
+    """Behind, Gitea could stamp the issue before the window. Ahead only widens it."""
+    gitea.skew = skew
+    gitea.now = INTENT + timedelta(seconds=2)
+    gitea.add(marked("b", "job-1:toolu_1"))
+    found = tool(gitea).check(call(intent_at=INTENT))
+    if answer == "found":
+        assert found == ToolResult("created issue 1: CI is red")
+    else:
+        assert found is answer
+        assert gitea.issue_requests() == []
+    assert timedelta(minutes=5) == MAX_SKEW
+
+
+def test_the_database_s_time_counts_on_from_its_reading(gitea: Gitea) -> None:
+    """Read 6 minutes ago at CHECKED, the database is now at CHECKED plus 6 minutes."""
+    gitea.now = INTENT + timedelta(seconds=2)
+    gitea.add(marked("b", "job-1:toolu_1"))
+    assert tool(gitea).check(call(intent_at=INTENT, read_ago=360)) is CheckOutcome.UNKNOWN
+    assert tool(gitea).check(call(intent_at=INTENT, read_ago=0)) == ToolResult(
+        "created issue 1: CI is red"
+    )
+
+
+@pytest.mark.parametrize(
+    "date",
+    ["", "not a date", "Mon, 14 Dec 2026 19:18:21 -0000"],
+    ids=["missing", "unreadable", "no-zone"],
+)
+def test_a_user_answer_without_a_readable_date_cannot_tell(gitea: Gitea, date: str) -> None:
+    gitea.date = date
+    assert tool(gitea).check(call(intent_at=INTENT)) is CheckOutcome.UNKNOWN
+    assert gitea.issue_requests() == []
+
+
+def test_since_without_a_database_time_cannot_tell(gitea: Gitea) -> None:
+    unread = ToolCall(
+        Path("unused"), {"title": "t", "body": "b"}, "job-1:toolu_1", 1, intent_at=INTENT
+    )
+    assert tool(gitea).check(unread) is CheckOutcome.UNKNOWN
+
+
+def test_without_since_gitea_s_clock_is_not_checked(gitea: Gitea) -> None:
+    """The whole list does not depend on Gitea's clock."""
+    gitea.skew = -timedelta(days=1)
+    fill(gitea, 3)
+    assert tool(gitea).check(call()) is CheckOutcome.NOT_DONE

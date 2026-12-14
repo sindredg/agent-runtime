@@ -93,11 +93,15 @@ class Clock:
         self.asked.append(when)
         return (when - self.now()).total_seconds()
 
+    async def database_now(self, engine: object) -> datetime:
+        return self.now()
+
 
 @pytest.fixture(autouse=True)
 def clock(monkeypatch: pytest.MonkeyPatch) -> Clock:
     found = Clock()
     monkeypatch.setattr(runtime_tools, "seconds_until", found.seconds_until)
+    monkeypatch.setattr(runtime_tools, "database_now", found.database_now)
     return found
 
 
@@ -990,9 +994,15 @@ def test_the_check_of_an_interrupted_call_gets_its_intent_s_time(clock: Clock) -
         claim = a_claim(clock, fake.tool(), steps=earlier(intent(), age=7200))
         return await ask(claim, INPUT)
 
+    before = time.monotonic()
     assert result_of(in_loop(scenario)) == ("noted, found", False)
-    ((_, checked),) = fake.checks
+    ((checked_on, checked),) = fake.checks
     assert checked.intent_at == NOW - timedelta(seconds=7200)
+    # The database's clock, read before the check, with the monotonic time at or before it.
+    assert checked.db_clock is not None
+    read_at, read_on = checked.db_clock
+    assert before <= read_on <= checked_on
+    assert NOW <= read_at <= clock.now()
 
 
 def test_a_run_gets_the_time_of_the_intent_it_wrote(clock: Clock) -> None:
@@ -1009,6 +1019,9 @@ def test_a_run_gets_the_time_of_the_intent_it_wrote(clock: Clock) -> None:
     assert written.kind is StepKind.TOOL_INTENT
     (run,) = fake.runs
     assert run.intent_at == written.created_at
+    # The intent's time is a reading of the database clock, after `started`.
+    assert run.started is not None
+    assert run.db_clock == (written.created_at, run.started)
 
 
 # A repeat of a call whose result was an error

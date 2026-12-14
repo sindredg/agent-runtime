@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="308" viewBox="0 0 760 308" role="img" aria-labelledby="gitea-lookup-window-title gitea-lookup-window-desc">
   <title id="gitea-lookup-window-title">Which issues the Gitea lookup lists</title>
-  <desc id="gitea-lookup-window-desc">The check lists the token user's issues updated since the call's intent less 15 minutes, by the database's clock. Older issues are not listed, however many there are. Issues opened, edited or commented on in the window are listed, and at most 1,000 of them are read. The 15 minutes cover a Gitea clock behind the database's.</desc>
+  <desc id="gitea-lookup-window-desc">The check lists the token user's issues updated since the call's intent less 15 minutes, by the database's clock. Older issues are not listed, however many there are. Issues opened, edited or commented on in the window are listed, and at most 1,000 of them are read. Before the list, a Gitea clock more than 5 minutes behind the database's gives "cannot tell".</desc>
   <rect width="760" height="308" rx="8" fill="#0d1117"/>
   <g font-family="system-ui, sans-serif">
     <text x="24" y="36" font-size="20" font-weight="600" fill="#eef2f6">Which issues the Gitea lookup lists</text>
@@ -26,7 +26,7 @@
     <text x="510" y="224" fill="#ffb991">edited or commented on in the window</text>
   </g>
   <g font-family="system-ui, sans-serif" font-size="14" fill="#ccd5df">
-    <text x="24" y="270">The 15 minutes cover a Gitea clock behind the database's. Skewed further, the issue</text>
-    <text x="24" y="290">falls outside the window: the check answers "not done", and the call can run again.</text>
+    <text x="24" y="270">Before the list: a Gitea clock more than 5 minutes behind the database's gives "cannot</text>
+    <text x="24" y="290">tell". The rest of the 15 minutes is room for a skew that grows after the issue is stamped.</text>
   </g>
 </svg>

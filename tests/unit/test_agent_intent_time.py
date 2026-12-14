@@ -3,7 +3,8 @@
 `create_issue` asks Gitea only for issues updated since shortly before then
 (ADR 0054). The check of an interrupted call gets the interrupted intent's
 time; a run gets the time of the intent it just wrote, for the lookup it
-makes itself after an answer that does not say.
+makes itself after an answer that does not say. Each also gets a reading of
+the database clock, to check Gitea's clock by.
 """
 
 import asyncio
@@ -12,6 +13,8 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from runtime.failpoints import Failpoints
 from runtime.store.jobs import Job
@@ -26,6 +29,16 @@ from runtime.worker.replay import replay
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 NOW = datetime(2026, 12, 14, 19, 17, 21, 620188, tzinfo=UTC)
 INPUT = {"line": "the build fails"}
+# The database's time when the worker reads it before a check.
+READ = NOW + timedelta(minutes=3)
+
+
+@pytest.fixture(autouse=True)
+def database_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def database_now(engine: object) -> datetime:
+        return READ
+
+    monkeypatch.setattr(agent, "database_now", database_now)
 
 
 class Writer:
@@ -33,6 +46,7 @@ class Writer:
 
     def __init__(self) -> None:
         self.steps: list[Step] = []
+        self.engine = None
 
     async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
         at = NOW + timedelta(seconds=len(self.steps) + 1)
@@ -123,9 +137,15 @@ def next_call(steps: list[Step]) -> tuple[Writer, Note]:
 def test_the_check_of_an_interrupted_call_gets_its_intent_s_time() -> None:
     written = NOW - timedelta(hours=2)
     payload = {"tool_use_id": "toolu_1", "name": "note", "input": INPUT}
+    before = time.monotonic()
     writer, note = next_call(log(Step(JOB, 3, StepKind.TOOL_INTENT, payload, 1, written)))
     (checked,) = note.checks
     assert checked.intent_at == written
+    # The database's clock, read before the check, with the monotonic time at or before it.
+    assert checked.db_clock is not None
+    read_at, read_on = checked.db_clock
+    assert read_at == READ
+    assert before <= read_on <= time.monotonic()
     assert note.runs == []
     assert [step.payload.get("recovered") for step in writer.steps] == [True]
 
@@ -136,4 +156,7 @@ def test_a_run_gets_the_time_of_the_intent_it_wrote() -> None:
     assert intent.kind is StepKind.TOOL_INTENT
     (run,) = note.runs
     assert run.intent_at == intent.created_at
+    # The intent's time is a reading of the database clock, after `started`.
+    assert run.started is not None
+    assert run.db_clock == (intent.created_at, run.started)
     assert note.checks == []
