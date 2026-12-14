@@ -7,17 +7,24 @@ the fake provider and the database, is in
 """
 
 import asyncio
+import gc
 import hashlib
 import ipaddress
 import json
 import logging
+import multiprocessing
+import os
+import resource
 import threading
 import time
+import tracemalloc
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx2
@@ -39,9 +46,11 @@ from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     BUDGET_TEXT,
     CANCEL_TEXT,
+    CHECK_MEMORY,
     CHECK_PROCESSES,
     DEADLINE_TEXT,
     IMAGE_BOUND,
+    MAX_BODY,
     MAX_COMMAS,
     MIB,
     PING,
@@ -1387,6 +1396,58 @@ def test_a_tokenless_malformed_request_logs_no_warning(caplog: pytest.LogCapture
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
 
 
+class Kept(logging.Handler):
+    """Keeps each record, and whether `serving` had ended when it was made."""
+
+    def __init__(self) -> None:
+        super().__init__(logging.INFO)
+        self.records: list[tuple[logging.LogRecord, bool | None]] = []
+        self.serving: asyncio.Task[None] | None = None
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.records.append((record, None if self.serving is None else self.serving.done()))
+
+
+def test_the_proxy_logs_one_line_when_it_listens_and_one_once_it_has_stopped() -> None:
+    """On the root logger, as the worker's JSON log reads them: the server's own lines are
+    errors only. The stopped line comes once the server has ended."""
+    kept = Kept()
+    root = logging.getLogger()
+    level = root.level
+
+    def lines() -> list[tuple[str, Any, Any, bool | None]]:
+        return [
+            (r.getMessage(), getattr(r, "address", None), getattr(r, "port", None), ended)
+            for r, ended in kept.records
+            if r.getMessage().startswith("model proxy")
+        ]
+
+    async def scenario() -> int:
+        server = ModelProxy(PROVIDER, checks=checks()).server()
+        sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+        port: int = sock.getsockname()[1]
+        try:
+            serving = await model_proxy.start(server, sock)
+            kept.serving = serving
+            await model_proxy.shut(server, serving)
+            return port
+        finally:
+            sock.close()
+
+    root.addHandler(kept)
+    root.setLevel(logging.INFO)
+    try:
+        port = in_loop(scenario)
+    finally:
+        root.removeHandler(kept)
+        root.setLevel(level)
+    # The listening line is made before its task is known here: None.
+    assert lines() == [
+        ("model proxy listening", "127.0.0.1", port, None),
+        ("model proxy stopped", None, None, True),
+    ]
+
+
 def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptureFixture) -> None:
     caplog.set_level(logging.DEBUG)
 
@@ -2226,7 +2287,7 @@ def test_hostile_bodies_whose_clients_close_hold_their_slots_not_the_event_loop(
 def test_a_check_process_that_dies_gets_400_counted_and_the_next_call_a_new_pool() -> None:
     body = hostile(hostile_floats)
 
-    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
+    async def scenario() -> tuple[Claim, Answered, Answered, bool, set[Any]]:
         claim = a_claim(Upstream(), own_checks=True)
         try:
             await claim.proxy.ready()
@@ -2238,16 +2299,489 @@ def test_a_check_process_that_dies_gets_400_counted_and_the_next_call_a_new_pool
                 process.kill()
             died = await asking
             after = await ask(claim, raw(a_body()))
-            return claim, died, after, claim.proxy.checks is not first
+            new = claim.proxy.checks
+            limits = [new.submit(resource.getrlimit, resource.RLIMIT_DATA) for _ in range(8)]
+            read = {await asyncio.wrap_future(each) for each in limits}
+            return claim, died, after, new is not first, read
         finally:
             await claim.proxy.aclose()
 
-    claim, died, after, renewed = in_loop(scenario)
+    claim, died, after, renewed, limits = in_loop(scenario)
     assert died.status == 400
     assert died.error["message"] == "the request body could not be checked"
     assert claim.state.refusals == 1
     assert renewed
     assert after.status == 200
+    # The new pool's processes are held to the limit too.
+    assert limits == {(CHECK_MEMORY, CHECK_MEMORY)}
+
+
+# The check processes' memory
+
+
+def nested_lists() -> bytes:
+    """Lists nested 25 deep, about 640,000 side by side: 16 million lists to build."""
+    chain = b"[" * 25 + b"]" * 25
+    return b"[" + b",".join([chain] * (31 * MIB // (len(chain) + 1))) + b"]"
+
+
+EMOJI = "\U0001f600".encode()
+
+
+def a_text_body(text: bytes) -> bytes:
+    """A body of one text block whose JSON string holds `text`."""
+    return (
+        b'{"model":"' + MODEL.encode() + b'","stream":true,"max_tokens":32000,'
+        b'"messages":[{"role":"user","content":[{"type":"text","text":"' + text + b'"}]}]}'
+    )
+
+
+ROOM = MAX_BODY - len(a_text_body(b""))
+LINE = b"abcdefghijklmnopqrstuvwxyz0123456789 abcdefghijklmnopqrstuvwxyz0123456789 abcdef\\n"
+
+
+def delete_characters() -> bytes:
+    """U+007F, one byte each, sent upstream as six, and one four-byte character, which
+    makes Python hold the text at four bytes a character. The widest valid body: 698 MiB
+    of data in the worker image."""
+    return a_text_body(b"\x7f" * (ROOM - len(EMOJI)) + EMOJI)
+
+
+def lines_with_escapes() -> bytes:
+    """25.5 MiB of ASCII, then lines with `\\n` escapes, then one four-byte character:
+    465 MiB of data in the worker image."""
+    head = b"a" * (51 * MIB // 2)
+    room = ROOM - len(head) - len(EMOJI)
+    return a_text_body(head + LINE * (room // len(LINE)) + EMOJI)
+
+
+def data(status: str) -> int:
+    """The VmData of a /proc status text, in bytes: what the data limit counts."""
+    (line,) = [line for line in status.splitlines() if line.startswith("VmData:")]
+    return int(line.split()[1]) * 1024
+
+
+def limits_and_pid() -> tuple[tuple[int, int], tuple[int, int], int]:
+    """A check process's data and core limits, and its pid."""
+    data = resource.getrlimit(resource.RLIMIT_DATA)
+    return data, resource.getrlimit(resource.RLIMIT_CORE), os.getpid()
+
+
+def test_every_check_process_is_held_to_the_data_limit_writes_no_core_and_runs_one_check() -> None:
+    pool = check_processes()
+    try:
+        read = [each.result() for each in [pool.submit(limits_and_pid) for _ in range(8)]]
+    finally:
+        pool.shutdown()
+    assert {(data, core) for data, core, _ in read} == {((CHECK_MEMORY, CHECK_MEMORY), (0, 0))}
+    assert len({pid for _, _, pid in read}) == 8
+
+
+def test_the_check_processes_of_a_proxy_hold_at_most_3_5_gib_of_data_at_once() -> None:
+    """The pool a proxy makes, and the one it makes after a process ends: CHECK_PROCESSES
+    processes, each held to CHECK_MEMORY. The total is the one the docs state."""
+
+    async def scenario() -> list[int]:
+        proxy = ModelProxy(PROVIDER)
+        try:
+            totals = []
+            for _ in range(2):
+                pool = proxy.checks
+                assert isinstance(pool, ProcessPoolExecutor)
+                data, _, _ = await asyncio.wrap_future(pool.submit(limits_and_pid))
+                totals.append(pool._max_workers * data[0])  # type: ignore[attr-defined]
+                proxy._rebuilt(pool)
+            return totals
+        finally:
+            await proxy.aclose()
+
+    assert in_loop(scenario) == [3584 * MIB] * 2
+
+
+@pytest.mark.parametrize("body", [delete_characters, lines_with_escapes])
+def test_the_widest_valid_bodies_are_checked_within_the_limit(body: Callable[[], bytes]) -> None:
+    raw_body = body()
+    assert MAX_BODY - 128 <= len(raw_body) <= MAX_BODY
+    result = checks().submit(model_proxy._check, raw_body, MODEL).result()
+    assert isinstance(result, model_proxy.Checked)
+
+
+def test_a_check_past_the_limit_fails_and_leaves_the_next_check_a_fresh_process() -> None:
+    """A body of nested lists needs about 1.7 GiB. The process after it holds what a
+    fresh one holds, and the widest valid body passes there."""
+    widest, past = delete_characters(), hostile(nested_lists)
+    pool = check_processes(1)
+    try:
+        fresh = data(pool.submit(Path("/proc/self/status").read_text).result())
+        before = pool.submit(model_proxy._check, widest, MODEL).result()
+        failed = pool.submit(model_proxy._check, past, MODEL).result()
+        after = data(pool.submit(Path("/proc/self/status").read_text).result())
+        again = pool.submit(model_proxy._check, widest, MODEL).result()
+    finally:
+        pool.shutdown()
+    assert isinstance(before, model_proxy.Checked)
+    assert failed == ("failed", "MemoryError")
+    assert after <= fresh + 8 * MIB, (after, fresh)
+    assert isinstance(again, model_proxy.Checked)
+
+
+def test_a_body_past_the_memory_limit_gets_400_counted_and_the_pool_goes_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            await claim.proxy.ready()
+            first = claim.proxy.checks
+            refused = await ask(claim, hostile(nested_lists))
+            after = await ask(claim, raw(a_body()))
+            return claim, refused, after, claim.proxy.checks is first
+        finally:
+            await claim.proxy.aclose()
+
+    claim, refused, after, kept = in_loop(scenario)
+    assert refused.status == 400
+    assert refused.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    (record,) = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert getattr(record, "error_type", None) == "MemoryError"
+    assert after.status == 200
+    assert kept
+
+
+CHAIN = b"[" * 25 + b"]" * 25
+
+
+def deep(chains: int) -> bytes:
+    """A tool input: a four-byte character, `chains` chains of nested lists, then
+    200,000 open lists. Not JSON the runtime reads."""
+    value = b'["' + EMOJI + b'",' + b",".join([CHAIN] * chains) + b"," + b"[" * 200_000
+    return (
+        b'{"model":"' + MODEL.encode() + b'","stream":true,"max_tokens":1,"messages":'
+        b'[{"role":"assistant","content":[{"type":"tool_use","id":"t","name":"Bash","input":{"v":'
+        + value
+    )
+
+
+def beside(claim: Claim) -> Claim:
+    """Another claim on the same proxy and upstream."""
+    writer = Writer()
+    lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+    running = HeldJob(
+        a_job(1_000_000),
+        lease,
+        Halt(JOB),
+        asyncio.Event(),
+        writer,  # type: ignore[arg-type]
+        [],
+    )
+    return Claim(claim.proxy, claim.upstream, claim.proxy.register(running, MODEL), writer, running)
+
+
+def under_the_address_limit(chains: int) -> str:
+    """The deep body's check in a fresh check process held to CHECK_MEMORY of address
+    space, stack included: "ended" if the process ended, else what came back."""
+    context = multiprocessing.get_context("forkserver")
+    context.set_forkserver_preload([model_proxy.__name__])
+    limit = (resource.RLIMIT_AS, (CHECK_MEMORY, CHECK_MEMORY))
+    pool = ProcessPoolExecutor(
+        1, mp_context=context, initializer=resource.setrlimit, initargs=limit
+    )
+    try:
+        result = pool.submit(model_proxy._check, deep(chains), MODEL).result()
+    except BrokenProcessPool:
+        return "ended"
+    finally:
+        pool.shutdown()
+    return "checked" if isinstance(result, model_proxy.Checked) else result[0]
+
+
+def a_deep_body_the_address_limit_ends() -> int:
+    """Chains for a deep body that ends its process under an address-space limit on
+    this host, found by halving the range between a refused body and one that runs
+    out of memory first. It must end the process twice."""
+    low, high = 100_000, 600_000
+    tried = []
+    while high - low > 100:
+        chains = (low + high) // 2
+        outcome = under_the_address_limit(chains)
+        tried.append((chains, outcome))
+        if outcome == "ended" and under_the_address_limit(chains) == "ended":
+            return chains
+        if outcome == "refused":
+            low = chains
+        else:
+            high = chains
+    pytest.fail(f"no deep body ends a process under the address-space limit here: {tried}")
+
+
+# A deep body's check takes a few seconds; the bound is many times that.
+DEEP_SECONDS = 120
+
+
+def test_a_deep_body_near_the_limit_is_refused_in_its_process_and_a_call_beside_it_passes(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A body that ends its process under an address-space limit of the same size is
+    refused in its process here: no check fails, and the pool goes on."""
+    body = deep(a_deep_body_the_address_limit_ends())
+
+    async def scenario() -> tuple[Claim, Answered, Answered, bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        other = beside(claim)
+        try:
+            await claim.proxy.ready()
+            first = claim.proxy.checks
+            refused = asyncio.ensure_future(ask(claim, body))
+            passed = await ask(other, raw(a_body()))
+            return claim, await refused, passed, claim.proxy.checks is first
+        finally:
+            await claim.proxy.aclose()
+
+    async def bounded() -> tuple[Claim, Answered, Answered, bool] | None:
+        try:
+            async with asyncio.timeout(DEEP_SECONDS):
+                return await scenario()
+        except TimeoutError:
+            return None
+
+    answers = asyncio.run(bounded())
+    if answers is None:
+        pytest.fail(f"no answer within {DEEP_SECONDS} s: a slow host, the outcome is not known")
+    claim, refused, passed, kept = answers
+    # Refused by the check in its process: no check failed, no process ended.
+    failed = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert [getattr(r, "error_type", None) for r in failed] == []
+    assert (refused.status, passed.status) == (400, 200)
+    assert refused.error["message"] == "the request body is not JSON the runtime reads"
+    assert claim.state.refusals == 1
+    assert kept
+
+
+class Raising(ThreadPoolExecutor):
+    """A pool whose work fails with `error`, as from a check process."""
+
+    def __init__(self, error: type[BaseException]) -> None:
+        super().__init__(1)
+        self.error = error
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        failed: Future[Any] = Future()
+        failed.set_exception(self.error())
+        return failed
+
+
+def test_an_error_raised_outside_the_check_in_its_process_gets_400_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = Raising(MemoryError)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    assert claim.upstream.sent == []
+    (record,) = [r for r in caplog.records if r.getMessage() == "model call body check failed"]
+    assert getattr(record, "error_type", None) == "MemoryError"
+
+
+def unpicklable(raw: bytes, model: str) -> None:
+    """Not a module's function: the worker cannot send it to a check process."""
+
+
+async def a_process_that_ends(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """A body that takes seconds to check, whose process is killed while it checks."""
+    await claim.proxy.ready()
+    pool = claim.proxy.checks
+    assert isinstance(pool, ProcessPoolExecutor)
+    asking = asyncio.ensure_future(ask(claim, hostile(hostile_floats)))
+    await asyncio.sleep(0.3)
+    for process in list(pool._processes.values()):
+        process.kill()
+    return await asking
+
+
+async def a_body_not_sent(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """The worker fails to send the body: the check is not a module's function."""
+    monkeypatch.setattr(model_proxy, "_check", lambda raw, model: unpicklable(raw, model))
+    return await ask(claim, b"x" * (16 * MIB))
+
+
+@pytest.mark.parametrize(("fails", "status"), [(a_process_that_ends, 400), (a_body_not_sent, 503)])
+def test_a_failed_checks_body_is_freed_without_the_cyclic_collector(
+    monkeypatch: pytest.MonkeyPatch,
+    fails: Callable[[Claim, pytest.MonkeyPatch], Awaitable[Answered]],
+    status: int,
+) -> None:
+    """Through a real pool, once it is shut: a pool's thread that sends bodies holds the
+    last one it tried until it sends another. Counted: the memory the proxy's module
+    allocated and still holds, its copy of the body among it."""
+    in_the_proxy = [tracemalloc.Filter(True, model_proxy.__file__)]
+
+    async def scenario() -> tuple[Answered, int]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            answered = await fails(claim, monkeypatch)
+        finally:
+            await claim.proxy.aclose()
+        held = tracemalloc.take_snapshot().filter_traces(in_the_proxy)
+        return answered, sum(stat.size for stat in held.statistics("filename"))
+
+    gc.disable()
+    tracemalloc.start()
+    try:
+        answered, kept = in_loop(scenario)
+    finally:
+        tracemalloc.stop()
+        gc.enable()
+    assert answered.status == status
+    assert kept < MIB, kept
+
+
+class NotStarting(ThreadPoolExecutor):
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        raise RuntimeError("cannot schedule new futures after shutdown")
+
+
+class BrokenAtSubmit(ThreadPoolExecutor):
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        raise BrokenProcessPool("a process died")
+
+
+def not_started(caplog: pytest.LogCaptureFixture) -> list[tuple[int, Any]]:
+    return [
+        (r.levelno, getattr(r, "error_type", None))
+        for r in caplog.records
+        if r.getMessage() == "model call body check not started"
+    ]
+
+
+def test_a_check_the_worker_cannot_start_gets_503_not_counted(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = NotStarting(1)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert answered.error == {"type": "api_error", "message": model_proxy.CHECK_NOT_STARTED}
+    assert claim.state.refusals == 0
+    assert claim.upstream.sent == []
+    assert not_started(caplog) == [(logging.ERROR, "RuntimeError")]
+
+
+def test_a_pool_the_worker_cannot_rebuild_gets_503_not_counted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def refused(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
+        raise OSError("no fork server")
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), own_checks=True)
+        unused = claim.proxy.checks
+        assert isinstance(unused, ProcessPoolExecutor)
+        unused.shutdown()
+        claim.proxy.checks = BrokenAtSubmit(1)
+        monkeypatch.setattr(model_proxy, "check_processes", refused)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert claim.state.refusals == 0
+    assert not_started(caplog) == [(logging.ERROR, "OSError")]
+
+
+def test_a_body_the_worker_cannot_send_gets_503_not_counted(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Pickling the body for the check process fails in the worker: the worker's error."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), own_checks=True)
+        try:
+            return claim, await a_body_not_sent(claim, monkeypatch)
+        finally:
+            await claim.proxy.aclose()
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert answered.error == {"type": "api_error", "message": model_proxy.CHECK_NOT_STARTED}
+    assert claim.state.refusals == 0
+    assert claim.upstream.sent == []
+    assert [level for level, _ in not_started(caplog)] == [logging.ERROR]
+
+
+def test_a_body_whose_check_cannot_start_is_never_checked(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Starting a check process fails once, after the pool has queued the body: the
+    body goes with its pool, and the next call gets a new one."""
+
+    async def scenario() -> tuple[Claim, Answered, Answered, list[Future[Any]], bool]:
+        claim = a_claim(Upstream(), own_checks=True)
+        first = claim.proxy.checks
+        assert isinstance(first, ProcessPoolExecutor)
+        queued: list[Future[Any]] = []
+        spawn = first._spawn_process  # type: ignore[attr-defined]
+
+        def once() -> None:
+            if not queued:
+                queued.extend(item.future for item in first._pending_work_items.values())
+                raise OSError("no process")
+            spawn()
+
+        first._spawn_process = once  # type: ignore[attr-defined]
+        try:
+            refused = await ask(claim, raw(a_body()))
+            after = await ask(claim, raw(a_body()))
+            return claim, refused, after, queued, claim.proxy.checks is not first
+        finally:
+            await claim.proxy.aclose()
+            first.shutdown(cancel_futures=True)
+
+    claim, refused, after, queued, renewed = in_loop(scenario)
+    assert refused.status == 503
+    # Its check never ran: cancelled, or left in a pool that never started a process.
+    assert len(queued) == 1
+    assert queued[0].cancelled() or not queued[0].done()
+    assert claim.state.refusals == 0
+    assert not_started(caplog) == [(logging.ERROR, "OSError")]
+    assert after.status == 200
+    assert renewed
+
+
+def test_a_dead_check_process_whose_pool_the_worker_cannot_rebuild_gets_400_and_an_error_line(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The check's end is the body's, counted. The failed rebuild is the worker's: an
+    error line with its type, and the next call tries again."""
+
+    def refused(processes: int = CHECK_PROCESSES) -> ProcessPoolExecutor:
+        raise OSError("no fork server")
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(), own_checks=True)
+        unused = claim.proxy.checks
+        assert isinstance(unused, ProcessPoolExecutor)
+        unused.shutdown()
+        claim.proxy.checks = Raising(BrokenProcessPool)
+        monkeypatch.setattr(model_proxy, "check_processes", refused)
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    assert answered.error["message"] == "the request body could not be checked"
+    assert claim.state.refusals == 1
+    assert [
+        (r.levelno, getattr(r, "error_type", None))
+        for r in caplog.records
+        if r.getMessage() == "model call check processes not rebuilt"
+    ] == [(logging.ERROR, "OSError")]
 
 
 @pytest.mark.parametrize("threads", [1, 2])
