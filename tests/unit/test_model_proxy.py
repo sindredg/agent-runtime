@@ -1813,9 +1813,12 @@ def test_the_refusal_lines_of_a_claim_stop_at_the_cap_counted_or_not(
 
     async def scenario() -> Claim:
         claim = a_claim(Upstream())
+        # Checks in a thread: a check process is forked anew for each check.
+        claim.proxy.checks = pool = ThreadPoolExecutor(1)
         for _ in range(calls):
             await refuse(claim)
         await settle(claim)
+        pool.shutdown()
         return claim
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
