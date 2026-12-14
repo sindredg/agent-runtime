@@ -27,6 +27,6 @@
   </g>
   <g font-family="system-ui, sans-serif" font-size="14" fill="#ccd5df">
     <text x="24" y="270">Before the list: a Gitea clock more than 5 minutes behind the database's gives "cannot</text>
-    <text x="24" y="290">tell". The rest of the 15 minutes is room for a skew that grows after the issue is stamped.</text>
+    <text x="24" y="290">tell". A clock over 15 minutes behind at the stamp, back within 5 by the check, is not seen.</text>
   </g>
 </svg>

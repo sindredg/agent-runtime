@@ -49,3 +49,9 @@ call gets an error.
   A rerun follows "not done" at once; one a person approved asks again.
 - Accepted gap: Gitea's `since` filter and its `Date` on `/user` were measured
   once, by a probe of 28.4.0. No test runs against them: an upgrade is unguarded.
+- The guard takes the `Date` of the `/user` answer as the clock that stamps
+  issues. A proxy that writes its own `Date`, or Gitea instances with
+  different clocks behind one address, defeat it.
+- The worker's monotonic clock does not count a suspend of its host. A worker
+  suspended between the database reading and the check sees Gitea less far
+  behind than it is.

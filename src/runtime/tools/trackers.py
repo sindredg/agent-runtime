@@ -320,14 +320,15 @@ PAGE = 50
 MAX_PAGES = 20
 # Taken off the intent's time before the lookup asks Gitea for the issues
 # updated since then. The intent's time is the database's clock, Gitea
-# stamps the issue with its own: this covers the skew between them. With
-# a clock skewed past it the issue can be missed, and the call runs again
-# (ADR 0054).
+# stamps the issue with its own: this covers the skew between them. A
+# Gitea clock more than this behind when it stamped the issue misses it, and
+# the call runs again (ADR 0054).
 SINCE_MARGIN = timedelta(minutes=15)
 # How far Gitea's clock may be behind the database's when the lookup uses
 # `since`. Further behind, the answer is unknown: an issue it stamps could
-# fall out of the window. Well inside SINCE_MARGIN, so a skew that grows
-# after the issue was stamped still has room.
+# fall out of the window. Well inside SINCE_MARGIN, so an issue is missed
+# only when the skew was larger at its stamp and has shrunk by more than 10
+# minutes by the lookup.
 MAX_SKEW = timedelta(minutes=5)
 
 
@@ -450,7 +451,9 @@ class GiteaTracker:
         since: datetime | None = None,
         clock: tuple[datetime, float] | None = None,
     ) -> Issue | None:
-        """Read every page of the token's user's issues. Not found only after the whole list.
+        """Read every page of the token's user's issues, those of the window when `since` is given.
+
+        Not found only after the whole list.
 
         Gitea's search goes through a full-text index, which can lag behind
         and does not match an operation id exactly. A plain list reads the

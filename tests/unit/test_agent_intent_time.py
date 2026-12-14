@@ -34,11 +34,18 @@ READ = NOW + timedelta(minutes=3)
 
 
 @pytest.fixture(autouse=True)
-def database_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+def database_clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """The worker's monotonic time at each read of the database clock."""
+    reads: list[float] = []
+
     async def database_now(engine: object) -> datetime:
+        reads.append(time.monotonic())
+        # The answer takes a moment, as the database's does.
+        await asyncio.sleep(0.001)
         return READ
 
     monkeypatch.setattr(agent, "database_now", database_now)
+    return reads
 
 
 class Writer:
@@ -134,7 +141,9 @@ def next_call(steps: list[Step]) -> tuple[Writer, Note]:
     return writer, note
 
 
-def test_the_check_of_an_interrupted_call_gets_its_intent_s_time() -> None:
+def test_the_check_of_an_interrupted_call_gets_its_intent_s_time(
+    database_clock: list[float],
+) -> None:
     written = NOW - timedelta(hours=2)
     payload = {"tool_use_id": "toolu_1", "name": "note", "input": INPUT}
     before = time.monotonic()
@@ -145,9 +154,25 @@ def test_the_check_of_an_interrupted_call_gets_its_intent_s_time() -> None:
     assert checked.db_clock is not None
     read_at, read_on = checked.db_clock
     assert read_at == READ
-    assert before <= read_on <= time.monotonic()
+    # Read before the database is asked: the database's time is then at most
+    # READ plus the monotonic time since.
+    (asked_on,) = database_clock
+    assert before <= read_on <= asked_on
     assert note.runs == []
     assert [step.payload.get("recovered") for step in writer.steps] == [True]
+
+
+def test_the_check_of_a_call_run_twice_gets_the_latest_intent_s_time() -> None:
+    """A takeover reran the call, and its run was interrupted too: the window is the rerun's."""
+    first, second = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    payload = {"tool_use_id": "toolu_1", "name": "note", "input": INPUT}
+    intents = [
+        Step(JOB, 3, StepKind.TOOL_INTENT, payload, 1, first),
+        Step(JOB, 4, StepKind.TOOL_INTENT, payload, 2, second),
+    ]
+    _, note = next_call(log(*intents))
+    (checked,) = note.checks
+    assert checked.intent_at == second
 
 
 def test_a_run_gets_the_time_of_the_intent_it_wrote() -> None:

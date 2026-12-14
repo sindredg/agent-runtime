@@ -610,6 +610,26 @@ def test_a_user_answer_without_a_readable_date_cannot_tell(gitea: Gitea, date: s
     assert gitea.issue_requests() == []
 
 
+@pytest.mark.parametrize(
+    ("date", "why"),
+    [
+        ("not a date", "Gitea's answer has no readable Date"),
+        ("Mon, 14 Dec 2026 19:18:21 -0000", "Gitea's Date has no time zone"),
+    ],
+    ids=["unreadable", "no-zone"],
+)
+def test_each_unusable_date_is_refused_for_its_own_reason(
+    gitea: Gitea, date: str, why: str
+) -> None:
+    """Asked of the tracker itself: the tool's check would turn any error into "cannot tell"."""
+    gitea.date = date
+    tracker = GiteaTracker(URL, REPO, TOKEN)
+    checked = call(intent_at=INTENT)
+    with tracker.client(httpx2.MockTransport(gitea)) as http, pytest.raises(Unclear) as refused:
+        tracker.find(http, checked.operation_id, INTENT, checked.db_clock)
+    assert str(refused.value) == why
+
+
 def test_since_without_a_database_time_cannot_tell(gitea: Gitea) -> None:
     unread = ToolCall(
         Path("unused"), {"title": "t", "body": "b"}, "job-1:toolu_1", 1, intent_at=INTENT

@@ -85,6 +85,8 @@ class Clock:
     def __init__(self) -> None:
         self.started = time.monotonic()
         self.asked: list[datetime] = []
+        # The worker's monotonic time at each read of `database_now`.
+        self.reads: list[float] = []
 
     def now(self) -> datetime:
         return NOW + timedelta(seconds=time.monotonic() - self.started)
@@ -94,6 +96,9 @@ class Clock:
         return (when - self.now()).total_seconds()
 
     async def database_now(self, engine: object) -> datetime:
+        self.reads.append(time.monotonic())
+        # The answer takes a moment, as the database's does.
+        await asyncio.sleep(0.001)
         return self.now()
 
 
@@ -1003,6 +1008,31 @@ def test_the_check_of_an_interrupted_call_gets_its_intent_s_time(clock: Clock) -
     read_at, read_on = checked.db_clock
     assert before <= read_on <= checked_on
     assert NOW <= read_at <= clock.now()
+    # Read before the database is asked: the database's time is then at most
+    # read_at plus the monotonic time since.
+    (asked_on,) = clock.reads
+    assert read_on <= asked_on
+
+
+def test_the_check_of_a_call_run_twice_gets_the_latest_intent_s_time(clock: Clock) -> None:
+    """The first run ended in an error, the second was interrupted: the window is the second's."""
+    fake = Fake(check_answer=ToolResult("noted, found"))
+    first, second = NOW - timedelta(hours=2), NOW - timedelta(hours=1)
+    kinds = [intent(), result("the tracker did not answer", is_error=True), intent()]
+    steps = [
+        Step(JOB, seq, kind, payload, 2, at)
+        for seq, ((kind, payload), at) in enumerate(
+            zip(kinds, [first, first, second], strict=True), 1
+        )
+    ]
+
+    async def scenario() -> Answered:
+        claim = a_claim(clock, fake.tool(), steps=steps)
+        return await ask(claim, INPUT)
+
+    assert result_of(in_loop(scenario)) == ("noted, found", False)
+    ((_, checked),) = fake.checks
+    assert checked.intent_at == second
 
 
 def test_a_run_gets_the_time_of_the_intent_it_wrote(clock: Clock) -> None:
