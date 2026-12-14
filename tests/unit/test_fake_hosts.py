@@ -148,3 +148,20 @@ def test_each_fake_answers_its_own_name_and_localhost_only(
         assert TestClient(app, base_url=f"http://{host}").get("/healthz").status_code == 200, host
     for host in [other_fake, "testserver", "api", "gitea", "[::1]:8001"]:
         assert TestClient(app, base_url=f"http://{host}").get("/healthz").status_code == 400, host
+
+
+@pytest.mark.parametrize(
+    ("name", "create"),
+    [
+        ("fake-provider", create_provider),
+        ("fake-tracker", lambda: create_tracker({})),
+        ("fake-receiver", create_receiver),
+        ("fake-forge", create_forge),
+    ],
+)
+@pytest.mark.parametrize("path", ["/docs", "/redoc", "/docs/oauth2-redirect", "/openapi.json"])
+def test_no_fake_serves_a_docs_page_or_a_schema(name: str, create: Any, path: str) -> None:
+    """FastAPI's Swagger UI and ReDoc pages load a script from a CDN at the fake's origin."""
+    response = TestClient(create(), base_url="http://localhost").get(path)
+    assert response.status_code == 404, (name, path)
+    assert "text/html" not in response.headers.get("content-type", ""), (name, path)

@@ -23,9 +23,8 @@ holds the CLI ([Skills](skills.md)).
 | `push` | `branch`, `message` (1 to 4,000 characters), `base` (default `main`) | `pushed 4 files to app/todo as 1d6608e05a` |
 | `open_pull_request` | `head`, `base`, `title` (1 to 200), `body` (up to 32 KiB) | `opened pull request 3: <title>` |
 
-A branch name is 1 to 100 of `A-Z a-z 0-9 . _ / -`, with no `..` or `//`,
-no part that starts with `.` or ends in `.lock`, not `HEAD`, and no `-` or
-`/` first or `/` or `.` last. A pull request's base has no `/`.
+Branch names are a bounded subset of git's: 1 to 100 of `A-Z a-z 0-9 . _ / -`
+(`packages/forge_tools/src/forge_tools/names.py`). A pull request's base has no `/`.
 
 ## The snapshot
 
@@ -37,7 +36,7 @@ the copies of them the worker moved aside, and empty directories.
 |---|---|
 | A link, a FIFO, a device or a socket, anywhere | The walk follows no link and opens no special file |
 | An entry the worker cannot read | Named in the error |
-| A name not UTF-8, or with `\` or a control character | The forge may rewrite it |
+| A name not UTF-8, with `\`, a character of Unicode category Cc (C1 included), Cf, Zl or Zp, whitespace at either end, or a final `.` | The forge may rewrite or trim it to another name |
 | A part named `.git`, in any case | git refuses it |
 | `.gitattributes` or `.gitmodules`, anywhere, in any case | They change how the forge shows or resolves the tree |
 | `.github`, `.gitea`, `.forgejo` at the top | Added workflows could run on the forge's runners. Not the boundary: see [the operator](#what-the-operator-sets). |
@@ -45,10 +44,9 @@ the copies of them the worker moved aside, and empty directories.
 | No file at all | Nothing to push |
 | A walk past 5 s, or an entry changed while it was read | The error says so |
 
-A refusal about one entry names its path, cut to 200 characters: a link, a
-special file, a name, an unreadable entry, a path's depth or length. The
-others name none. `branch` equal to `base` in any case is refused before
-the walk: Gitea would commit onto the base.
+`branch` equal to `base` in any case is refused before the walk: Gitea would
+commit onto the base. A refusal about one entry, or a path's length or depth,
+names the path; other bounds, no file, the walk's time and a change do not.
 
 ## The commit and the pull request
 
@@ -80,33 +78,32 @@ requests. Past that, or on an unclear answer, it cannot tell.
 
 | Tool | Asks | Done | Not done |
 |---|---|---|---|
-| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or a list of under 50 commits without this call's |
-| `open_pull_request` | `GET pulls/<base>/<head>` | By the token's user, its body ending in the marker | 404, or another pull request |
+| `push` | `GET branches/<branch>`, then its latest 50 commits | A commit by the token's user ending in the marker | No branch, or all its commits read without this call's |
+| `open_pull_request` | `GET pulls/<base>/<head>`, then the user's pull requests into the base, up to 100 | One by the token's user, its body ending in the marker | 404, or all the user's read without this call's |
 
-The commit's author is the token's user, as measured on Gitea 28.4.0. Done
-answers with the run's result; a full page of 50 without the marker cannot tell.
-A call the run refuses is not done, without a request to Gitea.
+`pulls/<base>/<head>` answers the oldest of the pair, a closed one too, and
+Gitea lists no pull requests by head: hence the list, open and closed. The
+marker binds head and base: the head's ref, `refs/pull/<n>/head` once its
+branch is deleted, is not compared. Both ask by the base's name.
+
+A list is whole when its entries reach `X-Total-Count`, however short a
+page, and the call's entry answers on the page it is on. Past the bound, on
+a changed count, an entry listed twice or a page over 1 MiB, it cannot tell.
+A call the run refuses is not done, unasked.
 
 ## Times
 
-| Tool | Sends within | `ends_within` | Check |
-|---|---|---|---|
-| `push` | 30 s, walk included, from before the intent | 32 s | 15 s |
-| `open_pull_request` | 10 s | 12 s | 15 s |
+| Tool | Sends within | `ends_within` | Check | Repeat at most |
+|---|---|---|---|---|
+| `push` | 30 s, walk included, from before the intent | 32 s | 15 s | 92 s |
+| `open_pull_request` | 10 s | 12 s | 15 s | 52 s |
 
-A repeat waits out `ends_within`, then the check, then a rerun with its own
-check: at most 92 s for `push`, under the CLI's 110 s.
+A repeat: `ends_within`, the check, a rerun and its check, under the CLI's 110 s.
 
 ## The fake forge and the tests
 
-`services/fake_forge` speaks the part of Gitea's API the tools use, in
-Gitea's shapes. It refuses as Gitea does: 422 for a branch that exists,
-404 for a missing base, 409 for a second open pull request.
-
-It records every create request, whatever it answers (401, 413 and a body it
-cannot read too), with its status and operation id: `GET /_fake/requests`.
-Past 10,000 it answers 507 and counts the request as dropped.
-
+`services/fake_forge` speaks the part of Gitea 28.4.0's API the tools use,
+as Gitea does, and records each create request (`GET /_fake/requests`).
 Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
 `tests/integration/test_forge_tools.py`, and Gitea in `tests/lab`: [results](results/forge-tools.md).
 
@@ -137,14 +134,17 @@ Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake i
   100644 (the API takes no mode), and links are refused, not sent.
 - A rerun after "not done", or after a local refusal, sends the workspace as
   it is then. A refusal waits out `ends_within` before the same input runs again.
-- Gitea refuses a second branch or open pull request: the guard under the
-  runtime's. A request still arriving when the check says "not done" meets it.
-- `GET pulls/<base>/<head>` answers the oldest pull request of the pair. With
-  a closed one before the call's, the check says not done; Gitea refuses the
-  rerun while the call's is open, as an error, not a duplicate.
-- A commit's author is matched by Gitea's user for its email. A user whose
-  commits Gitea cannot match gets "not done", then Gitea's refusal.
-- The pull request body's 32 KiB is in characters; the route takes 64 KiB as
-  sent, escapes included.
+- Gitea refuses a second branch, or a new pull request beside an open one
+  of the pair: the guard under the runtime's, met by a request still arriving
+  after "not done". Gitea 28.4.0 reopens a closed one beside an open one.
+- A commit's author is the token's user (measured on Gitea 28.4.0), matched by
+  its email. A user Gitea cannot match gets "not done", then Gitea's refusal.
+- The body's 32 KiB is in characters; the route takes 64 KiB as sent. Gitea
+  sends a title and body no longer, plus 6.4 KB: 10 of this tool's, a page of
+  the check's list, fit in 1 MiB. Other clients' large bodies, or a writer's
+  labels or edits on the tool's own, can fill a page: the check cannot tell.
+- A user with write access who changes or deletes a pull request's base
+  (Gitea 28.4.0 then retargets it to `main`), or renames its head, makes its
+  check "not done": a rerun may open another.
 - A job may make 100 pushes of up to 32 MiB each: the forge holds them.
 - A push publishes what the agent wrote or copied into the workspace.

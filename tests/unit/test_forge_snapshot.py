@@ -298,6 +298,52 @@ def test_a_name_the_forge_may_rewrite_is_refused(
     refused(forge, workspace, text)
 
 
+@pytest.mark.parametrize(
+    ("name", "text"),
+    [
+        (".gitattributes ", "starts or ends with whitespace"),
+        (" .gitmodules", "starts or ends with whitespace"),
+        ("main.py\u00a0", "starts or ends with whitespace"),
+        ("\u3000x", "starts or ends with whitespace"),
+        (".gitattributes.", "ends with '.'"),
+        ("notes.", "ends with '.'"),
+        (".gitattributes\u200b", "a format character"),
+        (".git\u200dattributes", "a format character"),
+        ("\ufeffREADME.md", "a format character"),
+        ("main\u202e.py", "a format character"),
+        ("a\x85b", "a control character"),
+        ("\x9bx.py", "a control character"),
+        ("x\x80", "a control character"),
+        ("a\x9fb", "a control character"),
+        ("a\u2028b", "a line or paragraph separator"),
+        ("a\u2029b", "a line or paragraph separator"),
+    ],
+)
+@pytest.mark.parametrize("where", ["top", "deep", "directory"])
+def test_a_name_a_forge_may_trim_to_another_is_refused(
+    forge: FakeForge, workspace: Path, name: str, text: str, where: str
+) -> None:
+    if where == "directory":
+        # The name on a directory, its file's own name a plain one.
+        (workspace / "app" / name).mkdir()
+        (workspace / "app" / name / "x.txt").write_text("x")
+    else:
+        parent = workspace if where == "top" else workspace / "app"
+        (parent / name).write_text("x")
+    refused(forge, workspace, text)
+
+
+# U+00A0 and U+00A1 sit just past C1: letters and spaces are sent inside a name.
+@pytest.mark.parametrize(
+    "name", ["a b.txt", "x.y", "étude.md", "日本.txt", ".env", "...x", "a\u00a0b", "\u00a1x", "~x"]
+)
+def test_a_name_with_inner_spaces_dots_or_letters_of_any_script_is_sent(
+    workspace: Path, name: str
+) -> None:
+    (workspace / "app" / name).write_text("x")
+    assert f"app/{name}" in [file.path for file in snapshot(workspace)]
+
+
 @pytest.mark.parametrize("where", [".git/config", "app/.git/HEAD", "app/.GIT/HEAD"])
 def test_a_part_named_git_is_refused(forge: FakeForge, workspace: Path, where: str) -> None:
     path = workspace / where
@@ -445,11 +491,11 @@ def workspace_bytes(workspace: Path) -> int:
 def fill_paths(workspace: Path, over: int) -> None:
     """Add files, each path under MAX_PATH, until all paths hold MAX_PATHS + `over` bytes."""
     # The directories every added path runs through, made first.
-    make_file(workspace, path_of(MAX_PATH - 100, "first."))
+    make_file(workspace, path_of(MAX_PATH - 100, "first-"))
     left = MAX_PATHS - workspace_bytes(workspace) + over
     number = 0
     while left > MAX_PATH - 100:
-        make_file(workspace, path_of(MAX_PATH - 100, f"{number:x}."))
+        make_file(workspace, path_of(MAX_PATH - 100, f"{number:x}-"))
         number += 1
         left -= MAX_PATH - 100
     make_file(workspace, path_of(left, "last"))
