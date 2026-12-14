@@ -49,7 +49,9 @@ from runtime.worker.model_proxy import (
     CHECK_MEMORY,
     CHECK_PROCESSES,
     DEADLINE_TEXT,
+    ENDING_READ,
     IMAGE_BOUND,
+    IN_FLIGHT,
     MAX_BODY,
     MAX_COMMAS,
     MIB,
@@ -1662,6 +1664,163 @@ def test_answered_calls_an_unknown_token_and_an_upstream_error_log_no_refusal_li
         statuses = in_loop(scenario)
     assert statuses == [200, 404, 401]
     assert refusal_lines(caplog) == []
+
+
+# After a budget refusal: ENDING_READ calls read and logged, every later one refused unread
+
+
+class Recording(ThreadPoolExecutor):
+    """A pool that counts the checks submitted to it."""
+
+    def __init__(self, threads: int = 1) -> None:
+        super().__init__(threads)
+        self.submitted = 0
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        self.submitted += 1
+        return super().submit(fn, *args, **kwargs)
+
+
+def budget_lines(caplog: pytest.LogCaptureFixture) -> list[str]:
+    return [
+        record.refusal  # type: ignore[attr-defined]
+        for record in caplog.records
+        if record.getMessage() == "model call refused for the token budget"
+    ]
+
+
+def test_after_a_budget_refusal_the_next_calls_are_read_and_logged_and_later_ones_refused_unread(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    body = a_body()
+    after = ENDING_READ + 3
+
+    async def scenario() -> tuple[Claim, list[Answered], list[int]]:
+        claim = a_claim(Upstream(), budget=bound_of(body))
+        pool = Recording()
+        claim.proxy.checks = pool
+        answered, checked = [], []
+        for _ in range(1 + after):
+            answered.append(await ask(claim, raw(body)))
+            checked.append(pool.submitted)
+        pool.shutdown()
+        return claim, answered, checked
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        claim, answered, checked = in_loop(scenario)
+    refused = [(each.status, each.error["message"]) for each in answered]
+    assert refused == [(400, BUDGET_TEXT)] * (1 + after)
+    # The refused call, then ENDING_READ read and checked; the rest are not.
+    read = 1 + ENDING_READ
+    assert [each.read for each in answered] == [True] * read + [False] * (after - ENDING_READ)
+    assert checked == [*range(1, read + 1)] + [read] * (after - ENDING_READ)
+    assert budget_lines(caplog) == ["budget"] + ["claim_ending"] * ENDING_READ
+    assert refusal_lines(caplog) == [(JOB, 400, "invalid_request_error")] * read
+    # Every refusal counts toward the cap.
+    assert claim.state.refusals == 1 + after
+    assert claim.upstream.sent == []
+
+
+def test_a_claim_refused_for_the_budget_logs_within_its_bound_and_keeps_the_budgets_error(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The cap's failure is set too; the budget's error decides the job's
+    (`test_a_call_failure_at_the_moment_of_a_budget_refusal_fails_the_job_for_the_budget`)."""
+    body = a_body()
+    calls = 2 * REFUSAL_CAP
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(), budget=bound_of(body))
+        for _ in range(calls):
+            await ask(claim, raw(body))
+        return claim
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        claim = in_loop(scenario)
+    assert budget_lines(caplog) == ["budget"] + ["claim_ending"] * ENDING_READ
+    assert len(refusal_lines(caplog)) == 1 + ENDING_READ
+    assert claim.state.refusals == calls
+    reason = claim.state.budget_failure()
+    assert reason is not None
+    assert reason.startswith(BUDGET_FAILURE)
+    assert str(claim.state.failure()) == REFUSAL_CAP_TEXT
+
+
+def test_calls_past_the_early_check_as_the_last_ending_line_is_logged_log_no_more(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """IN_FLIGHT calls in their check as the claim's ENDING_READ-th line is logged."""
+    release = threading.Event()
+    real = model_proxy.check_body
+
+    def held(raw: bytes, model: str) -> Any:
+        release.wait(10)
+        return real(raw, model)
+
+    monkeypatch.setattr(model_proxy, "check_body", held)
+    body = a_body()
+
+    async def scenario() -> tuple[list[Answered], Answered]:
+        claim = a_claim(Upstream(), budget=bound_of(body))
+        claim.proxy.checks = ThreadPoolExecutor(IN_FLIGHT)
+        release.set()
+        # The budget's line, then one short of ENDING_READ `claim_ending` lines.
+        for _ in range(ENDING_READ):
+            await ask(claim, raw(body))
+        release.clear()
+        held = [asyncio.ensure_future(ask(claim, raw(body))) for _ in range(IN_FLIGHT)]
+        await until(lambda: claim.state.in_flight == IN_FLIGHT)
+        release.set()
+        answered = list(await asyncio.gather(*held))
+        return answered, await ask(claim, raw(body))
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        answered, later = in_loop(scenario)
+    assert [(each.status, each.read) for each in answered] == [(400, True)] * IN_FLIGHT
+    assert budget_lines(caplog) == ["budget"] + ["claim_ending"] * ENDING_READ
+    assert (later.status, later.read) == (400, False)
+
+
+async def refusing_by_check(claim: Claim) -> None:
+    await ask(claim, raw(a_body(model="claude-other")))
+
+
+async def refusing_as_lost(claim: Claim) -> None:
+    claim.running.lease.mark_lost()
+    await ask(claim, raw(a_body()))
+
+
+async def refusing_as_unreachable(claim: Claim) -> None:
+    async def unreachable(request: httpx2.Request) -> httpx2.Response:
+        raise httpx2.ConnectError("no route", request=request)
+
+    claim.upstream.answers = [unreachable]
+    await ask(claim, raw(a_body()))
+
+
+@pytest.mark.parametrize(
+    ("refuse", "counted"),
+    [(refusing_by_check, True), (refusing_as_lost, False), (refusing_as_unreachable, False)],
+    ids=["check", "lease-lost", "unreachable"],
+)
+def test_the_refusal_lines_of_a_claim_stop_at_the_cap_counted_or_not(
+    refuse: Callable[[Claim], Awaitable[None]],
+    counted: bool,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls = REFUSAL_CAP + 20
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream())
+        for _ in range(calls):
+            await refuse(claim)
+        await settle(claim)
+        return claim
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        claim = in_loop(scenario)
+    assert len(refusal_lines(caplog)) == REFUSAL_CAP
+    assert claim.state.refusals == (calls if counted else 0)
 
 
 def test_the_claim_is_ended_for_the_budget_before_the_refusal_is_sent() -> None:
