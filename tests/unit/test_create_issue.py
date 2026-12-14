@@ -7,6 +7,7 @@ import ssl
 import threading
 import time
 from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, cast
@@ -17,7 +18,7 @@ import pytest
 from runtime.tools import default_tools
 from runtime.tools.base import CheckOutcome, ToolCall, ToolResult
 from runtime.tools.create_issue import CREATE_WITHIN, MARGIN, create_issue_tool
-from runtime.tools.trackers import FakeTracker, GiteaTracker
+from runtime.tools.trackers import SINCE_MARGIN, FakeTracker, GiteaTracker, Issue
 
 URL = "http://tracker.test"
 CALL = ToolCall(
@@ -279,6 +280,51 @@ def test_the_check_answers_unknown_when_the_tracker_cannot_be_asked(
     """Anything but a clear answer is unknown. Not done would let the call run twice."""
     tracker.answer = answer
     assert tool(tracker).check(CALL) is CheckOutcome.UNKNOWN
+
+
+class Asked:
+    """A tracker that records the `since` and the clock of each lookup, and finds nothing."""
+
+    def __init__(self) -> None:
+        self.since: list[datetime | None] = []
+        self.clocks: list[tuple[datetime, float] | None] = []
+
+    def client(self, transport: Any) -> httpx2.Client:
+        return httpx2.Client()
+
+    def find(
+        self,
+        http: httpx2.Client,
+        operation_id: str,
+        since: datetime | None = None,
+        clock: tuple[datetime, float] | None = None,
+    ) -> Issue | None:
+        self.since.append(since)
+        self.clocks.append(clock)
+        return None
+
+
+def test_the_check_asks_for_issues_since_15_minutes_before_the_intent() -> None:
+    asked = Asked()
+    built: Any = create_issue_tool(cast(Any, asked))
+    intent_at = datetime(2026, 12, 14, 19, 17, 21, 620188, tzinfo=UTC)
+    clock = (intent_at + timedelta(minutes=1), 12.5)
+    checked = dataclasses.replace(CALL, intent_at=intent_at, db_clock=clock)
+    assert built.check(checked) is CheckOutcome.NOT_DONE
+    assert built.check(CALL) is CheckOutcome.NOT_DONE
+    assert asked.since == [datetime(2026, 12, 14, 19, 2, 21, 620188, tzinfo=UTC), None]
+    # The tracker gets the call's reading of the database clock, to check its own by.
+    assert asked.clocks == [clock, None]
+    assert timedelta(minutes=15) == SINCE_MARGIN
+
+
+def test_the_fake_tracker_is_asked_by_the_operation_id_alone(tracker: Tracker) -> None:
+    """It finds the issue by the id it stored, whenever the issue was opened."""
+    built = tool(tracker)
+    built.run(CALL)
+    later = dataclasses.replace(CALL, intent_at=datetime(2030, 1, 1, tzinfo=UTC))
+    assert built.check(later) == ToolResult("created issue 1: CI is red")
+    assert dict(tracker.requests[-1].url.params) == {"operation_id": CALL.operation_id}
 
 
 def test_the_tool_is_offered_only_when_a_tracker_is_configured() -> None:

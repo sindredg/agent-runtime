@@ -70,11 +70,12 @@ class SlowWriter:
         self.intent_at: float | None = None
         self.steps: list[tuple[StepKind, dict[str, Any]]] = []
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> None:
+    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
         if kind is StepKind.TOOL_INTENT:
             self.intent_at = time.monotonic()
             await asyncio.sleep(self.takes)
         self.steps.append((kind, payload))
+        return Step(JOB, 2 + len(self.steps), kind, payload, 2, NOW)
 
 
 def an_open_shell_call() -> Replay:

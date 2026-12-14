@@ -7,6 +7,7 @@ turns the model's input into a command that runs in a container of its own.
 
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -56,6 +57,17 @@ class ToolCall:
     # from when its thread got to run (ADR 0025). So does a sandboxed call
     # (ADR 0008). None outside a worker.
     started: float | None = None
+    # When the database wrote the call's intent: its clock, the start of the
+    # writing transaction, so at or before the write. The same for whichever
+    # worker reads it. A check can ask for changes since then (ADR 0054).
+    # None when there is no intent.
+    intent_at: datetime | None = None
+    # One reading of the database clock: its time, and this worker's
+    # monotonic clock read at or before it. Later, the database's time is at
+    # most the first plus the monotonic time since, so another system's clock
+    # compared with that sum can only look further behind (ADR 0054). None
+    # outside a worker.
+    db_clock: tuple[datetime, float] | None = None
 
 
 def operation_id(job_id: object, tool_use_id: str) -> str:

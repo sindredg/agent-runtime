@@ -18,3 +18,11 @@ async def seconds_until(engine: AsyncEngine, moment: datetime) -> float:
             {"moment": moment},
         )
         return float(result.scalar_one())
+
+
+async def database_now(engine: AsyncEngine) -> datetime:
+    """The time now by the database clock."""
+    async with engine.connect() as conn:
+        result = await conn.execute(text("SELECT clock_timestamp()"))
+        found: datetime = result.scalar_one()
+        return found

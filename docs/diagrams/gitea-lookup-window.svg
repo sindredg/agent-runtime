@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="308" viewBox="0 0 760 308" role="img" aria-labelledby="gitea-lookup-window-title gitea-lookup-window-desc">
+  <title id="gitea-lookup-window-title">Which issues the Gitea lookup lists</title>
+  <desc id="gitea-lookup-window-desc">The check lists the token user's issues updated since the call's intent less 15 minutes, by the database's clock. Older issues are not listed, however many there are. Issues opened, edited or commented on in the window are listed, and at most 1,000 of them are read. Before the list, a Gitea clock more than 5 minutes behind the database's gives "cannot tell".</desc>
+  <rect width="760" height="308" rx="8" fill="#0d1117"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="24" y="36" font-size="20" font-weight="600" fill="#eef2f6">Which issues the Gitea lookup lists</text>
+    <text x="24" y="62" font-size="16" fill="#d6dfe9">The token user's issues updated since the call's intent, less 15 minutes.</text>
+  </g>
+  <rect x="300" y="132" width="420" height="36" rx="5" fill="#322722" stroke="#f3a579"/>
+  <g stroke="#bdc8d6" stroke-width="1.5">
+    <path d="M40 150H300"/>
+    <path d="M300 120V180"/>
+    <path d="M460 120V180"/>
+    <path d="M640 120V180"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="15" text-anchor="middle">
+    <text x="300" y="96" fill="#eef2f6" font-weight="600">since</text>
+    <text x="300" y="114" fill="#ccd5df" font-family="monospace" font-size="13">intent − 15 min</text>
+    <text x="460" y="96" fill="#eef2f6" font-weight="600">tool_intent written</text>
+    <text x="460" y="114" fill="#ccd5df" font-family="monospace" font-size="13">database clock</text>
+    <text x="640" y="96" fill="#eef2f6" font-weight="600">check</text>
+    <text x="640" y="114" fill="#ccd5df" font-family="monospace" font-size="13">takeover or no answer</text>
+    <text x="170" y="204" fill="#eef2f6">Older issues</text>
+    <text x="170" y="224" fill="#ccd5df">not listed, however many</text>
+    <text x="510" y="204" fill="#ffb991">Listed, at most 1,000: issues opened,</text>
+    <text x="510" y="224" fill="#ffb991">edited or commented on in the window</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#ccd5df">
+    <text x="24" y="270">Before the list: a Gitea clock more than 5 minutes behind the database's gives "cannot</text>
+    <text x="24" y="290">tell". A clock over 15 minutes behind at the stamp, back within 5 by the check, is not seen.</text>
+  </g>
+</svg>

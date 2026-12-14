@@ -40,8 +40,9 @@ class Writer:
     def __init__(self) -> None:
         self.kinds: list[StepKind] = []
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> None:
+    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
         self.kinds.append(kind)
+        return Step(JOB, 2 + len(self.kinds), kind, payload, 2, NOW)
 
 
 class Sandbox:
