@@ -1038,6 +1038,22 @@ def test_the_claim_failpoint_fires_before_older_containers_go_and_anything_start
     assert events == (["failpoint", "run"] if takeovers == 0 else ["run"])
 
 
+@pytest.mark.parametrize("keep", [False, True])
+def test_the_keep_setting_leaves_an_older_claims_container_and_still_removes_its_own(
+    tmp_path: Path, events: list[str], keep: bool
+) -> None:
+    labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
+    config = dataclasses.replace(CONFIG, keep_older=keep)
+    run = a_run(tmp_path, events, config=config, found=[{"Id": "older", "Labels": labels}])
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+
+    older = ["list", "remove older"]
+    assert events[:2] == (["step container_started", "time"] if keep else older)
+    # Its own container and guard go at its end either way.
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
+
+
 def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing(
     tmp_path: Path, events: list[str]
 ) -> None:

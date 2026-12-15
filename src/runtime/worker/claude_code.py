@@ -604,8 +604,18 @@ class ClaudeCode:
         body["HostConfig"]["Init"] = False
         return body
 
+    @property
+    def keep_older(self) -> bool:
+        """Whether older claims' containers are left running: for failure tests only."""
+        return self.config.keep_older
+
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:
-        """The job's containers of earlier claims removed, whatever their state."""
+        """The job's containers of earlier claims removed, whatever their state.
+
+        With `keep_older`, none: the count is 0.
+        """
+        if self.keep_older:
+            return 0
         return await remove_older(self.docker, job_id, lease_epoch)
 
     async def remove_all(self, job_id: UUID) -> int:

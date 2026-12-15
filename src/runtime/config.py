@@ -348,6 +348,10 @@ class ClaudeCodeConfig:
     # both name one volume is the operator's to keep, as for the workspaces.
     skills_volume: str | None = None
     skills_root: Path | None = None
+    # For failure tests only (KEEP_OLDER_CONTAINERS=1): a newer claim and the
+    # sweep leave an older claim's container running, so a test can show what
+    # it can still do. A worker still removes its own container.
+    keep_older: bool = False
 
     @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ClaudeCodeConfig | None:
@@ -396,6 +400,7 @@ class ClaudeCodeConfig:
             proxy_port=port,
             skills_volume=skills_volume,
             skills_root=None if skills_root is None else Path(skills_root),
+            keep_older=env.get("KEEP_OLDER_CONTAINERS") == "1",
         )
         return config if config.image else None
 

@@ -134,6 +134,10 @@ async def sweep_containers(engine: AsyncEngine, claude_code: ClaudeCode) -> set[
             # The live claim's own container.
             stay.add(job_id)
             continue
+        if not final and claude_code.keep_older:
+            # An older claim's container, kept for a failure test.
+            stay.add(job_id)
+            continue
         try:
             await claude_code.docker.remove(str(container["Id"]))
         except SandboxError as error:
