@@ -333,6 +333,8 @@ def create_app(
             "seq": seq,
             "request_id": request_id,
             "received_at": datetime.now(UTC).isoformat(),
+            # The sender's address, so a test can tell which worker sent it.
+            "client": request.client.host if request.client is not None else None,
             "user_id": metadata.get("user_id") if isinstance(metadata, dict) else None,
             "anthropic_version": request.headers.get("anthropic-version"),
             # The coding agent's CLI sends it on every request of a session.

@@ -346,6 +346,16 @@ def test_every_request_is_logged_with_its_body_and_outcome() -> None:
     assert "x-api-key" not in json.dumps(log)
 
 
+def test_each_request_is_logged_with_its_senders_address() -> None:
+    """So a test can tell which worker sent a call."""
+    apps = create_app({"two": TWO_TURNS})
+    for address in ("10.9.0.2", "10.9.0.3"):
+        sender = TestClient(apps, base_url=LOCAL, client=(address, 40000))
+        sender.post("/v1/messages", json=request(), headers=HEADERS)
+    log = TestClient(apps, base_url=LOCAL).get("/_fake/requests").json()
+    assert [entry["client"] for entry in log] == ["10.9.0.2", "10.9.0.3"]
+
+
 def test_request_log_filters_by_user_id_and_can_be_cleared() -> None:
     api = client()
     for user in ("job-1", "job-2", "job-1"):

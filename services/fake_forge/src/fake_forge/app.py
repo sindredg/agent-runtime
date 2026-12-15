@@ -13,9 +13,10 @@ most PAGE_ITEMS entries a page, newest first, with its whole count in
 `X-Total-Count`.
 
 It records every create request it is sent (`POST .../contents`,
-`POST .../pulls`), whatever it answers, with its status and the operation id
-of the marker line it carried, or none when it has no readable one (401,
-413, a body it cannot read): `GET /_fake/requests`. A test counts the
+`POST .../pulls`), whatever it answers, with its status, the client's
+address, the time, and the operation id of the marker line it carried, or
+none when it has no readable one (401, 413, a body it cannot read):
+`GET /_fake/requests`. Reads are not recorded. A test counts the
 creates per operation id there, apart from the runtime's log. Past
 MAX_REQUESTS kept it answers 507 and counts the request as dropped, in the
 header `X-Fake-Dropped` of that list.
@@ -199,10 +200,15 @@ def create_app() -> FastAPI:
         forge().dropped += 1
         return _error("the fake forge keeps no more requests", 507)
 
-    def record(route: str, status: int, operation: str | None, **detail: Any) -> None:
+    def record(
+        request: Request, route: str, status: int, operation: str | None, **detail: Any
+    ) -> None:
+        # The client's address and the time: a test tells which worker sent it, and when.
+        client = request.client.host if request.client is not None else None
         forge().requests.append(
-            {"route": route, "status": status, "operation_id": operation, **detail}
-        )
+            {"route": route, "status": status, "operation_id": operation, "client": client,
+             "at": time.time(), **detail}
+        )  # fmt: skip
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError) -> Response:
@@ -237,24 +243,24 @@ def create_app() -> FastAPI:
         if (refused := full()) is not None:
             return refused
         if not authorized(authorization):
-            record("contents", 401, None, branch=None, files=0, bytes=None)
+            record(request, "contents", 401, None, branch=None, files=0, bytes=None)
             return _error("token is required", 401)
         raw = await request.body()
         if len(raw) > MAX_REQUEST:
-            record("contents", 413, None, branch=None, files=0, bytes=len(raw))
+            record(request, "contents", 413, None, branch=None, files=0, bytes=len(raw))
             return _error("request too large", 413)
         try:
             change = ChangeFiles.model_validate_json(raw)
         except ValueError:
-            record("contents", 422, None, branch=None, files=0, bytes=len(raw))
+            record(request, "contents", 422, None, branch=None, files=0, bytes=len(raw))
             return _error("the request body is not valid", 422)
         operation = marker(change.message)
         base = change.branch or "main"
         target = change.new_branch or base
 
         def done(status: int) -> None:
-            record("contents", status, operation, branch=target, files=len(change.files),
-                   bytes=len(raw), at=time.time())  # fmt: skip
+            record(request, "contents", status, operation, branch=target,
+                   files=len(change.files), bytes=len(raw))  # fmt: skip
 
         if not ours(owner, name):
             done(404)
@@ -355,21 +361,21 @@ def create_app() -> FastAPI:
         if (refused := full()) is not None:
             return refused
         if not authorized(authorization):
-            record("pulls", 401, None, head=None, base=None)
+            record(request, "pulls", 401, None, head=None, base=None)
             return _error("token is required", 401)
         raw = await request.body()
         if len(raw) > MAX_REQUEST:
-            record("pulls", 413, None, head=None, base=None)
+            record(request, "pulls", 413, None, head=None, base=None)
             return _error("request too large", 413)
         try:
             new = NewPull.model_validate_json(raw)
         except ValueError:
-            record("pulls", 422, None, head=None, base=None)
+            record(request, "pulls", 422, None, head=None, base=None)
             return _error("the request body is not valid", 422)
         operation = marker(new.body)
 
         def done(status: int) -> None:
-            record("pulls", status, operation, head=new.head, base=new.base, at=time.time())
+            record(request, "pulls", status, operation, head=new.head, base=new.base)
 
         branches = forge().branches
         if not ours(owner, name):

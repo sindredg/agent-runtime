@@ -1,6 +1,7 @@
 """The fake forge refuses as Gitea 28.4.0 does, and records every create request."""
 
 import base64
+import time
 from typing import Any
 
 import pytest
@@ -110,6 +111,22 @@ def test_every_create_request_is_recorded_with_its_marker_refused_or_not(
         ("pulls", 201, "job:2"),
         ("pulls", 409, "job:2"),
     ]
+
+
+def test_each_create_request_is_logged_with_its_senders_address_and_time() -> None:
+    """So a test can tell which worker sent it, and when; a refused one too."""
+    app = create_app()
+    first = TestClient(app, base_url="http://fake-forge:8000", client=("10.9.0.2", 40000))
+    second = TestClient(app, base_url="http://fake-forge:8000", client=("10.9.0.3", 40000))
+    before = time.time()
+    first.post(f"{REPO}/contents", json=change("x"), headers=AUTH)
+    second.post(f"{REPO}/pulls", json={"head": "x", "base": "main", "title": "t"})
+    log = first.get("/_fake/requests").json()
+    assert [(entry["route"], entry["status"], entry["client"]) for entry in log] == [
+        ("contents", 201, "10.9.0.2"),
+        ("pulls", 401, "10.9.0.3"),
+    ]
+    assert all(before <= entry["at"] <= time.time() for entry in log)
 
 
 def test_a_pull_request_needs_both_branches(client: TestClient) -> None:
