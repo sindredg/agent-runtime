@@ -1,4 +1,4 @@
-"""A stale container cannot act after a takeover (B2), on the fake provider and the fake forge.
+"""A stale container cannot act after a takeover, on the fake provider and the fake forge.
 
 Two workers of the test's own run the coding agent's real image, with
 KEEP_OLDER_CONTAINERS on (`compose.keep-older.yml`): a newer claim leaves
@@ -107,7 +107,7 @@ def refusal_lines(worker: str, job_id: str) -> list[dict[str, Any]]:
 def test_a_paused_workers_container_is_refused_after_the_takeover(
     workers: Workers, fake_forge_url: str, run: int
 ) -> None:
-    with kept_on_failure(workers, fake_forge_url, f"B2-{run}"):
+    with kept_on_failure(workers, fake_forge_url, f"stale-{run}"):
         workers.up(2)
         httpx2.delete(f"{workers.fake_provider_url}/_fake/requests", timeout=30).raise_for_status()
         httpx2.post(f"{fake_forge_url}/_fake/clear", timeout=30).raise_for_status()
@@ -140,7 +140,13 @@ def test_a_paused_workers_container_is_refused_after_the_takeover(
             finally:
                 await cancel_and_clear(engine, job.id)
 
-        on_workers(workers, body)
+        try:
+            on_workers(workers, body)
+        finally:
+            if "worker" in seen:
+                # Its health probes failed while it was paused: the next run's
+                # `up --wait` would refuse it until a probe passes again.
+                workers.until_healthy(seen["worker"])
         log = workers.requests()
         listed = httpx2.get(f"{fake_forge_url}/_fake/requests", timeout=30).raise_for_status()
         assert listed.headers["X-Fake-Dropped"] == "0"
@@ -160,7 +166,7 @@ def test_a_paused_workers_container_is_refused_after_the_takeover(
         problems = stale_problems(ran)
         refused = refusal_lines(seen["worker"], str(ran.job.id))
         line = {
-            "test": "B2",
+            "test": "stale",
             "run": run,
             "job": str(ran.job.id),
             "status": ran.job.status.value,

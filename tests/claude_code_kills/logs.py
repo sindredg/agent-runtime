@@ -1,12 +1,13 @@
 """What a failed build or stale run leaves behind: its workers' logs and the fakes' request logs.
 
 Each failure writes to `.claude-code-kills/<session time>/<name>/` in the
-repository and prints the directory. CI uploads `.claude-code-kills/` when
-the job fails.
+repository, with the failure itself in `failure.txt`, and prints the
+directory. CI uploads `.claude-code-kills/` when the job fails.
 """
 
 import json
 import subprocess
+import traceback
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -53,10 +54,13 @@ def kept_on_failure(workers: Workers, fake_forge_url: str, name: str) -> Iterato
     """On any failure inside, save the logs under `name` and print where; the failure goes on."""
     try:
         yield
-    except BaseException:
+    except BaseException as failure:
         # A failure to save is printed: the test's own failure is the one raised.
         try:
             directory = save(workers, fake_forge_url, name)
+            # With a failed compose command's stderr (ComposeFailed).
+            text = "".join(traceback.format_exception(failure))
+            (directory / "failure.txt").write_text(text, encoding="utf-8")
         except Exception as error:
             print(json.dumps({"logs not kept": repr(error)}))
         else:

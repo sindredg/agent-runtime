@@ -6,6 +6,8 @@ No Docker and no database: the runs are made up here.
 import dataclasses
 import hashlib
 import json
+import re
+import subprocess
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -14,13 +16,16 @@ from typing import Any
 import pytest
 
 import claude_code_kills.logs as logs
+import claude_code_workers
 from claude_code_kills.judge import (
     KILLS_FILES,
+    SPAN_FLOOR,
     STALE_FILES,
     Call,
     Stale,
     calls,
     kill_problems,
+    kill_window,
     manifest,
     scripted,
     served_turns,
@@ -64,7 +69,7 @@ def start(seq: int, epoch: int, session: str = SESSION, at: float = 0) -> Step:
     return Step(JOB, seq, StepKind.CONTAINER_STARTED, payload, epoch, T0 + timedelta(seconds=at))
 
 
-# B1
+# The kill checks
 
 
 def test_a_listing_reads_sha256sums_lines() -> None:
@@ -135,7 +140,7 @@ def test_a_tool_result_sent_again_replaces_the_earlier_one() -> None:
 def test_each_scenario_writes_the_files_its_judge_expects(
     name: str, files: dict[str, bytes]
 ) -> None:
-    """Every path the judge expects is written by the scenario's own commands."""
+    """Every path the judge expects is written by the scenario's own commands, with its content."""
     scenario = json.loads((SCENARIOS / f"claude-code-{name}.json").read_text())
     commands = " ".join(
         block["input"]["command"]
@@ -143,11 +148,34 @@ def test_each_scenario_writes_the_files_its_judge_expects(
         for block in turn["content"]
         if block["type"] == "tool_use"
     )
-    for path in files:
-        assert f"> {path}" in commands
+    for path, content in files.items():
+        written = re.findall(rf"printf '([^']*)' > {re.escape(path)}(?![\w/.])", commands)
+        assert [text.replace("\\n", "\n").encode() for text in written] == [content]
 
 
-# B2
+def test_kills_are_drawn_from_the_first_part_of_the_shortest_build() -> None:
+    assert kill_window([12.0, 10.0, 30.0]) == pytest.approx(8.0)
+
+
+def test_a_build_under_the_floor_fails_instead_of_missing_its_kills() -> None:
+    with pytest.raises(AssertionError, match=re.escape("1.4 s, under the floor of 5 s")):
+        kill_window([9.0, 1.4, 1.5])
+
+
+def test_each_kills_step_waits_long_enough_for_the_floor() -> None:
+    """The fake answers at once: the build's length is the scenario's own waits."""
+    scenario = json.loads((SCENARIOS / "claude-code-kills.json").read_text())
+    commands = [
+        block["input"]["command"]
+        for turn in scenario["turns"]
+        for block in turn["content"]
+        if block["type"] == "tool_use"
+    ]
+    assert all(command.startswith("sleep 1.5 && ") for command in commands)
+    assert 1.5 * len(commands) >= 2 * SPAN_FLOOR
+
+
+# The stale checks
 
 OLD = {"10.9.0.4", "172.20.0.4"}
 
@@ -203,6 +231,8 @@ def late(seconds: float) -> str:
         ({"forge_log": [{"client": "10.9.0.4", "at": T0.timestamp() + 11}]}, "3:"),
         ({"job": a_job(lease_epoch=2, status=JobStatus.FAILED)}, "4:"),
         ({"listed": {}}, "4:"),
+        # No address for the paused worker: no request could be matched.
+        ({"old_addresses": set()}, "3:"),
     ],
 )
 def test_each_check_of_a_stale_run_fails_on_its_own(changes: dict[str, Any], check: str) -> None:
@@ -242,16 +272,36 @@ def test_a_failure_keeps_the_logs_says_where_and_still_fails(
 
     def save(workers: object, fake_forge_url: str, name: str) -> Path:
         saved.append(name)
+        (tmp_path / name).mkdir()
         return tmp_path / name
 
     monkeypatch.setattr(logs, "save", save)
-    with logs.kept_on_failure(None, "http://forge", "B1-random-0"):  # type: ignore[arg-type]
+    with logs.kept_on_failure(None, "http://forge", "kills-random-0"):  # type: ignore[arg-type]
         pass
     assert saved == []
-    with pytest.raises(AssertionError), logs.kept_on_failure(None, "http://forge", "B2-0"):  # type: ignore[arg-type]
+    with pytest.raises(AssertionError), logs.kept_on_failure(None, "http://forge", "stale-0"):  # type: ignore[arg-type]
         raise AssertionError("a problem")
-    assert saved == ["B2-0"]
-    assert json.loads(capsys.readouterr().out) == {"logs": str(tmp_path / "B2-0")}
+    assert saved == ["stale-0"]
+    assert json.loads(capsys.readouterr().out) == {"logs": str(tmp_path / "stale-0")}
+    assert "AssertionError: a problem" in (tmp_path / "stale-0" / "failure.txt").read_text()
+
+
+def test_a_failed_compose_command_says_what_compose_wrote_to_stderr(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    stderr = "container agent-runtime-claude-code-worker-worker-2 is unhealthy\n"
+
+    def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        return subprocess.CompletedProcess(args, 1, stdout="", stderr=stderr)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    workers = claude_code_workers.Workers("postgresql://x", {}, "http://fake")
+    with pytest.raises(claude_code_workers.ComposeFailed) as failed:
+        workers.up(2)
+    assert str(failed.value) == (
+        "docker compose up --detach --wait --scale worker=2 exited 1:\n"
+        "container agent-runtime-claude-code-worker-worker-2 is unhealthy"
+    )
 
 
 def test_a_failure_to_keep_the_logs_leaves_the_tests_own_failure(
@@ -263,7 +313,7 @@ def test_a_failure_to_keep_the_logs_leaves_the_tests_own_failure(
     monkeypatch.setattr(logs, "save", save)
     with (
         pytest.raises(AssertionError, match="a problem"),
-        logs.kept_on_failure(None, "http://forge", "B2-0"),  # type: ignore[arg-type]
+        logs.kept_on_failure(None, "http://forge", "stale-0"),  # type: ignore[arg-type]
     ):
         raise AssertionError("a problem")
     assert "logs not kept" in capsys.readouterr().out

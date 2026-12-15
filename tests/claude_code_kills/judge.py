@@ -92,10 +92,32 @@ def started(steps: list[Step]) -> list[Step]:
     return [step for step in steps if step.kind is StepKind.CONTAINER_STARTED]
 
 
+# Kill times are drawn from this part of the shortest measured build, so a
+# build a little faster, and the kill's own latency, still land inside it.
+SPAN_PART = 0.8
+# A shorter build leaves too little time for a kill at a random time to land
+# before its end. Each step of the scenario waits 1.5 s to stay above it.
+SPAN_FLOOR = 5.0
+
+
+def kill_window(spans: list[float]) -> float:
+    """The seconds after the claim that kill times are drawn from.
+
+    Raises AssertionError when the shortest build is under SPAN_FLOOR: its
+    kills would miss instead of the test failing loudly.
+    """
+    shortest = min(spans)
+    assert shortest >= SPAN_FLOOR, (
+        f"the shortest uninterrupted build took {shortest:.1f} s, under the floor of"
+        f" {SPAN_FLOOR:.0f} s: kills at random times would land after its end"
+    )
+    return SPAN_PART * shortest
+
+
 def kill_problems(
     job: Job, steps: list[Step], listed: dict[str, str], turns: list[int]
 ) -> list[str]:
-    """B1 for one build: the five checks of its pass line."""
+    """The kill checks for one build: the five of its pass line."""
     problems = []
     if job.status is not JobStatus.SUCCEEDED:
         problems.append(f"1: the job ended {job.status.value}: {job.error}")
@@ -163,7 +185,7 @@ class Stale:
 
 
 def stale_problems(run: Stale) -> list[str]:
-    """B2 for one run: the four checks of its pass line."""
+    """The stale checks for one run: the four of its pass line."""
     problems = []
     later = [s for s in started(run.steps) if s.payload["epoch"] > run.old_epoch]
     took_over: float | None = None
@@ -184,6 +206,9 @@ def stale_problems(run: Stale) -> list[str]:
                 problems.append(f"2: the stale {kind} call got {call.status}, not {REFUSED}")
         if not any(c.kind == kind and c.status == ANSWERED for c in control):
             problems.append(f"2: no {kind} call of the live claim got {ANSWERED}: no control")
+    if not run.old_addresses:
+        # Without them no request could be matched: the check would pass on nothing.
+        problems.append("3: no address for the paused worker")
     for name, log in (("provider", run.provider_log), ("forge", run.forge_log)):
         seen = [
             entry

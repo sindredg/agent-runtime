@@ -21,7 +21,8 @@ problems found. Builds run one at a time; the fake's log is cleared before each.
 
 Not run. A scripted build writes an app in two steps, pushes it, opens a pull
 request (each call sent twice), then lists every workspace file with its
-SHA-256. Three uninterrupted builds first measure the span from the claim to the end.
+SHA-256. Each step waits 1.5 s. Three uninterrupted builds first measure the
+span from the claim to the end, which must be at least 5 s.
 
 | Stop | Builds | Passed |
 |---|---|---|

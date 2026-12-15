@@ -1,4 +1,4 @@
-"""A `claude_code` job survives a worker stopping (B1), on the fake provider and the fake forge.
+"""A `claude_code` job survives a worker stopping, on the fake provider and the fake forge.
 
 Two workers of the test's own run the coding agent's real image. Each
 build is one job of the scenario `claude-code-kills`: it writes an app in
@@ -6,7 +6,8 @@ two steps, pushes it and opens a pull request with the runtime tools'
 CLI, each call twice, then lists every workspace file with its SHA-256.
 
 Three builds run uninterrupted first: the shortest span from the claim to
-the end is the one the kill times are drawn from. Then each build is
+the end is the one the kill times are drawn from, and it must last
+`judge.SPAN_FLOOR` s (each scripted step waits 1.5 s). Then each build is
 stopped once: by `docker kill` of the worker that holds it at a seeded
 random time inside that span, or at a failpoint (`FAILPOINT`, on both
 workers; the worker that takes over gets past it).
@@ -44,7 +45,7 @@ from runtime.store.jobs import Job
 from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step
 
-from .judge import kill_problems, manifest, served_turns, tool_results
+from .judge import kill_problems, kill_window, manifest, served_turns, tool_results
 from .logs import kept_on_failure
 from .settings import POINT_RUNS, RUNS, SEED
 
@@ -62,11 +63,8 @@ POINTS = (
 BUDGET = 1_000_000
 # A build's bound, kill and takeover included.
 SECONDS = 600
-# Uninterrupted builds that measure the span. Kill times are drawn from
-# this part of the shortest, so a build a little faster is still killed
-# before its end.
+# Uninterrupted builds that measure the span (`judge.kill_window`).
 MEASURED = 3
-SPAN_PART = 0.8
 
 Kill = Callable[[AsyncEngine, Job, float], Awaitable[None]]
 
@@ -137,7 +135,7 @@ def report(ran: Build, **more: Any) -> list[str]:
     """Print the build's line and return its problems."""
     problems = ran.problems()
     line = {
-        "test": "B1",
+        "test": "kills",
         "seed": SEED,
         "job": str(ran.job.id),
         "status": ran.job.status.value,
@@ -151,18 +149,18 @@ def report(ran: Build, **more: Any) -> list[str]:
 
 
 @pytest.fixture(scope="module")
-def span(workers: Workers, fake_forge_url: str) -> float:
-    """The shortest span of MEASURED uninterrupted builds, which must pass every check but
+def window(workers: Workers, fake_forge_url: str) -> float:
+    """The kill window from MEASURED uninterrupted builds, which must pass every check but
     the takeover. The first build of a session can be the slowest."""
     spans = []
     for measured in range(MEASURED):
-        with kept_on_failure(workers, fake_forge_url, f"B1-measured-{measured}"):
+        with kept_on_failure(workers, fake_forge_url, f"kills-measured-{measured}"):
             ran = build(workers, fake_forge_url)
             problems = [p for p in report(ran, kill="none") if not p.startswith("2:")]
             assert problems == []
             assert ran.job.takeovers == 0
         spans.append(ran.span)
-    return min(spans)
+    return kill_window(spans)
 
 
 def kill_at(workers: Workers, offset: float) -> Kill:
@@ -181,10 +179,10 @@ def kill_at(workers: Workers, offset: float) -> Kill:
 
 @pytest.mark.parametrize("run", range(RUNS))
 def test_a_build_killed_at_a_random_time_ends_with_its_workspace(
-    workers: Workers, fake_forge_url: str, span: float, run: int
+    workers: Workers, fake_forge_url: str, window: float, run: int
 ) -> None:
-    offset = random.Random(f"{SEED}:{run}").uniform(0, SPAN_PART * span)  # noqa: S311 - not a secret
-    with kept_on_failure(workers, fake_forge_url, f"B1-random-{run}"):
+    offset = random.Random(f"{SEED}:{run}").uniform(0, window)  # noqa: S311 - not a secret
+    with kept_on_failure(workers, fake_forge_url, f"kills-random-{run}"):
         ran = build(workers, fake_forge_url, kill=kill_at(workers, offset))
         assert report(ran, kill="random", run=run, offset=round(offset, 2)) == []
 
@@ -194,6 +192,6 @@ def test_a_build_killed_at_a_random_time_ends_with_its_workspace(
 def test_a_build_stopped_at_a_failpoint_ends_with_its_workspace(
     workers: Workers, fake_forge_url: str, point: str, run: int
 ) -> None:
-    with kept_on_failure(workers, fake_forge_url, f"B1-{point}-{run}"):
+    with kept_on_failure(workers, fake_forge_url, f"kills-{point}-{run}"):
         ran = build(workers, fake_forge_url, point=point)
         assert report(ran, kill=point, run=run) == []
