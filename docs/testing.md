@@ -1,6 +1,6 @@
 # Testing
 
-Ten suites, each with its own needs. Nothing here calls a paid API except the contract test,
+Eleven suites, each with its own needs. Nothing here calls a paid API except the contract test,
 `make kills-claude`, `make long-job-claude`, `make claude-code-check-claude` and a
 switched-off entry of the Claude API, which are started by hand ([ADR 0020](adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
@@ -15,7 +15,7 @@ flowchart LR
     R -.->|make kills-claude| KEY
     G[tests/long, tests/long_job] --> GS[make long, make long-job:<br/>two workers, no sandbox,<br/>a context window]
     G -.->|make long-job-claude| KEY
-    T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] --> S
+    T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] & CK[tests/claude_code_kills] --> S
     K --> KEY[a Claude API key]
     CC -.->|make claude-code-check-claude| KEY
 ```
@@ -34,15 +34,14 @@ flowchart LR
 | `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](claude-api.md#the-check-of-a-claude_code-job) |
+| `tests/claude_code_kills` | `make up`, then `make claude-code-kills` | `claude_code` jobs with workers killed or paused ([Results](results/claude-code-kills.md)) |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
   migrates the test databases ([Database roles](database-roles.md)).
-- They stop before the first test unless every worker is on the fake
-  provider ([The Claude API](claude-api.md)). The kill runs
-  stop unless every worker is on the provider they were started for.
-- `make chaos`, `make kills` and `make long` replace the normal stack:
-  run `make up` afterwards. `make lab` puts it back itself.
+- They stop before the first test unless every worker is on the fake provider ([The Claude API](claude-api.md)).
+  The kill runs stop unless every worker is on the provider they were started for.
+- `make chaos`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
 - `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
 - CI runs every suite above on the fake provider but the contract test, the timed run and the keyed check;
@@ -56,8 +55,9 @@ flowchart LR
 A test that checks what happened outside a job does not read the job's own
 step log. It reads:
 
-- The request logs of the fake provider (an answer's four token counts, each request's headers from an allowlist without the key,
-  and `x-claude-code-session-id` as `session_id`) and the fake receiver, the fake tracker's or Gitea's issues, and the fake forge's branches and create requests.
+- The request logs of the fake provider (an answer's four token counts, headers from an allowlist without the key,
+  `x-claude-code-session-id` as `session_id`) and the fake receiver, the fake tracker's or Gitea's issues,
+  and the fake forge's branches and create requests. Both fakes log each sender's address.
 - The `crash_worker` tool's log file, and a worker's container log.
 - The records of a stand-in provider or tool, and Docker's list of containers.
 - The Postgres log, and a canary file on the host in the escape suite.
@@ -81,14 +81,12 @@ One on the Claude API runs in a job with the key, and is
 or by a control and an edited job ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)).
 Such a run does not start while the kept database holds a job that is not final.
 
-`suite: switched-off-all` runs every entry of the fake provider from `main`,
-one job and one verdict each. The names come from `main`'s list, and no job
-of that start holds a secret.
+`suite: switched-off-all` runs every entry of the fake provider from `main`, one job and one verdict each.
+The names come from `main`'s list, and no job of that start holds a secret.
 
 ## Failure switches
 
-These exist for `tests/chaos`, `tests/lab`, `tests/kills`, `tests/long` and
-the runtime tools' failover test, and do nothing unless switched on.
+These exist for the failure suites and the runtime tools' failover test, and do nothing unless switched on.
 
 | Switch | Effect |
 |---|---|
@@ -96,11 +94,13 @@ the runtime tools' failover test, and do nothing unless switched on.
 | `FAILPOINT_TOOL` | Limits the three tool failpoints to calls of one tool |
 | `FAILPOINT_SUMMARY=1` | Limits `after_model_request` to a summary request |
 | `CHAOS_TOOLS=1` | Offers the `crash_worker` tool, which logs a line and then ends the process |
+| `KEEP_OLDER_CONTAINERS=1` | A `claude_code` worker leaves an older claim's container running: neither a newer claim nor the sweep removes it |
 | `delay_seconds` in a scenario turn or summary | The fake provider waits that long inside the stream, up to 900 s |
 
 - The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,
   `after_tool_intent`, `after_tool_ran`, `after_tool_result`, `after_summary`.
-  The three tool points also fire in a [runtime tool](runtime-tools.md) call.
+  A `claude_code` job passes five: `after_claim`, `after_model_request` in the model proxy
+  before upstream, and the three tool points in a [runtime tool](runtime-tools.md) call.
 - A failpoint fires only on a job with `takeovers` 0, so the worker that
   takes the job over gets past it. `after_summary` fires at the job's first
   stored summary instead ([Long job](long-job.md#the-two-stops)).

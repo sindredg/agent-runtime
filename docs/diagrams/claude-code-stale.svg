@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="668" viewBox="0 0 760 668" role="img" aria-labelledby="claude-code-stale-title claude-code-stale-desc">
+  <title id="claude-code-stale-title">A paused worker's container calls after a takeover, and is refused</title>
+  <desc id="claude-code-stale-desc">Worker A runs container A, which starts a step that waits 30 s. The test pauses worker A for 45 s. Worker B claims the job at the next epoch and starts container B; a test-only setting leaves container A running. Container A sends a model call and a push with its own token; they wait in worker A. Container B waits for A's status files. The test unpauses worker A, which answers both calls 401 and removes container A. Container B sends the same two calls as a control: worker B passes them to the fakes and both get 200. The fakes log every request's address: none from worker A after the pause.</desc>
+  <defs>
+    <marker id="claude-code-stale-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+    <marker id="claude-code-stale-accent" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#f3a579"/>
+    </marker>
+  </defs>
+  <rect width="760" height="668" rx="8" fill="#0d1117"/>
+  <g stroke="#657382" stroke-dasharray="3 5" fill="none">
+    <path d="M80 54V590 M230 54V590 M380 54V590 M530 54V590 M680 54V590"/>
+  </g>
+  <path d="M20 122H740 M20 352H740" stroke="#657382" stroke-width="1"/>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="160" y="16" width="140" height="38" rx="5"/>
+    <rect x="310" y="16" width="140" height="38" rx="5"/>
+    <rect x="460" y="16" width="140" height="38" rx="5"/>
+    <rect x="610" y="16" width="140" height="38" rx="5"/>
+  </g>
+  <rect x="10" y="16" width="140" height="38" rx="5" fill="#322722" stroke="#f3a579"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#claude-code-stale-arrow)">
+    <path d="M80 96H228"/>
+    <path d="M380 210H528"/>
+    <path d="M230 256H82" stroke-dasharray="5 4"/>
+    <path d="M80 424H228"/>
+    <path d="M530 462H382"/>
+    <path d="M380 500H678"/>
+    <path d="M680 538H382" stroke-dasharray="5 4"/>
+    <path d="M380 576H528" stroke-dasharray="5 4"/>
+  </g>
+  <g fill="none" stroke="#f3a579" stroke-width="1.5" marker-end="url(#claude-code-stale-accent)">
+    <path d="M80 386H228"/>
+  </g>
+  <g fill="#28313d">
+    <rect x="290" y="156" width="180" height="34" rx="4"/>
+    <rect x="440" y="290" width="180" height="34" rx="4"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" text-anchor="middle" fill="#eef2f6">
+    <g font-size="16" font-weight="600">
+      <text x="80" y="41" fill="#ffb991">Worker A</text>
+      <text x="230" y="41">Container A</text>
+      <text x="380" y="41">Worker B</text>
+      <text x="530" y="41">Container B</text>
+      <text x="680" y="41">Fakes</text>
+    </g>
+    <text x="155" y="88">Wait 30 s, then call</text>
+    <text x="380" y="178">Claims at epoch + 1</text>
+    <text x="455" y="202">Starts B; A stays</text>
+    <text x="155" y="248">Model call, push: held</text>
+    <text x="530" y="312">Waits for A's files</text>
+    <text x="155" y="378" fill="#ffb991" font-weight="600">401, 401</text>
+    <text x="155" y="416">Removes A</text>
+    <text x="455" y="454">The same calls</text>
+    <text x="530" y="492">Model call, push</text>
+    <text x="530" y="530">200, 201</text>
+    <text x="455" y="568">200, 200</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" fill="#d6dfe9" letter-spacing="1">
+    <text x="20" y="144">WORKER A PAUSED 45 S</text>
+    <text x="20" y="374">UNPAUSED</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#d6dfe9">
+    <text x="20" y="624">Each caller writes its status and times to a file named by its container.</text>
+    <text x="20" y="646">The fakes log each request's address: none from worker A after the pause.</text>
+  </g>
+</svg>
