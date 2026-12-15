@@ -999,7 +999,7 @@ def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
 
 
 @pytest.mark.parametrize("takeovers", [0, 1])
-def test_the_claim_failpoint_fires_before_older_containers_go_and_anything_starts(
+def test_the_claim_failpoint_fires_before_the_held_run(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str], takeovers: int
 ) -> None:
     """Only on a job never taken over: the worker that takes it over gets past it."""

@@ -516,8 +516,9 @@ jobs:
           echo "::stop-commands::$token"
           make claude-code-kills
           echo "::$token::"
+      # Also on a timeout, which ends the job cancelled.
       - name: Service logs
-        if: failure()
+        if: failure() || cancelled()
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -527,7 +528,7 @@ jobs:
       # A failed build or run kept its test workers' logs and both fakes'
       # request logs in .claude-code-kills/; the test printed which.
       - name: Logs of the failed runs
-        if: failure()
+        if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: claude-code-kills-logs

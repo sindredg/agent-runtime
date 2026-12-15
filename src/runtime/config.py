@@ -349,8 +349,9 @@ class ClaudeCodeConfig:
     skills_volume: str | None = None
     skills_root: Path | None = None
     # For failure tests only (KEEP_OLDER_CONTAINERS=1): a newer claim and the
-    # sweep leave an older claim's container running, so a test can show what
-    # it can still do. A worker still removes its own container.
+    # sweep leave an older claim's container of a job that is not final
+    # running, so a test can show what it can still do. A worker still removes
+    # its own container, and the sweep a final job's.
     keep_older: bool = False
 
     @classmethod

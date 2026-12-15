@@ -94,7 +94,7 @@ These exist for the failure suites and the runtime tools' failover test, and do 
 | `FAILPOINT_TOOL` | Limits the three tool failpoints to calls of one tool |
 | `FAILPOINT_SUMMARY=1` | Limits `after_model_request` to a summary request |
 | `CHAOS_TOOLS=1` | Offers the `crash_worker` tool, which logs a line and then ends the process |
-| `KEEP_OLDER_CONTAINERS=1` | A `claude_code` worker leaves an older claim's container running: neither a newer claim nor the sweep removes it |
+| `KEEP_OLDER_CONTAINERS=1` | Neither a newer claim nor the sweep removes an older claim's `claude_code` container of a job that is not final ([Cleanup](claude-code-jobs.md#cleanup)) |
 | `delay_seconds` in a scenario turn or summary | The fake provider waits that long inside the stream, up to 900 s |
 
 - The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,

@@ -109,7 +109,8 @@ async def sweep_containers(engine: AsyncEngine, claude_code: ClaudeCode) -> set[
     for a container, either order of the list and the query is safe. For a
     workspace it is not: `sweep_workspaces` lists again after its own
     query. The container of a job this database does not know stays: it
-    may be another stack's.
+    may be another stack's. With `keep_older` (failure tests only) a lower
+    epoch's container stays too while its job is not final.
 
     Returns the jobs with a listed container that stays: unknown, held by a
     live claim, or not removed. Raises SandboxError when the list cannot be read.

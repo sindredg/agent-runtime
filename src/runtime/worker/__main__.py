@@ -63,6 +63,12 @@ def failure_settings(config: WorkerConfig) -> dict[str, Any] | None:
     }
 
 
+def warn_of_failure_settings(config: WorkerConfig) -> None:
+    """The start's warning line, logged when any failure-test setting is on."""
+    if (switched_on := failure_settings(config)) is not None:
+        log.warning("chaos settings are on; this worker is for failure tests", extra=switched_on)
+
+
 async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> None:
     """Run the worker. `env` is the environment its config was read from."""
     stop = asyncio.Event()
@@ -178,8 +184,7 @@ async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> Non
             path=path,
             proxy=proxy,
         )
-    if (switched_on := failure_settings(config)) is not None:
-        log.warning("chaos settings are on; this worker is for failure tests", extra=switched_on)
+    warn_of_failure_settings(config)
     server: Server | None = None
     serving: asyncio.Task[None] | None = None
     try:
