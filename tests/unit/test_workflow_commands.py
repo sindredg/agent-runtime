@@ -373,6 +373,7 @@ TARGETS = (
     "long-job-claude",
     "claude-code-check",
     "claude-code-check-claude",
+    "claude-code-kills",
 )
 # What runs tests or the stack, or prints stored text: pytest, one of the
 # targets, a container's logs, or a record file.
@@ -811,7 +812,8 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("manual-runs.yml", "fake", "Build the coding agent's image") in wrapped
     assert ("manual-runs.yml", "claude", "Build the coding agent's image") in wrapped
     assert ("manual-runs.yml", "claude", "Check of a claude_code job on the Claude API") in wrapped
-    assert len(wrapped) == 48
+    assert ("ci.yml", "claude-code-kills", "Kill runs") in wrapped
+    assert len(wrapped) == 52
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
@@ -1009,7 +1011,7 @@ def test_setup_uv_runs_without_its_problem_matchers() -> None:
         for file, step in every_step()
         if step.uses.startswith("astral-sh/setup-uv@")
     ]
-    assert len(setups) == 14
+    assert len(setups) == 15
     assert [setup for setup in setups if setup[2] != "false"] == []
 
 
