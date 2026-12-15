@@ -117,6 +117,37 @@ class Workers:
     def kill(self) -> None:
         self.compose("kill", "worker")
 
+    def kill_one(self, name: str) -> None:
+        """SIGKILL one worker. The containers of its claims run on until a later claim
+        removes them."""
+        docker_cli("kill", name)
+
+    def pause(self, name: str) -> None:
+        """Freeze every process of one worker, as a stall would. Its containers run on."""
+        docker_cli("pause", name)
+
+    def unpause(self, name: str) -> None:
+        docker_cli("unpause", name)
+
+    def holding(self, lease_owner: str) -> str:
+        """The name of the worker whose id is `lease_owner`: `<hostname>-<pid>`, and a
+        container's hostname is the start of its id."""
+        hostname = lease_owner.rsplit("-", 1)[0]
+        for name in self.names():
+            if docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip() == hostname:
+                return name
+        raise AssertionError(f"no running worker has the id {lease_owner}")
+
+    def addresses(self, name: str) -> set[str]:
+        """The worker's address on each of its networks: a peer sees one of them."""
+        listed = docker_cli(
+            "inspect",
+            "--format",
+            "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+            name,
+        )
+        return set(listed.split())
+
     def log(self) -> list[dict[str, Any]]:
         """Every JSON line the workers logged, in the order of each worker."""
         lines = []

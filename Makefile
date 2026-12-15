@@ -1,6 +1,6 @@
 .PHONY: all up up-claude down clean logs test integration escape chaos lab kills kills-claude
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
-.PHONY: claude-code-check claude-code-check-claude skills-load
+.PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -229,6 +229,16 @@ skills-load:
 # check below. Prints a line per call, K1 to K3, and what it recorded.
 claude-code-check: up
 	CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen pytest -v -s --tb=short tests/claude_code_keyed
+
+# Kill runs of `claude_code` jobs on the fake provider and the fake forge
+# (tests/claude_code_kills): builds killed at random times and at each
+# failpoint, then a worker paused past its lease. Needs the stack from `make
+# up`; builds the coding agent's image unless CLAUDE_CODE_TEST_IMAGE is
+# there. The counts and the seed come from CLAUDE_CODE_KILLS_RUNS,
+# CLAUDE_CODE_KILLS_POINT_RUNS, CLAUDE_CODE_KILLS_STALE_RUNS and
+# CLAUDE_CODE_KILLS_SEED (tests/claude_code_kills/settings.py).
+claude-code-kills:
+	uv run --frozen pytest -v -s tests/claude_code_kills
 
 # The same job on the Claude API: `make claude-code-check-claude
 # CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5` (or claude-sonnet-5-5). It costs

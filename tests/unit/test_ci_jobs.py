@@ -28,7 +28,17 @@ GATE = [
     "    if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}",
 ]
 # The jobs that build or start the stack, skipped when only docs change.
-GATED = {"stack", "integration", "escape", "chaos", "lab", "kills", "long", "long-job"}
+GATED = {
+    "stack",
+    "integration",
+    "escape",
+    "chaos",
+    "lab",
+    "kills",
+    "claude-code-kills",
+    "long",
+    "long-job",
+}
 # What always runs: the decision, and lint and unit tests of the repository's files.
 ALWAYS = {"changes", "python", "yaml"}
 # The names the ruleset requires, which must stay as they are.

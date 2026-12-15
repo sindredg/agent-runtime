@@ -1,0 +1,98 @@
+{
+  "description": "For the coding agent with the skill runtime-tools, killed at random times and at each failpoint: write an app in two steps, push it, the same push again, open a pull request, the same again, list every workspace file with its SHA-256, then end (tests/claude_code_kills/test_kills.py). Every step can run again with the same result.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "mkdir -p app/src && printf 'def hello():\\n    return \"hello\"\\n' > app/src/hello.py && printf '# App\\n\\nSays hello.\\n' > README.md",
+            "description": "Write the app"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "mkdir -p app/tests && printf 'from hello import hello\\n\\nassert hello() == \"hello\"\\n' > app/tests/test_hello.py",
+            "description": "Write its test"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/kills\", \"message\": \"Add the hello app\"}\nEOF\necho \"exit=$?\"",
+            "description": "Push the app"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/kills\", \"message\": \"Add the hello app\"}\nEOF\necho \"exit=$?\"",
+            "description": "Push the app"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/kills\", \"base\": \"main\", \"title\": \"Add the hello app\", \"body\": \"Builds app/src/hello.py. Tested: app/tests/test_hello.py passes.\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/kills\", \"base\": \"main\", \"title\": \"Add the hello app\", \"body\": \"Builds app/src/hello.py. Tested: app/tests/test_hello.py passes.\"}\nEOF\necho \"exit=$?\"",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "find . -path ./.home -prune -o -path ./.runtime -prune -o -path ./.evidence -prune -o -type f -print0 | sort -z | xargs -0 sha256sum",
+            "description": "List the workspace"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "Pushed app/kills and opened its pull request. The job is done."
+        }
+      ]
+    }
+  ]
+}

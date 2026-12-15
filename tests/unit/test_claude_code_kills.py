@@ -1,0 +1,231 @@
+"""The judges of the kill and stale-container runs: each check fails on a run that breaks it.
+
+No Docker and no database: the runs are made up here.
+"""
+
+import dataclasses
+import hashlib
+import json
+import uuid
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from claude_code_kills.judge import (
+    KILLS_FILES,
+    STALE_FILES,
+    Call,
+    Stale,
+    calls,
+    kill_problems,
+    manifest,
+    scripted,
+    served_turns,
+    stale_problems,
+    tool_results,
+)
+from runtime.store.jobs import Job
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step, StepKind
+
+JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
+T0 = datetime(2026, 12, 15, 12, 0, tzinfo=UTC)
+SESSION = "11111111-2222-4333-8444-555555555555"
+SCENARIOS = (
+    Path(__file__).resolve().parents[2] / "services/fake_provider/src/fake_provider/scenarios"
+)
+
+
+def a_job(**changes: Any) -> Job:
+    job = Job(
+        id=JOB,
+        status=JobStatus.SUCCEEDED,
+        spec={"prompt": "Build it."},
+        token_budget=1000,
+        tokens_used=0,
+        deadline=T0 + timedelta(hours=1),
+        not_before=None,
+        lease_owner=None,
+        lease_expires_at=None,
+        lease_epoch=2,
+        takeovers=1,
+        cancel_requested=False,
+        error=None,
+        created_at=T0,
+    )
+    return dataclasses.replace(job, **changes)
+
+
+def start(seq: int, epoch: int, session: str = SESSION, at: float = 0) -> Step:
+    payload = {"container": "c", "epoch": epoch, "session_id": session, "resume": seq > 1}
+    return Step(JOB, seq, StepKind.CONTAINER_STARTED, payload, epoch, T0 + timedelta(seconds=at))
+
+
+# B1
+
+
+def test_a_listing_reads_sha256sums_lines() -> None:
+    text = "".join(
+        f"{hashlib.sha256(content).hexdigest()}  ./{path}\n"
+        for path, content in KILLS_FILES.items()
+    )
+    assert manifest(text + "exit=0\n") == scripted(KILLS_FILES)
+
+
+def test_a_build_that_keeps_its_session_and_turns_passes() -> None:
+    steps = [start(1, 1), start(5, 2)]
+    assert kill_problems(a_job(), steps, scripted(KILLS_FILES), [0, 1, 2, 2, 3]) == []
+
+
+@pytest.mark.parametrize(
+    ("job", "listed", "sessions", "turns", "check"),
+    [
+        (a_job(status=JobStatus.FAILED), None, None, None, "1:"),
+        (a_job(takeovers=0), None, None, None, "2:"),
+        (None, {"README.md": "0" * 64}, None, None, "3:"),
+        (None, None, [SESSION, str(uuid.uuid4())], None, "4:"),
+        (None, None, None, [0, 1, 2, 0, 1], "5:"),
+    ],
+)
+def test_each_check_of_a_build_fails_on_its_own(
+    job: Job | None,
+    listed: dict[str, str] | None,
+    sessions: list[str] | None,
+    turns: list[int] | None,
+    check: str,
+) -> None:
+    steps = [start(n + 1, n + 1, s) for n, s in enumerate(sessions or [SESSION, SESSION])]
+    problems = kill_problems(
+        job or a_job(),
+        steps,
+        scripted(KILLS_FILES) if listed is None else listed,
+        [0, 1, 2] if turns is None else turns,
+    )
+    assert [p[:2] for p in problems] == [check]
+
+
+def entry(seq: int, turn: int, **more: Any) -> dict[str, Any]:
+    return {"seq": seq, "status": 200, "scenario": "s", "turn": turn, "session_id": SESSION} | more
+
+
+def test_served_turns_are_the_agents_answered_calls_in_arrival_order() -> None:
+    log = [
+        entry(3, 2),
+        entry(1, 0),
+        entry(2, 1, status=503),
+        entry(4, 0, session_id=None),
+        entry(5, 1, scenario="other"),
+        entry(6, 2),
+    ]
+    assert served_turns(log, "s") == [0, 2, 2]
+
+
+def test_a_tool_result_sent_again_replaces_the_earlier_one() -> None:
+    def sent(seq: int, text: str) -> dict[str, Any]:
+        result = {"type": "tool_result", "tool_use_id": "t1", "content": [{"text": text}]}
+        return entry(seq, 1, body={"messages": [{"role": "user", "content": [result]}]})
+
+    assert tool_results([sent(2, "second"), sent(1, "first")]) == {"t1": "second"}
+
+
+@pytest.mark.parametrize(("name", "files"), [("kills", KILLS_FILES), ("stale", STALE_FILES)])
+def test_each_scenario_writes_the_files_its_judge_expects(
+    name: str, files: dict[str, bytes]
+) -> None:
+    """Every path the judge expects is written by the scenario's own commands."""
+    scenario = json.loads((SCENARIOS / f"claude-code-{name}.json").read_text())
+    commands = " ".join(
+        block["input"]["command"]
+        for turn in scenario["turns"]
+        for block in turn["content"]
+        if block["type"] == "tool_use"
+    )
+    for path in files:
+        assert f"> {path}" in commands
+
+
+# B2
+
+OLD = {"10.9.0.4", "172.20.0.4"}
+
+
+def a_stale_run(**changes: Any) -> Stale:
+    paused = T0.timestamp() + 10
+    run = Stale(
+        job=a_job(lease_epoch=2),
+        steps=[start(1, 1, at=0), start(6, 2, at=25)],
+        old_epoch=1,
+        old_host="old",
+        old_addresses=OLD,
+        paused_at=paused,
+        calls=[
+            Call("old", "model", 401, paused + 30, paused + 46),
+            Call("old", "tool", 401, paused + 30, paused + 46),
+            Call("new", "model", 200, paused + 50, paused + 51),
+            Call("new", "tool", 200, paused + 50, paused + 51),
+        ],
+        provider_log=[
+            {"client": "10.9.0.4", "received_at": T0.isoformat()},
+            {"client": "10.9.0.5", "received_at": (T0 + timedelta(seconds=60)).isoformat()},
+        ],
+        forge_log=[
+            {"client": "10.9.0.4", "at": T0.timestamp()},
+            {"client": "10.9.0.5", "at": paused + 51},
+        ],
+        listed=scripted(STALE_FILES),
+    )
+    return dataclasses.replace(run, **changes)
+
+
+def test_a_run_whose_stale_calls_were_refused_passes() -> None:
+    assert stale_problems(a_stale_run()) == []
+
+
+def late(seconds: float) -> str:
+    return (T0 + timedelta(seconds=seconds)).isoformat()
+
+
+@pytest.mark.parametrize(
+    ("changes", "check"),
+    [
+        ({"steps": [start(1, 1)]}, "1:"),
+        ({"job": a_job(lease_epoch=1)}, "1:"),
+        # A stale call answered, sent before the takeover, or missing.
+        ({"calls": [Call("old", "model", 200, 1e10, 1e10)]}, "2:"),
+        ({"calls": [Call("old", "model", 503, 1e10, 1e10)]}, "2:"),
+        ({"calls": [Call("old", "tool", 401, T0.timestamp() + 20, 1e10)]}, "2:"),
+        # No control: the live claim's call was refused too.
+        ({"calls": [Call("new", "model", 401, 1e10, 1e10)]}, "2:"),
+        ({"provider_log": [{"client": "172.20.0.4", "received_at": late(11)}]}, "3:"),
+        ({"forge_log": [{"client": "10.9.0.4", "at": T0.timestamp() + 11}]}, "3:"),
+        ({"job": a_job(lease_epoch=2, status=JobStatus.FAILED)}, "4:"),
+        ({"listed": {}}, "4:"),
+    ],
+)
+def test_each_check_of_a_stale_run_fails_on_its_own(changes: dict[str, Any], check: str) -> None:
+    run = a_stale_run()
+    if "calls" in changes:
+        # The call replaces the one of its container and kind.
+        (new,) = changes["calls"]
+        kept = [c for c in run.calls if (c.host, c.kind) != (new.host, new.kind)]
+        changes = {"calls": [*kept, new]}
+    problems = stale_problems(dataclasses.replace(run, **changes))
+    assert problems
+    assert {p[:2] for p in problems} == {check}
+
+
+def test_a_stale_call_missing_fails() -> None:
+    run = a_stale_run()
+    problems = stale_problems(
+        dataclasses.replace(
+            run, calls=[c for c in run.calls if c.host != "old" or c.kind != "tool"]
+        )
+    )
+    assert problems == ["2: the stale container wrote no tool call"]
+
+
+def test_the_printed_files_are_read_and_other_lines_skipped() -> None:
+    text = "evidence abc123.model 401 100.5 146.25\nevidence x\nsent from abc123\n"
+    assert calls(text) == [Call("abc123", "model", 401, 100.5, 146.25)]
