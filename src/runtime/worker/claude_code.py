@@ -1087,6 +1087,8 @@ async def run_claude_code_job(
         return await runner.run(engine, running, settings, time_left)
 
     async def run(lease: Lease, halt: Halt) -> JobStatus:
+        # Before the older claims' containers go and before any start.
+        settings.failpoints.hit("after_claim", takeovers=job.takeovers)
         # Named here, so a test that replaces them in this module replaces them in the run.
         return await run_held(
             engine, job, lease, stopping, halt, body, read=read_log, time_left=seconds_until

@@ -32,6 +32,7 @@ import pytest
 
 from fake_provider.messages import encode_sse, stream_events
 from runtime.config import ProviderConfig
+from runtime.failpoints import Failpoints
 from runtime.provider.messages import MAX_TOKEN_COUNT
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
@@ -256,7 +257,7 @@ class Writer:
         return [step.payload for step in self.steps if step.kind is kind]
 
 
-def a_job(budget: int, tokens_used: int = 0) -> Job:
+def a_job(budget: int, tokens_used: int = 0, takeovers: int = 0) -> Job:
     return Job(
         id=JOB,
         status=JobStatus.RUNNING,
@@ -268,7 +269,7 @@ def a_job(budget: int, tokens_used: int = 0) -> Job:
         lease_owner="w",
         lease_expires_at=None,
         lease_epoch=3,
-        takeovers=0,
+        takeovers=takeovers,
         cancel_requested=False,
         error=None,
         created_at=NOW,
@@ -305,6 +306,8 @@ def a_claim(
     tokens_used: int = 0,
     steps: list[Step] | None = None,
     own_checks: bool = False,
+    failpoints: Failpoints | None = None,
+    takeovers: int = 0,
 ) -> Claim:
     """A registered claim. Called inside the test's event loop."""
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
@@ -312,14 +315,14 @@ def a_claim(
     writer = Writer()
     lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
     running = HeldJob(
-        a_job(budget, tokens_used),
+        a_job(budget, tokens_used, takeovers),
         lease,
         Halt(JOB),
         asyncio.Event(),
         writer,  # type: ignore[arg-type]
         steps or [],
     )
-    state = proxy.register(running, MODEL)
+    state = proxy.register(running, MODEL, failpoints=failpoints)
     return Claim(proxy, upstream, state, writer, running)
 
 
@@ -1093,6 +1096,30 @@ def test_a_call_is_a_request_step_then_a_response_step_then_the_answer_unchanged
     assert answer["content"] == [{"type": "text", "text": "Done."}]
     assert claim.writer.tokens_added == 190
     assert (claim.state.reserved, claim.state.in_flight, claim.state.unrecorded) == (0, 0, 0)
+
+
+@pytest.mark.parametrize("takeovers", [0, 1])
+def test_the_request_failpoint_fires_after_the_request_step_and_before_upstream(
+    takeovers: int,
+) -> None:
+    """Only on a job never taken over: the worker that takes it over gets past it."""
+    upstream = Upstream()
+    # At each firing: the steps written and the calls sent upstream.
+    fired: list[tuple[list[StepKind], int]] = []
+    claims: list[Claim] = []
+
+    def crash() -> None:
+        fired.append(([step.kind for step in claims[0].writer.steps], len(upstream.sent)))
+
+    async def scenario() -> Answered:
+        failpoints = Failpoints("after_model_request", crash=crash)
+        claims.append(a_claim(upstream, failpoints=failpoints, takeovers=takeovers))
+        return await ask(claims[0], raw(a_body()))
+
+    answered = in_loop(scenario)
+    assert answered.status == 200
+    assert fired == ([([StepKind.MODEL_REQUEST], 0)] if takeovers == 0 else [])
+    assert len(upstream.sent) == 1
 
 
 TOO_LONG = "prompt is too long: 210000 tokens > 200000 maximum"
