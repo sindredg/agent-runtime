@@ -28,6 +28,9 @@ dist/
 
 # Results and worker logs written by the kill runs.
 .kills/
+
+# Worker and fake logs of failed claude_code kill runs.
+.claude-code-kills/
 .switched-off/
 
 # Results written by the timed notification run.

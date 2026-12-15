@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+import claude_code_kills.logs as logs
 from claude_code_kills.judge import (
     KILLS_FILES,
     STALE_FILES,
@@ -229,3 +230,40 @@ def test_a_stale_call_missing_fails() -> None:
 def test_the_printed_files_are_read_and_other_lines_skipped() -> None:
     text = "evidence abc123.model 401 100.5 146.25\nevidence x\nsent from abc123\n"
     assert calls(text) == [Call("abc123", "model", 401, 100.5, 146.25)]
+
+
+# What a failed build or run keeps
+
+
+def test_a_failure_keeps_the_logs_says_where_and_still_fails(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    saved: list[str] = []
+
+    def save(workers: object, fake_forge_url: str, name: str) -> Path:
+        saved.append(name)
+        return tmp_path / name
+
+    monkeypatch.setattr(logs, "save", save)
+    with logs.kept_on_failure(None, "http://forge", "B1-random-0"):  # type: ignore[arg-type]
+        pass
+    assert saved == []
+    with pytest.raises(AssertionError), logs.kept_on_failure(None, "http://forge", "B2-0"):  # type: ignore[arg-type]
+        raise AssertionError("a problem")
+    assert saved == ["B2-0"]
+    assert json.loads(capsys.readouterr().out) == {"logs": str(tmp_path / "B2-0")}
+
+
+def test_a_failure_to_keep_the_logs_leaves_the_tests_own_failure(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def save(workers: object, fake_forge_url: str, name: str) -> Path:
+        raise OSError("no docker")
+
+    monkeypatch.setattr(logs, "save", save)
+    with (
+        pytest.raises(AssertionError, match="a problem"),
+        logs.kept_on_failure(None, "http://forge", "B2-0"),  # type: ignore[arg-type]
+    ):
+        raise AssertionError("a problem")
+    assert "logs not kept" in capsys.readouterr().out

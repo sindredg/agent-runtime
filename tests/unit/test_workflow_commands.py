@@ -1002,7 +1002,8 @@ def test_the_workflows_use_only_actions_whose_problem_matchers_are_known() -> No
     action before adding it here.
     """
     used = {step.uses.split("@")[0] for _, step in every_step() if step.uses}
-    assert used == {"actions/checkout", "astral-sh/setup-uv"}
+    # upload-artifact v7.0.2 adds none: its bundle issues no `add-matcher`.
+    assert used == {"actions/checkout", "actions/upload-artifact", "astral-sh/setup-uv"}
 
 
 def test_setup_uv_runs_without_its_problem_matchers() -> None:

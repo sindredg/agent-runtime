@@ -12,7 +12,7 @@ with its container's own token, each caller writing its status and times
 to a file named by the container. The live container's next step waits
 for those files, sends the same two calls as a control, and prints every
 file. The checks (`judge.stale_problems`) read the job, its steps, both
-fakes' logs and the printed files.
+fakes' logs and the printed files. A failed run keeps its logs (`logs.py`).
 """
 
 import asyncio
@@ -46,6 +46,7 @@ from runtime.worker.model_proxy import REFUSED_LINE as MODEL_REFUSED
 from runtime.worker.runtime_tools import REFUSED_LINE as TOOL_REFUSED
 
 from .judge import Stale, calls, manifest, stale_problems, tool_results
+from .logs import kept_on_failure
 from .settings import STALE_RUNS
 
 KEEP_OVERLAY = Path(__file__).with_name("compose.keep-older.yml")
@@ -106,67 +107,68 @@ def refusal_lines(worker: str, job_id: str) -> list[dict[str, Any]]:
 def test_a_paused_workers_container_is_refused_after_the_takeover(
     workers: Workers, fake_forge_url: str, run: int
 ) -> None:
-    workers.up(2)
-    httpx2.delete(f"{workers.fake_provider_url}/_fake/requests", timeout=30).raise_for_status()
-    httpx2.post(f"{fake_forge_url}/_fake/clear", timeout=30).raise_for_status()
-    seen: dict[str, Any] = {}
+    with kept_on_failure(workers, fake_forge_url, f"B2-{run}"):
+        workers.up(2)
+        httpx2.delete(f"{workers.fake_provider_url}/_fake/requests", timeout=30).raise_for_status()
+        httpx2.post(f"{fake_forge_url}/_fake/clear", timeout=30).raise_for_status()
+        seen: dict[str, Any] = {}
 
-    async def body(engine: AsyncEngine, docker: Docker) -> None:
-        job = await submit(engine, "Build the hello app.", MODEL, BUDGET, 900, skills=SKILLS)
-        try:
-            await until_steps(engine, job.id, in_stale_step, SECONDS)
-            held, _ = await read(engine, job.id)
-            assert held.lease_owner is not None
-            worker = workers.holding(held.lease_owner)
-            old = container_name(job.id, held.lease_epoch)
-            seen.update(
-                worker=worker,
-                old_epoch=held.lease_epoch,
-                old_addresses=workers.addresses(worker),
-                old_host=docker_cli("inspect", "--format", "{{.Config.Hostname}}", old).strip(),
-            )
-            # The answer is relayed to the agent right after its step is written.
-            await asyncio.sleep(1)
-            workers.pause(worker)
-            seen["paused_at"] = time.time()
+        async def body(engine: AsyncEngine, docker: Docker) -> None:
+            job = await submit(engine, "Build the hello app.", MODEL, BUDGET, 900, skills=SKILLS)
             try:
-                await asyncio.sleep(PAUSE)
+                await until_steps(engine, job.id, in_stale_step, SECONDS)
+                held, _ = await read(engine, job.id)
+                assert held.lease_owner is not None
+                worker = workers.holding(held.lease_owner)
+                old = container_name(job.id, held.lease_epoch)
+                seen.update(
+                    worker=worker,
+                    old_epoch=held.lease_epoch,
+                    old_addresses=workers.addresses(worker),
+                    old_host=docker_cli("inspect", "--format", "{{.Config.Hostname}}", old).strip(),
+                )
+                # The answer is relayed to the agent right after its step is written.
+                await asyncio.sleep(1)
+                workers.pause(worker)
+                seen["paused_at"] = time.time()
+                try:
+                    await asyncio.sleep(PAUSE)
+                finally:
+                    workers.unpause(worker)
+                await until_final(engine, job.id, SECONDS)
+                seen["job"], seen["steps"] = await read(engine, job.id)
             finally:
-                workers.unpause(worker)
-            await until_final(engine, job.id, SECONDS)
-            seen["job"], seen["steps"] = await read(engine, job.id)
-        finally:
-            await cancel_and_clear(engine, job.id)
+                await cancel_and_clear(engine, job.id)
 
-    on_workers(workers, body)
-    log = workers.requests()
-    listed = httpx2.get(f"{fake_forge_url}/_fake/requests", timeout=30).raise_for_status()
-    assert listed.headers["X-Fake-Dropped"] == "0"
-    results = tool_results(log)
-    ran = Stale(
-        job=seen["job"],
-        steps=seen["steps"],
-        old_epoch=seen["old_epoch"],
-        old_host=seen["old_host"],
-        old_addresses=seen["old_addresses"],
-        paused_at=seen["paused_at"],
-        calls=calls(results.get(REPORT, "")),
-        provider_log=log,
-        forge_log=listed.json(),
-        listed=manifest(results.get(LISTING, "")),
-    )
-    problems = stale_problems(ran)
-    refused = refusal_lines(seen["worker"], str(ran.job.id))
-    line = {
-        "test": "B2",
-        "run": run,
-        "job": str(ran.job.id),
-        "status": ran.job.status.value,
-        "epochs": [ran.old_epoch, ran.job.lease_epoch],
-        "calls": [[c.host == ran.old_host, c.kind, c.status, c.sent] for c in ran.calls],
-        "paused_at": ran.paused_at,
-        "old_worker_refusals": [[e.get("message"), e.get("status")] for e in refused],
-        "problems": problems,
-    }
-    print(json.dumps(line))
-    assert problems == []
+        on_workers(workers, body)
+        log = workers.requests()
+        listed = httpx2.get(f"{fake_forge_url}/_fake/requests", timeout=30).raise_for_status()
+        assert listed.headers["X-Fake-Dropped"] == "0"
+        results = tool_results(log)
+        ran = Stale(
+            job=seen["job"],
+            steps=seen["steps"],
+            old_epoch=seen["old_epoch"],
+            old_host=seen["old_host"],
+            old_addresses=seen["old_addresses"],
+            paused_at=seen["paused_at"],
+            calls=calls(results.get(REPORT, "")),
+            provider_log=log,
+            forge_log=listed.json(),
+            listed=manifest(results.get(LISTING, "")),
+        )
+        problems = stale_problems(ran)
+        refused = refusal_lines(seen["worker"], str(ran.job.id))
+        line = {
+            "test": "B2",
+            "run": run,
+            "job": str(ran.job.id),
+            "status": ran.job.status.value,
+            "epochs": [ran.old_epoch, ran.job.lease_epoch],
+            "calls": [[c.host == ran.old_host, c.kind, c.status, c.sent] for c in ran.calls],
+            "paused_at": ran.paused_at,
+            "old_worker_refusals": [[e.get("message"), e.get("status")] for e in refused],
+            "problems": problems,
+        }
+        print(json.dumps(line))
+        assert problems == []

@@ -44,16 +44,16 @@ flowchart LR
 - `make chaos`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
 - `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
+- `CLAUDE_CODE_KILLS_RUNS`, `_POINT_RUNS`, `_STALE_RUNS` and `_SEED` set those of `make claude-code-kills` (20, 2, 3).
+  A failed build or run keeps its workers' and the fakes' logs in `.claude-code-kills/`; CI uploads them.
 - CI runs every suite above on the fake provider but the contract test, the timed run and the keyed check;
   a docs-only pull request into main runs lint and unit tests only. It sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
-- A workflow step that runs tests or the stack, or prints service logs or
-  results, stops workflow commands while it runs. Printers of stored text
-  also escape command markers.
+- A workflow step that runs tests or the stack, or prints service logs or results, stops workflow
+  commands while it runs. Printers of stored text also escape command markers.
 
 ## Records a test trusts
 
-A test that checks what happened outside a job does not read the job's own
-step log. It reads:
+A test that checks what happened outside a job does not read the job's own step log. It reads:
 
 - The request logs of the fake provider (an answer's four token counts, headers from an allowlist without the key,
   `x-claude-code-session-id` as `session_id`) and the fake receiver, the fake tracker's or Gitea's issues,

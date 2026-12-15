@@ -11,7 +11,8 @@ stopped once: by `docker kill` of the worker that holds it at a seeded
 random time inside that span, or at a failpoint (`FAILPOINT`, on both
 workers; the worker that takes over gets past it).
 The checks (`judge.kill_problems`) read the job, its steps and the fake's
-log, cleared before each build. Builds run one at a time.
+log, cleared before each build. Builds run one at a time. A failed build
+keeps its logs (`logs.py`).
 """
 
 import asyncio
@@ -44,6 +45,7 @@ from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step
 
 from .judge import kill_problems, manifest, served_turns, tool_results
+from .logs import kept_on_failure
 from .settings import POINT_RUNS, RUNS, SEED
 
 FAILPOINT_OVERLAY = REPO_ROOT / "tests" / "integration" / "compose.claude-code-failpoint.yml"
@@ -153,11 +155,12 @@ def span(workers: Workers, fake_forge_url: str) -> float:
     """The shortest span of MEASURED uninterrupted builds, which must pass every check but
     the takeover. The first build of a session can be the slowest."""
     spans = []
-    for _ in range(MEASURED):
-        ran = build(workers, fake_forge_url)
-        problems = [p for p in report(ran, kill="none") if not p.startswith("2:")]
-        assert problems == []
-        assert ran.job.takeovers == 0
+    for measured in range(MEASURED):
+        with kept_on_failure(workers, fake_forge_url, f"B1-measured-{measured}"):
+            ran = build(workers, fake_forge_url)
+            problems = [p for p in report(ran, kill="none") if not p.startswith("2:")]
+            assert problems == []
+            assert ran.job.takeovers == 0
         spans.append(ran.span)
     return min(spans)
 
@@ -181,8 +184,9 @@ def test_a_build_killed_at_a_random_time_ends_with_its_workspace(
     workers: Workers, fake_forge_url: str, span: float, run: int
 ) -> None:
     offset = random.Random(f"{SEED}:{run}").uniform(0, SPAN_PART * span)  # noqa: S311 - not a secret
-    ran = build(workers, fake_forge_url, kill=kill_at(workers, offset))
-    assert report(ran, kill="random", run=run, offset=round(offset, 2)) == []
+    with kept_on_failure(workers, fake_forge_url, f"B1-random-{run}"):
+        ran = build(workers, fake_forge_url, kill=kill_at(workers, offset))
+        assert report(ran, kill="random", run=run, offset=round(offset, 2)) == []
 
 
 @pytest.mark.parametrize("run", range(POINT_RUNS))
@@ -190,5 +194,6 @@ def test_a_build_killed_at_a_random_time_ends_with_its_workspace(
 def test_a_build_stopped_at_a_failpoint_ends_with_its_workspace(
     workers: Workers, fake_forge_url: str, point: str, run: int
 ) -> None:
-    ran = build(workers, fake_forge_url, point=point)
-    assert report(ran, kill=point, run=run) == []
+    with kept_on_failure(workers, fake_forge_url, f"B1-{point}-{run}"):
+        ran = build(workers, fake_forge_url, point=point)
+        assert report(ran, kill=point, run=run) == []

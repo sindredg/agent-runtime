@@ -524,6 +524,17 @@ jobs:
           echo "::stop-commands::$token"
           docker compose logs --no-color
           echo "::$token::"
+      # A failed build or run kept its test workers' logs and both fakes'
+      # request logs in .claude-code-kills/; the test printed which.
+      - name: Logs of the failed runs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: claude-code-kills-logs
+          path: .claude-code-kills/
+          # The directory's name starts with a dot.
+          include-hidden-files: true
+          if-no-files-found: ignore
       - name: Stop the stack
         if: always()
         run: make clean
