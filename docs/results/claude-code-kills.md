@@ -72,14 +72,17 @@ the named tests run once. Each must fail.
 | Removed | Run at | Must fail on |
 |---|---|---|
 | Resume: each start takes a new session id | `after_tool_result` | Checks 4 and 5 of the first table |
-| The model proxy's and the tool route's lease checks, and their refusal of a failed fenced write | One stale run | Check 2 or 3 of the second |
+| The proxy's and the tool route's lease checks and refusal of a failed fenced write, and the renewal's epoch condition | One stale run | Check 2 or 3 of the second |
 
 Results: not run.
 
 A stale call meets four refusals in turn: the claim's lease in the proxy,
 `lease.check()`, the store's epoch fence, and the step log's key `(job_id, seq)`.
-Without the lease checks the fenced write still refuses the call; without the
-write's refusal the lease checks still do. The switched-off run removes both.
+The old worker's first renewal after the takeover is refused too: its lease is
+lost and its claim ends.
+
+With the lease checks, the write's refusal or the renewal's condition removed
+alone, the call is still refused. The switched-off run removes all three.
 
 ## Limits
 
