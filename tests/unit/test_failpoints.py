@@ -2,6 +2,7 @@
 
 import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -284,15 +285,30 @@ def test_the_start_logs_its_warning_line_exactly_when_a_failure_setting_is_on(
     assert record.__dict__["keep_older_containers"] is True
 
 
+# A value given to the switch: `NAME=`, `NAME:`, `"NAME":` or `["NAME"] =`.
+# The one line that reads it, `env.get("KEEP_OLDER_CONTAINERS") == "1"`, is not one.
+SETS_KEEP_OLDER = re.compile(r"KEEP_OLDER_CONTAINERS[\"'\]]*\s*[=:]")
+
+
 def test_no_file_outside_the_tests_keeps_older_containers() -> None:
-    """Only a test overlay sets it: no stack, workflow or example file names it."""
-    skipped = {".git", ".venv", "tests", ".mypy_cache", ".ruff_cache", ".pytest_cache"}
+    """Only a test overlay sets it: no tracked file outside tests/ gives it a value.
+
+    Markdown pages describe it and are not read.
+    """
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"],  # noqa: S607 - git from PATH, as in the other checks
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    paths = [Path(name) for name in tracked.split("\0") if name]
+    assert Path("docker-compose.yml") in paths
     found = [
-        path.relative_to(ROOT)
-        for pattern in ("*.yml", "*.yaml", ".env.example", "Makefile", "Dockerfile")
-        for path in ROOT.rglob(pattern)
-        if not skipped & set(path.relative_to(ROOT).parts)
-        and "KEEP_OLDER_CONTAINERS" in path.read_text(errors="replace")
+        path
+        for path in paths
+        if path.parts[0] != "tests"
+        and path.suffix != ".md"
+        and SETS_KEEP_OLDER.search((ROOT / path).read_bytes().decode(errors="replace"))
     ]
     assert found == []
     # The one overlay that sets it is a test's.

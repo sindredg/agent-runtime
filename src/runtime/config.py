@@ -348,7 +348,7 @@ class ClaudeCodeConfig:
     # both name one volume is the operator's to keep, as for the workspaces.
     skills_volume: str | None = None
     skills_root: Path | None = None
-    # For failure tests only (KEEP_OLDER_CONTAINERS=1): a newer claim and the
+    # For failure tests only (KEEP_OLDER_CONTAINERS set to 1): a newer claim and the
     # sweep leave an older claim's container of a job that is not final
     # running, so a test can show what it can still do. A worker still removes
     # its own container, and the sweep a final job's.
