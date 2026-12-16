@@ -126,12 +126,27 @@ class Workers:
         return sorted(self.compose("ps", "--format", "{{.Names}}", "worker").split())
 
     def kill(self) -> None:
+        """SIGKILL every worker and wait until none runs: `kill` returns before a container
+        has exited, and an `up` that sees it running and then exited fails."""
+        names = self.names()
         self.compose("kill", "worker")
+        self.until_stopped(names)
 
     def kill_one(self, name: str) -> None:
-        """SIGKILL one worker. The containers of its claims run on until a later claim
-        removes them."""
+        """SIGKILL one worker and wait until it no longer runs. The containers of its
+        claims run on until a later claim removes them."""
         docker_cli("kill", name)
+        self.until_stopped([name])
+
+    def until_stopped(self, names: Sequence[str], seconds: float = 30) -> None:
+        """Wait until none of the named containers runs."""
+        deadline = time.monotonic() + seconds
+        for name in names:
+            while docker_cli("inspect", "--format", "{{.State.Running}}", name).strip() == "true":
+                assert time.monotonic() < deadline, (
+                    f"{name} still runs {seconds:.0f} s after its kill"
+                )
+                time.sleep(0.2)
 
     def pause(self, name: str) -> None:
         """Freeze every process of one worker, as a stall would. Its containers run on."""

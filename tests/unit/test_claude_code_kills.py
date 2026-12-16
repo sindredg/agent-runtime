@@ -8,6 +8,7 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -317,3 +318,65 @@ def test_a_failure_to_keep_the_logs_leaves_the_tests_own_failure(
     ):
         raise AssertionError("a problem")
     assert "logs not kept" in capsys.readouterr().out
+
+
+# The workers' kills
+
+
+class Docker:
+    """A stand-in for the docker CLI: each worker runs for `polls` inspections after its kill."""
+
+    def __init__(self, polls: int) -> None:
+        self.polls = polls
+        self.calls: list[tuple[str, ...]] = []
+
+    def cli(self, *args: str) -> str:
+        self.calls.append(args)
+        if args[0] == "inspect":
+            inspected = [call for call in self.calls if call == args]
+            return "true\n" if len(inspected) <= self.polls else "false\n"
+        return ""
+
+
+def stubbed(monkeypatch: pytest.MonkeyPatch, polls: int) -> tuple[Docker, list[float]]:
+    docker = Docker(polls)
+    monkeypatch.setattr(claude_code_workers, "docker_cli", docker.cli)
+    clock = [0.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    def sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    monkeypatch.setattr(time, "sleep", sleep)
+    return docker, clock
+
+
+def test_a_kill_returns_only_once_each_killed_worker_has_stopped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    docker, _ = stubbed(monkeypatch, polls=3)
+    composed: list[tuple[str, ...]] = []
+
+    def compose(self: object, *args: str, timeout: float = 300) -> str:
+        composed.append(args)
+        if docker.calls:
+            raise AssertionError("inspected before the kill")
+        return "worker-1\nworker-2\n" if args[0] == "ps" else ""
+
+    monkeypatch.setattr(claude_code_workers.Workers, "compose", compose)
+    workers = claude_code_workers.Workers("postgresql://x", {}, "http://fake")
+    workers.kill()
+    assert composed[-1] == ("kill", "worker")
+    running = ("inspect", "--format", "{{.State.Running}}")
+    assert docker.calls == [(*running, "worker-1")] * 4 + [(*running, "worker-2")] * 4
+
+    docker.calls.clear()
+    workers.kill_one("worker-3")
+    assert docker.calls == [("kill", "worker-3"), *[(*running, "worker-3")] * 4]
+
+
+def test_a_killed_worker_that_never_stops_fails_by_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    stubbed(monkeypatch, polls=1_000_000)
+    workers = claude_code_workers.Workers("postgresql://x", {}, "http://fake")
+    with pytest.raises(AssertionError, match="worker-1 still runs 30 s after its kill"):
+        workers.kill_one("worker-1")
