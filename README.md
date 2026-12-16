@@ -105,8 +105,8 @@ host with one Postgres, and an API with no authentication ([Known limits](docs/l
 | A job goes on past its context window, and a takeover sends the same requests | Tested on the fake provider | [Three summaries; the same requests after 12 kills](docs/results/long-job.md) | [`claude-sonnet-5-5`](docs/results/long-job-real-model.md): the control passed and its edited copy failed as it must. `claude-haiku-5-5` did not pass. |
 | A job that waits for a person tells the operator, at least once | Tested. In the kill run the receiver holds each POST 1.5 s. | [Every question arrived, in three runs of 20 jobs](docs/results/notify.md) | None |
 | A `claude_code` job's push and pull request do not run twice | Tested on the fake forge, with [stated limits](docs/forge-tools.md#limits) | [One create request per call at each failpoint, 3 runs each](docs/results/forge-tools.md) | None |
-| A `claude_code` job survives a worker stopping | Tested on the fake provider | [Not run](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
-| A stale `claude_code` container cannot act after a takeover | Tested on the fake provider | [Not run](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
+| A `claude_code` job survives a worker stopping | Tested on the fake provider | [30 of 30 builds, killed at random times and at five failpoints](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
+| A stale `claude_code` container cannot act after a takeover | Tested on the fake provider | [Every stale call refused, in 3 runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
 | Throughput scales with workers | Not measured | | None |
 
 ## Documentation
