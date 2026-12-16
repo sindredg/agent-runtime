@@ -27,6 +27,7 @@ import pytest
 from pydantic import ValidationError
 
 from runtime.config import ClaudeCodeConfig, ProviderConfig
+from runtime.failpoints import Failpoints
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB, MODELS_LABEL
 from runtime.sandbox.seccomp import SECURITY_OPT
@@ -995,6 +996,62 @@ def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
 
     assert status is JobStatus.CANCELLED
     assert events == ["list", "remove older", "remove workspace"]
+
+
+@pytest.mark.parametrize("takeovers", [0, 1])
+def test_the_claim_failpoint_fires_before_the_held_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str], takeovers: int
+) -> None:
+    """Only on a job never taken over: the worker that takes it over gets past it."""
+    from runtime.worker import claude_code
+
+    runner = ClaudeCode(
+        FakeDocker(events),  # type: ignore[arg-type]
+        CONFIG,
+        volume="workspaces",
+        user="10001:10001",
+        path=PATH,
+        proxy=ModelProxy(PROVIDER),
+    )
+
+    async def held(engine: Any, job: Job, run: Any, **named: Any) -> JobStatus | None:
+        lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+        status: JobStatus | None = await run(lease, Halt(JOB))
+        return status
+
+    async def run_held(
+        engine: Any, job: Job, lease: Lease, stop: Any, halt: Halt, body: Any, **named: Any
+    ) -> JobStatus:
+        events.append("run")
+        return JobStatus.QUEUED
+
+    monkeypatch.setattr(claude_code, "hold", held)
+    monkeypatch.setattr(claude_code, "run_held", run_held)
+    points = Failpoints("after_claim", crash=lambda: events.append("failpoint"))
+    settings = AgentSettings(
+        default_model="m", max_tokens=1, workspace_root=tmp_path, failpoints=points
+    )
+    taken = dataclasses.replace(job(), takeovers=takeovers)
+
+    asyncio.run(run_claude_code_job(None, runner, taken, settings))  # type: ignore[arg-type]
+
+    assert events == (["failpoint", "run"] if takeovers == 0 else ["run"])
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_the_keep_setting_leaves_an_older_claims_container_and_still_removes_its_own(
+    tmp_path: Path, events: list[str], keep: bool
+) -> None:
+    labels = {LABEL: "1", JOB_LABEL: str(JOB), EPOCH_LABEL: "2", KIND_LABEL: "claude_code"}
+    config = dataclasses.replace(CONFIG, keep_older=keep)
+    run = a_run(tmp_path, events, config=config, found=[{"Id": "older", "Labels": labels}])
+
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+
+    older = ["list", "remove older"]
+    assert events[:2] == (["step container_started", "time"] if keep else older)
+    # Its own container and guard go at its end either way.
+    assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
 
 
 def test_a_failed_removal_of_earlier_containers_drops_the_job_and_writes_nothing(

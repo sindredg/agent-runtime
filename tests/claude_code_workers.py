@@ -77,6 +77,13 @@ def real_image() -> Iterator[str]:
             docker_cli("image", "rm", "--force", IMAGE)
 
 
+class ComposeFailed(Exception):
+    """A compose command that failed, with what compose wrote to stderr."""
+
+    def __init__(self, command: str, code: int, stderr: str) -> None:
+        super().__init__(f"docker compose {command} exited {code}:\n{stderr.strip()}")
+
+
 @dataclass
 class Workers:
     """The test's workers of `claude_code` jobs, and the database they claim from."""
@@ -93,16 +100,20 @@ class Workers:
     skills_volume: str = ""
 
     def compose(self, *args: str, timeout: float = 300) -> str:
+        """Compose's output. A failed command raises ComposeFailed with compose's stderr."""
         named = [part for path in self.files for part in ("-f", str(path))]
-        return subprocess.run(  # noqa: S603 - fixed command, arguments from the tests
+        done = subprocess.run(  # noqa: S603 - fixed command, arguments from the tests
             ["docker", "compose", "-p", PROJECT, *named, *args],  # noqa: S607
             cwd=REPO_ROOT,
             env=self.env,
             capture_output=True,
             text=True,
-            check=True,
+            check=False,
             timeout=timeout,
-        ).stdout
+        )
+        if done.returncode != 0:
+            raise ComposeFailed(" ".join(args), done.returncode, done.stderr)
+        return done.stdout
 
     def up(self, count: int = 1) -> None:
         self.compose("up", "--detach", "--wait", "--scale", f"worker={count}")
@@ -115,7 +126,64 @@ class Workers:
         return sorted(self.compose("ps", "--format", "{{.Names}}", "worker").split())
 
     def kill(self) -> None:
+        """SIGKILL every worker and wait until none runs: `kill` returns before a container
+        has exited, and an `up` that sees it running and then exited fails."""
+        names = self.names()
         self.compose("kill", "worker")
+        self.until_stopped(names)
+
+    def kill_one(self, name: str) -> None:
+        """SIGKILL one worker and wait until it no longer runs. The containers of its
+        claims run on until a later claim removes them."""
+        docker_cli("kill", name)
+        self.until_stopped([name])
+
+    def until_stopped(self, names: Sequence[str], seconds: float = 30) -> None:
+        """Wait until none of the named containers runs."""
+        deadline = time.monotonic() + seconds
+        for name in names:
+            while docker_cli("inspect", "--format", "{{.State.Running}}", name).strip() == "true":
+                assert time.monotonic() < deadline, (
+                    f"{name} still runs {seconds:.0f} s after its kill"
+                )
+                time.sleep(0.2)
+
+    def pause(self, name: str) -> None:
+        """Freeze every process of one worker, as a stall would. Its containers run on."""
+        docker_cli("pause", name)
+
+    def unpause(self, name: str) -> None:
+        docker_cli("unpause", name)
+
+    def until_healthy(self, name: str, seconds: float = 60) -> None:
+        """Wait until the worker's health check passes again. Probes fail while it is
+        paused, and `up --wait` refuses an unhealthy container until the next probe."""
+        deadline = time.monotonic() + seconds
+        while True:
+            health = docker_cli("inspect", "--format", "{{.State.Health.Status}}", name).strip()
+            if health == "healthy":
+                return
+            assert time.monotonic() < deadline, f"{name} is {health} {seconds:.0f} s on"
+            time.sleep(1)
+
+    def holding(self, lease_owner: str) -> str:
+        """The name of the worker whose id is `lease_owner`: `<hostname>-<pid>`, and a
+        container's hostname is the start of its id."""
+        hostname = lease_owner.rsplit("-", 1)[0]
+        for name in self.names():
+            if docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip() == hostname:
+                return name
+        raise AssertionError(f"no running worker has the id {lease_owner}")
+
+    def addresses(self, name: str) -> set[str]:
+        """The worker's address on each of its networks: a peer sees one of them."""
+        listed = docker_cli(
+            "inspect",
+            "--format",
+            "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}",
+            name,
+        )
+        return set(listed.split())
 
     def log(self) -> list[dict[str, Any]]:
         """Every JSON line the workers logged, in the order of each worker."""

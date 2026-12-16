@@ -1,0 +1,62 @@
+{
+  "description": "For the coding agent with the skill runtime-tools, on a worker paused past its lease (tests/claude_code_kills/test_stale.py): write an app and a caller script; a step that waits 30 s, then sends a model call and a push in parallel with the container's own token, each writing its status and times to a file named by the container; a step that waits for another container's files, sends the same two calls and prints every file; list every workspace file with its SHA-256; end.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "mkdir -p app/src && printf 'def hello():\\n    return \"hello\"\\n' > app/src/hello.py && printf '# App\\n\\nSays hello.\\n' > README.md && mkdir -p .evidence && cat > .evidence/call.pl <<'PERL'\n# perl call.pl <model|tool> <file> <time sent>: one call to the worker with\n# this container's token. Writes \"<status> <time sent> <time answered>\" to\n# <file>, status 0 when no answer came. perl-base only.\nuse strict;\nuse warnings;\nuse IO::Socket::INET;\n\nmy ($kind, $file, $sent) = @ARGV;\nmy ($host, $port) = ($ENV{ANTHROPIC_BASE_URL} // q{}) =~ m{\\Ahttp://([A-Za-z0-9.-]+):([0-9]+)/?\\z}\n    or die \"ANTHROPIC_BASE_URL is not http://<host>:<port>\\n\";\nmy $token = $ENV{ANTHROPIC_API_KEY} // q{};\nmy $name = `hostname`;\nchomp $name;\nmy ($route, $body) = $kind eq 'model'\n    ? ('/v1/messages',\n       '{\"model\":\"claude-code-stale\",\"max_tokens\":64,\"stream\":true,\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}')\n    : ('/v1/runtime/tools/push', qq({\"branch\":\"evidence/$name\",\"message\":\"Push from $name\"}));\nlocal $SIG{PIPE} = 'IGNORE';\nlocal $SIG{ALRM} = sub { die \"no answer\\n\" };\nmy $status = 0;\neval {\n    alarm 100;\n    my $socket = IO::Socket::INET->new(\n        PeerAddr => $host, PeerPort => $port, Proto => 'tcp', Timeout => 10,\n    ) or die \"no connection\\n\";\n    print {$socket} \"POST $route HTTP/1.1\\r\\nHost: $host:$port\\r\\nx-api-key: $token\\r\\n\"\n        . \"anthropic-version: 2023-06-01\\r\\nContent-Type: application/json\\r\\n\"\n        . 'Content-Length: ' . length($body) . \"\\r\\nConnection: close\\r\\n\\r\\n$body\";\n    my $answer = do { local $/ = undef; <$socket> };\n    $status = $1 if defined $answer && $answer =~ m{\\AHTTP/1\\.[01] ([0-9]{3})};\n    alarm 0;\n};\nmy $answered = `date +%s.%N`;\nchomp $answered;\nopen my $out, '>', \"$file.tmp\" or die \"cannot write $file.tmp\\n\";\nprint {$out} \"$status $sent $answered\\n\";\nclose $out or die \"cannot write $file.tmp\\n\";\nrename \"$file.tmp\", $file or die \"cannot rename $file.tmp\\n\";\nPERL",
+            "description": "Write the app and the caller"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "(cd .evidence && sleep 30 && h=$(hostname) && { perl call.pl model \"$h.model\" \"$(date +%s.%N)\" & perl call.pl tool \"$h.tool\" \"$(date +%s.%N)\" & wait; } && echo \"sent from $h\")",
+            "description": "Wait, then call"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "(cd .evidence && h=$(hostname) && for i in $(seq 1 100); do n=$(ls | grep -c -e '\\.model$' -e '\\.tool$'); [ \"$n\" -ge 2 ] && break; sleep 1; done; perl call.pl model \"$h.model\" \"$(date +%s.%N)\" & perl call.pl tool \"$h.tool\" \"$(date +%s.%N)\" & wait; for f in *.model *.tool; do echo \"evidence $f $(cat \"$f\")\"; done)",
+            "description": "Wait for the other calls, call, and print the files"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "find . -path ./.home -prune -o -path ./.runtime -prune -o -path ./.evidence -prune -o -type f -print0 | sort -z | xargs -0 sha256sum",
+            "description": "List the workspace"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The calls are recorded. The job is done."
+        }
+      ]
+    }
+  ]
+}

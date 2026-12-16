@@ -9,6 +9,7 @@ import socket
 import warnings
 from collections.abc import Mapping
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -48,6 +49,24 @@ def failpoints_of(config: WorkerConfig) -> Failpoints:
     return Failpoints(
         config.failpoint, tool=config.failpoint_tool, summary=config.failpoint_summary
     )
+
+
+def failure_settings(config: WorkerConfig) -> dict[str, Any] | None:
+    """The failure-test settings for the start's warning line, or None when none is on."""
+    keep_older = config.claude_code is not None and config.claude_code.keep_older
+    if not (config.failpoint or config.chaos_log_dir or keep_older):
+        return None
+    return {
+        "failpoint": config.failpoint,
+        "chaos_tools": bool(config.chaos_log_dir),
+        "keep_older_containers": keep_older,
+    }
+
+
+def warn_of_failure_settings(config: WorkerConfig) -> None:
+    """The start's warning line, logged when any failure-test setting is on."""
+    if (switched_on := failure_settings(config)) is not None:
+        log.warning("chaos settings are on; this worker is for failure tests", extra=switched_on)
 
 
 async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> None:
@@ -165,11 +184,7 @@ async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> Non
             path=path,
             proxy=proxy,
         )
-    if config.failpoint or config.chaos_log_dir:
-        log.warning(
-            "chaos settings are on; this worker is for failure tests",
-            extra={"failpoint": config.failpoint, "chaos_tools": bool(config.chaos_log_dir)},
-        )
+    warn_of_failure_settings(config)
     server: Server | None = None
     serving: asyncio.Task[None] | None = None
     try:

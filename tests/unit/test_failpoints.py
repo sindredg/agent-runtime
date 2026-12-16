@@ -2,6 +2,7 @@
 
 import ast
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -14,7 +15,7 @@ from runtime.tools import default_tools
 from runtime.tools.base import ToolCall
 from runtime.tools.crash_worker import crash_worker_tool
 from runtime.tools.trackers import FakeTracker
-from runtime.worker.__main__ import failpoints_of
+from runtime.worker.__main__ import failpoints_of, failure_settings, warn_of_failure_settings
 
 WORKER_ENV = {"ANTHROPIC_API_KEY": "k", "MODEL": "m", "DATABASE_URL": "postgresql://u:p@h/db"}
 TESTS = Path(__file__).resolve().parents[1]
@@ -236,3 +237,84 @@ def test_the_crash_tool_logs_its_run_then_takes_the_worker_down(tmp_path: Path) 
             tool.run(ToolCall(tmp_path, {}, "job-1:toolu_1", 1))
     lines = (tmp_path / "crash_worker.log").read_text().splitlines()
     assert [json.loads(line)["operation_id"] for line in lines] == ["job-1:toolu_1"] * 2
+
+
+# The keep setting of `claude_code` workers
+
+CLAUDE_CODE_ENV = {**WORKER_ENV, "CLAUDE_CODE_IMAGE": "claude-code:test"}
+ROOT = TESTS.parent
+
+
+@pytest.mark.parametrize("flag", ["", "0", "true", "yes"])
+def test_older_containers_are_kept_only_for_the_value_1(flag: str) -> None:
+    config = WorkerConfig.from_env({**CLAUDE_CODE_ENV, "KEEP_OLDER_CONTAINERS": flag})
+    assert config.claude_code is not None
+    assert config.claude_code.keep_older is False
+    kept = WorkerConfig.from_env({**CLAUDE_CODE_ENV, "KEEP_OLDER_CONTAINERS": "1"})
+    assert kept.claude_code is not None
+    assert kept.claude_code.keep_older is True
+
+
+def test_the_start_warns_for_each_failure_setting_and_only_then() -> None:
+    assert failure_settings(WorkerConfig.from_env(CLAUDE_CODE_ENV)) is None
+    kept = WorkerConfig.from_env({**CLAUDE_CODE_ENV, "KEEP_OLDER_CONTAINERS": "1"})
+    assert failure_settings(kept) == {
+        "failpoint": None,
+        "chaos_tools": False,
+        "keep_older_containers": True,
+    }
+    stopped = WorkerConfig.from_env({**WORKER_ENV, "FAILPOINT": "after_claim"})
+    assert failure_settings(stopped) == {
+        "failpoint": "after_claim",
+        "chaos_tools": False,
+        "keep_older_containers": False,
+    }
+
+
+def test_the_start_logs_its_warning_line_exactly_when_a_failure_setting_is_on(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    warning = "chaos settings are on; this worker is for failure tests"
+    with caplog.at_level("WARNING", logger="runtime.worker"):
+        warn_of_failure_settings(WorkerConfig.from_env(CLAUDE_CODE_ENV))
+        assert [r.getMessage() for r in caplog.records] == []
+        kept = WorkerConfig.from_env({**CLAUDE_CODE_ENV, "KEEP_OLDER_CONTAINERS": "1"})
+        warn_of_failure_settings(kept)
+    (record,) = caplog.records
+    assert (record.levelname, record.getMessage()) == ("WARNING", warning)
+    assert record.__dict__["keep_older_containers"] is True
+
+
+# A value given to the switch: `NAME=`, `NAME:`, `"NAME":` or `["NAME"] =`.
+# The one line that reads it, `env.get("KEEP_OLDER_CONTAINERS") == "1"`, is not one.
+SETS_KEEP_OLDER = re.compile(r"KEEP_OLDER_CONTAINERS[\"'\]]*\s*[=:]")
+
+
+def test_no_file_outside_the_tests_keeps_older_containers() -> None:
+    """Only a test overlay sets it: no tracked file outside tests/ gives it a value.
+
+    Markdown pages describe it and are not read.
+    """
+    tracked = subprocess.run(
+        ["git", "ls-files", "-z"],  # noqa: S607 - git from PATH, as in the other checks
+        cwd=ROOT,
+        capture_output=True,
+        check=True,
+    ).stdout.decode()
+    paths = [Path(name) for name in tracked.split("\0") if name]
+    assert Path("docker-compose.yml") in paths
+    found = [
+        path
+        for path in paths
+        if path.parts[0] != "tests"
+        and path.suffix != ".md"
+        and SETS_KEEP_OLDER.search((ROOT / path).read_bytes().decode(errors="replace"))
+    ]
+    assert found == []
+    # The one overlay that sets it is a test's.
+    overlays = [
+        path.relative_to(ROOT)
+        for path in TESTS.rglob("*.yml")
+        if "KEEP_OLDER_CONTAINERS" in path.read_text()
+    ]
+    assert overlays == [Path("tests/claude_code_kills/compose.keep-older.yml")]

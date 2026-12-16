@@ -814,10 +814,14 @@ def _log_budget_refusal(
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
-    def __init__(self, running: HeldJob, model: str, token: str) -> None:
+    def __init__(
+        self, running: HeldJob, model: str, token: str, failpoints: Failpoints | None = None
+    ) -> None:
         self.running = running
         self.model = model
         self.token = token
+        # `after_model_request` fires in a call; the tool failpoints in a tool call.
+        self.failpoints = failpoints or Failpoints()
         self.unanswered = unanswered(running.steps)
         # Tokens of this claim's calls that ended without a `model_response`.
         self.unrecorded = 0
@@ -1207,11 +1211,11 @@ class ModelProxy:
         `workspace` is the job's directory in the worker, for its tool calls.
         """
         token = secrets.token_urlsafe(32)
-        state = ClaimState(running, model, token)
+        state = ClaimState(running, model, token, failpoints)
         if self.tools is not None:
             if workspace is None:
                 raise ValueError("a claim on a proxy with runtime tools needs its workspace")
-            state.tools = self.tools.claim(state, workspace, failpoints or Failpoints())
+            state.tools = self.tools.claim(state, workspace, state.failpoints)
         self.claims[token] = state
         return state
 
@@ -1640,6 +1644,7 @@ class ModelProxy:
             0,
         )
         state.running.lease.check()
+        state.failpoints.hit("after_model_request", takeovers=state.running.job.takeovers)
         if (refused := state.ended()) is not None:
             await self._record_error(state, call, step.seq, None, "not_sent")
             raise refused

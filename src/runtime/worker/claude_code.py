@@ -604,8 +604,18 @@ class ClaudeCode:
         body["HostConfig"]["Init"] = False
         return body
 
+    @property
+    def keep_older(self) -> bool:
+        """Whether older claims' containers are left running: for failure tests only."""
+        return self.config.keep_older
+
     async def remove_older(self, job_id: UUID, lease_epoch: int) -> int:
-        """The job's containers of earlier claims removed, whatever their state."""
+        """The job's containers of earlier claims removed, whatever their state.
+
+        With `keep_older`, none: the count is 0.
+        """
+        if self.keep_older:
+            return 0
         return await remove_older(self.docker, job_id, lease_epoch)
 
     async def remove_all(self, job_id: UUID) -> int:
@@ -1087,6 +1097,8 @@ async def run_claude_code_job(
         return await runner.run(engine, running, settings, time_left)
 
     async def run(lease: Lease, halt: Halt) -> JobStatus:
+        # Before the older claims' containers go and before any start.
+        settings.failpoints.hit("after_claim", takeovers=job.takeovers)
         # Named here, so a test that replaces them in this module replaces them in the run.
         return await run_held(
             engine, job, lease, stopping, halt, body, read=read_log, time_left=seconds_until

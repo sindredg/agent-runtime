@@ -69,8 +69,9 @@ class Docker:
 
 
 class Runner:
-    def __init__(self, docker: Docker) -> None:
+    def __init__(self, docker: Docker, *, keep_older: bool = False) -> None:
         self.docker = docker
+        self.keep_older = keep_older
 
 
 def container(id_: str, job_id: uuid.UUID, epoch: int) -> dict[str, Any]:
@@ -123,6 +124,27 @@ def test_the_containers_that_stay_are_those_of_unknown_jobs_live_claims_and_fail
 
     assert stay == {jobs["unknown"], jobs["live"], jobs["stuck"]}
     assert docker.removed == ["older", "final"]
+
+
+def test_with_the_keep_setting_an_older_claims_container_stays_and_a_final_jobs_goes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    jobs = {name: uuid.uuid4() for name in ("live", "older", "final")}
+    database(
+        monkeypatch, {jobs["live"]: (False, 3), jobs["older"]: (False, 3), jobs["final"]: (True, 3)}
+    )
+    docker = Docker(
+        [
+            container("live", jobs["live"], 3),
+            container("older", jobs["older"], 2),
+            container("final", jobs["final"], 2),
+        ]
+    )
+
+    stay = asyncio.run(sweep.sweep_containers(None, Runner(docker, keep_older=True)))  # type: ignore[arg-type]
+
+    assert stay == {jobs["live"], jobs["older"]}
+    assert docker.removed == ["final"]
 
 
 def test_a_container_made_during_a_pass_keeps_its_workspace(

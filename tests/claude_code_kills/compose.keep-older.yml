@@ -1,0 +1,8 @@
+# On top of tests/integration/compose.claude-code-worker.yml for
+# tests/claude_code_kills/test_stale.py: a newer claim and the sweep leave an
+# older claim's container running, so the test can show that its calls are
+# refused. Never for anything but failure tests.
+services:
+  worker:
+    environment:
+      KEEP_OLDER_CONTAINERS: "1"

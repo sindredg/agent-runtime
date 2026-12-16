@@ -77,10 +77,10 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 | A claim that ends a job | Every container and guard of the job, then its workspace | Beside the job it claimed. A cancel, a deadline or the takeover limit ends a job there. |
 | The sweep, on workers of the kind | Containers and guards of final jobs and of lower epochs, then workspaces | Every `SWEEP_INTERVAL_SECONDS` |
 
-- A workspace is removed only once its job's containers are gone. A failed
-  removal, or a container the sweep leaves, keeps it for a later sweep.
-- The sweep leaves the live claim's container, and every container of a job
-  the database does not know: another stack's, on a shared daemon.
+- A workspace is removed only once its job's containers are gone. A failed removal, or a container the sweep leaves, keeps it for a later sweep.
+- The sweep leaves the live claim's container, and every container of a job the database does not know: another stack's, on a shared daemon.
+- `KEEP_OLDER_CONTAINERS=1`, for failure tests only, stops the next claim and the sweep from removing a lower epoch's container of a job that is not final.
+  That container keeps its workspace mount, network and token, which the proxy refuses by epoch only: never set it on a worker that runs real jobs.
 - A failed container list skips that pass of the workspace sweep.
 - A worker without the kind sees no containers. Its sweep keeps the
   workspace of every `claude_code` job.
