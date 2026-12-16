@@ -299,6 +299,17 @@ def checks() -> ProcessPoolExecutor:
     return _checks[0]
 
 
+@pytest.fixture(autouse=True, scope="module")
+def check_processes_started() -> None:
+    """The shared check processes are started before any test's bounded loop.
+
+    Their first start, a fork server and CHECK_PROCESSES processes, ran inside
+    the first test that asked for them and counted against its 20 s bound:
+    on a loaded host that test timed out.
+    """
+    checks()
+
+
 def a_claim(
     upstream: Upstream,
     *,
