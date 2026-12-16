@@ -98,8 +98,8 @@ Only a tool call with an intent and no result needs more: see
 ## Workspace
 
 - A claim that finds no workspace, normally the first, makes it from the spec's `files`.
-- It is written under a staging name and renamed into place, so it appears
-  whole or not at all.
+- It is written under a staging name of its own claim and renamed into place,
+  so it appears whole or not at all, also beside a worker paused past its lease.
 - A claim that finds one leaves it exactly as the tools left it.
 - In the stack every worker mounts the same volume.
 - The worker that makes a job final removes its workspace. A job the API

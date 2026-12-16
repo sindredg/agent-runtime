@@ -21,9 +21,9 @@ sequenceDiagram
     Note over T: the change was made twice, and no person was asked
 ```
 
-A worker that passes its lease check and is then paused for longer than its
-lease starts that one tool or model call when it wakes. Its result is
-refused, but the tool ran. An idempotency key on the other side closes this.
+A worker that passes its lease check and is then paused for longer than its lease starts that one tool or model call when it wakes. Its result is refused, but the tool ran. An idempotency key on the other side closes this.
+
+A stale worker that makes a workspace has the same window: its rename replaces an empty workspace the takeover made, or one the job's tools emptied. The job's files written there since are lost. One that starts after the job's end leaves a workspace for the cleanup of final jobs.
 
 ## Durability
 

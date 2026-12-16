@@ -1,6 +1,7 @@
 """The job spec's validation and the workspace it seeds."""
 
 import os
+import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
@@ -22,7 +23,7 @@ from runtime.spec import (
     JobSpec,
 )
 from runtime.tools.paths import PathNotAllowed
-from runtime.worker.workspace import prepare_workspace, remove_workspace
+from runtime.worker.workspace import prepare_workspace, remove_workspace, staging_job
 
 JOB = UUID("00000000-0000-7000-8000-000000000001")
 
@@ -232,15 +233,135 @@ def test_a_file_a_tool_removed_is_not_written_again(tmp_path: Path) -> None:
     assert list(workspace.iterdir()) == []
 
 
-def test_a_workspace_half_made_by_a_stopped_worker_is_made_again(tmp_path: Path) -> None:
-    staging = tmp_path / f".{JOB}.new"
+@pytest.mark.parametrize("name", [f".{JOB}.new", f".{JOB}.{'0' * 32}.new"])
+def test_a_workspace_half_made_by_a_stopped_worker_is_made_again(tmp_path: Path, name: str) -> None:
+    """Its staging directory is left alone: it may be a paused claim's. The job's end removes it."""
+    staging = tmp_path / name
     staging.mkdir()
     (staging / "partial.txt").write_text("from the worker that stopped")
 
     workspace = prepare_workspace(tmp_path, JOB, {"hello.txt": "Hi\n"})
 
-    assert everything_under(tmp_path) == {str(JOB), f"{JOB}/hello.txt"}
+    assert everything_under(tmp_path) == {
+        str(JOB),
+        f"{JOB}/hello.txt",
+        name,
+        f"{name}/partial.txt",
+    }
     assert (workspace / "hello.txt").read_text() == "Hi\n"
+    remove_workspace(tmp_path, JOB)
+    assert everything_under(tmp_path) == set()
+
+
+def test_remove_workspace_leaves_another_jobs_staging_directory(tmp_path: Path) -> None:
+    other = f".{UUID(int=JOB.int + 1)}.{'0' * 32}.new"
+    (tmp_path / other).mkdir()
+    prepare_workspace(tmp_path, JOB, {"a.txt": "a"})
+
+    remove_workspace(tmp_path, JOB)
+
+    assert everything_under(tmp_path) == {other}
+
+
+class Hold:
+    """Holds the thread named `thread` the first time it reaches the point, until released."""
+
+    def __init__(self, thread: str) -> None:
+        self.thread = thread
+        self.reached = threading.Event()
+        self.release = threading.Event()
+
+    def point(self) -> None:
+        if threading.current_thread().name == self.thread and not self.reached.is_set():
+            self.reached.set()
+            self.release.wait(10)
+
+
+def hold_in(
+    monkeypatch: pytest.MonkeyPatch,
+    method: str,
+    *,
+    before: Hold | None = None,
+    after: Hold | None = None,
+) -> None:
+    """Hold a thread just before or just after its first call of `Path.<method>`."""
+    real = getattr(Path, method)
+
+    def held(self: Path, *args: Any, **kwargs: Any) -> Any:
+        if before is not None:
+            before.point()
+        answer = real(self, *args, **kwargs)
+        if after is not None:
+            after.point()
+        return answer
+
+    monkeypatch.setattr(Path, method, held)
+
+
+def in_thread(
+    name: str, root: Path, files: dict[str, str]
+) -> tuple[threading.Thread, dict[str, Any]]:
+    """prepare_workspace in a thread named `name`. The dict gets its workspace or its error."""
+    answer: dict[str, Any] = {}
+
+    def prepare() -> None:
+        try:
+            answer["workspace"] = prepare_workspace(root, JOB, files)
+        except Exception as error:
+            answer["error"] = error
+
+    thread = threading.Thread(target=prepare, name=name)
+    thread.start()
+    return thread, answer
+
+
+TWO_FILES = {"a.txt": "a", "b.txt": "b"}
+
+
+def test_a_stale_claim_that_runs_while_the_live_one_fills_its_staging_leaves_it_whole(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live claim is held after its first file; a stale claim runs from start to end."""
+    live = Hold("live")
+    hold_in(monkeypatch, "write_text", after=live)
+    thread, answer = in_thread("live", tmp_path, TWO_FILES)
+    assert live.reached.wait(10)
+
+    prepare_workspace(tmp_path, JOB, TWO_FILES)
+    live.release.set()
+    thread.join(10)
+
+    assert "error" not in answer, answer.get("error")
+    assert answer["workspace"] == tmp_path / str(JOB)
+    assert everything_under(tmp_path) == {str(JOB), f"{JOB}/a.txt", f"{JOB}/b.txt"}
+
+
+def test_a_stale_claim_never_publishes_the_staging_the_live_claim_fills(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live claim is held before its rename, a stale claim before its first file.
+
+    The live claim's workspace has the spec's files when it returns, before
+    the stale claim goes on: its container may start on it at once.
+    """
+    live, stale = Hold("live"), Hold("stale")
+    hold_in(monkeypatch, "rename", before=live)
+    hold_in(monkeypatch, "write_text", before=stale)
+    live_thread, live_answer = in_thread("live", tmp_path, TWO_FILES)
+    assert live.reached.wait(10)
+    stale_thread, stale_answer = in_thread("stale", tmp_path, TWO_FILES)
+    assert stale.reached.wait(10)
+
+    live.release.set()
+    live_thread.join(10)
+    seen_by_the_live_claim = everything_under(tmp_path / str(JOB))
+    stale.release.set()
+    stale_thread.join(10)
+
+    assert "error" not in live_answer, live_answer.get("error")
+    assert seen_by_the_live_claim == {"a.txt", "b.txt"}
+    assert stale_answer.get("workspace") == tmp_path / str(JOB)
+    assert everything_under(tmp_path) == {str(JOB), f"{JOB}/a.txt", f"{JOB}/b.txt"}
 
 
 def test_remove_workspace_removes_directories_a_command_locked(tmp_path: Path) -> None:
@@ -276,3 +397,89 @@ def test_remove_workspace_deletes_one_job_and_nothing_else(tmp_path: Path) -> No
     assert (kept / "f.txt").read_text() == "y"
     # Removing it again, or one that never existed, is not an error.
     remove_workspace(tmp_path, JOB)
+
+
+def test_a_claim_whose_rename_loses_to_another_claims_workspace_keeps_that_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The live claim is held after its check, just before its rename; a stale claim
+    runs from start to end and publishes its own."""
+    live = Hold("live")
+    hold_in(monkeypatch, "rename", before=live)
+    thread, answer = in_thread("live", tmp_path, TWO_FILES)
+    assert live.reached.wait(10)
+
+    prepare_workspace(tmp_path, JOB, TWO_FILES)
+    live.release.set()
+    thread.join(10)
+
+    assert "error" not in answer, answer.get("error")
+    assert answer["workspace"] == tmp_path / str(JOB)
+    assert everything_under(tmp_path) == {str(JOB), f"{JOB}/a.txt", f"{JOB}/b.txt"}
+
+
+def test_a_claim_that_finds_an_empty_workspace_made_meanwhile_does_not_replace_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A spec with no files: a rename would replace the other claim's empty workspace,
+    which its container may have mounted. The live claim is held after its mkdir."""
+    live = Hold("live")
+    hold_in(monkeypatch, "mkdir", after=live)
+    thread, answer = in_thread("live", tmp_path, {})
+    assert live.reached.wait(10)
+
+    made = prepare_workspace(tmp_path, JOB, {})
+    inode = os.stat(made).st_ino
+    live.release.set()
+    thread.join(10)
+
+    assert "error" not in answer, answer.get("error")
+    assert os.stat(tmp_path / str(JOB)).st_ino == inode
+    assert everything_under(tmp_path) == {str(JOB)}
+
+
+def test_a_rename_refused_with_no_workspace_in_its_place_raises_and_leaves_no_staging(
+    tmp_path: Path,
+) -> None:
+    """A file holds the workspace's name: the rename fails, and no other claim made one."""
+    (tmp_path / str(JOB)).write_text("not a directory")
+
+    with pytest.raises(NotADirectoryError):
+        prepare_workspace(tmp_path, JOB, TWO_FILES)
+
+    assert everything_under(tmp_path) == {str(JOB)}
+
+
+def test_the_staging_directory_a_claim_fills_is_found_and_removed_as_the_jobs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A claim stopped half way leaves it: the name it writes is the one the removal reads."""
+    live = Hold("live")
+    hold_in(monkeypatch, "write_text", after=live)
+    thread, _ = in_thread("live", tmp_path, TWO_FILES)
+    assert live.reached.wait(10)
+
+    (name,) = os.listdir(tmp_path)
+    found = staging_job(name)
+    remove_workspace(tmp_path, JOB)
+    left = os.listdir(tmp_path)
+    live.release.set()
+    thread.join(10)
+
+    assert found == JOB
+    assert left == []
+
+
+def test_remove_workspace_still_removes_the_workspace_when_the_root_cannot_be_listed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prepare_workspace(tmp_path, JOB, {"a.txt": "a"})
+
+    def refused(path: Any) -> list[str]:
+        raise PermissionError("not listed")
+
+    monkeypatch.setattr(os, "listdir", refused)
+    remove_workspace(tmp_path, JOB)
+    monkeypatch.undo()
+
+    assert everything_under(tmp_path) == set()

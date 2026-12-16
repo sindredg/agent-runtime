@@ -50,6 +50,8 @@ MARGIN = 2.0
 # The characters an operation id may have here. A tracker finds the issue by
 # the id, so an id with a space or a line break could match another call's.
 _SENDABLE_ID = re.compile(r"[A-Za-z0-9_.:-]{1,200}")
+# The input's fields, all required and no other.
+_FIELDS = frozenset({"title", "body"})
 # Characters of the call's title that the result repeats. Past them it is cut.
 TITLE_IN_RESULT = 256
 # Bytes of the body as JSON, counted by `json_bytes`: the most the tool
@@ -114,8 +116,15 @@ def create_issue_tool(
             return await tracker.create(http, title, body, operation_id)
 
     def shaped(call: ToolCall) -> tuple[str, str] | None:
-        """The title and body, or None for input of another shape: nothing is sent for it."""
-        title, body = call.input.get("title"), call.input.get("body")
+        """The title and body, or None for input of another shape: nothing is sent for it.
+
+        A field the schema does not declare is another shape. Sent without
+        it, the call would open the issue of a call without it, under
+        another key: a runtime tool call is keyed by its whole input.
+        """
+        if set(call.input) != _FIELDS:
+            return None
+        title, body = call.input["title"], call.input["body"]
         if not isinstance(title, str) or not title or not isinstance(body, str):
             return None
         return title, body
@@ -127,7 +136,8 @@ def create_issue_tool(
         sent = shaped(call)
         if sent is None:
             return ToolResult(
-                "input must have a non-empty string `title` and a string `body`", True
+                "input must have a non-empty string `title` and a string `body`, nothing else",
+                True,
             )
         title, body = sent
         if not _SENDABLE_ID.fullmatch(call.operation_id):

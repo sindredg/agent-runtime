@@ -17,9 +17,10 @@ JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
 STAGED = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947907")
 
 
-def test_job_directories_and_staging_directories_are_found(tmp_path: Path) -> None:
+@pytest.mark.parametrize("staging", [f".{STAGED}.new", f".{STAGED}.{'ab' * 16}.new"])
+def test_job_directories_and_staging_directories_are_found(tmp_path: Path, staging: str) -> None:
     (tmp_path / str(JOB)).mkdir()
-    (tmp_path / f".{STAGED}.new").mkdir()
+    (tmp_path / staging).mkdir()
 
     assert workspace_jobs(tmp_path) == {JOB, STAGED}
 
@@ -30,6 +31,12 @@ def test_anything_else_is_left_alone(tmp_path: Path) -> None:
     # Not the canonical spelling of a job id.
     (tmp_path / str(JOB).upper()).mkdir()
     (tmp_path / JOB.hex).mkdir()
+    # Not a staging name: its part after the id is not 32 lower-case hex digits.
+    (tmp_path / f".{JOB}.{'AB' * 16}.new").mkdir()
+    (tmp_path / f".{JOB}.{'ab' * 15}.new").mkdir()
+    (tmp_path / f".{JOB}.{'ab' * 17}.new").mkdir()
+    (tmp_path / f".{JOB}.{'ab' * 16}.{'ab' * 16}.new").mkdir()
+    (tmp_path / f".{str(JOB).upper()}.new").mkdir()
     # A file, and a link to a directory, with a job's name.
     (tmp_path / str(uuid.uuid4())).write_text("not a directory")
     target = tmp_path / "elsewhere"

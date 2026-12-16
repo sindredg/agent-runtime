@@ -35,8 +35,10 @@ from runtime.store.payload import check_json
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.tools.base import CheckAnswer, CheckOutcome, Tool, ToolCall, ToolResult
+from runtime.tools.create_issue import create_issue_tool
 from runtime.tools.registration import ToolsRefused, entry_points, load_tools, worker_tools
 from runtime.tools.sandboxed import SandboxTool
+from runtime.tools.trackers import FakeTracker
 from runtime.worker import runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
@@ -666,6 +668,36 @@ def test_two_calls_with_the_same_content_at_once_run_the_tool_once(clock: Clock)
     assert fake.checks == []
     # A lock is dropped once no call holds or waits for it.
     assert left == {}
+
+
+def test_input_that_differs_only_in_a_field_create_issue_does_not_declare_opens_no_second_issue(
+    clock: Clock,
+) -> None:
+    """The extra field gives the call another key. Were it run, the tracker would hold two
+    issues with one title and body: the tool refuses it, as its schema does."""
+    stored: list[dict[str, Any]] = []
+
+    def tracker(request: httpx2.Request) -> httpx2.Response:
+        entry = {"id": len(stored) + 1, **json.loads(request.content)}
+        stored.append(entry)
+        return httpx2.Response(201, json=entry)
+
+    issue = create_issue_tool(
+        FakeTracker("http://tracker.test"), transport=httpx2.MockTransport(tracker)
+    )
+    plain = {"title": "CI is red", "body": "test_x failed"}
+
+    async def scenario() -> list[Answered]:
+        claim = a_claim(clock, issue)
+        first = await ask(claim, plain, name="create_issue")
+        second = await ask(claim, {**plain, "labels": ["bug"]}, name="create_issue")
+        return [first, second]
+
+    first, second = in_loop(scenario)
+    assert result_of(first) == ("created issue 1: CI is red", False)
+    content, is_error = result_of(second)
+    assert is_error, content
+    assert len(stored) == 1
 
 
 # The wait after a takeover

@@ -278,6 +278,25 @@ def recorded_session(steps: list[Step]) -> UUID | None:
     return None
 
 
+def recorded_success(steps: list[Step]) -> bool:
+    """Whether the last start's run ended with the coding agent's success, by the step log.
+
+    As `failure` reads a run that succeeded: it finished with exit status 0
+    and a `result` line whose `is_error` is false.
+    """
+    for step in reversed(steps):
+        if step.kind is StepKind.CONTAINER_STARTED:
+            return False
+        if step.kind is StepKind.CONTAINER_ENDED:
+            end = step.payload
+            return (
+                end.get("ended") == "finished"
+                and end.get("exit_code") == 0
+                and end.get("is_error") is False
+            )
+    return False
+
+
 def prepare_start(root: Path, job_id: UUID, session_id: UUID, prompt: str) -> bool:
     """Look for the session's file and write the prompt for this start. Raises OSError.
 
@@ -874,6 +893,11 @@ class ClaudeCode:
             raise Dropped(f"the job's earlier containers were not removed: {error}") from error
         # Never write to the workspace of a job that may be final by now.
         lease.check()
+        # An earlier claim's run succeeded, and its worker stopped before the
+        # job's status was written. Nothing is left to start: the job is
+        # finished, as the agent loop finishes a job whose answer is in the log.
+        if recorded_success(running.steps):
+            return Outcome(JobStatus.SUCCEEDED)
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
         halt.check()

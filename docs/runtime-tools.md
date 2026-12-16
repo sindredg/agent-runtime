@@ -128,7 +128,8 @@ What a tool's author is trusted with:
   there is no allowlist. Its factory gets the worker's whole environment.
 - A tool gets the workspace's path, which the job writes. It must read it
   without following links.
-- The route does not enforce `input_schema`: the tool checks its input.
+- The route does not enforce `input_schema`: the tool checks its input. A
+  field it ignores must be refused: the key counts it, so a second call runs.
 - `idempotent`, `ends_within` and the check are the tool's own claims.
 
 ## Limits

@@ -2,12 +2,12 @@
 
 A `claude_code` job runs a coding agent in one container per claim, behind a
 guard of its own. The worker removes both at every end, so a stop takes
-seconds and the next claim resumes the session
+seconds and the next claim resumes the session, or ends the job if its run succeeded
 ([ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
 A sweep removes what no claim does
 ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
-![A claim removes older containers, writes the prompt, measures the workspace, checks the skills, appends container_started, then starts a guard and a container. The worker removes both at the end, a stop, a cancel, the deadline, a lost lease, a model call that ends the claim, the token budget or a workspace limit.](diagrams/claude-code-claim.svg)
+![A claim removes older containers and ends there if the log holds its run's success. Else it writes the prompt, measures the workspace, checks the skills, appends container_started and starts a guard and a container. The worker removes both at the end, a stop, a halt, a lost lease or a limit.](diagrams/claude-code-claim.svg)
 
 The workspace, its limits, the session and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
 
@@ -22,7 +22,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 
 ## One claim
 
-1. Remove the job's containers of a lower epoch, in any state.
+1. Remove the job's containers of a lower epoch, in any state. When the last start's run [succeeded](#the-outcome) by the log, the job succeeds here.
 2. Make the workspace from the spec's files, at the first claim.
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
