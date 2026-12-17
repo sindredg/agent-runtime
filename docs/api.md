@@ -90,7 +90,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 408 | A request body not in within 30 s. The 30 s is for the whole body: one near 72 MiB needs about 20 Mbit/s. |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB |
-| 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number. `detail` lists at most 20 errors, the first of each field, and `errors` their total |
+| 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database error the driver reports: fixed text, logged by type and SQLSTATE. An unreachable database: the plain 500, with no server text. |
 
@@ -100,16 +100,16 @@ steps. It takes the list's parameters and loads again every 5 s.
   [claude_code jobs](claude-code-jobs.md). Only it takes `skills`: [Skills](skills.md#the-field).
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](approval.md#an-answer-names-its-question).
-- The answers of the cancel route are in
-  [Cancel, deadline and budget](halt.md#what-the-cancel-route-answers).
+- What the cancel route answers: [Cancel, deadline and budget](halt.md#what-the-cancel-route-answers).
 - `prompt` and `system` are limited to 1,000,000 characters each, `files` to
   8 MiB of paths and contents, 10,000 entries and 32 levels
   ([ADR 0032](adr/0032-seed-files-up-to-8-mib.md)).
-- A request body over 72 MiB is refused with 413 before it is parsed. The
-  largest valid job body is about 71.4 MiB with each character and port at
-  its longest JSON escape. Whitespace, numbers or ports padded with zeros and
-  repeated keys can still take a valid job body past the cap
-  ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
+- The 413 comes before the body is parsed. The largest valid job body is about
+  71.4 MiB with each character and port at its longest JSON escape. Whitespace,
+  numbers or ports padded with zeros and repeated keys can still take a valid
+  job body past the cap ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
+- A 422 lists at most 20 errors in `detail`, the first of each field, and
+  their total in `errors`.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 
