@@ -5,16 +5,20 @@ unknown keys are one error, so the errors are bounded by the fields. The 422
 lists at most MAX_ERRORS of them with their total, and cuts each text.
 """
 
-from typing import Annotated, Any
+import types
+from typing import Annotated, Any, Union, get_args, get_origin
 
 import pytest
 from fastapi import Body, FastAPI
+from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
+from pydantic.types import FailFast
 
 from runtime.api.app import CUT, MAX_ERROR_TEXT, MAX_ERRORS, create_app
-from runtime.api.models import JobSubmission
+from runtime.api.models import Answer, JobSubmission
 from runtime.config import ApiConfig
+from runtime.scope import Target
 from runtime.unknown_keys import NAMED_KEYS, SHOWN_KEY
 
 CONFIG = ApiConfig(
@@ -116,6 +120,15 @@ def test_one_unknown_key_is_named_alone() -> None:
     ]
 
 
+@pytest.mark.parametrize("key", ["{input}", "{0}", "%s", "\x1b[31m", "\u202e"])
+def test_an_unknown_key_is_named_quoted_as_sent(key: str) -> None:
+    """The message is not a template, and control characters in a key come back escaped."""
+    answer, _ = post("/jobs", {"prompt": "go", key: 1})
+
+    [error] = answer["detail"]
+    assert error["msg"] == f"Extra inputs are not permitted: {key!r}"
+
+
 def test_an_unknown_key_of_a_megabyte_is_named_cut() -> None:
     key = "k" * 2**20
 
@@ -132,19 +145,24 @@ def test_a_files_key_of_a_megabyte_is_cut_in_the_location() -> None:
     answer, size = post("/jobs", {"prompt": "go", "files": {key: 1}})
 
     [error] = answer["detail"]
-    assert error["loc"] == ["body", "files", key[: MAX_ERROR_TEXT - len(CUT)] + CUT]
+    shown = error["loc"][2]
+    assert error["loc"][:2] == ["body", "files"]
+    assert len(shown) == MAX_ERROR_TEXT
+    assert shown.replace(CUT, "") == "k" * (MAX_ERROR_TEXT - len(CUT))
     assert size < SMALL
 
 
-def test_a_message_that_quotes_a_long_path_is_cut() -> None:
-    path = "./" + "a" * 1000
+def test_a_message_that_quotes_a_long_path_keeps_its_reason() -> None:
+    """The path is quoted first and the reason given last: the cut is in the middle."""
+    path = "/" + "a" * 1000
 
     answer, _ = post("/jobs", {"prompt": "go", "files": {path: "x"}})
 
     [error] = answer["detail"]
     assert len(error["msg"]) == MAX_ERROR_TEXT
-    assert error["msg"].startswith("Value error, './aaa")
-    assert error["msg"].endswith(CUT)
+    assert error["msg"].startswith("Value error, '/aaa")
+    assert CUT in error["msg"]
+    assert error["msg"].endswith("' is absolute; paths are relative to the workspace")
 
 
 def test_the_longest_message_the_models_write_is_shown_whole() -> None:
@@ -166,7 +184,7 @@ def test_the_longest_message_the_models_write_is_shown_whole() -> None:
     [error] = answer["detail"]
     assert error["msg"] == refused.value.errors()[0]["msg"]
     assert len(error["msg"]) > 600
-    assert not error["msg"].endswith(CUT)
+    assert CUT not in error["msg"]
 
 
 def test_the_answer_lists_at_most_twenty_errors_and_their_total() -> None:
@@ -187,3 +205,38 @@ def test_the_answer_lists_at_most_twenty_errors_and_their_total() -> None:
     }
     assert answer["errors"] == MANY
     assert size < SMALL
+
+
+COLLECTION_TYPES = (tuple, list, dict, set, frozenset)
+
+
+def models_in(annotation: Any) -> set[type[BaseModel]]:
+    """The models an annotation holds, and the models their fields hold."""
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        found = {annotation}
+        for field in annotation.model_fields.values():
+            found |= models_in(field.annotation)
+        return found
+    return set().union(*(models_in(arg) for arg in get_args(annotation)))
+
+
+def is_collection(annotation: Any) -> bool:
+    if get_origin(annotation) in (Union, types.UnionType):
+        return any(is_collection(arg) for arg in get_args(annotation))
+    return (get_origin(annotation) or annotation) in COLLECTION_TYPES
+
+
+def test_every_body_model_bounds_its_errors() -> None:
+    """A later body model or collection field without the bounds fails here."""
+    bodies = [r.body_field for r in app().routes if isinstance(r, APIRoute)]
+    models = set().union(*(models_in(b.field_info.annotation) for b in bodies if b is not None))
+
+    assert models >= {JobSubmission, Answer, Target}
+    for model in models:
+        if model.model_config.get("extra") == "forbid":
+            validators = model.__pydantic_decorators__.model_validators
+            assert "_unknown_keys_as_one_error" in validators, model
+        for name, field in model.model_fields.items():
+            if is_collection(field.annotation):
+                fail_fast = [m for m in field.metadata if isinstance(m, FailFast)]
+                assert fail_fast and fail_fast[0].fail_fast, f"{model.__name__}.{name}"

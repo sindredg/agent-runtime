@@ -108,8 +108,9 @@ steps. It takes the list's parameters and loads again every 5 s.
   71.4 MiB with each character and port at its longest JSON escape. Whitespace,
   numbers or ports padded with zeros and repeated keys can still take a valid
   job body past the cap ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
-- A 422 lists at most 20 errors in `detail`, the first of each field, and
-  their total in `errors`.
+- A 422 with a list in `detail` lists at most 20 errors, with their total in
+  `errors`. A list or map stops at its first bad element, unknown keys are one
+  error, and a text over 1000 characters keeps its start and end.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 

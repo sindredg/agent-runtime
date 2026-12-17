@@ -66,16 +66,19 @@ DEFAULT_JOBS = 50
 # A 422 lists at most this many errors, and their total beside them.
 MAX_ERRORS = 20
 # Characters a 422 shows of a message, or of one part of an error's location.
-# Every message the models write fits: what is cut is text the client sent,
-# such as a key.
+# Every message the models write fits on its own. A longer one quotes text the
+# client sent, such as a path.
 MAX_ERROR_TEXT = 1000
-CUT = " [cut]"
+CUT = " [cut] "
 
 
 def _cut(text: str) -> str:
+    """`text`, or its start and end around CUT: a message gives its reason after the quote."""
     if len(text) <= MAX_ERROR_TEXT:
         return text
-    return text[: MAX_ERROR_TEXT - len(CUT)] + CUT
+    head = (MAX_ERROR_TEXT - len(CUT)) // 2
+    tail = MAX_ERROR_TEXT - len(CUT) - head
+    return text[:head] + CUT + text[-tail:]
 
 
 class EventStream(StreamingResponse):

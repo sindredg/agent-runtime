@@ -30,7 +30,8 @@ def refuse_unknown_keys(model: type[BaseModel], data: Any) -> Any:
     """
     if not isinstance(data, dict):
         return data
-    unknown = (key for key in data if key not in model.model_fields)
+    fields = model.model_fields
+    unknown = (key for key in data if key not in fields)
     named = list(islice(unknown, NAMED_KEYS))
     if not named:
         return data
