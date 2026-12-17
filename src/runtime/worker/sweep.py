@@ -36,15 +36,15 @@ from runtime.store.kinds import JobKind
 from runtime.store.schema import jobs
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.worker.claude_code import ClaudeCode
-from runtime.worker.workspace import remove_workspace
+from runtime.worker.workspace import remove_workspace, staging_job
 
 log = logging.getLogger("runtime.worker")
 
 
 def _job_id(name: str) -> UUID | None:
-    """The job a directory name belongs to: `<id>` or the staging name `.<id>.new`."""
-    if name.startswith(".") and name.endswith(".new"):
-        name = name[1:-4]
+    """The job a directory name belongs to: `<id>`, or one of its staging names."""
+    if (staged := staging_job(name)) is not None:
+        return staged
     try:
         job_id = UUID(name)
     except ValueError:

@@ -93,6 +93,8 @@ def test_it_is_not_idempotent_and_brings_a_check(tracker: Tracker) -> None:
         {"title": 5, "body": "b"},
         {"title": "", "body": "b"},
         {"title": "t", "body": None},
+        # A field the schema does not declare: the tool would not send it.
+        {"title": "t", "body": "b", "labels": ["bug"]},
     ],
 )
 def test_input_without_a_title_and_a_body_is_an_error_result_and_sends_nothing(
@@ -241,8 +243,9 @@ def test_the_title_in_the_result_is_the_calls_not_the_trackers_answer(tracker: T
         {"title": "", "body": "b"},
         {"title": "CI is red"},
         {"title": "t", "body": None},
+        {"title": "CI is red", "body": "test_x failed", "labels": ["bug"]},
     ],
-    ids=["no title", "empty title", "no body", "body is not text"],
+    ids=["no title", "empty title", "no body", "body is not text", "undeclared field"],
 )
 def test_the_check_never_answers_done_for_a_call_the_run_would_not_send(
     tracker: Tracker, bad_input: dict[str, Any]

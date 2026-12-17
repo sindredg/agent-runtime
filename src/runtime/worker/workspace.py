@@ -23,9 +23,38 @@ _LOOK = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 _IN_THE_WAY = CHANGED | {errno.EACCES}
 
 
-def _staging(root: Path, job_id: UUID) -> Path:
-    # Starts with a dot, so it is never a job's directory.
-    return root / f".{job_id}.new"
+# A staging directory: `.<job id>.<32 hex digits>.new`, one per call of
+# `prepare_workspace`. It starts with a dot, so it is never a job's directory.
+# `.<job id>.new`, one per job, is the name before.
+_STAGING_END = ".new"
+_STAGING = re.compile(rf"\.(.+?)(?:\.[0-9a-f]{{32}})?{re.escape(_STAGING_END)}")
+
+
+def staging_job(name: str) -> UUID | None:
+    """The job whose staging directory has the name `name`, or None."""
+    found = _STAGING.fullmatch(name)
+    if found is None:
+        return None
+    try:
+        job_id = UUID(found.group(1))
+    except ValueError:
+        return None
+    # Only the canonical spelling is a job's.
+    return job_id if str(job_id) == found.group(1) else None
+
+
+def _stagings(root: Path, job_id: UUID) -> list[Path]:
+    """The job's staging directories under `root`: those of claims that stopped half way."""
+    try:
+        names = os.listdir(root)
+    except OSError:
+        # Removal is best effort: the workspace itself still goes.
+        return []
+    return [root / name for name in names if staging_job(name) == job_id]
+
+
+def _made(workspace: Path) -> bool:
+    return workspace.is_dir() and not workspace.is_symlink()
 
 
 def prepare_workspace(root: Path, job_id: UUID, files: Mapping[str, str]) -> Path:
@@ -40,19 +69,34 @@ def prepare_workspace(root: Path, job_id: UUID, files: Mapping[str, str]) -> Pat
     # Every name is checked before anything is created.
     relatives = {name: check_relative(name) for name in files}
     workspace = root / str(job_id)
-    if workspace.is_dir() and not workspace.is_symlink():
+    if _made(workspace):
         return workspace
-    staging = _staging(root, job_id)
-    # Left over from a worker that stopped half way.
-    shutil.rmtree(staging, ignore_errors=True)
+    # This call's own. A worker paused past its lease may still prepare the
+    # job's workspace beside the claim that took the job over: neither
+    # writes to, removes or renames the other's staging directory. One left
+    # by a worker that stopped half way is removed with the workspace.
+    staging = root / f".{job_id}.{uuid4().hex}{_STAGING_END}"
     staging.mkdir(parents=True)
-    for name, relative in relatives.items():
-        target = staging / relative
-        # The staging directory is new and only this worker writes to it, so
-        # nothing in it is a link.
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(files[name], encoding="utf-8")
-    staging.rename(workspace)
+    try:
+        for name, relative in relatives.items():
+            target = staging / relative
+            # The staging directory is new and only this call writes to it,
+            # so nothing in it is a link.
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(files[name], encoding="utf-8")
+        # The other claim's, made meanwhile from the same spec, is kept. A
+        # rename replaces an empty directory: one made between this check
+        # and the rename, by a job with no files, is the window left.
+        if not _made(workspace):
+            try:
+                staging.rename(workspace)
+            except OSError:
+                # Not empty, so not replaced: the other claim's took the name.
+                if not _made(workspace):
+                    raise
+    finally:
+        # Gone when the rename moved it.
+        shutil.rmtree(staging, ignore_errors=True)
     return workspace
 
 
@@ -74,8 +118,8 @@ def _give_owner_access(top: Path) -> None:
 
 
 def remove_workspace(root: Path, job_id: UUID) -> None:
-    """Delete `root/<job_id>` and its staging directory. One that is not there is not an error."""
-    for path in (root / str(job_id), _staging(root, job_id)):
+    """Delete `root/<job_id>` and its staging directories. One that is not there is not an error."""
+    for path in (root / str(job_id), *_stagings(root, job_id)):
         shutil.rmtree(path, ignore_errors=True)
         if path.exists() and not path.is_symlink():
             _give_owner_access(path)

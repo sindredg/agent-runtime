@@ -914,6 +914,87 @@ def test_a_file_for_another_session_does_not_count(tmp_path: Path, events: list[
     assert run.docker.body["Cmd"][-2:] == ["--session-id", str(SESSION)]
 
 
+# A run that ended before its claim did
+
+# How an earlier claim's run ended with the coding agent's success.
+SUCCEEDED_END = {
+    "container": "c",
+    "ended": "finished",
+    "exit_code": 0,
+    "oom_killed": False,
+    "is_error": False,
+    "result": "done",
+    "lines_skipped": 0,
+}
+
+
+def ended(seq: int = 2, **changed: Any) -> Step:
+    """The `container_ended` step of the claim of epoch 2, with `changed` in its payload."""
+    return Step(JOB, seq, StepKind.CONTAINER_ENDED, {**SUCCEEDED_END, **changed}, 2, NOW)
+
+
+def test_a_takeover_after_a_run_that_succeeded_finishes_the_job_and_starts_nothing(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The worker stopped between the run's end step and the job's status: nothing is left to do."""
+    run = a_run(tmp_path, events)
+    (run.root / str(JOB)).mkdir(parents=True)
+    session_file(run)
+
+    outcome = run.go(steps=[started(), ended()])
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    # Older claims' containers go first; then nothing is written or started.
+    assert events == ["list"]
+    assert run.writer.steps == []
+
+
+def test_a_takeover_after_a_run_that_succeeded_finishes_the_job_though_it_is_cancelled(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Read before the halt: the run ended, so a cancel has nothing left to end."""
+    run = a_run(tmp_path, events)
+    run.halt.set(HaltReason.CANCELLED)
+
+    outcome = run.go(steps=[started(), ended()])
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert events == ["list"]
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [
+        {"exit_code": 1},
+        {"is_error": True},
+        {"is_error": None, "result": None},
+        {"ended": "stopped", "exit_code": None, "oom_killed": None},
+        {"ended": "deadline"},
+    ],
+)
+def test_a_takeover_after_a_run_that_did_not_succeed_starts_the_container_again(
+    tmp_path: Path, events: list[str], changed: dict[str, Any]
+) -> None:
+    run = a_run(tmp_path, events)
+
+    outcome = run.go(steps=[started(), ended(**changed)])
+
+    assert outcome == Outcome(JobStatus.SUCCEEDED)
+    assert "create" in events
+
+
+def test_a_later_start_after_a_run_that_succeeded_is_what_counts(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Only the last start's end decides: a start after it was not finished."""
+    run = a_run(tmp_path, events)
+    later = dataclasses.replace(started(), seq=3)
+
+    run.go(steps=[started(), ended(), later])
+
+    assert "create" in events
+
+
 # What ends a start
 
 
