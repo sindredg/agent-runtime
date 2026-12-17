@@ -63,6 +63,22 @@ KEEP_ALIVE_SECONDS = 15.0
 # Jobs in one page of the list: the most, and the number when none is asked for.
 MAX_JOBS = 200
 DEFAULT_JOBS = 50
+# A 422 lists at most this many errors, and their total beside them.
+MAX_ERRORS = 20
+# Characters a 422 shows of a message, or of one part of an error's location.
+# Every message the models write fits on its own. A longer one quotes text the
+# client sent, such as a path.
+MAX_ERROR_TEXT = 1000
+CUT = " [cut] "
+
+
+def _cut(text: str) -> str:
+    """`text`, or its start and end around CUT: a message gives its reason after the quote."""
+    if len(text) <= MAX_ERROR_TEXT:
+        return text
+    head = (MAX_ERROR_TEXT - len(CUT)) // 2
+    tail = MAX_ERROR_TEXT - len(CUT) - head
+    return text[:head] + CUT + text[-tail:]
 
 
 class EventStream(StreamingResponse):
@@ -172,14 +188,27 @@ def create_app(
         valid Unicode cannot be encoded into the response, and the request
         would end as a 500. A message may still quote a value, as `repr`
         does, which always encodes.
+
+        At most MAX_ERRORS errors are listed, each text cut, with their total
+        in `errors`. FastAPI 0.162 has made every error a dict before this
+        runs (`ModelField.validate` in `fastapi/_compat/v2.py` calls
+        `ValidationError.errors()`), so this cap cannot bound that list. The
+        models bound it: a collection stops at its first bad element, and
+        unknown keys are one error. The cap keeps the answer small whatever a
+        model adds later.
         """
+        errors = error.errors()
         detail = [
-            {"loc": list(item["loc"]), "msg": item["msg"], "type": item["type"]}
-            for item in error.errors()
+            {
+                "loc": [_cut(part) if isinstance(part, str) else part for part in item["loc"]],
+                "msg": _cut(item["msg"]),
+                "type": item["type"],
+            }
+            for item in errors[:MAX_ERRORS]
         ]
         return Response(
             # json.dumps escapes everything outside ASCII, so this always encodes.
-            content=json.dumps({"detail": detail}, default=str),
+            content=json.dumps({"detail": detail, "errors": len(errors)}, default=str),
             status_code=422,
             media_type="application/json",
         )
