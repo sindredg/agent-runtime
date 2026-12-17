@@ -90,7 +90,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 408 | A request body not in within 30 s. The 30 s is for the whole body: one near 72 MiB needs about 20 Mbit/s. |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB |
-| 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
+| 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number. `detail` lists at most 20 errors, the first of each field, and `errors` their total |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database error the driver reports: fixed text, logged by type and SQLSTATE. An unreachable database: the plain 500, with no server text. |
 

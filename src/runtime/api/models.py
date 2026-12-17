@@ -11,6 +11,7 @@ from runtime.spec import JobSpec
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
+from runtime.unknown_keys import refuse_unknown_keys
 
 # One week. A longer job is a mistake more often than a plan.
 MAX_TIMEOUT_SECONDS = 7 * 24 * 3600
@@ -108,6 +109,11 @@ class Answer(BaseModel):
     # The `seq` of the `approval_requested` step that asked the question. An
     # answer counts only for that question. strict: "5" or 5.0 is not one.
     question: int = Field(ge=1, le=MAX_SEQ, strict=True)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unknown_keys_as_one_error(cls, data: Any) -> Any:
+        return refuse_unknown_keys(cls, data)
 
 
 class JobView(BaseModel):

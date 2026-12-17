@@ -12,8 +12,11 @@ import re
 import socket
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from runtime.unknown_keys import refuse_unknown_keys
 
 type Network = ipaddress.IPv4Network | ipaddress.IPv6Network
 
@@ -75,12 +78,21 @@ def _numeric(name: str) -> bool:
 class Target(BaseModel):
     """One thing a job's tools may reach: a host, and if given, only these ports."""
 
+    # As in the job spec: `ports` stops at its first bad element, and unknown
+    # keys are one error.
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # An address (10.0.0.5), a range (10.0.0.0/24) or a host name (lab.example).
     host: str = Field(min_length=1, max_length=253)
     # TCP and UDP ports. Left out: every port.
-    ports: tuple[int, ...] | None = Field(default=None, min_length=1, max_length=MAX_PORTS)
+    ports: tuple[int, ...] | None = Field(
+        default=None, min_length=1, max_length=MAX_PORTS, fail_fast=True
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unknown_keys_as_one_error(cls, data: Any) -> Any:
+        return refuse_unknown_keys(cls, data)
 
     @field_validator("host")
     @classmethod
