@@ -94,8 +94,11 @@ The old worker's first renewal after the takeover is refused too: its lease is
 lost and its claim ends.
 
 With the lease checks, the write's refusal or the renewal's condition removed
-alone, no stale call reached a fake, in runs at `2828dba` on the branch of
-[PR 488](https://github.com/sindredg/agent-runtime/pull/488), on the same host, not repeated at `d024d0f`. The switched-off run removes all three.
+alone, no stale call reached a fake, in one run each at `2828dba` on the branch
+of [PR 488](https://github.com/sindredg/agent-runtime/pull/488), on the same host, not repeated at `d024d0f`.
+With the lease checks removed, the stale tool call got 503, not 401, and check 2 failed.
+
+The switched-off run removes all three.
 
 ## Limits
 

@@ -118,13 +118,13 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 
 ## What these results do not show
 
-- Nothing in this run reached a real model provider: the [contract test](../contract-test.md) and the
+- Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../contract-test.md) and the
   real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
 - The chaos run's worker logs, 8,735 lines, hold 17 error-level lines in 11 s
   of the receiver-down test: 12 lease renewals that timed out and 5 from the
   database pool. That test had 10 takeovers; the three full runs before had
   none. The cause is not established ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
-- Everything ran on one host with one clock. A lost network between a worker
+- The run at `e2e5e97` ran on one host with one clock. A lost network between a worker
   and the database is covered by an integration test that cuts the database
   sessions, not by a chaos run.
 
@@ -137,8 +137,8 @@ log. See [Testing](../testing.md#records-a-test-trusts).
   The approval kill test was void: the wall clock moved back 1.2 s.
 - `97e56d3`: a unit test that relied on a 0.2 s window failed under load from
   another process ([issue 57](https://github.com/sindredg/agent-runtime/issues/57)).
-- `a97318a`: under load from another process, the crash-loop test counted a
-  lost lease as a crash ([issue 59](https://github.com/sindredg/agent-runtime/issues/59)).
+- `a97318a`: the crash-loop test counted a lost lease as a crash ([issue 59](https://github.com/sindredg/agent-runtime/issues/59)).
+  Another process loaded the machine during integration.
 - `e656fd8`, twice, stopped from outside before the end, with no test failed;
   `665bf6a`, aborted when the machine was suspended for about eight hours.
 - A pause test run had two takeovers: the wall clock moved forward 36.6 s.

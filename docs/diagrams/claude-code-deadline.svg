@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="claude-code-deadline-title claude-code-deadline-desc">
   <title id="claude-code-deadline-title">Two layers end a claude_code job's container at its deadline</title>
-  <desc id="claude-code-deadline-desc">At the deadline the worker's halt removes the container and its guard. At least 2 s later the timeout inside the container kills the agent, and the worker removes the container. Either layer alone has the container gone within 5 s. With the halt removed and the timeout 60 s late, the container is still listed 30 s after the deadline, and the test fails.</desc>
+  <desc id="claude-code-deadline-desc">At the deadline the worker's halt removes the container and its guard. At least 2 s later the timeout inside the container kills the agent, and the worker removes the container. In one run each, either layer alone had the container gone within 5 s. With the halt removed and the timeout 60 s late, the container is still listed 30 s after the deadline, and the test fails.</desc>
   <defs>
     <marker id="claude-code-deadline-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>

@@ -37,7 +37,7 @@ above. Each test passed again once restored.
 | Cache tokens in a call's count | Over the budget | 99,414 tokens by the fake's count, 31,414 in `tokens_used` |
 | The worker's halt at the deadline, and the container's `timeout` 60 s late | The deadline | The container still listed 30 s after the deadline |
 | The worker's cancel watch | A cancel | The container still listed 30 s after the cancel |
-| A call left unanswered, in the next claim's count | A worker killed mid-call | The next claim counted 0 tokens, not the call's bound of 54,319 |
+| A call left unanswered, in the next claim's count | A worker killed mid-call | The next claim counted 0 tokens, not the call's reservation of 54,319 |
 | The proxy's pings, and the setting that raises the agent's stream idle limit | The held answer | A job still running after 630 s |
 
 The budget refusal's text changed to name `max_tokens`, alone, run 3 times: the
