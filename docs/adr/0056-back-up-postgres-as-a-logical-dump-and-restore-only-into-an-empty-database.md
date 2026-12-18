@@ -30,10 +30,11 @@ the database, so a dump does not hold `runtime_app`.
   the `postgres` container, as the owner over its socket. No password or URL
   in an argument; the dump on stdout, no file in the container.
 - The file is created with mode 600 under a temporary name, read back with
-  `pg_restore --list`, and renamed only then.
-- A restore goes only into a database with no relation in `public` and no
-  other session. It creates `runtime_app` without a login if the server has
-  none, then runs `pg_restore --single-transaction` with the dump's owners and grants.
+  `pg_restore --list`, and renamed only then. A failure, Ctrl-C, SIGTERM or SIGHUP removes it.
+- A restore goes only into an empty database: no relation in `public`, no
+  other schema, no default privileges, and no other session. It creates
+  `runtime_app` without a login if the server has none, then runs
+  `pg_restore --single-transaction` with the dump's owners and grants.
 - Never data only, triggers off or a clean first. The restore stops nothing,
   and creates or drops no database.
 - A standard-library script behind `make backup` and `make restore`, the
@@ -51,5 +52,8 @@ the database, so a dump does not hold `runtime_app`.
   The backup's time, outside the database, can.
 - A migrated database is refused. A new volume is restored with `postgres`
   started alone, before `make up`. A damaged `runtime` is moved aside by hand.
+- A restore runs the file as the owner, a superuser, and trusts it. Who can
+  write a backup can change the database, so a backup is kept where only the
+  stack's user can write. A signature kept beside the file would fall with it.
 - The backup holds Postgres only, not the workspaces or skills.
   [Backup and restore](../backup.md) states the limits.
