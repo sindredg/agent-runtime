@@ -74,6 +74,6 @@ none of its text.
   the head to the new last step. No hash has to be computed for that.
 - The same role rewriting a step, every later hash and the head. Keeping the
   head outside the database is the follow-up for both.
-- A restore of an older backup.
+- A restore of an older [backup](backup.md#a-restore-or-a-rolled-back-log).
 - A status change without a step, such as a claim or a release.
 - A step whose content was false when it was written.

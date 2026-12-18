@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="320" viewBox="0 0 760 320" role="img" aria-labelledby="backup-options-title backup-options-desc">
+  <title id="backup-options-title">What each kind of backup returns to</title>
+  <desc id="backup-options-desc">A logical dump, the chosen option, returns the database to the dump's snapshot while the stack keeps running. A base backup with archived WAL returns it to any point up to the last archived WAL. A volume snapshot returns it to the snapshot, taken with Postgres stopped or crash-consistent. What came after a dump's snapshot is lost in a restore.</desc>
+  <defs>
+    <marker id="backup-options-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="320" rx="8" fill="#0d1117"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="24" y="36" font-size="20" font-weight="600" fill="#eef2f6">What each kind of backup returns to</text>
+    <text x="24" y="62" font-size="16" fill="#d6dfe9">Chosen: a logical dump. A restore returns to the dump's snapshot.</text>
+  </g>
+  <g stroke="#657382" stroke-dasharray="3 5" fill="none">
+    <path d="M420 88V252"/>
+    <path d="M700 88V252"/>
+  </g>
+  <path d="M240 252H716" fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#backup-options-arrow)"/>
+  <rect x="420" y="152" width="280" height="24" rx="4" fill="#28313d" stroke="#788798"/>
+  <g stroke-width="1.5">
+    <circle cx="420" cy="112" r="6" fill="#f3a579"/>
+    <circle cx="420" cy="164" r="6" fill="#bdc8d6"/>
+    <circle cx="420" cy="216" r="6" fill="#bdc8d6"/>
+  </g>
+  <g font-family="system-ui, sans-serif">
+    <g font-size="15" font-weight="600" fill="#eef2f6">
+      <text x="24" y="110" fill="#ffb991">Logical dump</text>
+      <text x="24" y="162">Base backup and WAL</text>
+      <text x="24" y="214">Volume snapshot</text>
+    </g>
+    <g font-family="monospace" font-size="13" fill="#ccd5df">
+      <text x="24" y="128" fill="#ffb991">pg_dump, chosen</text>
+      <text x="24" y="180">pg_basebackup, archive</text>
+      <text x="24" y="232">postgres-data</text>
+    </g>
+    <g font-size="14">
+      <text x="436" y="117" fill="#ffb991">its snapshot; the stack keeps running</text>
+      <text x="436" y="169" fill="#eef2f6">any point up to the last archived WAL</text>
+      <text x="436" y="221" fill="#ccd5df">Postgres stopped, or crash-consistent</text>
+    </g>
+    <g font-size="14" fill="#ccd5df" text-anchor="middle">
+      <text x="420" y="274">backup</text>
+      <text x="700" y="274">failure</text>
+    </g>
+    <text x="24" y="304" font-size="14" fill="#ccd5df">What came after a dump's snapshot is lost in a restore. Only WAL narrows that, with an archive to run.</text>
+  </g>
+</svg>

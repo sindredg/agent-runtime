@@ -137,6 +137,8 @@ uv installs the pinned Python and tools into `.venv`.
 | `make logs` | Follow the service logs |
 | `make down` | Stop the services, keep the database volume |
 | `make clean` | Stop the services, delete the database volume and the lab's Gitea data |
+| `make backup` | Back up the database to `backups/` ([Backup and restore](docs/backup.md)) |
+| `make restore BACKUP=<file>` | Restore a backup into an empty database |
 | `make test` | Unit tests |
 
 The other suites and their `make` targets, the failure switches and the lint
