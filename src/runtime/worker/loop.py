@@ -80,9 +80,11 @@ async def work(
 
     try:
         while not stop.is_set():
-            # Taken before the claim is sent: the worker's deadline for the
-            # lease counts from here, so it is never later than the database's.
-            claimed_at = time.monotonic()
+            # The clock is read just before each claim statement is sent. The
+            # worker's deadline for the lease counts from the last reading, the
+            # one before the statement that claimed the job: never later than
+            # the database's, however long the claim walked before it.
+            sent_at: list[float] = []
             failed: list[Job] = []
             try:
                 async with engine.begin() as conn:
@@ -93,6 +95,8 @@ async def work(
                         failed=failed,
                         kinds=kinds,
                         passed_over=passed_over,
+                        clock=time.monotonic,
+                        sent_at=sent_at,
                     )
             except Exception as error:
                 # The database may be restarting. Keep the worker up and try again.
@@ -120,6 +124,7 @@ async def work(
             if job is None:
                 await _wait(stop, poll_interval)
                 continue
+            claimed_at = sent_at[-1]
             log.info(
                 "job claimed",
                 extra={

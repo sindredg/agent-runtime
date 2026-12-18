@@ -413,8 +413,8 @@ async def hold(
     """Hold a claimed job while `run` runs. Returns the status `run` left it in.
 
     A heartbeat renews the lease every `heartbeat` seconds, for `lease` each
-    time. `claimed_at` is the monotonic time just before the claim was
-    sent. Left out, the lease is counted from now. A requested cancel is
+    time. `claimed_at` is the monotonic time just before the statement that
+    claimed the job was sent. Left out, the lease is counted from now. A requested cancel is
     seen within a second and sets the halt `run` gets.
 
     Returns None when the worker dropped the job: `run` raised LeaseLost,

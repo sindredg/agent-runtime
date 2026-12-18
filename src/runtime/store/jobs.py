@@ -9,7 +9,8 @@ so several calls can share one transaction:
 
 import logging
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections import OrderedDict
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any
@@ -58,9 +59,13 @@ DEADLINE_ERROR = "the job's deadline passed"
 # The most jobs one worker passes over at a time (ADR 0055). Past it a job
 # is passed over only within the claim that met it, and logged each time.
 MAX_PASSED_OVER = 10_000
+# The most rows one claim ends or passes over before it returns None: each is
+# a savepoint, and Postgres keeps 64 subtransactions per transaction in its
+# cache. The next claim leaves out the jobs this one passed over.
+MAX_WALK = 50
 # The most overdue jobs one `fail_overdue` pass ends: one transaction, a
-# savepoint each. The pass runs every second.
-OVERDUE_BATCH = 100
+# savepoint each, below the 64 above. The pass runs every second.
+OVERDUE_BATCH = 50
 # The statuses of a job that no worker holds and that is not final.
 _UNHELD = (JobStatus.QUEUED, JobStatus.WAITING, JobStatus.NEEDS_APPROVAL)
 
@@ -175,14 +180,14 @@ def _one_reading() -> tuple[CTE, ColumnElement[datetime]]:
     return clock, select(clock.c.now).scalar_subquery()
 
 
-def _none_of(ids: Collection[UUID]) -> tuple[ColumnElement[bool], ...]:
+def _none_of(ids: Sequence[UUID]) -> tuple[ColumnElement[bool], ...]:
     """`jobs.id` is none of `ids`, sent as one array parameter however many there are.
 
     Nothing when `ids` is empty, so the usual statement stays the one planned.
     """
     if not ids:
         return ()
-    listed = bindparam("passed_over", sorted(ids), type_=ARRAY(jobs.c.id.type))
+    listed = bindparam("passed_over", list(ids), type_=ARRAY(jobs.c.id.type))
     return (jobs.c.id != all_(listed),)
 
 
@@ -190,7 +195,7 @@ def claim_statement(
     worker_id: str,
     lease: timedelta,
     kinds: Iterable[JobKind] = DEFAULT_KINDS,
-    passed_over: Collection[UUID] = (),
+    passed_over: Sequence[UUID] = (),
 ) -> Update:
     """The one statement that is a claim. Separate so a test can inspect its plan.
 
@@ -344,7 +349,7 @@ class PassedOver:
         self._seconds = backoff.total_seconds()
         self._clock = clock
         self._limit = limit
-        self._until: dict[UUID, float] = {}
+        self._until: OrderedDict[UUID, float] = OrderedDict()
 
     @property
     def backoff(self) -> timedelta:
@@ -361,6 +366,8 @@ class PassedOver:
             )
             return
         self._until[job_id] = self._clock() + self._seconds
+        # Last: the jobs stay in the order their time is up.
+        self._until.move_to_end(job_id)
         log.warning(
             "job passed over: the database refused the step that ends it",
             extra={"job_id": job_id, "error": named(error), "seconds": self._seconds},
@@ -372,8 +379,14 @@ class PassedOver:
         return sorted(self._until)
 
     def _forget_old(self) -> None:
+        """Forget the jobs whose time is up: the first ones, as each job's time is its
+        last add plus the same backoff."""
         now = self._clock()
-        self._until = {job_id: until for job_id, until in self._until.items() if until > now}
+        while self._until:
+            job_id, until = next(iter(self._until.items()))
+            if until > now:
+                break
+            del self._until[job_id]
 
 
 async def claim_job(
@@ -384,6 +397,8 @@ async def claim_job(
     failed: list[Job] | None = None,
     kinds: Iterable[JobKind] = DEFAULT_KINDS,
     passed_over: PassedOver | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sent_at: list[float] | None = None,
 ) -> Job | None:
     """Claim the oldest claimable job for `worker_id`, or return None if there is none.
 
@@ -408,17 +423,28 @@ async def claim_job(
     looked for. Any other error, or no `passed_over`, fails the whole claim.
     The jobs passed over when the call began, and every job it passes over,
     stay passed over until it returns: a walk longer than the backoff, or a
-    full `passed_over`, still reaches the jobs behind them.
+    full `passed_over`, still reaches the jobs behind them. After MAX_WALK
+    rows ended or passed over it returns None, and the next claim goes on.
+
+    `clock` is read just before each statement is sent, into `sent_at` if
+    given: its last reading is the one before the statement that claimed the
+    job, and the holder's lease counts from it.
     """
     if lease <= timedelta(0):
         raise ValueError("lease must be positive")
     kinds = tuple(kinds)
-    skipped = set(passed_over.ids()) if passed_over is not None else set()
+    # Read once and only added to: the walk does not sort the set again.
+    skipped = passed_over.ids() if passed_over is not None else []
+    walked = 0
     while True:
+        if walked >= MAX_WALK:
+            return None
         statement = claim_statement(worker_id, lease, kinds, skipped)
         ending: Job | None = None
         try:
             async with conn.begin_nested():
+                if sent_at is not None:
+                    sent_at.append(clock())
                 row = (await conn.execute(statement)).one_or_none()
                 if row is None:
                     return None
@@ -431,8 +457,10 @@ async def claim_job(
             if ending is None or passed_over is None or not refused_for_good(error):
                 raise
             passed_over.add(ending.id, error)
-            skipped.add(ending.id)
+            skipped.append(ending.id)
+            walked += 1
             continue
+        walked += 1
         if failed is not None:
             failed.append(job)
 
@@ -630,7 +658,7 @@ async def cancel_wanted(conn: AsyncConnection, job_id: UUID) -> bool:
     return bool(result.scalar_one_or_none())
 
 
-def overdue_statement(passed_over: Collection[UUID] = ()) -> Select[UUID]:
+def overdue_statement(passed_over: Sequence[UUID] = ()) -> Select[UUID]:
     """Up to OVERDUE_BATCH jobs that no worker holds and whose deadline passed, but those
     in `passed_over`.
 

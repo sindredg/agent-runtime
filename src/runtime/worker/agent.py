@@ -834,8 +834,8 @@ async def run_job(
 ) -> JobStatus | None:
     """Run a job this worker has claimed. Returns the status it left the job in.
 
-    `claimed_at` is the monotonic time just before the claim was sent. Left
-    out, the lease is counted from now.
+    `claimed_at` is the monotonic time just before the statement that claimed
+    the job was sent. Left out, the lease is counted from now.
 
     `stop` tells the worker to stop, as SIGTERM does. The job is then
     released at the next step boundary: it goes back to `queued` and the

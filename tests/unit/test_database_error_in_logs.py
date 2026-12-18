@@ -241,8 +241,9 @@ def test_a_job_that_could_not_be_finished_names_the_database_error(
 ) -> None:
     stop = asyncio.Event()
 
-    async def claim(conn: Any, **_: Any) -> SimpleNamespace:
+    async def claim(conn: Any, **named: Any) -> SimpleNamespace:
         stop.set()
+        named["sent_at"].append(named["clock"]())
         return SimpleNamespace(id=JOB, lease_epoch=1, takeovers=0, kind=JobKind.AGENT)
 
     async def run_job(*_: Any, **__: Any) -> None:

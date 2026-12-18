@@ -1032,7 +1032,15 @@ class ClaudeCode:
             raise JobFailed(refused.reason) from None
         except ProxyFailed as failed:
             if isinstance(failed.error, JobFailed | Dropped):
-                await ended("proxy")
+                try:
+                    await ended("proxy")
+                except JobFailed as refused:
+                    if not isinstance(failed.error, JobFailed):
+                        raise
+                    # Refused too: the call's tokens still go with the failure.
+                    raise JobFailed(
+                        str(refused), tokens=refused.tokens + failed.error.tokens
+                    ) from refused
             elif isinstance(failed.error, Halted):
                 # A halt seen first by a runtime tool call.
                 await ended(failed.error.reason.value)
