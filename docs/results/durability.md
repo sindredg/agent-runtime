@@ -27,11 +27,19 @@ Tested. `tests/chaos/test_kills.py`, 200 runs.
 - One more run at each of the six failpoints a job without a summary
   passes, with the worker ending its own process: 6 of 6, each resumed with
   one takeover and one issue.
+- Two calls in one response, `tests/chaos/test_two_calls.py`, at `2ada9c7`
+  (PR 532's branch, local arm64 host): 50 of 50 jobs succeeded after 42 kills
+  and 33 takeovers. One run at each of four failpoints, one between the calls:
+  the first call ran once, and the job opened one issue.
 
 With the mechanism off: with resume switched off, so that the log is not
 replayed, 13 of 20 short runs failed. In 7 the provider was asked turns 0, 1, 0,
 1, 2. In 6 it was asked 0, 1, 2, 0, 1, 2, and one operation id opened two issues.
 Entry `resume-off-random-kills`.
+
+With a takeover rerunning every call of the response, entry
+`replay-reruns-the-response` at `2ada9c7`, the three failpoint runs that stop
+with a call open fail: the first call gets a second result.
 
 The failpoint runs with resume off, entry `resume-off`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808424822)):
 

@@ -101,9 +101,12 @@ flowchart LR
 | `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
 | `replay-reruns-the-response` | The calls replay leaves open: a takeover runs every call of the last response again | Chaos | 4 |
 
-`replay-reruns-the-response` joined the list after the run at `f712da4`: not
-run yet. Only its failpoint tests are listed. A random kill seldom lands in
-the few milliseconds in which a call of the response is open.
+`replay-reruns-the-response` joined the list after the run at `f712da4`. It
+ran alone at `2ada9c7` (PR 532's branch, local arm64 host): 3 of 4 tests
+failed on the per-call check and the fourth passed, as listed.
+
+Only its failpoint tests are listed. A random kill seldom lands in the few
+milliseconds in which a call of the response is open.
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the
