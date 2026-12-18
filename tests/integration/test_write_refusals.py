@@ -74,6 +74,22 @@ def refuse_steps(database_url: str, kind: str, sqlstate: str, job_id: UUID | Non
     on(as_owner(database_url), add)
 
 
+def refuse_counts(database_url: str) -> None:
+    """Refuse any change of a job's token count with 23514, as an owner's check on it would."""
+
+    async def add(conn: Connection) -> None:
+        await conn.execute(
+            "CREATE FUNCTION refuse_count() RETURNS trigger LANGUAGE plpgsql AS"
+            f" $$ BEGIN RAISE EXCEPTION '{SERVER_TEXT}' USING ERRCODE = '23514'; END $$"
+        )
+        await conn.execute(
+            "CREATE TRIGGER refuse_count BEFORE UPDATE ON jobs FOR EACH ROW"
+            " WHEN (NEW.tokens_used <> OLD.tokens_used) EXECUTE FUNCTION refuse_count()"
+        )
+
+    on(as_owner(database_url), add)
+
+
 def records_of(records: list[logging.LogRecord], message: str) -> list[logging.LogRecord]:
     return [record for record in records if record.getMessage() == message]
 
@@ -124,6 +140,26 @@ def test_a_response_refused_for_good_is_paid_for_once_and_counted(stack: Stack) 
     assert billed["output_tokens"] > 0
     assert ran.job.tokens_used == billed["input_tokens"] + billed["output_tokens"]
     assert [record.__dict__["error"] for record in records_of(records, "job finished")] == [error]
+    assert dropped(records) == []
+    assert SERVER_TEXT not in logged(records)
+
+
+def test_a_failure_refused_for_its_count_goes_in_without_it(stack: Stack) -> None:
+    """The count is what the database refuses: the response's step, then the failure with
+    its tokens. The failure goes in once more without them, and the job is paid for once."""
+    refuse_counts(stack.database_url)
+
+    with log_records() as records:
+        ran = stack.run_one(HELLO)
+
+    error = "the database refused a write: IntegrityError (CheckViolationError), SQLSTATE 23514"
+    assert (ran.job.status, ran.job.error, ran.job.takeovers) == (S.FAILED, error, 0)
+    assert ran.job.tokens_used == 0
+    assert ran.kinds == [K.MODEL_REQUEST, K.ERROR]
+    assert len(ran.requests) == 1
+    billed = ran.requests[0]["usage"]
+    (line,) = records_of(records, "failure refused with its tokens: sent again without them")
+    assert line.__dict__["tokens"] == billed["input_tokens"] + billed["output_tokens"] > 0
     assert dropped(records) == []
     assert SERVER_TEXT not in logged(records)
 
@@ -326,15 +362,21 @@ def test_fail_overdue_passes_over_a_refused_job_and_fails_the_others(database_ur
     refused, other = with_engine(database_url, make)
     refuse_steps(database_url, "error", "23514", job_id=refused)
 
-    async def go(engine: AsyncEngine) -> tuple[list[Job], tuple[Job, list[Step]], Job]:
+    async def go(
+        engine: AsyncEngine,
+    ) -> tuple[list[Job], list[Job], tuple[Job, list[Step]], Job]:
         async with engine.begin() as conn:
             ended = await fail_overdue(conn, passed_over)
-        return ended, await read(engine, refused), (await read(engine, other))[0]
+        # The next pass, a second later: the refused job is not tried again.
+        async with engine.begin() as conn:
+            again = await fail_overdue(conn, passed_over)
+        return ended, again, await read(engine, refused), (await read(engine, other))[0]
 
     with log_records() as records:
-        ended, (job, steps), failed = with_engine(database_url, go)
+        ended, again, (job, steps), failed = with_engine(database_url, go)
 
     assert [found.id for found in ended] == [other]
+    assert again == []
     assert failed.status is S.FAILED
     assert (job.status, job.error, steps) == (S.QUEUED, None, [])
     assert passed_over.ids() == [refused]

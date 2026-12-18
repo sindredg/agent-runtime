@@ -361,17 +361,44 @@ async def run_held(
         # stops here leaves the job failed, or not failed at all. The step
         # takes the next free seq by itself, also when the failure was a
         # step that did not go in at the seq the writer expected.
-        step = await stored(
-            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure, tokens=tokens),
-            write=True,
-            failing=True,
-        )
+        step = await _fail(engine, job.id, lease.epoch, failure, tokens)
         log.info("step", extra={"job_id": job.id, "seq": step.seq, "kind": step.kind.value})
     log.info(
         "job finished" if status in FINAL_STATUSES else "job handed back",
         extra={"job_id": job.id, "status": status.value, "error": failure},
     )
     return status
+
+
+async def _fail(
+    engine: AsyncEngine, job_id: UUID, lease_epoch: int, failure: str, tokens: int
+) -> Step:
+    """Fail the job, adding `tokens` to its count. FailureRefused drops it.
+
+    A failure refused for good with tokens is sent once more without them:
+    the count may be what the database refuses, and the job is failed once
+    all the same. The tokens lost are logged, as a number.
+    """
+
+    async def fail(counted: int) -> Step:
+        return await stored(
+            held.fail(
+                engine, job_id=job_id, lease_epoch=lease_epoch, error=failure, tokens=counted
+            ),
+            write=True,
+            failing=True,
+        )
+
+    if tokens == 0:
+        return await fail(0)
+    try:
+        return await fail(tokens)
+    except FailureRefused as refused:
+        log.warning(
+            "failure refused with its tokens: sent again without them",
+            extra={"job_id": job_id, "tokens": tokens, "error": str(refused)},
+        )
+    return await fail(0)
 
 
 async def hold(

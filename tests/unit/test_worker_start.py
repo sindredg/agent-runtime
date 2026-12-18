@@ -17,7 +17,7 @@ import pytest
 from runtime.config import CLAUDE_CODE_STOP_SECONDS, STOP_MARGIN_SECONDS, WorkerConfig
 from runtime.sandbox.docker import SandboxError
 from runtime.scope import FIXED_DENY
-from runtime.store.jobs import Job
+from runtime.store.jobs import Job, PassedOver
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step
@@ -125,6 +125,37 @@ def test_a_worker_asks_for_the_container_steps_only_when_it_runs_claude_code(
     asyncio.run(worker_main.run(config))
 
     assert seen == [asked]
+
+
+def test_a_worker_hands_one_passed_over_set_to_its_claims_and_its_deadline_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A job the claim passes over, `fail_overdue` passes over too, for a lease length."""
+    seen: dict[str, Any] = {}
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    async def idle(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    async def failing_overdue(engine: Any, stop: Any, *, passed_over: Any) -> None:
+        seen["overdue"] = passed_over
+
+    async def working(*args: Any, passed_over: Any, **kwargs: Any) -> None:
+        seen["claims"] = passed_over
+
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "keep_alive", idle)
+    monkeypatch.setattr(worker_main, "keep_sweeping", idle)
+    monkeypatch.setattr(worker_main, "keep_failing_overdue", failing_overdue)
+    monkeypatch.setattr(worker_main, "work", working)
+    asyncio.run(worker_main.run(WorkerConfig.from_env({**ENV, "LEASE_SECONDS": "45"})))
+
+    assert isinstance(seen["claims"], PassedOver)
+    assert seen["overdue"] is seen["claims"]
+    assert seen["claims"].backoff == timedelta(seconds=45)
 
 
 # A worker that runs `claude_code` jobs replaces what the coding agent leaves

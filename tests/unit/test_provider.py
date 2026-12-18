@@ -675,6 +675,23 @@ def test_a_response_with_a_wrong_count_charges_nothing(field: str, value: Any) -
     assert raised.value.tokens == 0
 
 
+def test_a_response_without_a_content_list_charges_the_tokens_it_reports() -> None:
+    """A stream with no content blocks after a message_start whose content is not a list."""
+    chunks = []
+    for event, data in stream_events(MESSAGE):
+        if event.startswith("content_block"):
+            continue
+        if event == "message_start":
+            data["message"]["content"] = None
+        chunks.append(encode_sse(event, data))
+
+    with pytest.raises(ProviderError) as raised:
+        complete(lambda request: sse(chunks))
+
+    assert str(raised.value) == "the response has no content list"
+    assert raised.value.tokens == 3 + 9
+
+
 INPUT_AT_START = ("message_start", ["message", "usage", "input_tokens"])
 OUTPUT_AT_DELTA = ("message_delta", ["usage", "output_tokens"])
 

@@ -19,7 +19,9 @@ from sqlalchemy import (
     Row,
     Select,
     Update,
+    all_,
     and_,
+    bindparam,
     case,
     func,
     insert,
@@ -29,6 +31,7 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement, Label
@@ -52,6 +55,12 @@ TAKEOVER_LIMIT_ERROR = (
     f"the job was taken over {TAKEOVER_LIMIT} times after its worker stopped; it is not run again"
 )
 DEADLINE_ERROR = "the job's deadline passed"
+# The most jobs one worker passes over at a time (ADR 0055). Past it a job
+# is passed over only within the claim that met it, and logged each time.
+MAX_PASSED_OVER = 10_000
+# The most overdue jobs one `fail_overdue` pass ends: one transaction, a
+# savepoint each. The pass runs every second.
+OVERDUE_BATCH = 100
 # The statuses of a job that no worker holds and that is not final.
 _UNHELD = (JobStatus.QUEUED, JobStatus.WAITING, JobStatus.NEEDS_APPROVAL)
 
@@ -166,6 +175,17 @@ def _one_reading() -> tuple[CTE, ColumnElement[datetime]]:
     return clock, select(clock.c.now).scalar_subquery()
 
 
+def _none_of(ids: Collection[UUID]) -> tuple[ColumnElement[bool], ...]:
+    """`jobs.id` is none of `ids`, sent as one array parameter however many there are.
+
+    Nothing when `ids` is empty, so the usual statement stays the one planned.
+    """
+    if not ids:
+        return ()
+    listed = bindparam("passed_over", sorted(ids), type_=ARRAY(jobs.c.id.type))
+    return (jobs.c.id != all_(listed),)
+
+
 def claim_statement(
     worker_id: str,
     lease: timedelta,
@@ -196,8 +216,7 @@ def claim_statement(
     claimable_kinds = [_literal(JobKind(kind).value) for kind in kinds]
     if not claimable_kinds:
         raise ValueError("a claim needs at least one kind")
-    # Left out when empty, so the usual claim stays the statement it was.
-    others = (jobs.c.id.not_in(list(passed_over)),) if passed_over else ()
+    others = _none_of(passed_over)
     oldest_claimable = (
         select(jobs.c.id)
         .where(
@@ -308,18 +327,39 @@ class PassedOver:
     The database refused the step that ends each of them, for good: the job
     is left as it was, logged once, and passed over for `backoff`, then
     tried again. Kept in the worker's memory, so each worker logs a refusal
-    that lasts once per backoff.
+    that lasts once per backoff. It holds at most `limit` jobs: one more is
+    not kept, and is logged as such each time it is added.
     """
 
-    def __init__(self, backoff: timedelta, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(
+        self,
+        backoff: timedelta,
+        clock: Callable[[], float] = time.monotonic,
+        limit: int = MAX_PASSED_OVER,
+    ) -> None:
         if backoff <= timedelta(0):
             raise ValueError("backoff must be positive")
+        if limit < 1:
+            raise ValueError("limit must be at least 1")
         self._seconds = backoff.total_seconds()
         self._clock = clock
+        self._limit = limit
         self._until: dict[UUID, float] = {}
+
+    @property
+    def backoff(self) -> timedelta:
+        """How long a job is passed over."""
+        return timedelta(seconds=self._seconds)
 
     def add(self, job_id: UUID, error: BaseException) -> None:
         """Pass the job over from now on, and log why: by the error's type and SQLSTATE."""
+        self._forget_old()
+        if job_id not in self._until and len(self._until) >= self._limit:
+            log.warning(
+                "job not passed over: the set of passed-over jobs is full",
+                extra={"job_id": job_id, "error": named(error), "limit": self._limit},
+            )
+            return
         self._until[job_id] = self._clock() + self._seconds
         log.warning(
             "job passed over: the database refused the step that ends it",
@@ -328,9 +368,12 @@ class PassedOver:
 
     def ids(self) -> list[UUID]:
         """The jobs passed over now. Those whose time is up are forgotten."""
+        self._forget_old()
+        return sorted(self._until)
+
+    def _forget_old(self) -> None:
         now = self._clock()
         self._until = {job_id: until for job_id, until in self._until.items() if until > now}
-        return sorted(self._until)
 
 
 async def claim_job(
@@ -363,14 +406,16 @@ async def claim_job(
     savepoint is rolled back: the job stays as it was, never ended without
     its step. It is added to `passed_over`, if given, and the next job is
     looked for. Any other error, or no `passed_over`, fails the whole claim.
+    The jobs passed over when the call began, and every job it passes over,
+    stay passed over until it returns: a walk longer than the backoff, or a
+    full `passed_over`, still reaches the jobs behind them.
     """
     if lease <= timedelta(0):
         raise ValueError("lease must be positive")
     kinds = tuple(kinds)
+    skipped = set(passed_over.ids()) if passed_over is not None else set()
     while True:
-        statement = claim_statement(
-            worker_id, lease, kinds, passed_over.ids() if passed_over is not None else ()
-        )
+        statement = claim_statement(worker_id, lease, kinds, skipped)
         ending: Job | None = None
         try:
             async with conn.begin_nested():
@@ -386,6 +431,7 @@ async def claim_job(
             if ending is None or passed_over is None or not refused_for_good(error):
                 raise
             passed_over.add(ending.id, error)
+            skipped.add(ending.id)
             continue
         if failed is not None:
             failed.append(job)
@@ -585,15 +631,19 @@ async def cancel_wanted(conn: AsyncConnection, job_id: UUID) -> bool:
 
 
 def overdue_statement(passed_over: Collection[UUID] = ()) -> Select[UUID]:
-    """The jobs that no worker holds and whose deadline passed, but those in `passed_over`.
+    """Up to OVERDUE_BATCH jobs that no worker holds and whose deadline passed, but those
+    in `passed_over`.
 
     Separate so a test can plan it.
     """
-    # Left out when empty, so the usual statement stays the one planned.
-    others = (jobs.c.id.not_in(list(passed_over)),) if passed_over else ()
     return (
         select(jobs.c.id)
-        .where(*others, _unheld(func.clock_timestamp()), jobs.c.deadline <= func.clock_timestamp())
+        .where(
+            *_none_of(passed_over),
+            _unheld(func.clock_timestamp()),
+            jobs.c.deadline <= func.clock_timestamp(),
+        )
+        .limit(OVERDUE_BATCH)
         # Rows another worker is ending, claiming or cancelling are left to
         # it: no waiting, and no two workers lock the same rows in turn.
         .with_for_update(skip_locked=True)
@@ -601,7 +651,8 @@ def overdue_statement(passed_over: Collection[UUID] = ()) -> Select[UUID]:
 
 
 async def fail_overdue(conn: AsyncConnection, passed_over: PassedOver | None = None) -> list[Job]:
-    """Fail every job past its deadline that no worker holds, each with an `error` step.
+    """Fail up to OVERDUE_BATCH jobs past their deadline that no worker holds, each with an
+    `error` step. The next pass takes the rest.
 
     No worker holds a job that waits (`queued`, `waiting`, `needs_approval`)
     or a `running` one whose lease is over. A job under a live lease is its

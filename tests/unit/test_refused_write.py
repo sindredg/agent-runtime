@@ -17,7 +17,10 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+from sqlalchemy.dialects.postgresql.asyncpg import (
+    AsyncAdapt_asyncpg_connection,
+    AsyncAdapt_asyncpg_dbapi,
+)
 from sqlalchemy.exc import (
     DBAPIError,
     IntegrityError,
@@ -209,6 +212,27 @@ def test_a_raw_driver_error_goes_through_the_same_split() -> None:
     assert str(dropped.value) == "asyncpg.exceptions.DeadlockDetectedError, SQLSTATE 40P01"
 
 
+def client_side_data_error() -> tuple[asyncpg.exceptions.DataError, DBAPIError]:
+    """asyncpg's error for a value it cannot encode, raw and as SQLAlchemy hands it on."""
+    raw = asyncpg.exceptions.DataError(f"invalid input for query argument $1: {MARKER}")
+    dbapi = ADAPTER(asyncpg)
+    with pytest.raises(ADAPTER.Error) as translated:
+        AsyncAdapt_asyncpg_connection._handle_exception_no_connection(dbapi, raw)
+    return raw, DBAPIError.instance("INSERT INTO steps", None, translated.value, dbapi.Error)
+
+
+@pytest.mark.parametrize("which", [0, 1], ids=["raw", "wrapped"])
+def test_the_drivers_own_data_error_is_refused_for_good(which: int) -> None:
+    """Raised before anything is sent, with SQLSTATE 22000: the same value is refused again."""
+    error = client_side_data_error()[which]
+
+    with pytest.raises(_JobFailed) as failed:
+        asyncio.run(_stored(raising(error), write=True))
+
+    assert str(failed.value).endswith(", SQLSTATE 22000")
+    assert MARKER not in str(failed.value)
+
+
 @pytest.mark.parametrize("make", [refused, lambda: database_error("54000")], ids=["23", "54"])
 def test_a_read_drops_the_job_where_a_write_fails_it(make: Any) -> None:
     """A read can come before the job can be failed, so it drops the job for any error."""
@@ -310,6 +334,88 @@ def test_the_failure_adds_the_tokens_no_step_counted(monkeypatch: pytest.MonkeyP
 
     assert asyncio.run(run) is JobStatus.FAILED
     assert written == [("the database refused a write", 7)]
+
+
+def run_failing(monkeypatch: pytest.MonkeyPatch, refuse: Any) -> tuple[Any, list[int]]:
+    """run_held on a job whose body fails with 12 tokens no step counted, against a store
+    whose `held.fail` raises `refuse(tokens)` when that returns an error."""
+    sent: list[int] = []
+
+    async def fail(engine: Any, *, job_id: UUID, lease_epoch: int, error: str, tokens: int) -> Any:
+        sent.append(tokens)
+        if (refusal := refuse(tokens)) is not None:
+            raise refusal
+        return SimpleNamespace(seq=3, kind=StepKind.ERROR)
+
+    async def body(running: Any) -> Any:
+        raise _JobFailed("the database refused a write", tokens=12)
+
+    async def read(engine: Any, job_id: UUID) -> list[Any]:
+        return []
+
+    async def time_left(engine: Any, deadline: datetime) -> float:
+        return 3600.0
+
+    monkeypatch.setattr(held, "fail", fail)
+    run = run_held(
+        None,  # type: ignore[arg-type]
+        a_job(),
+        a_lease(),
+        asyncio.Event(),
+        Halt(JOB),
+        body,
+        read=read,
+        time_left=time_left,
+    )
+    try:
+        return asyncio.run(run), sent
+    except Exception as error:
+        return error, sent
+
+
+def test_a_failure_refused_for_its_tokens_goes_in_without_them(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A store that refuses any change of the count: the job still fails once."""
+    caplog.set_level(logging.WARNING, logger="runtime.worker")
+
+    ended, sent = run_failing(monkeypatch, lambda tokens: refused() if tokens else None)
+
+    assert ended is JobStatus.FAILED
+    assert sent == [12, 0]
+    (record,) = [
+        record
+        for record in caplog.records
+        if record.getMessage() == "failure refused with its tokens: sent again without them"
+    ]
+    assert record.__dict__["tokens"] == 12
+    assert record.__dict__["error"] == "IntegrityError (DriverError), SQLSTATE 23514"
+    assert MARKER not in JsonFormatter().format(record)
+
+
+def test_a_failure_refused_without_tokens_too_drops_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ended, sent = run_failing(monkeypatch, lambda tokens: refused())
+
+    assert isinstance(ended, _FailureRefused)
+    assert sent == [12, 0]
+
+
+def test_a_failure_refused_for_now_is_not_sent_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    ended, sent = run_failing(monkeypatch, lambda tokens: database_error("40P01"))
+
+    assert isinstance(ended, _StoreUnreachable)
+    assert not isinstance(ended, _FailureRefused)
+    assert sent == [12]
+
+
+def test_a_failure_with_negative_tokens_is_refused_before_anything_is_sent() -> None:
+    """The engine is None: anything sent would fail otherwise."""
+    with pytest.raises(ValueError, match="tokens must not be negative"):
+        asyncio.run(
+            held.fail(None, job_id=JOB, lease_epoch=1, error="failed", tokens=-1)  # type: ignore[arg-type]
+        )
 
 
 # A job whose ending step is refused: passed over for a while

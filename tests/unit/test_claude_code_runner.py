@@ -1309,6 +1309,23 @@ def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
     assert run.proxy.claims == {}
 
 
+def test_a_model_call_that_fails_the_job_hands_its_tokens_to_the_failure(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """A response whose step was refused: its tokens reach the write that fails the job."""
+    run = a_run(tmp_path, events, runs=True)
+    error = JobFailed("the database refused a write", tokens=37)
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(JobFailed) as failed:
+        run.go(during=refused)
+
+    assert failed.value.tokens == 37
+
+
 @pytest.mark.parametrize("error", [LeaseLost(JOB, 3), StoreUnreachable("the store")])
 def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
     tmp_path: Path, events: list[str], error: Exception
