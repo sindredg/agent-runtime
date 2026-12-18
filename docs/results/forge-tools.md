@@ -10,11 +10,11 @@ work is in [Forge tools](../forge-tools.md).
 
 | | |
 |---|---|
-| Commit | `174a7c3` on the branch that added the tools, 2026-12-12 |
-| Runs | `tests/integration/test_forge_tools.py` 3 times: 3 runs of each line below |
+| Commit | `d024d0f`, 2026-12-17 |
+| Runs | `tests/integration/test_forge_tools.py` 3 times on a local host: 3 runs of each line below. Once more in `main`'s CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183). |
 | Workers | 2, started by the test, on the real image of the coding agent |
 | Provider and forge | The fake provider and the fake forge |
-| Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 |
+| Where | Local: Docker Compose on Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3. CI: a GitHub-hosted `ubuntu-26.04` x86-64 runner. |
 
 ## One create request per call
 
@@ -29,8 +29,7 @@ operation id, and the repeat is answered with the first call's result.
 | `after_tool_ran` | The check finds the commit or pull request: recovered | 3 of 3 | 3 of 3 |
 | `after_tool_result` | The log holds the result | 3 of 3 | 3 of 3 |
 
-Each run: one branch, one pull request, one create request per call. The
-repeat of a push stopped after it ran was answered 32 s after its intent.
+Each run: one branch, one pull request, one create request per call.
 
 ## The job through the CLI
 
@@ -42,7 +41,8 @@ the log has one intent and one result per call.
 ## Switched off
 
 Each mechanism removed, the worker's image built from the changed code, and
-the named tests run once. Each failed, and passed again once restored.
+the named tests run once, at `d024d0f` on the local host. Each failed, and
+passed again once restored.
 
 | Removed | Run at | What the test saw |
 |---|---|---|
@@ -52,15 +52,18 @@ the named tests run once. Each failed, and passed again once restored.
 | The skip of `.home` and `.runtime` | The job through the CLI | `.home` on the branch |
 
 The snapshot's refusals, the checks' answers, the send deadlines, the answer
-bounds and the fake's record were each removed in the unit tests too: 67
-removals, each caught.
+bounds and the fake's bound were each removed in the unit tests too: 54
+removals at `d024d0f`, each caught. 13 older removals did not run: 11 edit
+code that has changed since, and 2 select tests that were renamed.
 
 ## On Gitea
 
-Tested once, `make lab` on Gitea 28.4.0 at the same commit. The tools pushed
-3 files, an empty one among them, and opened a pull request. Each check found
-its call, and said "not done" for a call that never ran ([Lab demo](../lab-demo.md)).
+Tested once, by `make lab` on Gitea 28.4.0 in the "Lab demo" job of the same
+CI run. The tools pushed 3 files, an empty one among them, and opened a pull
+request. Each check found its call, and said "not done" for a call that never
+ran ([Lab demo](../lab-demo.md)).
 
 A second push to the branch got Gitea's 422 and a second pull request its 409.
 The branch's head and `main` stayed, with one pull request. With `new_branch`
-removed from the push, the case failed: Gitea took the second push.
+removed from the push, the case failed: Gitea took the second push. That run
+was at `d47cdf7`, the head of [PR 449](https://github.com/sindredg/agent-runtime/pull/449).
