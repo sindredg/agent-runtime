@@ -1,12 +1,13 @@
 """The job spec: what a job is asked to do. Stored in `jobs.spec`."""
 
 from pathlib import PurePosixPath
-from typing import Annotated
+from typing import Annotated, Any
 
-from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
 
 from runtime.scope import MAX_TARGETS, Target
 from runtime.tools.paths import check_relative
+from runtime.unknown_keys import refuse_unknown_keys
 
 # The spec is one database row. Files that seed the workspace are part of it,
 # so they are bounded. The limit counts paths and contents (ADR 0032).
@@ -46,6 +47,9 @@ def _size(text: str) -> int:
 
 
 class JobSpec(BaseModel):
+    # Each collection field has fail_fast: its validation stops at the first
+    # bad element. Without it every bad element is one error, and a body can
+    # hold millions of them. Unknown keys are one error too.
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     # The first user message.
@@ -55,20 +59,29 @@ class JobSpec(BaseModel):
     model: str | None = Field(default=None, min_length=1, max_length=200)
     # Text files written into the job's workspace before it starts:
     # relative path -> content.
-    files: dict[str, str] = Field(default_factory=dict)
+    files: dict[str, str] = Field(default_factory=dict, fail_fast=True)
     # What the job's tools may reach on the network (ADR 0009). Left out, they
     # reach nothing. The job cannot change it.
-    scope: tuple[Target, ...] | None = Field(default=None, min_length=1, max_length=MAX_TARGETS)
+    scope: tuple[Target, ...] | None = Field(
+        default=None, min_length=1, max_length=MAX_TARGETS, fail_fast=True
+    )
     # Names of tools whose calls wait for a person's approval in this job, on
     # top of the tools that always do (ADR 0011). A list of names can only
     # add: there is no way to write that a tool needs none.
     needs_approval: (
         tuple[Annotated[StrictStr, Field(min_length=1, max_length=MAX_TOOL_NAME_LENGTH)], ...]
         | None
-    ) = Field(default=None, max_length=MAX_GATED_TOOLS)
+    ) = Field(default=None, max_length=MAX_GATED_TOOLS, fail_fast=True)
     # Skill folders the job runs with, by name (ADR 0050). Each is mounted
     # read-only into the job's container. `prompt` is the input.
-    skills: tuple[SkillName, ...] | None = Field(default=None, min_length=1, max_length=MAX_SKILLS)
+    skills: tuple[SkillName, ...] | None = Field(
+        default=None, min_length=1, max_length=MAX_SKILLS, fail_fast=True
+    )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _unknown_keys_as_one_error(cls, data: Any) -> Any:
+        return refuse_unknown_keys(cls, data)
 
     @field_validator("skills")
     @classmethod
