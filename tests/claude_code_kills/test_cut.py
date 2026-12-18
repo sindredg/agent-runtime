@@ -14,6 +14,7 @@ keeps its logs (`logs.py`).
 """
 
 import asyncio
+import contextlib
 import json
 import time
 from collections.abc import Iterator
@@ -59,7 +60,7 @@ from database_cut import (
     verify,
 )
 from runtime.sandbox.docker import Docker
-from runtime.store.jobs import cancel_job
+from runtime.store.jobs import InvalidTransition, cancel_job
 from runtime.store.steps import Step, StepKind
 from stack_helpers import docker
 
@@ -145,7 +146,10 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
                     # The pool's connections did not outlive a stopped database.
                     await engine.dispose()
                     async with engine.begin() as conn:
-                        await cancel_job(conn, job.id)
+                        # Once the database is back, the other worker can take the
+                        # job over and end it first: a job that ended needs no cancel.
+                        with contextlib.suppress(InvalidTransition):
+                            await cancel_job(conn, job.id)
                     seen["final"] = await until_final(engine, job.id, 120)
                     seen["steps"] = (await read(engine, job.id))[1]
                 finally:
