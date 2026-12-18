@@ -16,6 +16,8 @@ from chaos_record import (
     BEFORE,
     DATABASE_CUT,
     KILLED,
+    NEAR,
+    OTHER_STOPPED,
     PAUSED,
     SKEW,
     SWITCHED_OFF,
@@ -65,16 +67,24 @@ def test_a_line_just_before_its_own_worker_is_killed_is_killed() -> None:
     assert cause(failure("aaaa", 10 - BEFORE - 0.01), acts) == UNEXPLAINED
 
 
-def test_a_line_of_another_worker_is_never_explained_by_a_kill_or_a_pause() -> None:
-    acts = [
-        act("kill", "aaaa", 10),
-        act("start", "aaaa", 11),
-        act("pause", "aaaa", 20),
-        act("unpause", "aaaa", 30),
-    ]
+def test_a_line_of_another_worker_is_never_explained_by_a_pause() -> None:
+    acts = [act("pause", "aaaa", 20), act("unpause", "aaaa", 30)]
 
-    assert cause(failure("bbbb", 10.5), acts) == UNEXPLAINED
+    assert cause(failure("bbbb", 25), acts) == UNEXPLAINED
     assert cause(failure("bbbb", 30.5), acts) == UNEXPLAINED
+
+
+@pytest.mark.parametrize("stopped", ["kill", "stop"])
+def test_a_line_near_another_worker_s_stop_is_that_stop(stopped: str) -> None:
+    acts = [act(stopped, "aaaa", 10), act("start", "aaaa", 20)]
+
+    assert cause(failure("bbbb", 10 - NEAR + 0.01), acts) == OTHER_STOPPED
+    assert cause(failure("bbbb", 15), acts) == OTHER_STOPPED
+    assert cause(failure("bbbb", 20 + NEAR - 0.01), acts) == OTHER_STOPPED
+    assert cause(failure("bbbb", 10 - NEAR - 0.01), acts) == UNEXPLAINED
+    assert cause(failure("bbbb", 20 + NEAR + 0.01), acts) == UNEXPLAINED
+    # The stopped worker's own line is its kill, not another's stop.
+    assert cause(failure("aaaa", 15), acts) == KILLED
 
 
 def test_every_worker_s_line_during_a_cut_of_the_database_is_the_cut() -> None:
@@ -102,7 +112,8 @@ def test_a_switched_off_run_explains_only_what_nothing_else_does() -> None:
     acts = [act("kill", "aaaa", 10), act("start", "aaaa", 11)]
 
     assert cause(failure("aaaa", 10.5), acts, switched_off=True) == KILLED
-    assert cause(failure("bbbb", 10.5), acts, switched_off=True) == SWITCHED_OFF
+    assert cause(failure("bbbb", 10.5), acts, switched_off=True) == OTHER_STOPPED
+    assert cause(failure("bbbb", 30), acts, switched_off=True) == SWITCHED_OFF
 
 
 def test_a_pause_nothing_undid_lasts_to_the_end() -> None:
@@ -128,13 +139,16 @@ def test_a_short_id_and_a_full_id_name_one_container() -> None:
 def test_every_cause_is_counted_zero_or_not() -> None:
     acts = [act("kill", "aaaa", 10)]
     assigned = chaos_record.causes(
-        [failure("aaaa", 10), failure("bbbb", 10), failure("bbbb", 11)], acts, switched_off=False
+        [failure("aaaa", 10), failure("bbbb", 10), failure("bbbb", 30), failure("bbbb", 31)],
+        acts,
+        switched_off=False,
     )
 
     assert chaos_record.counts(assigned) == {
         KILLED: 1,
         PAUSED: 0,
         DATABASE_CUT: 0,
+        OTHER_STOPPED: 1,
         SWITCHED_OFF: 0,
         UNEXPLAINED: 2,
     }

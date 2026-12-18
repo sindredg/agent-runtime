@@ -20,10 +20,14 @@ that. The first match wins, in this order:
 2. database cut: the database was cut.
 3. killed: the line's own worker was killed, stopped, recreated or stopped
    itself at a failpoint.
-4. switched-off run: the run has a mechanism switched off.
-5. unexplained.
+4. another worker's stop: another worker was killed, stopped, recreated or
+   stopped itself, from NEAR seconds before that span to NEAR after it.
+   The host is busy then, and the worker that takes over its job renews
+   late.
+5. switched-off run: the run has a mechanism switched off.
+6. unexplained.
 
-A line is never explained by an act on another worker.
+A pause of another worker explains nothing.
 """
 
 import json
@@ -38,6 +42,8 @@ from datetime import UTC, datetime, timedelta
 BEFORE = 2.0
 # Seconds for that gap after a span closes.
 SKEW = 1.0
+# Seconds before and after another worker's stop that a line belongs to it.
+NEAR = 5.0
 
 KILL, STOP, START = "kill", "stop", "start"
 PAUSE, UNPAUSE = "pause", "unpause"
@@ -46,8 +52,9 @@ FAILPOINT, RECREATE = "failpoint", "recreate"
 ACTIONS = (KILL, STOP, START, PAUSE, UNPAUSE, CUT, RESTORE, FAILPOINT, RECREATE)
 
 PAUSED, DATABASE_CUT, KILLED = "paused", "database cut", "killed"
+OTHER_STOPPED = "another worker's stop"
 SWITCHED_OFF, UNEXPLAINED = "switched-off run", "unexplained"
-CAUSES = (KILLED, PAUSED, DATABASE_CUT, SWITCHED_OFF, UNEXPLAINED)
+CAUSES = (KILLED, PAUSED, DATABASE_CUT, OTHER_STOPPED, SWITCHED_OFF, UNEXPLAINED)
 
 # The span each opening act starts, and the act that ends it.
 _OPENS = {
@@ -109,6 +116,9 @@ class Span:
         after = 2 * self.heartbeat + SKEW
         return self.begin - timedelta(seconds=BEFORE) <= at <= self.end + timedelta(seconds=after)
 
+    def near(self, at: datetime) -> bool:
+        return self.begin - timedelta(seconds=NEAR) <= at <= self.end + timedelta(seconds=NEAR)
+
 
 def same(a: str, b: str) -> bool:
     """Whether two container ids name one container: one may be the other's first 12 characters."""
@@ -156,6 +166,13 @@ def cause_of(failure: Failure, found: Sequence[Span], *, switched_off: bool) -> 
                 continue
             if cause == DATABASE_CUT or same(span.container, failure.container):
                 return cause
+    for span in found:
+        if (
+            span.cause == KILLED
+            and not same(span.container, failure.container)
+            and span.near(failure.at)
+        ):
+            return OTHER_STOPPED
     return SWITCHED_OFF if switched_off else UNEXPLAINED
 
 
