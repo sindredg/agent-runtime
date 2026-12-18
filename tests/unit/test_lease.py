@@ -211,9 +211,10 @@ def test_a_failed_renewal_alone_does_not_end_the_wait(
         heart = asyncio.ensure_future(keep_renewing(cast(AsyncEngine, None), lease, 10))
         waiting = asyncio.ensure_future(lease.wait_lost())
         ended = None
-        while clock.now - start < 59 and ended is None:
+        # On past the end of the wait: a beat sent after it would show.
+        while clock.now - start < 59:
             await advance(clock, 0.5)
-            if waiting.done():
+            if ended is None and waiting.done():
                 ended = clock.now - start
         heart.cancel()
         waiting.cancel()
