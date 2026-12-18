@@ -5,10 +5,14 @@ that guard it, and names the assertion each test must fail on
 ([ADR 0021](../adr/0021-run-switched-off-runs-from-a-reviewed-list.md)).
 A test that ends any other way is red.
 
-The list can also say that a test passes, with the reason. Three tests of
-`resume-off` kill the worker before any step is complete, so starting over
-is the same as resuming. One test of `long-replay-skips-summary` has no
-takeover, so no worker reads a log with a summary in it.
+The list can also say that a test passes, with the reason:
+
+- Three tests of `resume-off` kill the worker before any step is complete,
+  so starting over is the same as resuming.
+- One test of `long-replay-skips-summary` has no takeover, so no worker
+  reads a log with a summary in it.
+- One test of `replay-reruns-the-response` stops the worker after both calls
+  of the response have their result, so no call is open.
 
 Status: tested. All 62 entries of the fake provider ran in one run from
 `main` at `f712da4`.
@@ -95,6 +99,14 @@ flowchart LR
 | `notify-row-not-closed` | The close of a notification row once its question was delivered | Chaos | 1 |
 | `deny-list-without-networks` | The runtime's own networks in the worker's deny list | Normal | 1 |
 | `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
+| `replay-reruns-the-response` | The calls replay leaves open: a takeover runs every call of the last response again | Chaos | 4 |
+
+`replay-reruns-the-response` joined the list after the run at `f712da4`. It
+ran alone at `2ada9c7` (PR 532's branch, local arm64 host): 3 of 4 tests
+failed on the per-call check and the fourth passed, as listed.
+
+Only its failpoint tests are listed. A random kill seldom lands in the few
+milliseconds in which a call of the response is open.
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the

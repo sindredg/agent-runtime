@@ -46,6 +46,7 @@ flowchart LR
 |---|---|---|
 | Random kills, a gated job nobody answers, a kill during a sandboxed call | 2 s, renewed every 0.5 s | `ci-triage-slow`: each answer 0.5 s late. `sandbox-kill`. |
 | Failpoints, crash loop | 6 s, renewed every 2 s | `ci-triage-slow`, `crash-loop` |
+| Random kills and failpoints with two calls in one answer, added after this run | 2 s; 6 s for the failpoints | `ci-triage-two-calls`: `read_file` and `create_issue` in one answer, 0.5 s late |
 | Pause, stop | The default 30 s, renewed every 10 s | `ci-triage-stall`: two answers 10 s late |
 
 ## The suites

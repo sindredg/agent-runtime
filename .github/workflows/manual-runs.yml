@@ -115,6 +115,7 @@ on:
           - summary-split-blocks
           - guard-drop-uncounted
           - one-call-off
+          - replay-reruns-the-response
       provider:
         description: fake costs nothing; claude waits for a reviewer and costs money
         type: choice
