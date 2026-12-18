@@ -21,12 +21,13 @@ from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from asyncpg import PostgresError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.store import held
 from runtime.store.clock import seconds_until
-from runtime.store.errors import database_error, described, log_failure, named
+from runtime.store.errors import database_error, described, log_failure, named, refused_for_good
 from runtime.store.held import LeaseLost, Wait
 from runtime.store.jobs import DEADLINE_ERROR, Job
 from runtime.store.payload import InvalidPayload, check_json
@@ -40,7 +41,16 @@ log = logging.getLogger("runtime.worker")
 
 
 class JobFailed(Exception):
-    """The job cannot go on. The message becomes the job's error."""
+    """The job cannot go on. The message becomes the job's error.
+
+    `tokens` were spent on the job and are in no step: a response whose
+    step the database refused, or one the provider client could not use.
+    The write that fails the job adds them to its count.
+    """
+
+    def __init__(self, message: str, *, tokens: int = 0) -> None:
+        super().__init__(message)
+        self.tokens = tokens
 
 
 class StoreUnreachable(Exception):
@@ -82,24 +92,26 @@ def storable[T](text: str, instead: T) -> str | T:
     return text
 
 
-async def stored[T](call: Awaitable[T], *, failing: bool = False) -> T:
+async def stored[T](call: Awaitable[T], *, write: bool, failing: bool = False) -> T:
     """Await a call to the store. A database or network error becomes StoreUnreachable.
 
-    A write the database refuses for what it holds (a check or a foreign
-    key) fails the job: another worker would be refused the same row, after
-    paying for the same model call. `failing` marks the write that fails
-    the job, which has nothing left to fail into and drops it.
+    A `write` the database refuses for good (`refused_for_good`: a check, a
+    key, a trigger's RAISE, a limit) fails the job: another worker would be
+    refused the same write, after paying for the same model call. A read
+    drops the job on any error: some reads come before the job can be
+    failed. `failing` marks the write that fails the job, which has nothing
+    left to fail into and drops it.
 
     LeaseLost, StepConflict and errors raised before anything is sent pass
     through unchanged: they are answers, not a failure to ask.
     """
     try:
         return await call
-    except IntegrityError as error:
-        if failing:
-            raise FailureRefused(named(error)) from error
-        raise JobFailed(f"the database refused a write: {named(error)}") from error
-    except (SQLAlchemyError, OSError, TimeoutError) as error:
+    except (SQLAlchemyError, PostgresError, OSError, TimeoutError) as error:
+        if (write or failing) and refused_for_good(error):
+            if failing:
+                raise FailureRefused(named(error)) from error
+            raise JobFailed(f"the database refused a write: {named(error)}") from error
         raise StoreUnreachable(named(error)) from error
 
 
@@ -127,17 +139,23 @@ class StepWriter:
             seq = self.last_seq + 1
             # One statement for the step and its tokens: the count and the log
             # cannot disagree.
-            step = await stored(
-                held.append_step(
-                    self.engine,
-                    job_id=self._lease.job_id,
-                    lease_epoch=self._lease.epoch,
-                    seq=seq,
-                    kind=kind,
-                    payload=payload,
-                    tokens=tokens,
+            try:
+                step = await stored(
+                    held.append_step(
+                        self.engine,
+                        job_id=self._lease.job_id,
+                        lease_epoch=self._lease.epoch,
+                        seq=seq,
+                        kind=kind,
+                        payload=payload,
+                        tokens=tokens,
+                    ),
+                    write=True,
                 )
-            )
+            except JobFailed as refused:
+                # The refusal undid the count with the step. The job's
+                # failure counts the tokens instead.
+                raise JobFailed(str(refused), tokens=tokens) from refused
             self.last_seq = seq
             self.tokens_added += tokens
             if self.state is not None:
@@ -226,6 +244,15 @@ class Outcome:
 
 type Body = Callable[[HeldJob], Awaitable[Outcome]]
 
+# How the log names a move out of `running` that the database refused.
+_MOVES = {
+    JobStatus.NEEDS_APPROVAL: "park",
+    JobStatus.WAITING: "wait",
+    JobStatus.QUEUED: "release",
+    JobStatus.SUCCEEDED: "finish",
+    JobStatus.CANCELLED: "cancel",
+}
+
 
 async def run_held(
     engine: AsyncEngine,
@@ -250,14 +277,16 @@ async def run_held(
 
     Raises LeaseLost, StoreUnreachable or Dropped when the worker has to drop the job.
     """
-    steps = await stored(read(engine, job.id))
+    steps = await stored(read(engine, job.id), write=False)
     writer = StepWriter(engine, lease, last_seq=steps[-1].seq if steps else 0)
     status = JobStatus.FAILED
     failure: str | None = None
+    # Spent tokens that no step counts, added by the write that fails the job.
+    tokens = 0
     wait: Wait | None = None
     # The question a parked job waits on.
     question: held.Question | None = None
-    left = await stored(time_left(engine, job.deadline))
+    left = await stored(time_left(engine, job.deadline), write=False)
     if left <= 0:
         halt.set(HaltReason.DEADLINE)
     deadline = asyncio.get_running_loop().call_later(max(left, 0), halt.set, HaltReason.DEADLINE)
@@ -271,6 +300,7 @@ async def run_held(
             failure = DEADLINE_ERROR
     except JobFailed as error:
         failure = str(error)
+        tokens = error.tokens
     except LeaseLost, StoreUnreachable, Dropped:
         raise
     except Exception as error:
@@ -293,10 +323,20 @@ async def run_held(
                     new_status=status,
                     wait=wait,
                     question=question,
-                )
+                ),
+                write=True,
             )
         except JobFailed as error:
-            # The database refused the park, the wait or the finish.
+            # The database refused the park, the wait, the release or the finish.
+            log.warning(
+                "move refused by the database",
+                extra={
+                    "job_id": job.id,
+                    "move": _MOVES.get(status, status.value),
+                    "question": question.seq if question else None,
+                    "error": str(error),
+                },
+            )
             status = JobStatus.FAILED
             failure = str(error)
         else:
@@ -322,7 +362,8 @@ async def run_held(
         # takes the next free seq by itself, also when the failure was a
         # step that did not go in at the seq the writer expected.
         step = await stored(
-            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure),
+            held.fail(engine, job_id=job.id, lease_epoch=lease.epoch, error=failure, tokens=tokens),
+            write=True,
             failing=True,
         )
         log.info("step", extra={"job_id": job.id, "seq": step.seq, "kind": step.kind.value})

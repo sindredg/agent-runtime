@@ -8,7 +8,8 @@ so several calls can share one transaction:
 """
 
 import logging
-from collections.abc import Iterable
+import time
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, fields
 from datetime import datetime, timedelta
 from typing import Any
@@ -28,10 +29,12 @@ from sqlalchemy import (
     select,
     update,
 )
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import CTE
 
+from runtime.store.errors import named, refused_for_good
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.store.payload import check_json
 from runtime.store.schema import job_columns, jobs, steps
@@ -164,18 +167,21 @@ def _one_reading() -> tuple[CTE, ColumnElement[datetime]]:
 
 
 def claim_statement(
-    worker_id: str, lease: timedelta, kinds: Iterable[JobKind] = DEFAULT_KINDS
+    worker_id: str,
+    lease: timedelta,
+    kinds: Iterable[JobKind] = DEFAULT_KINDS,
+    passed_over: Collection[UUID] = (),
 ) -> Update:
     """The one statement that is a claim. Separate so a test can inspect its plan.
 
     It picks the oldest job of one of `kinds` that is `queued`, `waiting`
     with its `not_before` passed, or `running` under a lease that has
-    expired. The last is a takeover. A job of another kind is never
-    picked, so none of the branches below touches it. The same statement ends
-    a job instead of handing it out, in this order: one whose cancel was
-    requested is `cancelled`; one past its deadline is `failed`; a takeover
-    of a job that has already been taken over TAKEOVER_LIMIT times is
-    `failed`.
+    expired. The last is a takeover. A job of another kind, or one in
+    `passed_over`, is never picked, so none of the branches below touches
+    it. The same statement ends a job instead of handing it out, in this
+    order: one whose cancel was requested is `cancelled`; one past its
+    deadline is `failed`; a takeover of a job that has already been taken
+    over TAKEOVER_LIMIT times is `failed`.
 
     The statement reads the database clock at most once, so every column
     follows one decision. The database clock, never the worker's: it is
@@ -190,9 +196,12 @@ def claim_statement(
     claimable_kinds = [_literal(JobKind(kind).value) for kind in kinds]
     if not claimable_kinds:
         raise ValueError("a claim needs at least one kind")
+    # Left out when empty, so the usual claim stays the statement it was.
+    others = (jobs.c.id.not_in(list(passed_over)),) if passed_over else ()
     oldest_claimable = (
         select(jobs.c.id)
         .where(
+            *others,
             jobs.c.kind.in_(claimable_kinds),
             or_(
                 jobs.c.status == queued,
@@ -293,6 +302,37 @@ async def _record_end(conn: AsyncConnection, job: Job, previous: str) -> None:
     )
 
 
+class PassedOver:
+    """Jobs a worker's claims and `fail_overdue` pass over for a while (ADR 0055).
+
+    The database refused the step that ends each of them, for good: the job
+    is left as it was, logged once, and passed over for `backoff`, then
+    tried again. Kept in the worker's memory, so each worker logs a refusal
+    that lasts once per backoff.
+    """
+
+    def __init__(self, backoff: timedelta, clock: Callable[[], float] = time.monotonic) -> None:
+        if backoff <= timedelta(0):
+            raise ValueError("backoff must be positive")
+        self._seconds = backoff.total_seconds()
+        self._clock = clock
+        self._until: dict[UUID, float] = {}
+
+    def add(self, job_id: UUID, error: BaseException) -> None:
+        """Pass the job over from now on, and log why: by the error's type and SQLSTATE."""
+        self._until[job_id] = self._clock() + self._seconds
+        log.warning(
+            "job passed over: the database refused the step that ends it",
+            extra={"job_id": job_id, "error": named(error), "seconds": self._seconds},
+        )
+
+    def ids(self) -> list[UUID]:
+        """The jobs passed over now. Those whose time is up are forgotten."""
+        now = self._clock()
+        self._until = {job_id: until for job_id, until in self._until.items() if until > now}
+        return sorted(self._until)
+
+
 async def claim_job(
     conn: AsyncConnection,
     *,
@@ -300,12 +340,13 @@ async def claim_job(
     lease: timedelta = DEFAULT_LEASE,
     failed: list[Job] | None = None,
     kinds: Iterable[JobKind] = DEFAULT_KINDS,
+    passed_over: PassedOver | None = None,
 ) -> Job | None:
     """Claim the oldest claimable job for `worker_id`, or return None if there is none.
 
     Claimable is a job of one of `kinds` that is `queued`, `waiting` with
     its `not_before` passed (by the database clock), or `running` with its
-    lease expired.
+    lease expired, and not in `passed_over`.
     The claim moves the job to `running`, sets the lease, and increments
     `lease_epoch`, all in one statement. Taking a `running` job also
     increments `takeovers`. The claim is final when the caller's transaction
@@ -316,19 +357,36 @@ async def claim_job(
     claimable job is looked for. Such jobs are appended to `failed`, if
     given: no worker runs them again, so the caller is the one to clean up
     after them once its transaction has committed.
+
+    Each claimed or ended row is a savepoint of its own. When the database
+    refuses the step that ends a job for good (`refused_for_good`), that
+    savepoint is rolled back: the job stays as it was, never ended without
+    its step. It is added to `passed_over`, if given, and the next job is
+    looked for. Any other error, or no `passed_over`, fails the whole claim.
     """
     if lease <= timedelta(0):
         raise ValueError("lease must be positive")
     kinds = tuple(kinds)
     while True:
-        result = await conn.execute(claim_statement(worker_id, lease, kinds))
-        row = result.one_or_none()
-        if row is None:
-            return None
-        job = job_from_row(row)
-        if job.status is JobStatus.RUNNING:
-            return job
-        await _record_end(conn, job, row.previous_status)
+        statement = claim_statement(
+            worker_id, lease, kinds, passed_over.ids() if passed_over is not None else ()
+        )
+        ending: Job | None = None
+        try:
+            async with conn.begin_nested():
+                row = (await conn.execute(statement)).one_or_none()
+                if row is None:
+                    return None
+                job = job_from_row(row)
+                if job.status is JobStatus.RUNNING:
+                    return job
+                ending = job
+                await _record_end(conn, job, row.previous_status)
+        except SQLAlchemyError as error:
+            if ending is None or passed_over is None or not refused_for_good(error):
+                raise
+            passed_over.add(ending.id, error)
+            continue
         if failed is not None:
             failed.append(job)
 
@@ -526,18 +584,23 @@ async def cancel_wanted(conn: AsyncConnection, job_id: UUID) -> bool:
     return bool(result.scalar_one_or_none())
 
 
-def overdue_statement() -> Select[tuple[UUID]]:
-    """The jobs that no worker holds and whose deadline passed. Separate so a test can plan it."""
+def overdue_statement(passed_over: Collection[UUID] = ()) -> Select[UUID]:
+    """The jobs that no worker holds and whose deadline passed, but those in `passed_over`.
+
+    Separate so a test can plan it.
+    """
+    # Left out when empty, so the usual statement stays the one planned.
+    others = (jobs.c.id.not_in(list(passed_over)),) if passed_over else ()
     return (
         select(jobs.c.id)
-        .where(_unheld(func.clock_timestamp()), jobs.c.deadline <= func.clock_timestamp())
+        .where(*others, _unheld(func.clock_timestamp()), jobs.c.deadline <= func.clock_timestamp())
         # Rows another worker is ending, claiming or cancelling are left to
         # it: no waiting, and no two workers lock the same rows in turn.
         .with_for_update(skip_locked=True)
     )
 
 
-async def fail_overdue(conn: AsyncConnection) -> list[Job]:
+async def fail_overdue(conn: AsyncConnection, passed_over: PassedOver | None = None) -> list[Job]:
     """Fail every job past its deadline that no worker holds, each with an `error` step.
 
     No worker holds a job that waits (`queued`, `waiting`, `needs_approval`)
@@ -547,20 +610,39 @@ async def fail_overdue(conn: AsyncConnection) -> list[Job]:
 
     It fails jobs of every kind, also of kinds this worker does not run:
     it only ends a job, and runs nothing.
+
+    Each job is failed in a savepoint of its own. One the database refuses
+    for good (`refused_for_good`) stays as it was and is added to
+    `passed_over`, if given; the others are failed. Any other error, or no
+    `passed_over`, fails them all.
     """
-    result = await conn.execute(
-        update(jobs)
-        .where(jobs.c.id.in_(overdue_statement()))
-        .values(
-            status=JobStatus.FAILED,
-            error=DEADLINE_ERROR,
-            lease_owner=None,
-            lease_expires_at=None,
-        )
-        .returning(*job_columns)
+    found = await conn.execute(
+        overdue_statement(passed_over.ids() if passed_over is not None else ())
     )
-    ended = [job_from_row(row) for row in result]
-    for job in ended:
-        await _append_next_step(conn, job, StepKind.ERROR, {"message": DEADLINE_ERROR})
+    ended: list[Job] = []
+    for job_id in found.scalars().all():
+        try:
+            async with conn.begin_nested():
+                row = (
+                    await conn.execute(
+                        update(jobs)
+                        .where(jobs.c.id == job_id)
+                        .values(
+                            status=JobStatus.FAILED,
+                            error=DEADLINE_ERROR,
+                            lease_owner=None,
+                            lease_expires_at=None,
+                        )
+                        .returning(*job_columns)
+                    )
+                ).one()
+                job = job_from_row(row)
+                await _append_next_step(conn, job, StepKind.ERROR, {"message": DEADLINE_ERROR})
+        except SQLAlchemyError as error:
+            if passed_over is None or not refused_for_good(error):
+                raise
+            passed_over.add(job_id, error)
+            continue
         log.warning("job failed at its deadline while waiting", extra={"job_id": job.id})
+        ended.append(job)
     return ended

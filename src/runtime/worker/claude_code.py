@@ -957,7 +957,7 @@ class ClaudeCode:
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
         # For the guard, made before the container: it outlives the container.
-        left = await stored(time_left(engine, job.deadline))
+        left = await stored(time_left(engine, job.deadline), write=False)
         if left <= 0:
             halt.set(HaltReason.DEADLINE)
         halt.check()
@@ -971,7 +971,7 @@ class ClaudeCode:
         async def body() -> dict[str, Any]:
             # Read again once the guard is ready, so its setup is not taken
             # from the container's time.
-            left = await stored(time_left(engine, job.deadline))
+            left = await stored(time_left(engine, job.deadline), write=False)
             if left <= 0:
                 halt.set(HaltReason.DEADLINE)
             halt.check()

@@ -148,6 +148,7 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
         lease: timedelta,
         failed: list[Any],
         kinds: tuple[JobKind, ...],
+        passed_over: object,
     ) -> FakeJob | None:
         # The configured lease and kinds reach the claim.
         assert lease == timedelta(seconds=7)
@@ -200,6 +201,7 @@ def test_a_cleanup_that_fails_after_the_claim_does_not_lose_the_claimed_job(
         lease: timedelta,
         failed: list[Any],
         kinds: tuple[JobKind, ...],
+        passed_over: object,
     ) -> FakeJob | None:
         if ran:
             return None

@@ -645,6 +645,36 @@ def test_a_negative_count_cannot_lower_what_a_job_is_charged() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("id", "i" * 300), ("model", [MARKER]), ("stop_reason", "Not A Reason")],
+)
+def test_a_response_with_a_wrong_field_charges_the_tokens_it_reports(
+    field: str, value: Any
+) -> None:
+    """Paid for and not usable: the job that fails on it is charged both counts."""
+    event, path = STREAM_FIELDS[field]
+
+    with warnings.catch_warnings(), pytest.raises(ProviderError) as raised:
+        quiet_serializer_warnings()
+        streamed(set_in(event, path, value))
+
+    assert raised.value.retryable is False
+    assert raised.value.tokens == 3 + 9
+
+
+@pytest.mark.parametrize(("field", "value"), [("input_tokens", -5), ("output_tokens", 1.5)])
+def test_a_response_with_a_wrong_count_charges_nothing(field: str, value: Any) -> None:
+    """A count that cannot be read is not added to the other one."""
+    event, path = STREAM_FIELDS[field]
+
+    with warnings.catch_warnings(), pytest.raises(ProviderError) as raised:
+        quiet_serializer_warnings()
+        streamed(set_in(event, path, value))
+
+    assert raised.value.tokens == 0
+
+
 INPUT_AT_START = ("message_start", ["message", "usage", "input_tokens"])
 OUTPUT_AT_DELTA = ("message_delta", ["usage", "output_tokens"])
 

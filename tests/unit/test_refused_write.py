@@ -1,30 +1,54 @@
-"""A write the database refuses fails the job once, and no error text of the server is kept.
+"""A write the database refuses for good fails the job once, without the server's text.
 
 The server's text for a refused row holds the start of each value of the
-row, so neither the job's error nor the worker's log may repeat it.
+row, so neither the job's error nor the worker's log may repeat it. Which
+refusals are for good goes by the SQLSTATE's class (ADR 0055).
 """
 
 import asyncio
 import contextlib
+import logging
+import time
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
+import asyncpg
 import pytest
-from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.dialects.postgresql.asyncpg import AsyncAdapt_asyncpg_dbapi
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    InterfaceError,
+    NotSupportedError,
+    OperationalError,
+    StatementError,
+)
 from sqlalchemy.exc import TimeoutError as PoolTimeout
 
-from runtime.store import roles
-from runtime.store.errors import named
+from runtime.logs import JsonFormatter
+from runtime.store import held, roles
+from runtime.store.errors import named, refused_for_good
+from runtime.store.jobs import Job, PassedOver
+from runtime.store.payload import InvalidPayload
 from runtime.store.roles import (
     SchemaError,
     check_holds_container_steps,
     check_holds_summaries,
     wait_for_app_role,
 )
+from runtime.store.status import JobStatus
+from runtime.store.steps import StepKind
 from runtime.worker.agent import _FailureRefused, _JobFailed, _stored, _StoreUnreachable
+from runtime.worker.halt import Halt
+from runtime.worker.held_job import StepWriter, run_held
+from runtime.worker.lease import Lease
 
 MARKER = "payload-marker"
 DETAIL = f'new row for relation "steps" violates check constraint\nDETAIL: ({MARKER}'
+JOB = UUID(int=1)
 
 
 class DriverError(Exception):
@@ -39,6 +63,11 @@ def refused(sqlstate: Any = "23514") -> IntegrityError:
     return IntegrityError("INSERT INTO steps", None, DriverError(sqlstate))
 
 
+def database_error(sqlstate: Any) -> DBAPIError:
+    """A database error that is no IntegrityError, as asyncpg's arrive for most classes."""
+    return DBAPIError("INSERT INTO steps", None, DriverError(sqlstate))
+
+
 async def raising(error: BaseException) -> None:
     raise error
 
@@ -47,7 +76,7 @@ def test_a_refused_step_fails_the_job_without_the_servers_text() -> None:
     assert MARKER in str(refused())
 
     with pytest.raises(_JobFailed) as failed:
-        asyncio.run(_stored(raising(refused())))
+        asyncio.run(_stored(raising(refused()), write=True))
 
     assert str(failed.value) == (
         "the database refused a write: IntegrityError (DriverError), SQLSTATE 23514"
@@ -57,7 +86,7 @@ def test_a_refused_step_fails_the_job_without_the_servers_text() -> None:
 def test_a_refused_failure_drops_the_job() -> None:
     # The job's failure is itself the refused write: nothing is left to fail into.
     with pytest.raises(_FailureRefused) as dropped:
-        asyncio.run(_stored(raising(refused()), failing=True))
+        asyncio.run(_stored(raising(refused()), write=True, failing=True))
 
     assert str(dropped.value) == "IntegrityError (DriverError), SQLSTATE 23514"
 
@@ -66,7 +95,7 @@ def test_a_database_error_drops_the_job_without_its_text() -> None:
     error = OperationalError("SELECT 1", None, DriverError("08006"))
 
     with pytest.raises(_StoreUnreachable) as dropped:
-        asyncio.run(_stored(raising(error)))
+        asyncio.run(_stored(raising(error), write=True))
 
     assert str(dropped.value) == "OperationalError (DriverError), SQLSTATE 08006"
     assert MARKER not in str(dropped.value)
@@ -75,7 +104,7 @@ def test_a_database_error_drops_the_job_without_its_text() -> None:
 @pytest.mark.parametrize("error", [ConnectionRefusedError(MARKER), TimeoutError(MARKER)])
 def test_a_network_error_is_named_by_its_type(error: BaseException) -> None:
     with pytest.raises(_StoreUnreachable) as dropped:
-        asyncio.run(_stored(raising(error)))
+        asyncio.run(_stored(raising(error), write=True))
 
     assert str(dropped.value) == type(error).__name__
 
@@ -89,6 +118,222 @@ def test_an_os_error_keeps_its_number_and_the_pools_timeout_its_module() -> None
 @pytest.mark.parametrize("sqlstate", [None, 23514, "2351", "23514; x", MARKER, "23\n14"])
 def test_a_sqlstate_that_is_not_five_letters_or_digits_is_left_out(sqlstate: Any) -> None:
     assert named(refused(sqlstate)) == "IntegrityError (DriverError)"
+
+
+# Which refusals are for good: by the SQLSTATE's class
+
+# One state of each class that fails a job once. 23514 comes as a plain
+# database error here, so the class decides and not the error's type.
+FOR_GOOD = ["21000", "22001", "23514", "42501", "44000", "54000", "P0001"]
+# One state of each class that drops it, and 42P05, which passes in class 42.
+FOR_NOW = [
+    "08006",
+    "25P02",
+    "40001",
+    "40P01",
+    "42P05",
+    "53200",
+    "55P03",
+    "57014",
+    "57P01",
+    "58030",
+    "XX000",
+    "0A000",
+]
+
+
+@pytest.mark.parametrize("state", FOR_GOOD)
+def test_a_write_refused_for_good_fails_the_job_once(state: str) -> None:
+    assert refused_for_good(database_error(state))
+
+    with pytest.raises(_JobFailed) as failed:
+        asyncio.run(_stored(raising(database_error(state)), write=True))
+
+    assert str(failed.value) == (
+        f"the database refused a write: DBAPIError (DriverError), SQLSTATE {state}"
+    )
+
+
+@pytest.mark.parametrize("state", FOR_NOW)
+def test_a_write_refused_for_now_drops_the_job(state: str) -> None:
+    assert not refused_for_good(database_error(state))
+
+    with pytest.raises(_StoreUnreachable) as dropped:
+        asyncio.run(_stored(raising(database_error(state)), write=True))
+
+    assert str(dropped.value) == f"DBAPIError (DriverError), SQLSTATE {state}"
+
+
+def test_any_integrity_error_is_for_good_also_without_a_sqlstate() -> None:
+    assert refused_for_good(refused(None))
+
+
+# The adapter's errors, as SQLAlchemy's asyncpg dialect makes them.
+ADAPTER: Any = AsyncAdapt_asyncpg_dbapi
+
+NO_SQLSTATE = {
+    "no state": database_error(None),
+    "bind": StatementError("bind", "INSERT INTO steps", None, TypeError(MARKER)),
+    "cached statement": NotSupportedError(
+        "SELECT 1", None, ADAPTER.InvalidCachedStatementError(MARKER)
+    ),
+    "interface": InterfaceError(
+        "SELECT 1", None, ADAPTER.InterfaceError(MARKER, ValueError(MARKER))
+    ),
+    "pool": PoolTimeout(MARKER),
+    "os": ConnectionResetError(MARKER),
+    "timeout": TimeoutError(MARKER),
+}
+
+
+@pytest.mark.parametrize("error", NO_SQLSTATE.values(), ids=NO_SQLSTATE.keys())
+def test_an_error_without_a_sqlstate_drops_the_job(error: Exception) -> None:
+    assert not refused_for_good(error)
+
+    with pytest.raises(_StoreUnreachable):
+        asyncio.run(_stored(raising(error), write=True))
+
+
+def test_a_raw_driver_error_goes_through_the_same_split() -> None:
+    limit = asyncpg.exceptions.ProgramLimitExceededError(MARKER)
+    deadlock = asyncpg.exceptions.DeadlockDetectedError(MARKER)
+
+    with pytest.raises(_JobFailed) as failed:
+        asyncio.run(_stored(raising(limit), write=True))
+    with pytest.raises(_StoreUnreachable) as dropped:
+        asyncio.run(_stored(raising(deadlock), write=True))
+
+    assert str(failed.value) == (
+        "the database refused a write: asyncpg.exceptions.ProgramLimitExceededError, SQLSTATE 54000"
+    )
+    assert str(dropped.value) == "asyncpg.exceptions.DeadlockDetectedError, SQLSTATE 40P01"
+
+
+@pytest.mark.parametrize("make", [refused, lambda: database_error("54000")], ids=["23", "54"])
+def test_a_read_drops_the_job_where_a_write_fails_it(make: Any) -> None:
+    """A read can come before the job can be failed, so it drops the job for any error."""
+    with pytest.raises(_StoreUnreachable) as dropped:
+        asyncio.run(_stored(raising(make()), write=False))
+    with pytest.raises(_JobFailed):
+        asyncio.run(_stored(raising(make()), write=True))
+
+    assert not isinstance(dropped.value, _FailureRefused)
+
+
+@pytest.mark.parametrize("state", FOR_GOOD)
+def test_a_failure_refused_for_good_drops_the_job(state: str) -> None:
+    with pytest.raises(_FailureRefused):
+        asyncio.run(_stored(raising(database_error(state)), write=True, failing=True))
+
+
+def test_a_failure_refused_for_now_is_an_unreachable_store() -> None:
+    with pytest.raises(_StoreUnreachable) as dropped:
+        asyncio.run(_stored(raising(database_error("40P01")), write=True, failing=True))
+
+    assert not isinstance(dropped.value, _FailureRefused)
+
+
+def test_a_value_refused_before_it_is_sent_passes_through() -> None:
+    """Such as a payload `check_json` refuses: the job fails on it as a crash."""
+    with pytest.raises(InvalidPayload):
+        asyncio.run(_stored(raising(InvalidPayload("a value of type bytes")), write=True))
+
+
+# The tokens of a refused step
+
+
+def a_lease() -> Lease:
+    return Lease(JOB, 1, timedelta(seconds=30), claimed_at=time.monotonic())
+
+
+def test_a_refused_step_hands_its_tokens_to_the_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def append_step(*_: Any, **__: Any) -> None:
+        raise database_error("54000")
+
+    monkeypatch.setattr(held, "append_step", append_step)
+    writer = StepWriter(None, a_lease(), last_seq=2)  # type: ignore[arg-type]
+
+    with pytest.raises(_JobFailed) as failed:
+        asyncio.run(writer.append(StepKind.MODEL_RESPONSE, {}, tokens=12))
+
+    assert failed.value.tokens == 12
+    assert (writer.tokens_added, writer.last_seq) == (0, 2)
+
+
+def a_job() -> Job:
+    now = datetime.now(UTC)
+    return Job(
+        id=JOB,
+        status=JobStatus.RUNNING,
+        spec={},
+        token_budget=1000,
+        tokens_used=0,
+        deadline=now + timedelta(hours=1),
+        not_before=None,
+        lease_owner="w",
+        lease_expires_at=None,
+        lease_epoch=1,
+        takeovers=0,
+        cancel_requested=False,
+        error=None,
+        created_at=now,
+    )
+
+
+def test_the_failure_adds_the_tokens_no_step_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    written: list[tuple[str, int]] = []
+
+    async def fail(engine: Any, *, job_id: UUID, lease_epoch: int, error: str, tokens: int) -> Any:
+        written.append((error, tokens))
+        return SimpleNamespace(seq=3, kind=StepKind.ERROR)
+
+    async def body(running: Any) -> Any:
+        raise _JobFailed("the database refused a write", tokens=7)
+
+    async def read(engine: Any, job_id: UUID) -> list[Any]:
+        return []
+
+    async def time_left(engine: Any, deadline: datetime) -> float:
+        return 3600.0
+
+    monkeypatch.setattr(held, "fail", fail)
+    run = run_held(
+        None,  # type: ignore[arg-type]
+        a_job(),
+        a_lease(),
+        asyncio.Event(),
+        Halt(JOB),
+        body,
+        read=read,
+        time_left=time_left,
+    )
+
+    assert asyncio.run(run) is JobStatus.FAILED
+    assert written == [("the database refused a write", 7)]
+
+
+# A job whose ending step is refused: passed over for a while
+
+
+def test_a_job_is_passed_over_for_the_backoff_and_logged_by_its_sqlstate(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    now = [100.0]
+    passed = PassedOver(timedelta(seconds=30), clock=lambda: now[0])
+    caplog.set_level(logging.WARNING, logger="runtime.store")
+
+    passed.add(JOB, refused())
+
+    assert passed.ids() == [JOB]
+    now[0] = 129.9
+    assert passed.ids() == [JOB]
+    now[0] = 130.0
+    assert passed.ids() == []
+    (record,) = caplog.records
+    line = JsonFormatter().format(record)
+    assert record.getMessage() == "job passed over: the database refused the step that ends it"
+    assert record.__dict__["error"] == "IntegrityError (DriverError), SQLSTATE 23514"
+    assert MARKER not in line
 
 
 # The start check of a worker that summarises

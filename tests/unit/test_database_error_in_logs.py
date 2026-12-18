@@ -262,7 +262,7 @@ def test_a_failed_round_of_overdue_jobs_names_the_database_error(
 ) -> None:
     stop = asyncio.Event()
 
-    async def fail_overdue(conn: Any) -> None:
+    async def fail_overdue(conn: Any, passed_over: Any) -> None:
         stop.set()
         raise refused()
 
@@ -360,7 +360,9 @@ def crash(monkeypatch: pytest.MonkeyPatch, error: Exception) -> tuple[JobStatus,
     def prepare_workspace(*_: Any) -> Path:
         raise error
 
-    async def fail(engine: Any, *, job_id: uuid.UUID, lease_epoch: int, error: str) -> Any:
+    async def fail(
+        engine: Any, *, job_id: uuid.UUID, lease_epoch: int, error: str, tokens: int
+    ) -> Any:
         stored.append(error)
         return SimpleNamespace(seq=1, kind=StepKind.ERROR)
 
