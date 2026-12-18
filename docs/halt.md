@@ -31,6 +31,14 @@ The code is `worker/halt.py`.
 - A summary request is a model call, and a halt gives it up the same way.
 - A tool in the worker process runs on in its thread. Its result is dropped.
 
+## A lost lease
+
+The same path ends the work in flight when the worker can no longer rely on
+its lease: the database refused a renewal, or a whole lease went by without
+one that succeeded ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
+The job is not halted. The worker drops it without a write, and another
+worker takes it over ([Durability](durability.md#dropping-a-job)).
+
 ## A job no worker holds
 
 "No worker holds it" means `queued`, `waiting`, `needs_approval`, or
