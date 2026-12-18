@@ -41,10 +41,10 @@ from database_cut import (
     LEASE_SECONDS,
     NEW_ACTION_WITHIN,
     SANDBOX_TIMEOUT,
+    EventLog,
     Measured,
     addresses,
     clock_offset,
-    container_events,
     container_starts,
     ended,
     given_up,
@@ -184,23 +184,24 @@ def test_a_cut_database_stops_new_actions_and_in_flight_work(
     submitted = now()
     changes: dict[str, Any] = {"scope": list(case.scope)} if case.scope else {}
     job_id = chaos.submit(case.scenario, **changes)
-    holder, running = in_flight(chaos, job_id, case)
-    epoch = chaos.job(job_id)["lease_epoch"]
-    sources = addresses(holder, chaos.run)
-    offset = clock_offset(holder, chaos.run)
+    with EventLog(job_id, submitted - timedelta(seconds=5)) as watched:
+        holder, running = in_flight(chaos, job_id, case)
+        epoch = chaos.job(job_id)["lease_epoch"]
+        sources = addresses(holder, chaos.run)
+        offset = clock_offset(holder, chaos.run)
 
-    with chaos.cut_database(form) as cut:
-        time.sleep(CUT_SECONDS)
-    assert cut.began is not None
-    assert cut.answering_at is not None
-    assert cut.restore_sent is not None
+        with chaos.cut_database(form) as cut:
+            time.sleep(CUT_SECONDS)
+        assert cut.began is not None
+        assert cut.answering_at is not None
+        assert cut.restore_sent is not None
 
-    final, api_errors = cancel_and_wait(chaos, job_id)
+        final, api_errors = cancel_and_wait(chaos, job_id)
+        events = watched.events()
     status, verified = verify(DEFAULT_DATABASE_URL, job_id)
     requests = (
         chaos.provider.get("/_fake/requests", params={"user_id": job_id}).raise_for_status().json()
     )
-    events = container_events(chaos.run, job_id, submitted - timedelta(seconds=5), now())
     texts = chaos.logs_by_worker(submitted)
     if case.in_flight == "model call":
         end, how = model_call_end(case, texts.get(holder, ""), job_id, cut.began, requests)
@@ -255,31 +256,32 @@ def test_a_worker_paused_past_its_lease_starts_nothing_and_its_command_ends(
     load = quiet()
     submitted = now()
     job_id = chaos.submit(case.scenario)
-    holder, running = in_flight(chaos, job_id, case)
-    epoch = chaos.job(job_id)["lease_epoch"]
-    sources = addresses(holder, chaos.run)
-    offset = clock_offset(holder, chaos.run)
+    with EventLog(job_id, submitted - timedelta(seconds=5)) as watched:
+        holder, running = in_flight(chaos, job_id, case)
+        epoch = chaos.job(job_id)["lease_epoch"]
+        sources = addresses(holder, chaos.run)
+        offset = clock_offset(holder, chaos.run)
 
-    paused_at = time.monotonic()
-    chaos.pause(holder)
-    try:
-        chaos.wait_for(
-            job_id,
-            lambda job: job["lease_epoch"] > epoch,
-            timeout=PAUSE_SECONDS,
-            what="a takeover",
-        )
-        time.sleep(max(0.0, PAUSE_SECONDS - (time.monotonic() - paused_at)))
-    finally:
-        woke = now()
-        chaos.unpause(holder)
-    time.sleep(AFTER_WAKING)
-    final, api_errors = cancel_and_wait(chaos, job_id)
+        paused_at = time.monotonic()
+        chaos.pause(holder)
+        try:
+            chaos.wait_for(
+                job_id,
+                lambda job: job["lease_epoch"] > epoch,
+                timeout=PAUSE_SECONDS,
+                what="a takeover",
+            )
+            time.sleep(max(0.0, PAUSE_SECONDS - (time.monotonic() - paused_at)))
+        finally:
+            woke = now()
+            chaos.unpause(holder)
+        time.sleep(AFTER_WAKING)
+        final, api_errors = cancel_and_wait(chaos, job_id)
+        events = watched.events()
     status, verified = verify(DEFAULT_DATABASE_URL, job_id)
     requests = (
         chaos.provider.get("/_fake/requests", params={"user_id": job_id}).raise_for_status().json()
     )
-    events = container_events(chaos.run, job_id, submitted - timedelta(seconds=5), now())
     texts = chaos.logs_by_worker(submitted)
     taken = takeover(texts.values(), job_id, epoch)
     assert taken is not None, "no worker logged a later claim"

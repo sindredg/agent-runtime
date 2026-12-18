@@ -42,11 +42,12 @@ from database_cut import (
     HEARTBEAT_SECONDS,
     LEASE_SECONDS,
     Action,
+    ContainerEvent,
     Cut,
+    EventLog,
     Measured,
     addresses,
     clock_offset,
-    container_events,
     container_starts,
     cut,
     ended,
@@ -114,37 +115,42 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
             seen["submitted"] = now()
             job = await submit(engine, "Wait for the answer.", MODEL, BUDGET, DEADLINE)
             seen["job"] = job.id
-            try:
-                steps = await until_steps(engine, job.id, lambda s: bool(sessions(s)), SECONDS)
-                deadline = time.monotonic() + SECONDS
-                while not await asyncio.to_thread(requests_of, workers, sessions(steps)):
-                    assert time.monotonic() < deadline, "the agent's call never reached the fake"
-                    await asyncio.sleep(0.2)
-                held = (await read(engine, job.id))[0]
-                assert held.lease_owner is not None
-                worker = workers.holding(held.lease_owner)
-                running = docker(
-                    "docker", "ps", "--filter", f"label=agent-runtime.job={job.id}",
-                    "--format", "{{.Names}}",
-                ).split()  # fmt: skip
-                seen.update(
-                    worker=worker,
-                    epoch=held.lease_epoch,
-                    sources=addresses(worker, docker),
-                    offset=clock_offset(worker, docker),
-                    running=running,
-                )
-                with cut(postgres(docker), form, docker) as done:
-                    await asyncio.sleep(CUT_SECONDS)
-                seen["cut"] = done
-                # The pool's connections did not outlive a stopped database.
-                await engine.dispose()
-                async with engine.begin() as conn:
-                    await cancel_job(conn, job.id)
-                seen["final"] = await until_final(engine, job.id, 120)
-                seen["steps"] = (await read(engine, job.id))[1]
-            finally:
-                await cancel_and_clear(engine, job.id)
+            since = seen["submitted"] - timedelta(seconds=5)
+            with EventLog(str(job.id), since) as watched:
+                try:
+                    steps = await until_steps(engine, job.id, lambda s: bool(sessions(s)), SECONDS)
+                    deadline = time.monotonic() + SECONDS
+                    while not await asyncio.to_thread(requests_of, workers, sessions(steps)):
+                        assert time.monotonic() < deadline, (
+                            "the agent's call never reached the fake"
+                        )
+                        await asyncio.sleep(0.2)
+                    held = (await read(engine, job.id))[0]
+                    assert held.lease_owner is not None
+                    worker = workers.holding(held.lease_owner)
+                    running = docker(
+                        "docker", "ps", "--filter", f"label=agent-runtime.job={job.id}",
+                        "--format", "{{.Names}}",
+                    ).split()  # fmt: skip
+                    seen.update(
+                        worker=worker,
+                        epoch=held.lease_epoch,
+                        sources=addresses(worker, docker),
+                        offset=clock_offset(worker, docker),
+                        running=running,
+                    )
+                    with cut(postgres(docker), form, docker) as done:
+                        await asyncio.sleep(CUT_SECONDS)
+                    seen["cut"] = done
+                    # The pool's connections did not outlive a stopped database.
+                    await engine.dispose()
+                    async with engine.begin() as conn:
+                        await cancel_job(conn, job.id)
+                    seen["final"] = await until_final(engine, job.id, 120)
+                    seen["steps"] = (await read(engine, job.id))[1]
+                finally:
+                    await cancel_and_clear(engine, job.id)
+                seen["events"] = await asyncio.to_thread(watched.events)
 
         on_workers(workers, body)
         done: Cut = seen["cut"]
@@ -153,7 +159,7 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
         assert done.restore_sent is not None
         job_id = str(seen["job"])
         status, verified = verify(workers.database_url, job_id)
-        events = container_events(docker, job_id, seen["submitted"] - timedelta(seconds=5), now())
+        events: list[ContainerEvent] = seen["events"]
         logged = workers.log()
         texts = ["\n".join(json.dumps(entry) for entry in logged)]
         actions = (

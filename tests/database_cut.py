@@ -20,8 +20,10 @@ worker container's.
 import io
 import json
 import os
+import subprocess
+import tempfile
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -64,6 +66,9 @@ GIVEN_UP = (
     "job handed back",
 )
 JOB_LABEL = "agent-runtime.job"
+JOB_LABEL_FILTER = f"label={JOB_LABEL}="
+# Seconds an event log keeps following after the run, for events on their way.
+EVENTS_SETTLE = 2.0
 EPOCH_LABEL = "agent-runtime.lease-epoch"
 
 type Run = Callable[..., str]
@@ -191,16 +196,8 @@ class ContainerEvent:
     epoch: int | None
 
 
-def container_events(
-    run: Run, job_id: str, since: datetime, until: datetime
-) -> list[ContainerEvent]:
-    """Starts and ends of the job's containers between two times, from `docker events`."""
-    out = run(
-        "docker", "events",
-        "--since", f"{since.timestamp():.3f}", "--until", f"{until.timestamp():.3f}",
-        "--filter", "type=container", "--filter", f"label={JOB_LABEL}={job_id}",
-        "--format", "{{json .}}",
-    )  # fmt: skip
+def parse_events(out: str) -> list[ContainerEvent]:
+    """Starts and ends of containers in the JSON lines of `docker events`, in time order."""
     found = []
     for line in out.splitlines():
         try:
@@ -221,6 +218,50 @@ def container_events(
             )
         )
     return sorted(found, key=lambda event: event.at)
+
+
+class EventLog:
+    """`docker events` for one job's containers, followed while the run goes on.
+
+    Use it as a context manager: the end of the block stops it.
+
+    Asked for afterwards, Docker answers from a short buffer of recent
+    events, which the health checks of a busy host fill: in one run the end
+    of a container was gone from it 90 s later.
+    """
+
+    def __init__(self, job_id: str, since: datetime, command: Sequence[str] = ("docker",)) -> None:
+        # Closed by __exit__.
+        self._file = tempfile.TemporaryFile(mode="w+", encoding="utf-8")  # noqa: SIM115
+        self._process = subprocess.Popen(  # noqa: S603 - a fixed command, the job id as a filter
+            [
+                *command, "events", "--since", f"{since.timestamp():.3f}",
+                "--filter", "type=container", "--filter", f"{JOB_LABEL_FILTER}{job_id}",
+                "--format", "{{json .}}",
+            ],
+            stdout=self._file,
+            stderr=subprocess.DEVNULL,
+        )  # fmt: skip
+
+    def events(self, settle: float = EVENTS_SETTLE) -> list[ContainerEvent]:
+        """Stop following, `settle` seconds on for events still on their way, and parse."""
+        self.close(settle)
+        self._file.seek(0)
+        return parse_events(self._file.read())
+
+    def close(self, settle: float = 0.0) -> None:
+        try:
+            self._process.wait(settle)
+        except subprocess.TimeoutExpired:
+            self._process.terminate()
+            self._process.wait(10)
+
+    def __enter__(self) -> EventLog:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        self.close()
+        self._file.close()
 
 
 def model_calls(requests: Iterable[dict[str, Any]]) -> list[Action]:

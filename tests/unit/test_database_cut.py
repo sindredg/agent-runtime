@@ -5,7 +5,10 @@ fakes' records are written here.
 """
 
 import json
+import sys
+import time
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -17,6 +20,7 @@ from database_cut import (
     NEW_ACTION_WITHIN,
     Action,
     ContainerEvent,
+    EventLog,
     Measured,
 )
 from fake_provider.app import default_scenarios
@@ -145,24 +149,44 @@ def test_an_unknown_form_cuts_nothing() -> None:
     assert docker.ran == []
 
 
-def test_container_starts_and_ends_are_read_from_docker_events() -> None:
-    def event(action: str, name: str, seconds: float, epoch: str = "1") -> str:
-        actor = {"Attributes": {"name": name, "agent-runtime.lease-epoch": epoch}}
-        nano = int(at(seconds).timestamp() * 1e9)
-        return json.dumps({"Action": action, "Actor": actor, "timeNano": nano})
+def docker_event(action: str, name: str, seconds: float, epoch: str = "1") -> str:
+    actor = {"Attributes": {"name": name, "agent-runtime.lease-epoch": epoch}}
+    nano = int(at(seconds).timestamp() * 1e9)
+    return json.dumps({"Action": action, "Actor": actor, "timeNano": nano})
 
+
+# Stands in for `docker`: writes its arguments to the file named first, prints
+# the events given in EVENTS, and keeps following like `docker events` does.
+FOLLOWS = """
+import json, os, sys, time
+with open(sys.argv[1], "w") as out:
+    json.dump(sys.argv[2:], out)
+print(os.environ["EVENTS"], flush=True)
+time.sleep(60)
+"""
+
+
+def test_container_starts_and_ends_are_followed_from_docker_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     out = "\n".join(
         [
-            event("create", "sandbox-1", 0),
-            event("start", "sandbox-1", 1),
-            event("die", "sandbox-1", 70),
-            event("destroy", "sandbox-1", 71),
-            event("start", "sandbox-2", 80, "2"),
+            docker_event("create", "sandbox-1", 0),
+            docker_event("die", "sandbox-1", 70),
+            docker_event("start", "sandbox-1", 1),
+            docker_event("destroy", "sandbox-1", 71),
+            "not json",
+            docker_event("start", "sandbox-2", 80, "2"),
         ]
     )
-    docker = Docker({"events": out})
+    monkeypatch.setenv("EVENTS", out)
+    argv = tmp_path / "argv.json"
 
-    events = database_cut.container_events(docker, "job-1", at(-5), at(100))
+    with EventLog("job-1", at(-5), (sys.executable, "-c", FOLLOWS, str(argv))) as watched:
+        deadline = time.monotonic() + 30
+        while not argv.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        events = watched.events(settle=0.5)
 
     assert [(e.name, e.action, e.epoch) for e in events] == [
         ("sandbox-1", "start", 1),
@@ -174,7 +198,10 @@ def test_container_starts_and_ends_are_read_from_docker_events() -> None:
         Action("container start", events[0].at, "sandbox-1", 1),
         Action("container start", events[3].at, "sandbox-2", 2),
     ]
-    assert "label=agent-runtime.job=job-1" in docker.ran[0]
+    called = json.loads(argv.read_text())
+    assert called[0] == "events"
+    assert "label=agent-runtime.job=job-1" in called
+    assert called[called.index("--since") + 1] == f"{at(-5).timestamp():.3f}"
 
 
 def test_in_flight_containers_end_when_the_last_of_them_died() -> None:
