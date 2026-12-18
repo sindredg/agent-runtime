@@ -268,33 +268,40 @@ def backup(env: Mapping[str, str], stops: Stops) -> int:
         raise Refused(f"{final} exists already: try again in a second")
     made = False
     try:
-        # Deferred, so that a stop finds the file made and known, or not made.
-        with stops.deferred():
-            # O_EXCL: never a file that exists, nor a link put in its place.
-            fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-            made = True
-        stops.raise_noted()
-        with os.fdopen(fd, "wb") as out:
-            dump = ["pg_dump", "--format=custom", f"--username={OWNER}", f"--dbname={name}"]
-            status = ran(dump, stops, subprocess.DEVNULL, out)
-            if status == 0:
-                os.fsync(out.fileno())
-        if status != 0:
-            raise Refused(f"pg_dump of {name} exited {status}: no backup written")
-        with part.open("rb") as written:
-            listed = ran(["pg_restore", "--list"], stops, written, subprocess.DEVNULL)
-        if listed != 0:
-            raise Refused(f"the dump of {name} does not read back: no backup written")
-        # From the rename on the backup is whole: a stop changes nothing.
-        with stops.deferred():
-            part.rename(final)
-            made = False
-            stops.finished = True
-        synced_folder(folder)
-    except BaseException:
-        with stops.deferred():
-            if made:
-                part.unlink(missing_ok=True)
+        try:
+            # Deferred, so that a stop finds the file made and known, or not made.
+            with stops.deferred():
+                # O_EXCL: never a file that exists, nor a link put in its place.
+                fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                made = True
+            stops.raise_noted()
+            with os.fdopen(fd, "wb") as out:
+                dump = ["pg_dump", "--format=custom", f"--username={OWNER}", f"--dbname={name}"]
+                status = ran(dump, stops, subprocess.DEVNULL, out)
+                if status == 0:
+                    os.fsync(out.fileno())
+            if status != 0:
+                raise Refused(f"pg_dump of {name} exited {status}: no backup written")
+            with part.open("rb") as written:
+                listed = ran(["pg_restore", "--list"], stops, written, subprocess.DEVNULL)
+            if listed != 0:
+                raise Refused(f"the dump of {name} does not read back: no backup written")
+            # From the rename on the backup is whole: a stop changes nothing.
+            with stops.deferred():
+                part.rename(final)
+                made = False
+                stops.finished = True
+            synced_folder(folder)
+        except BaseException:
+            with stops.deferred():
+                if made:
+                    part.unlink(missing_ok=True)
+            raise
+    except Stopped:
+        # A stop that came as the cleanup above began, before its deferral.
+        # Every stop is ignored after the first, so this one runs to its end.
+        if made:
+            part.unlink(missing_ok=True)
         raise
     print(final)
     return 0

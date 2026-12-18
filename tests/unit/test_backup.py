@@ -21,6 +21,7 @@ import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -559,6 +560,35 @@ def test_a_stop_while_the_child_starts_ends_the_child(
     assert capsys.readouterr().err == "backup: stopped by SIGTERM\n"
     assert docker.files() == []
     assert not running(STARTED[0])
+
+
+def test_a_stop_as_a_failed_dump_starts_its_cleanup_leaves_no_file(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A stop that lands as the cleanup of a failed dump begins, before its deferral."""
+    docker.given("pg_dump-exit", "1")
+    real = in_process.Stops.deferred
+    sent: list[int] = []
+
+    @contextmanager
+    def deferred(self: Any) -> Iterator[None]:
+        # Only the cleanup defers while a failure is being handled.
+        if sys.exc_info()[0] is in_process.Refused and not sent:
+            sent.append(signal.SIGTERM)
+            os.kill(os.getpid(), signal.SIGTERM)
+        with real(self):
+            yield
+
+    monkeypatch.setattr(in_process.Stops, "deferred", deferred)
+
+    assert in_process.main(["backup"]) == 128 + signal.SIGTERM
+
+    assert sent == [signal.SIGTERM]
+    assert capsys.readouterr().err == "backup: stopped by SIGTERM\n"
+    assert docker.files() == []
 
 
 def test_after_the_first_stop_every_stop_is_ignored(
