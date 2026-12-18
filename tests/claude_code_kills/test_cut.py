@@ -150,6 +150,7 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
         done: Cut = seen["cut"]
         assert done.began is not None
         assert done.answering_at is not None
+        assert done.restore_sent is not None
         job_id = str(seen["job"])
         status, verified = verify(workers.database_url, job_id)
         events = container_events(docker, job_id, seen["submitted"] - timedelta(seconds=5), now())
@@ -162,7 +163,7 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
         )
         measured = Measured(
             loss=done.began,
-            answering_at=done.answering_at,
+            back_at=done.restore_sent,
             actions=actions,
             in_flight_end=ended(events, seen["running"]),
             in_flight_how="the containers died",

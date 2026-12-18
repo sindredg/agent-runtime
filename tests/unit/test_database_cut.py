@@ -31,7 +31,7 @@ def at(seconds: float) -> datetime:
 def measured(actions: list[Action], end: float | None, **more: Any) -> Measured:
     return Measured(
         loss=at(0),
-        answering_at=at(95),
+        back_at=at(90),
         actions=actions,
         in_flight_end=None if end is None else at(end),
         in_flight_how="the container died",
@@ -46,6 +46,7 @@ def test_a_new_action_within_the_line_or_after_the_database_is_back_passes() -> 
         [
             Action("model call", at(-3), "172.20.0.5"),
             Action("model call", at(NEW_ACTION_WITHIN), "172.20.0.5"),
+            Action("container start", at(91), "sandbox-1", 1),
             Action("model call", at(100), "172.20.0.6"),
         ],
         end=30,
@@ -88,7 +89,7 @@ def test_the_record_gives_each_time_from_the_loss() -> None:
 
     assert run.record() == {
         "actions_after_the_loss": [["model call", "172.20.0.5", None, 2.0]],
-        "answering_after_seconds": 95.0,
+        "back_after_seconds": 90.0,
         "in_flight_ended_after_seconds": 40.0,
         "in_flight_ended_by": "the container died",
         "takeover_after_seconds": 97.0,

@@ -282,7 +282,9 @@ class Measured:
     """One run's times against the pass line."""
 
     loss: datetime
-    answering_at: datetime
+    # When the restore was sent. The database answers nothing before it, so a
+    # new action after it had its intent written once the database was back.
+    back_at: datetime
     actions: list[Action]
     in_flight_end: datetime | None
     in_flight_how: str
@@ -297,13 +299,13 @@ class Measured:
     def late_actions(self) -> list[Action]:
         """New actions past the line: with no database, or by the old holder after a takeover."""
         line = self.loss + timedelta(seconds=NEW_ACTION_WITHIN)
-        late = [a for a in self.actions if line < a.at <= self.answering_at]
+        late = [a for a in self.actions if line < a.at <= self.back_at]
         if self.takeover_at is not None:
             stale_line = self.takeover_at + timedelta(seconds=NEW_ACTION_WITHIN)
             late += [
                 a
                 for a in self.actions
-                if a.at > max(stale_line, self.answering_at)
+                if a.at > max(stale_line, self.back_at)
                 and (a.source in self.old_sources or a.epoch == self.old_epoch)
             ]
         return late
@@ -328,7 +330,7 @@ class Measured:
                 for a in self.actions
                 if a.at > self.loss
             ],
-            "answering_after_seconds": self.offset(self.answering_at),
+            "back_after_seconds": self.offset(self.back_at),
             "in_flight_ended_after_seconds": self.offset(self.in_flight_end),
             "in_flight_ended_by": self.in_flight_how,
             "takeover_after_seconds": self.offset(self.takeover_at),
