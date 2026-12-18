@@ -469,7 +469,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 "src/runtime/worker/loop.py",
-                "                await fail_overdue(conn)\n",
+                "                await fail_overdue(conn, passed_over)\n",
                 "                pass  # switched off\n",
             ),
         ),
