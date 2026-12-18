@@ -47,14 +47,14 @@ passed again once restored.
 | Removed | Run at | What the test saw |
 |---|---|---|
 | The `tool_intent` write | `after_tool_ran`, both tools | Two create requests for one call |
-| The check of `push` | `after_tool_intent`, `after_tool_ran` | The repeat got the fixed error, not the first result |
-| The check of `open_pull_request` | `after_tool_intent`, `after_tool_ran` | The same |
+| The check of `push` | `after_tool_intent`, `after_tool_ran` | At `after_tool_intent` no branch. At `after_tool_ran` the repeat got the fixed error, not the first result |
+| The check of `open_pull_request` | `after_tool_intent`, `after_tool_ran` | At `after_tool_intent` no pull request. At `after_tool_ran` as for `push` |
 | The skip of `.home` and `.runtime` | The job through the CLI | `.home` on the branch |
 
 The snapshot's refusals, the checks' answers, the send deadlines, the answer
 bounds and the fake's bound were each removed in the unit tests too: 54
 removals at `d024d0f`, each caught. 13 older removals did not run: 11 edit
-code that has changed since, and 2 select tests that were renamed.
+code that has changed since, and 2 select tests that were renamed ([issue 524](https://github.com/sindredg/agent-runtime/issues/524)).
 
 ## On Gitea
 
@@ -66,4 +66,4 @@ ran ([Lab demo](../lab-demo.md)).
 A second push to the branch got Gitea's 422 and a second pull request its 409.
 The branch's head and `main` stayed, with one pull request. With `new_branch`
 removed from the push, the case failed: Gitea took the second push. That run
-was at `d47cdf7`, the head of [PR 449](https://github.com/sindredg/agent-runtime/pull/449).
+was at `d47cdf7`, the head of [PR 449](https://github.com/sindredg/agent-runtime/pull/449), on the local host.

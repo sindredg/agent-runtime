@@ -72,7 +72,7 @@ pull request that changes more than `docs/` and on each push to `main`, with
 | [Kills and a stale container](claude-code-kills.md) | CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183): seed 1243056414, 33 tests | A GitHub-hosted runner, `ubuntu-26.04`, x86-64 |
 | [Push and pull request](forge-tools.md) | 3 local runs of its 7 tests, and the same CI run | The local host, and the runner |
 | [Budget, deadline and cancel](claude-code-limits.md) | The same CI run: 21 tests | The runner |
-| The switched-off runs of the three | Each removal once, then restored, one at a time | Local host: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 |
+| The switched-off runs of the three | Each removal once unless its page says more, then restored. Older runs are named on the pages | Local host: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 |
 
 ## Runs with a mechanism switched off
 

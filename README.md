@@ -88,7 +88,7 @@ and on each push to `main`, with 20 kills.
 
 The three `claude_code` rows, and the `claude_code` part of the budget row, are
 from `main` at `d024d0f`: CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183)
-on GitHub-hosted runners, and switched-off runs on a local host.
+on GitHub-hosted runners, and passing and switched-off runs on a local host.
 
 Each tested guarantee has a test with a pass line fixed before the run, and
 a run with the mechanism switched off that the test catches. A check that no

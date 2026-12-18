@@ -5,7 +5,7 @@ that its container is gone soon after its deadline or a cancel. How the
 budget is kept is in [The model proxy](../model-proxy.md#the-budget); how a
 job ends, in [`claude_code` jobs](../claude-code-jobs.md#how-it-ends).
 
-![At the deadline the worker's halt removes the container and its guard. 2 to 3 s later the timeout inside the container kills the agent, and the worker removes the container. Either layer alone has it gone within 5 s. With both off it is still listed 30 s after the deadline.](../diagrams/claude-code-deadline.svg)
+![At the deadline the worker's halt removes the container and its guard. At least 2 s later the timeout in the container kills the agent. In one run each, either layer alone had it gone within 5 s; with the halt removed and the timeout 60 s late, it was still listed after 30 s.](../diagrams/claude-code-deadline.svg)
 
 ## The runs
 
@@ -38,7 +38,7 @@ above. Each test passed again once restored.
 | The worker's halt at the deadline, and the container's `timeout` 60 s late | The deadline | The container still listed 30 s after the deadline |
 | The worker's cancel watch | A cancel | The container still listed 30 s after the cancel |
 | A call left unanswered, in the next claim's count | A worker killed mid-call | The next claim counted 0 tokens, not the call's bound of 54,319 |
-| The proxy's pings, and the agent's stream idle limit | The held answer | A job still running after 630 s |
+| The proxy's pings, and the setting that raises the agent's stream idle limit | The held answer | A job still running after 630 s |
 
 The budget refusal's text changed to name `max_tokens`, alone, run 3 times: the
 over-budget test failed in 2 and passed in 1. In each failure the coding agent
@@ -46,8 +46,9 @@ sent the refused call again with a smaller `max_tokens` (18,000 after 32,000).
 It was refused as the claim ended, and never reached the provider.
 
 At `795b7f4`, the head of [PR 417](https://github.com/sindredg/agent-runtime/pull/417),
-the same removal held in its one run, with the same coding agent, 2.1.332.
-The retry was first seen at `d024d0f`.
+on the same host, the same removal held in its one run, with the same coding
+agent, 2.1.332. There the retry showed only with the claim's watch also
+removed. Why one run in three holds is not established ([issue 525](https://github.com/sindredg/agent-runtime/issues/525)).
 
 With the claim's watch on the budget refusal also removed, the test failed on
 the same line in its one run. That shows nothing the text alone does not.
@@ -56,8 +57,8 @@ With one layer of two removed, each test passed, as it should, in one run:
 
 - The deadline: with the halt removed, the `timeout` ends the container; with
   the `timeout` 60 s late, the halt does.
-- The held answer: the pings alone, or the idle limit alone, keep the turn.
+- The held answer: the pings alone, or the raised idle limit alone, keep the turn.
 
-The unit tests catch each of 17 removals at `d024d0f`: in how a budget refusal
+The unit tests catch each of 17 removals at `d024d0f`, among them how a budget refusal
 ends the claim, how a failed run past the deadline is read, and the refusal's
 log line.

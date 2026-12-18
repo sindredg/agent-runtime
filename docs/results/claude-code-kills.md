@@ -82,8 +82,8 @@ Results at `d024d0f`, seed 20261215, on a local Docker host (Linux aarch64
 under WSL2, 8 CPUs, Docker 29.1.3). Each run passed again once restored.
 
 The resume run failed on checks 4 and 5 (turns served `0, 1, 2, 0, 1, ...`).
-An earlier run under load from another process lost its lease before the
-failpoint and failed on check 4 only.
+An earlier run, with the host loaded by another process, lost its lease before
+the failpoint and failed on check 4 only. Its cause is not established ([issue 523](https://github.com/sindredg/agent-runtime/issues/523)).
 
 Both stale runs failed on checks 2 and 3: the stale calls got 200, the fake
 provider got 5 requests and the fake forge 1 from the paused worker.
@@ -94,8 +94,8 @@ The old worker's first renewal after the takeover is refused too: its lease is
 lost and its claim ends.
 
 With the lease checks, the write's refusal or the renewal's condition removed
-alone, no stale call reached a fake, in runs on the branch of [PR 488](https://github.com/sindredg/agent-runtime/pull/488),
-not repeated at `d024d0f`. The switched-off run removes all three.
+alone, no stale call reached a fake, in runs at `2828dba` on the branch of
+[PR 488](https://github.com/sindredg/agent-runtime/pull/488), on the same host, not repeated at `d024d0f`. The switched-off run removes all three.
 
 ## Limits
 
