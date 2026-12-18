@@ -38,11 +38,11 @@ Everything in the database: every job's spec and step, so every prompt,
 model response and tool result, the chain's hashes, the schema and the
 grants. Treat a backup as the database itself.
 
-- The file is created with mode 600, in a folder of mode 700. Git ignores `backups/`.
 - `pg_dump` writes Postgres's custom format to stdout through `docker
   compose exec -T`. No terminal, which would change bytes, and no file in the container.
-- The file is written under a `.part` name, read back with `pg_restore
-  --list`, synced to disk, and only then named `.dump`; the folder is synced after.
+- The file is created with mode 600 under a `.part` name, read back with
+  `pg_restore --list`, synced to disk, and only then named `.dump`. If the folder
+  cannot be synced after, the path is printed with a warning and the exit status is 1.
 - A failure removes the `.part`, and so does a stop before the rename:
   Ctrl-C, `Ctrl-\`, SIGTERM or SIGHUP. A stop from the rename on keeps the
   whole `.dump`, prints its path and exits 0. SIGKILL, and any other signal
@@ -69,14 +69,16 @@ for the database. Anything else is refused before anything is written. Then:
 The chain's insert trigger is created after the rows, so the restored hashes
 and heads are the dumped ones. `runtime verify --all` checks them on the copy.
 
-A restore cannot be stopped midway. A stop before the role is created ends
-it with nothing written. After that it waits for the commit or the rollback,
-says which, and exits 128 plus the signal's number. SIGKILL, or another
-signal that ends a process, leaves it to commit or roll back in the container.
+A restore cannot be stopped midway. Its commands run in a session of their
+own, so Ctrl-C, a closed terminal or `timeout` stop the script alone. A stop
+before the role is created ends it with nothing written. A later one waits
+for the commit or the rollback, says which, and exits 128 plus its number.
 
-### Onto a new volume
+A failed `pg_restore` is followed by a second check: "rolled back" only if the
+target is as empty as before, else what it holds and that the outcome is not
+known. SIGKILL, or any other fatal signal, leaves the restore to end in the container.
 
-On a new host, or after `make clean` deleted the volume:
+### Onto a new volume (a new host, or after `make clean`)
 
 1. Start Postgres alone, and wait until it answers over TCP. On a new volume
    the image first runs a set-up server on the socket only, then stops it.
@@ -95,10 +97,9 @@ would refuse the database.
 
 ### A damaged `runtime`
 
-The commands never drop or rename a database. Stop the stack (`make down`)
-and start `postgres` alone as above. Then move the damaged database aside
-from the database `postgres`, as Postgres renames no database a session is
-connected to:
+Stop the stack (`make down`) and start `postgres` alone as above. Then move
+the damaged database aside from the database `postgres`, as Postgres renames
+no database a session is connected to:
 
 ```sh
 docker compose exec -T postgres psql --username=runtime --dbname=postgres \
@@ -135,8 +136,8 @@ no step from after it. Nothing checks this, and a renamed file loses it.
   restore keeps the dump's owners, so the target server needs that role.
 - The read-back reads the archive's table of contents only. A changed byte or
   a dump cut short in its rows passes it; the restore finds it and rolls back.
-- A stop ends the `docker` command, not `pg_dump` in the container. One that
-  waited on a lock waited on, and ended once it had it. Checked by hand, not by a test.
+- A stop ends the `docker` command, not `pg_dump` in the container. A `pg_dump` that
+  waits for a lock stays in the container until it gets it, then ends. Checked by hand, not by a test.
 - The session check is one moment. A session that connects after it is not seen.
 - A `runtime_app` that exists keeps its attributes: the restore checks its
   name only ([what the roles do not protect](database-roles.md#what-this-does-not-protect)).
@@ -144,7 +145,5 @@ no step from after it. Nothing checks this, and a renamed file loses it.
 
 ## Tests
 
-[The integration test](../tests/integration/test_backup.py) restores a backup
-of a database the worker code filled into an empty database, and onto a
-server without `runtime_app`, and checks the refusals. [A unit test](../tests/unit/test_backup.py)
-runs the script and the `make` targets against a stand-in `docker`.
+[The integration test](../tests/integration/test_backup.py) restores a filled database into an empty one and onto a
+new server, and checks the refusals. [A unit test](../tests/unit/test_backup.py) runs the script against a stand-in `docker`.
