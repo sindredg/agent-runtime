@@ -1,0 +1,14 @@
+# A throwaway Postgres for tests/integration/test_backup.py: the stack's
+# postgres service on a server that never had the app role. Published on a
+# free port on localhost, with no named volume. The test gives it a project
+# name of its own, so it never touches the stack.
+name: agent-runtime-restore
+
+services:
+  postgres:
+    extends:
+      file: ../../docker-compose.yml
+      service: postgres
+    ports: !override
+      - "127.0.0.1::5432"
+    volumes: !reset []

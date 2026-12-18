@@ -41,3 +41,6 @@ dist/
 
 # Results, scenarios and worker logs written by the long-job harness.
 .long-job/
+
+# Database backups of `make backup`: they hold every job's steps.
+backups/
