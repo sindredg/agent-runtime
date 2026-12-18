@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.provider.base import ModelRequest, ModelResponse, ProviderError
 from runtime.provider.messages import AnthropicProvider
+from runtime.store import held
 from runtime.store.jobs import Job, claim_job, get_job
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind, read_steps
@@ -171,7 +172,7 @@ def test_a_worker_whose_heartbeat_stopped_loses_the_job_and_writes_nothing_more(
 
 
 class SlowToolUse:
-    """A provider whose answer, a tool call, takes longer than the worker's lease."""
+    """A provider whose answer, a tool call, takes `seconds`."""
 
     def __init__(self, seconds: float) -> None:
         self.seconds = seconds
@@ -320,10 +321,35 @@ def test_a_lost_lease_ends_a_request_that_the_real_client_has_open(stack: Stack)
     assert [step.kind for step in steps] == [K.MODEL_REQUEST]
 
 
-def test_a_worker_past_its_own_deadline_starts_no_tool(stack: Stack) -> None:
+# A lease of the tests below, and a pause of the worker that outlasts it.
+SHORT_LEASE = 2.0
+PAUSE = SHORT_LEASE + 1.0
+
+
+def pause_after(monkeypatch: pytest.MonkeyPatch, kind: StepKind, seconds: float) -> None:
+    """The worker stops for `seconds` right after it stored a step of `kind`.
+
+    The sleep holds up the worker's event loop, as a paused process would:
+    no timer of the worker runs meanwhile.
+    """
+    append_step = held.append_step
+
+    async def then_pause(*args: Any, **kwargs: Any) -> Step:
+        step = await append_step(*args, **kwargs)
+        if kwargs.get("kind") is kind:
+            time.sleep(seconds)  # noqa: ASYNC251 - the loop is held on purpose
+        return step
+
+    monkeypatch.setattr(held, "append_step", then_pause)
+
+
+def test_a_worker_past_its_own_deadline_starts_no_tool(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Nobody took the job over, so the database would still accept the worker's writes.
 
-    The worker's own clock says the lease is over. It must not start the tool.
+    The worker stops past its lease right after it stored the model's answer.
+    Its own clock says the lease is over. It must not start the tool.
     """
     ran: list[str] = []
 
@@ -331,16 +357,18 @@ def test_a_worker_past_its_own_deadline_starts_no_tool(stack: Stack) -> None:
         ran.append("ran")
         return ToolResult("ok")
 
+    pause_after(monkeypatch, K.MODEL_RESPONSE, PAUSE)
+
     async def body(
         engine: AsyncEngine, _: AnthropicProvider
     ) -> tuple[JobStatus | None, Job, list[Step]]:
-        job, sent_at = await claim(engine, stack, "w1", lease=0.5)
+        job, sent_at = await claim(engine, stack, "w1", lease=SHORT_LEASE)
         status = await run_job(
             engine,
-            SlowToolUse(1.0),
+            SlowToolUse(0),
             stub_tool(record),
             job,
-            stack.settings(lease=0.5, heartbeat=3600),
+            stack.settings(lease=SHORT_LEASE, heartbeat=3600),
             claimed_at=sent_at,
         )
         return status, *await read(engine, job)
@@ -353,21 +381,29 @@ def test_a_worker_past_its_own_deadline_starts_no_tool(stack: Stack) -> None:
     assert (job.status, job.lease_owner, job.error) == (S.RUNNING, "w1", None)
 
 
-def test_a_worker_past_its_own_deadline_starts_no_model_call(stack: Stack) -> None:
-    def slow(call: ToolCall) -> ToolResult:
-        time.sleep(1.0)
+def test_a_worker_past_its_own_deadline_starts_no_model_call(
+    stack: Stack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker stops past its lease right after it stored the tool's result.
+
+    It must not call the model again.
+    """
+
+    def quick(call: ToolCall) -> ToolResult:
         return ToolResult("ok")
+
+    pause_after(monkeypatch, K.TOOL_RESULT, PAUSE)
 
     async def body(
         engine: AsyncEngine, provider: AnthropicProvider
     ) -> tuple[JobStatus | None, Job, list[Step]]:
-        job, sent_at = await claim(engine, stack, "w1", lease=0.5)
+        job, sent_at = await claim(engine, stack, "w1", lease=SHORT_LEASE)
         status = await run_job(
             engine,
             provider,
-            stub_tool(slow),
+            stub_tool(quick),
             job,
-            stack.settings(lease=0.5, heartbeat=3600),
+            stack.settings(lease=SHORT_LEASE, heartbeat=3600),
             claimed_at=sent_at,
         )
         return status, *await read(engine, job)
@@ -383,6 +419,43 @@ def test_a_worker_past_its_own_deadline_starts_no_model_call(stack: Stack) -> No
     assert job.status is S.RUNNING
     # The provider's own log: the second call was never made.
     assert [request["turn"] for request in stack.requests_for(job)] == [0]
+
+
+def test_a_model_call_in_flight_ends_at_the_worker_s_own_deadline(stack: Stack) -> None:
+    """No renewal is sent, and none is refused: the deadline alone ends the call (ADR 0057).
+
+    Nobody took the job over. Its answer would still have been stored, and
+    is given up; the next claim calls the model again.
+    """
+
+    async def body(engine: AsyncEngine, _: AnthropicProvider) -> dict[str, Any]:
+        job, sent_at = await claim(engine, stack, "w1", lease=SHORT_LEASE)
+        provider = NeverAnswers()
+        status = await run_job(
+            engine,
+            provider,
+            FIXED,
+            job,
+            stack.settings(lease=SHORT_LEASE, heartbeat=3600),
+            claimed_at=sent_at,
+        )
+        ended = time.monotonic() - sent_at
+        found, steps = await read(engine, job)
+        return {
+            "status": status,
+            "ended": ended,
+            "cancelled": provider.cancelled,
+            "job": found,
+            "steps": steps,
+        }
+
+    seen = stack.run(body)
+    assert seen["status"] is None
+    assert seen["cancelled"]
+    # At the deadline, not when the answer would have come (60 s).
+    assert SHORT_LEASE <= seen["ended"] < SHORT_LEASE + 5
+    assert [step.kind for step in seen["steps"]] == [K.MODEL_REQUEST]
+    assert (seen["job"].status, seen["job"].lease_owner) == (S.RUNNING, "w1")
 
 
 def test_a_database_error_in_the_middle_of_a_job_drops_it_instead_of_failing_it(
