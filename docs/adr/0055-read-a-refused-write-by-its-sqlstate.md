@@ -43,7 +43,7 @@ that one job blocked every claim.
   lost is 5 takeovers of patience, about 2.5 minutes at a 30 s lease.
 - A job whose end step is always refused stays as it was: each worker logs
   it once per lease length and nobody ends it ([Known limits](../limits.md#durability)).
-- Each claim is one savepoint more. The step log keeps an `error` step for
-  every failed job.
-- A cancel route whose step is refused still answers 500
+- Each claim is one savepoint more, and `fail_overdue` fails one job per
+  statement. The step log keeps an `error` step for every failed job.
+- The cancel route still answers 500 when the database refuses its step
   ([issue 528](https://github.com/sindredg/agent-runtime/issues/528)).
