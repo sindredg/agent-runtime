@@ -9,15 +9,20 @@ container. The dump leaves on stdout, and a restore reads the file on stdin.
 A backup goes to BACKUP_DIR (default `backups`), named
 `runtime-<database>-<UTC time>.dump`, mode 600 in a directory of mode 700.
 It is written under a `.part` name, read back with `pg_restore --list`,
-synced to disk, and renamed only when all passed. A failed backup leaves no
-file, and so does one stopped before the rename (Stops). SIGKILL can leave
-a `.part`.
+synced to disk, and renamed only when all passed. A backup that fails or is
+stopped before the rename leaves no file (Stops); SIGKILL can leave a
+`.part`. If the folder cannot be synced after the rename, the whole `.dump`
+stays: its path is printed with a warning, and the command exits 1.
 
 A restore reads only a regular file of the user's that nobody else can
 write, and goes only into an empty database with no other session. It
 creates the app role without a login when the server has none, then
-restores in one transaction, owners and grants included. A stop waits for
-its commit or rollback. It never creates, drops or empties a database.
+restores in one transaction, owners and grants included. Its commands run
+in a session of their own, so a stop sent to the script's process group
+reaches the script alone. A stop before the role ends it with nothing
+written; a later one waits for the commit or the rollback. After a failed
+restore the database is read again: "rolled back" only if it is as empty as
+before. It never creates, drops or empties a database.
 """
 
 import os
@@ -213,16 +218,17 @@ def ended(child: subprocess.Popen[bytes]) -> None:
 
 def ran(arguments: list[str], stops: Stops, stdin: IO[bytes] | int, stdout: IO[bytes] | int) -> int:
     """Run a command in the container and return its status. A stop ends it first."""
-    # Deferred, so that a stop finds the child started and known, or not started.
-    with stops.deferred():
-        child = subprocess.Popen(  # noqa: S603 - fixed program; a name matched NAME
-            [*EXEC, *arguments], stdin=stdin, stdout=stdout
-        )
+    child = None
     try:
+        # Deferred, so that a stop finds the child started and known, or not started.
+        with stops.deferred():
+            child = subprocess.Popen(  # noqa: S603 - fixed program; a name matched NAME
+                [*EXEC, *arguments], stdin=stdin, stdout=stdout
+            )
         stops.raise_noted()
         return child.wait()
     finally:
-        if child.returncode is None:
+        if child is not None and child.returncode is None:
             with stops.deferred():
                 ended(child)
 
@@ -237,7 +243,11 @@ def synced_folder(folder: Path) -> None:
 
 
 def psql(name: str, sql: str) -> subprocess.CompletedProcess[str]:
-    """Run one statement in the database as the owner. Its rows on stdout, `|` between fields."""
+    """Run one statement in the database as the owner. Its rows on stdout, `|` between fields.
+
+    Only a restore runs it. In a session of its own: a stop sent to the
+    script's process group does not reach it, and the script decides.
+    """
     return subprocess.run(  # noqa: S603 - fixed program; the name matched NAME
         [
             *EXEC,
@@ -255,7 +265,23 @@ def psql(name: str, sql: str) -> subprocess.CompletedProcess[str]:
         stdout=subprocess.PIPE,
         text=True,
         check=False,
+        start_new_session=True,
     )
+
+
+def checked(name: str) -> tuple[list[str], int] | None:
+    """What the database holds of NOT_EMPTY, and its other sessions; None if unread."""
+    answer = psql(name, TARGET)
+    counts = answer.stdout.strip().split("|")
+    if (
+        answer.returncode != 0
+        or len(counts) != len(NOT_EMPTY) + 1
+        or not all(count.isdigit() for count in counts)
+    ):
+        return None
+    *found, sessions = (int(count) for count in counts)
+    held = [f"{count} {what}" for what, count in zip(NOT_EMPTY, found, strict=True) if count]
+    return held, sessions
 
 
 def backup(env: Mapping[str, str], stops: Stops) -> int:
@@ -291,7 +317,6 @@ def backup(env: Mapping[str, str], stops: Stops) -> int:
                 part.rename(final)
                 made = False
                 stops.finished = True
-            synced_folder(folder)
         except BaseException:
             with stops.deferred():
                 if made:
@@ -303,6 +328,17 @@ def backup(env: Mapping[str, str], stops: Stops) -> int:
         if made:
             part.unlink(missing_ok=True)
         raise
+    # The backup is whole and named. A stop from here is only noted.
+    try:
+        synced_folder(folder)
+    except OSError as failed:
+        print(final)
+        print(
+            f"backup: {folder} could not be synced ({failed}):"
+            f" {final.name} is whole, but may not outlive a crash of the host",
+            file=sys.stderr,
+        )
+        return 1
     print(final)
     return 0
 
@@ -345,20 +381,14 @@ def restore(env: Mapping[str, str], stops: Stops) -> int:
     # stop waits: before the role or the restore starts it stops the command
     # with nothing written; after, it waits for the commit or the rollback.
     with opened_backup(source) as dump, stops.deferred():
-        checked = psql(name, TARGET)
-        counts = checked.stdout.strip().split("|")
-        if (
-            checked.returncode != 0
-            or len(counts) != len(NOT_EMPTY) + 1
-            or not all(c.isdigit() for c in counts)
-        ):
+        target = checked(name)
+        if target is None:
             raise Refused(f"could not check the database {name}: nothing restored")
-        *found, sessions = (int(count) for count in counts)
-        for what, count in zip(NOT_EMPTY, found, strict=True):
-            if count:
-                raise Refused(
-                    f"{name} holds {count} {what}: a restore goes only into an empty database"
-                )
+        held, sessions = target
+        if held:
+            raise Refused(
+                f"{name} holds {', '.join(held)}: a restore goes only into an empty database"
+            )
         if sessions:
             raise Refused(f"{sessions} other sessions are connected to {name}: nothing restored")
         stops.raise_noted()
@@ -375,17 +405,31 @@ def restore(env: Mapping[str, str], stops: Stops) -> int:
             ],
             stdin=dump,
             check=False,
-        )
-    if restored.returncode == 0:
-        print(f"restored {source} into {name}")
-    else:
-        print(
-            f"restore: pg_restore exited {restored.returncode}: rolled back, {name} is as it was",
-            file=sys.stderr,
-        )
+            start_new_session=True,
+        ).returncode
+        if restored == 0:
+            print(f"restored {source} into {name}")
+        else:
+            # The docker command's status is not the end of the work in the
+            # container: say "rolled back" only if the database is as before.
+            print(f"restore: pg_restore exited {restored}{after(name)}", file=sys.stderr)
     # A stop that came during the restore is told after its outcome.
     stops.raise_noted()
-    return 0 if restored.returncode == 0 else 1
+    return 0 if restored == 0 else 1
+
+
+def after(name: str) -> str:
+    """The end of the line for a failed restore, from the database read again."""
+    target = checked(name)
+    if target == ([], 0):
+        return f": rolled back, {name} is as it was"
+    if target is None:
+        found = "could not be read again"
+    else:
+        held, sessions = target
+        shown = [*held, f"{sessions} other sessions"] if sessions else held
+        found = "now has " + ", ".join(shown)
+    return f", and {name} {found}: the outcome is not known, look at {name} before the next step"
 
 
 def main(arguments: list[str]) -> int:

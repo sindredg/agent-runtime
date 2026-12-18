@@ -5,16 +5,19 @@ Its `pg_dump` writes ARCHIVE, or the bytes a test gives it, and notes the
 mode of the file it writes to. Given a pause, it writes half, then waits;
 it can ignore SIGTERM. Its `pg_restore --list` passes only for ARCHIVE
 itself, as the real one fails on an archive whose table of contents was
-changed. Its `pg_restore` can wait too, then notes that it ended. The
+changed. Its `pg_restore` and its target check can wait too; `pg_restore`
+then notes that it ended, and a check after it can answer otherwise. The
 stack's own Postgres is used by tests/integration/test_backup.py.
 """
 
+import errno
 import importlib.util
 import json
 import os
 import random
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -81,7 +84,11 @@ if args[4] == "pg_restore":
     sys.exit(int(given("pg_restore-exit", "0")))
 if args[4] == "psql":
     if "pg_stat_activity" in args[-1]:
-        print(given("target", "0|0|0|0|0|0|0|0"))
+        paused("check")
+        answer = given("target", "0|0|0|0|0|0|0|0")
+        if os.path.exists(os.path.join(root, "pg_restore-ended")):
+            answer = given("target-after", answer)
+        print(answer)
         sys.exit(int(given("check-exit", "0")))
     sys.exit(int(given("role-exit", "0")))
 sys.exit(91)
@@ -118,7 +125,7 @@ class Docker:
         (self.root / name).write_text(value)
 
     def run(
-        self, command: str, *, umask: int = 0o022, **env: str
+        self, command: str, *, umask: int = 0o022, timeout: float = 30, **env: str
     ) -> subprocess.CompletedProcess[str]:
         environment = {
             "PATH": f"{self.root / 'bin'}:/usr/bin:/bin",
@@ -134,14 +141,16 @@ class Docker:
             cwd=self.root,
             umask=umask,
             check=False,
-            timeout=30,
+            timeout=timeout,
         )
 
     def start(self, command: str, *, ignored: str = "", **env: str) -> subprocess.Popen[bytes]:
-        """The script started as a shell starts it, with the signals named in `ignored` ignored.
+        """The script started as a shell starts a job, with the signals named in `ignored` ignored.
 
         The others get their default action, whatever this test run started with.
-        Its output goes to files, not pipes: a child it leaves cannot hold up the wait.
+        It leads a process group of its own, as a job does: `os.killpg` stops it
+        as Ctrl-C does. Its output goes to files, not pipes: a child it leaves
+        cannot hold up the wait.
         """
         with (
             (self.root / "script.out").open("wb") as out,
@@ -158,10 +167,11 @@ class Docker:
                     **env,
                 },
                 cwd=self.root,
+                start_new_session=True,
             )
 
     def waiting(self, program: str = "pg_dump") -> int:
-        """The pid of the stand-in's pg_dump or pg_restore, once it waits.
+        """The pid of the stand-in's pg_dump, pg_restore or check, once it waits.
 
         pg_dump has written half the dump by then.
         """
@@ -641,6 +651,59 @@ def test_a_child_that_ignores_sigterm_is_killed_after_the_bound(
     assert not running(STARTED[0])
 
 
+def test_a_stop_as_the_part_is_opened_leaves_no_file(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """The stop lands as os.open returns the new .part, before the script notes it made one."""
+    real = os.open
+
+    def opened(path: Any, flags: int, *args: Any, **kwargs: Any) -> int:
+        fd = real(path, flags, *args, **kwargs)
+        if str(path).endswith(".part"):
+            os.kill(os.getpid(), signal.SIGTERM)
+        return fd
+
+    monkeypatch.setattr(os, "open", opened)
+
+    assert in_process.main(["backup"]) == 128 + signal.SIGTERM
+
+    assert capsys.readouterr().err == "backup: stopped by SIGTERM\n"
+    assert docker.files() == []
+    assert docker.calls() == []
+
+
+def test_a_folder_that_cannot_be_synced_keeps_the_whole_dump_and_says_so(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """After the rename the backup is whole: its path, a warning, and exit 1."""
+    fsync = os.fsync
+
+    def refused_for_folders(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "Invalid argument")
+        fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", refused_for_folders)
+
+    assert in_process.main(["backup"]) == 1
+
+    [name] = docker.files()
+    assert NAMED.fullmatch(name)
+    assert (docker.folder / name).read_bytes() == ARCHIVE
+    out, err = capsys.readouterr()
+    assert out == f"{docker.folder / name}\n"
+    assert err == (
+        f"backup: {docker.folder} could not be synced ([Errno 22] Invalid argument):"
+        f" {name} is whole, but may not outlive a crash of the host\n"
+    )
+
+
 def test_a_ctrl_c_before_the_handlers_are_in_place_ends_in_one_line(
     in_process: ModuleType,
     docker: Docker,
@@ -762,6 +825,36 @@ def test_a_stop_during_a_restore_waits_for_its_end_and_tells_it(
         )
 
 
+@pytest.mark.parametrize("stop", STOPS, ids=lambda stop: stop.name)
+def test_a_stop_sent_to_the_group_during_a_restore_reaches_the_script_alone(
+    docker: Docker, archive: Path, stop: signal.Signals
+) -> None:
+    """As Ctrl-C, a closed terminal or `timeout` send it: the restore runs to its end."""
+    docker.given("pg_restore-pause", "1")
+    started = docker.start("restore", BACKUP=str(archive))
+    docker.waiting("pg_restore")
+
+    os.killpg(started.pid, stop)
+
+    assert started.wait(timeout=30) == 128 + stop
+    assert (docker.root / "pg_restore-ended").exists()
+    assert docker.noted("script.out") == f"restored {archive} into runtime\n"
+    assert docker.noted("script.err") == f"restore: stopped by {stop.name}\n"
+
+
+def test_a_stop_during_the_target_check_writes_nothing(docker: Docker, archive: Path) -> None:
+    """Ctrl-C to the group as the check runs: the check ends, then the command, before the role."""
+    docker.given("check-pause", "1")
+    started = docker.start("restore", BACKUP=str(archive))
+    docker.waiting("check")
+
+    os.killpg(started.pid, signal.SIGINT)
+
+    assert started.wait(timeout=30) == 128 + signal.SIGINT
+    assert docker.noted("script.err") == "restore: stopped by SIGINT\n"
+    assert docker.commands() == ["psql check"]
+
+
 def test_the_database_name_reaches_each_tool_as_one_argument(docker: Docker) -> None:
     assert docker.run("backup", DATABASE="test_ab12").returncode == 0
     archive = docker.folder / docker.files()[0]
@@ -870,7 +963,12 @@ def test_a_restore_checks_the_target_creates_the_role_and_restores_in_one_transa
         ("0|0|0|0|2|0|0|0", "runtime holds 2 default privileges"),
         ("0|0|0|0|0|1|0|0", "runtime holds 1 event triggers"),
         ("0|0|0|0|0|0|1|0", "runtime holds 1 settings for the database"),
-        ("1|1|1|1|1|1|1|2", "runtime holds 1 relations in the schema public"),
+        (
+            "1|1|1|1|1|1|1|2",
+            "runtime holds 1 relations in the schema public, 1 functions in the schema public,"
+            " 1 types in the schema public, 1 schemas besides public, 1 default privileges,"
+            " 1 event triggers, 1 settings for the database: a restore goes only",
+        ),
         ("0|0|0|0|0|0|0|1", "1 other sessions are connected to runtime: nothing restored"),
     ],
 )
@@ -920,12 +1018,38 @@ def test_a_role_that_cannot_be_created_restores_nothing(docker: Docker, archive:
 
 
 def test_a_restore_that_fails_fails_the_command(docker: Docker, archive: Path) -> None:
+    """The target is read again, and is as empty as before: rolled back."""
     docker.given("pg_restore-exit", "1")
 
     done = docker.run("restore", BACKUP=str(archive))
 
     assert done.returncode == 1
-    assert "pg_restore exited 1: rolled back, runtime is as it was" in done.stderr
+    assert done.stderr == "restore: pg_restore exited 1: rolled back, runtime is as it was\n"
+    assert docker.commands() == ["psql check", "psql role", "pg_restore", "psql check"]
+
+
+@pytest.mark.parametrize(
+    ("after", "said"),
+    [
+        ("5|0|0|0|0|0|0|0", "runtime now has 5 relations in the schema public"),
+        ("0|0|0|0|0|0|0|1", "runtime now has 1 other sessions"),
+        ("2|0|1|0|0|0|0|1", "runtime now has 2 relations in the schema public, 1 types in"),
+        ("x", "runtime could not be read again"),
+    ],
+)
+def test_a_failed_restore_with_a_target_not_as_before_does_not_say_rolled_back(
+    docker: Docker, archive: Path, after: str, said: str
+) -> None:
+    """The docker command's status is not the end of the work in the container."""
+    docker.given("pg_restore-exit", "1")
+    docker.given("target-after", after)
+
+    done = docker.run("restore", BACKUP=str(archive))
+
+    assert done.returncode == 1
+    assert "rolled back" not in done.stderr
+    assert f"pg_restore exited 1, and {said}" in done.stderr
+    assert "the outcome is not known, look at runtime before the next step" in done.stderr
 
 
 @pytest.mark.parametrize("file_mode", [0o600, 0o644, 0o400])
@@ -965,6 +1089,18 @@ def test_a_backup_that_is_a_link_or_not_a_file_is_refused(
     assert done.returncode == 1
     said = "is a symbolic link" if kind == "link" else "is not a regular file"
     assert said in done.stderr
+    assert docker.calls() == []
+
+
+def test_a_fifo_named_as_backup_is_refused_at_once(docker: Docker) -> None:
+    """Opened without waiting for a writer, then refused: not a hung command."""
+    fifo = docker.root / "named.dump"
+    os.mkfifo(fifo, 0o600)
+
+    done = docker.run("restore", BACKUP=str(fifo), timeout=5)
+
+    assert done.returncode == 1
+    assert "is not a regular file" in done.stderr
     assert docker.calls() == []
 
 

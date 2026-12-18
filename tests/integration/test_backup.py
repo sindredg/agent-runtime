@@ -302,7 +302,8 @@ def dump(database_url: str, tmp_path: Path) -> Path:
 
 
 # What a restore into a database with a relation in `public` says.
-NOT_EMPTY = "relations in the schema public: a restore goes only into an empty database"
+# The refusal names every kind of object the target holds; this one first.
+NOT_EMPTY = "relations in the schema public"
 
 
 def refused(target: str, dump: Path, said: str = NOT_EMPTY) -> None:
@@ -363,6 +364,41 @@ def test_a_database_with_default_privileges_is_refused(stack_database_url: str, 
         refused(target, dump, "holds 1 default privileges")
 
 
+def test_a_database_with_a_function_in_public_is_refused(
+    stack_database_url: str, dump: Path
+) -> None:
+    """A function of the dump's name would make its CREATE fail, or be called in its place."""
+    with temporary_database(stack_database_url) as target:
+        on(
+            target,
+            lambda conn: conn.execute(
+                "CREATE FUNCTION public.answer() RETURNS integer LANGUAGE sql RETURN 42"
+            ),
+        )
+        refused(target, dump, "holds 1 functions in the schema public:")
+
+
+def test_a_database_with_a_type_in_public_is_refused(stack_database_url: str, dump: Path) -> None:
+    """An enum, and the array type Postgres makes with it."""
+    with temporary_database(stack_database_url) as target:
+        on(target, lambda conn: conn.execute("CREATE TYPE public.mood AS ENUM ('calm')"))
+        refused(target, dump, "holds 2 types in the schema public:")
+
+
+def test_a_database_with_an_event_trigger_is_refused(stack_database_url: str, dump: Path) -> None:
+    """It would run on each statement of the restore, as the owner."""
+    with temporary_database(stack_database_url) as target:
+        on(
+            target,
+            lambda conn: conn.execute(
+                "CREATE FUNCTION public.noted() RETURNS event_trigger LANGUAGE plpgsql"
+                " AS $$ BEGIN END $$;"
+                " CREATE EVENT TRIGGER noted ON ddl_command_start EXECUTE FUNCTION public.noted()"
+            ),
+        )
+        refused(target, dump, "holds 1 functions in the schema public, 1 event triggers:")
+
+
 def test_a_database_with_settings_of_its_own_is_refused(
     stack_database_url: str, dump: Path
 ) -> None:
@@ -388,7 +424,9 @@ def test_a_restore_that_fails_partway_leaves_the_database_empty(
         done = script("restore", name_of(target), dump.parent, BACKUP=str(cut))
 
         assert done.returncode == 1
-        assert "rolled back" in done.stderr
+        # Read again after the failure, the target is as empty as before.
+        said = f"pg_restore exited 1: rolled back, {name_of(target)} is as it was"
+        assert said in done.stderr, done.stderr
         assert state(target).rows == {}
 
 
