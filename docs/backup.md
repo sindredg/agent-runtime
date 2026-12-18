@@ -97,9 +97,10 @@ would refuse the database.
 
 ### A damaged `runtime`
 
-Stop the stack (`make down`) and start `postgres` alone as above. Then move
-the damaged database aside from the database `postgres`, as Postgres renames
-no database a session is connected to:
+Neither command drops or renames a database. Stop the stack (`make down`)
+and start `postgres` alone as above. Then move the damaged database aside
+from the database `postgres`, as Postgres renames no database a session is
+connected to:
 
 ```sh
 docker compose exec -T postgres psql --username=runtime --dbname=postgres \
