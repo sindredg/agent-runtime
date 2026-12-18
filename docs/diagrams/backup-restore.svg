@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="528" viewBox="0 0 760 528" role="img" aria-labelledby="backup-restore-title backup-restore-desc">
+  <title id="backup-restore-title">How make backup and make restore work</title>
+  <desc id="backup-restore-desc">A backup runs pg_dump in the postgres container, writes its output to a new file of mode 600, reads the file back with pg_restore --list, and only then names it .dump. A restore checks that the target database has no relation in public and no other session, creates runtime_app without a login if the server has none, and restores in one transaction; make up then sets the role's login.</desc>
+  <defs>
+    <marker id="backup-restore-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="528" rx="8" fill="#0d1117"/>
+  <g font-family="system-ui, sans-serif">
+    <text x="24" y="36" font-size="20" font-weight="600" fill="#eef2f6">Back up and restore</text>
+    <text x="24" y="62" font-size="16" fill="#d6dfe9">Each step runs in the postgres container, as the owner over its socket.</text>
+  </g>
+  <g font-family="monospace" font-size="14" font-weight="600" fill="#ccd5df">
+    <text x="24" y="98">make backup</text>
+    <text x="396" y="98">make restore BACKUP=&lt;file&gt;</text>
+  </g>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#backup-restore-arrow)">
+    <path d="M194 168V202"/>
+    <path d="M194 260V294"/>
+    <path d="M194 352V386"/>
+    <path d="M566 168V202"/>
+    <path d="M566 260V294"/>
+    <path d="M566 352V386"/>
+  </g>
+  <g font-family="monospace" font-size="12" fill="#ccd5df">
+    <text x="206" y="190">stdout</text>
+    <text x="206" y="282">stdin</text>
+    <text x="206" y="374">exit 0</text>
+    <text x="578" y="190">empty, alone</text>
+    <text x="578" y="374">committed</text>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="24" y="112" width="340" height="56" rx="5"/>
+    <rect x="24" y="204" width="340" height="56" rx="5"/>
+    <rect x="24" y="296" width="340" height="56" rx="5"/>
+    <rect x="396" y="112" width="340" height="56" rx="5"/>
+    <rect x="396" y="204" width="340" height="56" rx="5"/>
+    <rect x="396" y="388" width="340" height="56" rx="5"/>
+  </g>
+  <g fill="#322722" stroke="#f3a579">
+    <rect x="24" y="388" width="340" height="56" rx="5"/>
+    <rect x="396" y="296" width="340" height="56" rx="5"/>
+  </g>
+  <g text-anchor="middle" font-weight="600" fill="#eef2f6">
+    <g font-family="monospace" font-size="14">
+      <text x="194" y="136">pg_dump -Fc -U runtime</text>
+      <text x="194" y="228" font-size="13">backups/runtime-&lt;db&gt;-&lt;time&gt;.dump.part</text>
+      <text x="194" y="320">pg_restore --list</text>
+      <text x="566" y="228">CREATE ROLE runtime_app NOLOGIN</text>
+      <text x="566" y="320" fill="#ffb991">pg_restore --single-transaction</text>
+      <text x="566" y="412">make up</text>
+    </g>
+    <g font-family="system-ui, sans-serif" font-size="15">
+      <text x="194" y="412" fill="#ffb991">Renamed to .dump</text>
+      <text x="566" y="136">Check the target database</text>
+    </g>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="13" text-anchor="middle" fill="#ccd5df">
+    <text x="194" y="156">the dump on stdout, no file in the container</text>
+    <text x="194" y="248">created with mode 600, in a folder of mode 700</text>
+    <text x="194" y="340">reads the archive back, on stdin</text>
+    <text x="194" y="432" fill="#ffb991">a failure leaves no file</text>
+    <text x="566" y="156">no relation in public, no other session</text>
+    <text x="566" y="248">only if the server has none</text>
+    <text x="566" y="340" fill="#ffb991">tables, rows, then triggers and grants</text>
+    <text x="566" y="432">migrate sets runtime_app's login</text>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#ccd5df">
+    <text x="24" y="484">A refused restore stops at the check; a failed one is rolled back. Either leaves the</text>
+    <text x="24" y="504">database as it was. Neither command creates, drops or empties a database.</text>
+  </g>
+</svg>

@@ -25,8 +25,6 @@
 | Model proxy | `src/runtime/worker/model_proxy.py`, `runtime_tools.py` | Serves a `claude_code` container's [model calls](model-proxy.md), checked and within the budget, and its [runtime tool calls](runtime-tools.md). |
 | CLI | `src/runtime/cli.py`, `src/runtime/verify.py` | `runtime submit`, `list`, `status`, `logs`, `answer`, `approve`, `deny`, `cancel` talk to the API. `runtime verify` reads the database. |
 
-The API has no authentication, so the stack publishes it on localhost only.
-
 ## How a job runs
 
 ```mermaid
@@ -122,6 +120,7 @@ Only a tool call with an intent and no result needs more: see
 | [Jobs and steps](data-model.md) | Who moves a job, tables, step kinds |
 | [Database roles](database-roles.md) | The owner, the app role, and the start check |
 | [Hash chain](step-log-chain.md) | How the step log is chained, and what a change runs into |
+| [Backup and restore](backup.md) | `make backup` and `make restore`: what a backup holds, a restore into an empty database, the limits |
 | [Durability](durability.md) | Claim, lease, fencing, takeover, graceful stop |
 | [Interrupted tool calls](interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](sandbox.md) | The container of a tool call and its time bounds |

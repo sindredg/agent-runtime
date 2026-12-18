@@ -68,6 +68,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0052](0052-push-a-workspace-as-one-commit-through-the-forges-files-api.md) | Push a `claude_code` job's workspace as one commit on a new branch through the forge's files API, and open a pull request. Adds two tools under 0051. | [Yes](../forge-tools.md), tested with the real image on the fake forge, and on Gitea in the lab. |
 | [0053](0053-cap-api-request-bodies-and-open-event-streams.md) | Cap the API's request bodies at 72 MiB and 30 s, and its open event streams at 10 under a pool of 15. Ends 0032's uncapped body. | [Yes](../api.md#refusals): the 413, the stream limit and the routes beside it on uvicorn. The 408, the single body copy and the pool's numbers by unit tests only. |
 | [0054](0054-bound-the-gitea-lookup-by-the-calls-intent.md) | List only the token user's Gitea issues updated since 15 minutes before the call's intent, after a check of Gitea's clock | The code, by unit tests. Gitea's `since` and `Date`: measured once on 28.4.0, an accepted gap. |
+| [0056](0056-back-up-postgres-as-a-logical-dump-and-restore-only-into-an-empty-database.md) | Back up Postgres as a logical dump through its container, and restore it only into an empty database with no other session | [Yes](../backup.md), tested on the stack's Postgres and on a server without the app role |
 
 There is no record 0024: it was withdrawn before anything was built.
 
