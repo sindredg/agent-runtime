@@ -139,6 +139,16 @@ def _wrong_fields(message: Any) -> list[str]:
     return [f"{name} ({type(_at(message, name)).__name__})" for name, right in checks if not right]
 
 
+def _spent(message: Any) -> int:
+    """The tokens the message reports, or 0 unless both counts are valid."""
+    usage = getattr(message, "usage", None)
+    sent: Any = getattr(usage, "input_tokens", None)
+    received: Any = getattr(usage, "output_tokens", None)
+    if _is_count(sent) and _is_count(received):
+        return int(sent + received)
+    return 0
+
+
 def _at(message: Any, path: str) -> Any:
     """The value at a dotted path of the message, None where it ends early."""
     value = message
@@ -268,6 +278,7 @@ class AnthropicProvider:
                 f"not what a message holds: the response's {', '.join(wrong)}",
                 status=None,
                 retryable=False,
+                tokens=_spent(message),
             )
         # Only the content. Dumping the rest would warn about a provider-written
         # field of the wrong type, and the warning quotes the value.
@@ -276,7 +287,12 @@ class AnthropicProvider:
         )
         content = body["content"]
         if not isinstance(content, list):
-            raise ProviderError("the response has no content list", status=None, retryable=False)
+            raise ProviderError(
+                "the response has no content list",
+                status=None,
+                retryable=False,
+                tokens=_spent(message),
+            )
         return ModelResponse(
             id=message.id,
             model=message.model,

@@ -1,6 +1,6 @@
 # Known limits
 
-What the design accepts, and what is not built. Reasons: [ADRs](adr/). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits), [the model proxy's](model-proxy.md#limits), [their skills'](skills.md#limits) and [their runtime tools'](runtime-tools.md#limits).
+What the design accepts, and what is not built. Reasons: [ADRs](adr/). What a scope does not cover: [Scope](scope.md#limits). For `claude_code` jobs: [their limits](claude-code-jobs.md#limits), [the model proxy's](model-proxy.md#limits), [their skills'](skills.md#limits) and [their runtime tools'](runtime-tools.md#limits).
 
 ## The main one: fencing protects the database, not the outside world
 
@@ -27,14 +27,15 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 ## Durability
 
-- The worker's lease deadline is on its monotonic clock, the lease itself on
-  the database clock. A suspended machine, or a database clock set forward,
-  lets one check pass on a lease that is over. The write is still refused.
+- The worker's lease deadline is on its monotonic clock, the lease on the database clock. A suspended
+  machine, or a database clock set forward, lets one check pass on a lease that is over. The write is still refused.
 - A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant. Postgres out of reach for a lease costs each running job one takeover and the call or command in flight ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
 - Workers share no limit on provider calls ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
   log stores Anthropic's message shapes, so a second provider needs a new step format.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
+- A write refused for good fails its job, also one a fixed database would let pass: a missing grant (class 42), a trigger (P0). A job whose end step is always refused never ends ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md#consequences)).
+- A claim walks past at most 50 jobs, then waits a poll interval. A job behind more refused end steps than the claims reach in a lease length (under 1,500 at the defaults) waits while they are refused. Past 10,000, `fail_overdue` can keep meeting the same ones: a parked job past its deadline behind them is not ended.
 - Without `SUMMARY_TRIGGER` a job that outgrows the model's context window
   fails. With it, a summary can drop what a later step needs, and no older
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
@@ -79,7 +80,6 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if Docker
   creates it after that, it stays `created`, without running. The sweep removes no sandbox tool container.
-- What a scope does not cover is on [Scope](scope.md#limits).
 - `read_file` checks paths and symlinks, not hard links; nothing built so far makes a
   hard link out of a workspace. A link swapped in after the path check is refused too.
 - Before a workspace is removed, its directories get mode 700. A link swapped
@@ -96,6 +96,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 - `token_budget` is not a hard bound. A model call that is cut off can be
   billed and is not counted. A job can be taken over 5 times, and can make
   up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
+- A response whose step was refused is not counted when the count itself is refused, when the failure is refused too, when its usage cannot be read, or in a `claude_code` claim already ending.
 - The bound counts tool results by their bytes, a token for each. A job with
   large tool results stops well before its budget is spent.
 - The bound assumes a token is never shorter than one byte. The budget and the
@@ -107,7 +108,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
   stops a poll that sees the same answer 5 times ([ADR 0031](adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md#consequences)).
 - A halt waits for container removals and the fenced write that ends the job.
   A slow Docker daemon can push a cancel or a deadline past 5 s.
-- A cancel answered 202 can still end `succeeded` or `failed` as the job ends.
+- A cancel answered 202 can still end `succeeded` or `failed` as the job ends. One whose step the database refuses answers 500 ([issue 528](https://github.com/sindredg/agent-runtime/issues/528)).
 - The deadline timer reads the database clock once, then counts on the
   monotonic clock. A wall clock step while it waits moves the stop by as much.
 - The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A
@@ -115,11 +116,10 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 ## Approval
 
-- The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
+- The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)). The log records that a call was approved or denied, not by whom.
 - A job that names no tool is asked only about an interrupted call that
   nobody can vouch for, such as an interrupted `run_shell` call.
 - Entering a call's result by hand is not built: a wait ends by [an approval, a denial, a cancel or its deadline](approval.md#ending-the-wait).
-- The log records that a call was approved or denied, not by whom.
 - A question is posted at least once: a kill, a lost answer or a stall past
   the claim's 12 s repeats it. A worker posts one at a time, so a hanging
   receiver delays the rest by up to 10 s each. No authentication; a token in

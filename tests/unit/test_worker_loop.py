@@ -148,10 +148,14 @@ def test_a_job_that_cannot_be_finished_does_not_stop_the_loop(
         lease: timedelta,
         failed: list[Any],
         kinds: tuple[JobKind, ...],
+        passed_over: object,
+        clock: Callable[[], float],
+        sent_at: list[float],
     ) -> FakeJob | None:
         # The configured lease and kinds reach the claim.
         assert lease == timedelta(seconds=7)
         assert kinds == (JobKind.CLAUDE_CODE,)
+        sent_at.append(clock())
         if len(claimed) == 3:
             return None
         claimed.append(f"job-{len(claimed)}")
@@ -200,7 +204,11 @@ def test_a_cleanup_that_fails_after_the_claim_does_not_lose_the_claimed_job(
         lease: timedelta,
         failed: list[Any],
         kinds: tuple[JobKind, ...],
+        passed_over: object,
+        clock: Callable[[], float],
+        sent_at: list[float],
     ) -> FakeJob | None:
+        sent_at.append(clock())
         if ran:
             return None
         failed.append(FakeJob("capped"))
@@ -246,6 +254,7 @@ def test_each_job_goes_to_the_runner_of_its_kind(
             return None
 
     async def claim(conn: object, **named: Any) -> FakeJob | None:
+        named["sent_at"].append(named["clock"]())
         return None if ran else FakeJob()
 
     async def agent(
@@ -265,6 +274,36 @@ def test_each_job_goes_to_the_runner_of_its_kind(
 
     runner = "agent loop" if kind is JobKind.AGENT else "container"
     assert ran == [(runner, kind)]
+
+
+def test_the_lease_counts_from_the_statement_that_claimed_the_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A claim that walked past refused jobs first: the walk does not use up the lease."""
+    given: list[float] = []
+
+    class FakeJob:
+        lease_epoch = 1
+        takeovers = 0
+        kind = JobKind.AGENT
+        id = "job-1"
+
+    async def claim(conn: object, *, sent_at: list[float], **named: Any) -> FakeJob | None:
+        if given:
+            return None
+        # Three statements: two met refused jobs, the third claimed this one.
+        sent_at.extend([10.0, 20.0, 30.0])
+        return FakeJob()
+
+    async def run(*a: Any, claimed_at: float, **k: Any) -> None:
+        given.append(claimed_at)
+
+    monkeypatch.setattr(loop, "claim_job", claim)
+    monkeypatch.setattr(loop, "run_job", run)
+    monkeypatch.setattr("sqlalchemy.ext.asyncio.AsyncEngine.begin", lambda self: NoConnection())
+    run_work(until=lambda: bool(given))
+
+    assert given == [30.0]
 
 
 def test_a_worker_that_claims_claude_code_jobs_needs_their_runner() -> None:
@@ -336,6 +375,7 @@ def claims_once(ended: EndedJob, claimed: Any = None) -> Callable[..., Any]:
     async def claim(conn: object, *, failed: list[Any], **named: Any) -> Any:
         nonlocal calls
         calls += 1
+        named["sent_at"].append(named["clock"]())
         if calls > 1:
             return None
         failed.append(ended)

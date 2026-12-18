@@ -464,7 +464,7 @@ class RuntimeTools:
         ends = entry.intent.created_at + timedelta(seconds=bound(tool, entry.intent.payload) or 0)
 
         async def left_now() -> float:
-            return await stored(seconds_until(running.writer.engine, ends))
+            return await stored(seconds_until(running.writer.engine, ends), write=False)
 
         if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
@@ -472,7 +472,7 @@ class RuntimeTools:
         # The check asks about the latest run: the time of its intent, and the
         # database's time now, to check another system's clock by.
         before = time.monotonic()
-        now = await stored(database_now(running.writer.engine))
+        now = await stored(database_now(running.writer.engine), write=False)
         checked = dataclasses.replace(
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )

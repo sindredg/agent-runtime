@@ -957,7 +957,7 @@ class ClaudeCode:
         if stop.is_set():
             return Outcome(JobStatus.QUEUED)
         # For the guard, made before the container: it outlives the container.
-        left = await stored(time_left(engine, job.deadline))
+        left = await stored(time_left(engine, job.deadline), write=False)
         if left <= 0:
             halt.set(HaltReason.DEADLINE)
         halt.check()
@@ -971,7 +971,7 @@ class ClaudeCode:
         async def body() -> dict[str, Any]:
             # Read again once the guard is ready, so its setup is not taken
             # from the container's time.
-            left = await stored(time_left(engine, job.deadline))
+            left = await stored(time_left(engine, job.deadline), write=False)
             if left <= 0:
                 halt.set(HaltReason.DEADLINE)
             halt.check()
@@ -1032,7 +1032,15 @@ class ClaudeCode:
             raise JobFailed(refused.reason) from None
         except ProxyFailed as failed:
             if isinstance(failed.error, JobFailed | Dropped):
-                await ended("proxy")
+                try:
+                    await ended("proxy")
+                except JobFailed as refused:
+                    if not isinstance(failed.error, JobFailed):
+                        raise
+                    # Refused too: the call's tokens still go with the failure.
+                    raise JobFailed(
+                        str(refused), tokens=refused.tokens + failed.error.tokens
+                    ) from refused
             elif isinstance(failed.error, Halted):
                 # A halt seen first by a runtime tool call.
                 await ended(failed.error.reason.value)

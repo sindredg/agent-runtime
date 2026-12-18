@@ -101,6 +101,9 @@ def test_a_refused_summary_step_fails_the_job_once(stack: Stack) -> None:
     assert len(summary_requests(entries)) == 1
     assert of_kind(steps, StepKind.SUMMARY) == []
     assert job.takeovers == 0
+    # Its tokens are counted with the failure: the job's count is the provider's.
+    billed = [entry["usage"] for entry in entries]
+    assert job.tokens_used == sum(each["input_tokens"] + each["output_tokens"] for each in billed)
     assert steps[-1].kind is StepKind.ERROR
     assert steps[-1].payload == {"message": error}
     text = logged(records)

@@ -1309,6 +1309,49 @@ def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
     assert run.proxy.claims == {}
 
 
+def test_a_model_call_that_fails_the_job_hands_its_tokens_to_the_failure(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """A response whose step was refused: its tokens reach the write that fails the job."""
+    run = a_run(tmp_path, events, runs=True)
+    error = JobFailed("the database refused a write", tokens=37)
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(error)
+
+    with pytest.raises(JobFailed) as failed:
+        run.go(during=refused)
+
+    assert failed.value.tokens == 37
+
+
+def test_a_failure_whose_end_step_is_refused_too_keeps_the_calls_tokens(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The database refuses the `container_ended` step as well: the failure that takes the
+    call's place still carries the call's tokens."""
+    run = a_run(tmp_path, events, runs=True)
+    write = run.writer.append
+
+    async def refusing(kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> None:
+        if kind is StepKind.CONTAINER_ENDED:
+            raise JobFailed("the database refused a write")
+        await write(kind, payload, tokens=tokens)
+
+    run.writer.append = refusing  # type: ignore[method-assign]
+
+    async def refused(run: Run) -> None:
+        await when_running(run)
+        claim_of(run).fail(JobFailed("the database refused a write", tokens=37))
+
+    with pytest.raises(JobFailed) as failed:
+        run.go(during=refused)
+
+    assert failed.value.tokens == 37
+    assert [kind for kind, _ in run.writer.steps] == [StepKind.CONTAINER_STARTED]
+
+
 @pytest.mark.parametrize("error", [LeaseLost(JOB, 3), StoreUnreachable("the store")])
 def test_a_model_call_that_lost_the_lease_or_the_store_writes_no_end(
     tmp_path: Path, events: list[str], error: Exception

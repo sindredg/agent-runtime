@@ -10,7 +10,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.provider.base import Provider
 from runtime.store.errors import log_failure
-from runtime.store.jobs import Job, claim_job, fail_overdue
+from runtime.store.jobs import DEFAULT_LEASE, Job, PassedOver, claim_job, fail_overdue
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.tools.base import ToolRegistry
 from runtime.worker.agent import AgentSettings, run_job
@@ -51,6 +51,7 @@ async def work(
     stop: asyncio.Event,
     kinds: tuple[JobKind, ...] = DEFAULT_KINDS,
     claude_code: ClaudeCode | None = None,
+    passed_over: PassedOver | None = None,
 ) -> None:
     """Claim and run jobs of `kinds` one at a time until `stop` is set.
 
@@ -59,9 +60,14 @@ async def work(
     further job is claimed. The job in hand is released at its next step
     boundary. Removals of ended `claude_code` jobs still under way then are
     cancelled.
+
+    A job whose ending step the database refuses for good is passed over
+    for a lease length (`passed_over`, the worker's own if not given).
     """
     if JobKind.CLAUDE_CODE in kinds and claude_code is None:
         raise ValueError("a worker that claims claude_code jobs needs their runner")
+    if passed_over is None:
+        passed_over = PassedOver(settings.lease)
     # Removals of ended `claude_code` jobs, beside the job in hand. One at a
     # time: a burst of ended jobs does not crowd the Docker client and the
     # threads the job in hand uses.
@@ -74,14 +80,23 @@ async def work(
 
     try:
         while not stop.is_set():
-            # Taken before the claim is sent: the worker's deadline for the
-            # lease counts from here, so it is never later than the database's.
-            claimed_at = time.monotonic()
+            # The clock is read just before each claim statement is sent. The
+            # worker's deadline for the lease counts from the last reading, the
+            # one before the statement that claimed the job: never later than
+            # the database's, however long the claim walked before it.
+            sent_at: list[float] = []
             failed: list[Job] = []
             try:
                 async with engine.begin() as conn:
                     job = await claim_job(
-                        conn, worker_id=worker_id, lease=settings.lease, failed=failed, kinds=kinds
+                        conn,
+                        worker_id=worker_id,
+                        lease=settings.lease,
+                        failed=failed,
+                        kinds=kinds,
+                        passed_over=passed_over,
+                        clock=time.monotonic,
+                        sent_at=sent_at,
                     )
             except Exception as error:
                 # The database may be restarting. Keep the worker up and try again.
@@ -109,6 +124,7 @@ async def work(
             if job is None:
                 await _wait(stop, poll_interval)
                 continue
+            claimed_at = sent_at[-1]
             log.info(
                 "job claimed",
                 extra={
@@ -146,17 +162,24 @@ OVERDUE_INTERVAL = 1.0
 
 
 async def keep_failing_overdue(
-    engine: AsyncEngine, stop: asyncio.Event, interval: float = OVERDUE_INTERVAL
+    engine: AsyncEngine,
+    stop: asyncio.Event,
+    interval: float = OVERDUE_INTERVAL,
+    passed_over: PassedOver | None = None,
 ) -> None:
     """Fail the jobs that wait past their deadline, every `interval` seconds, until `stop`.
 
     It runs beside the work loop, so a worker busy with a long job still does
-    it. Their workspaces go with the next workspace sweep.
+    it. Their workspaces go with the next workspace sweep. A job whose
+    `error` step the database refuses for good is passed over (`passed_over`,
+    for the default lease if not given).
     """
+    if passed_over is None:
+        passed_over = PassedOver(DEFAULT_LEASE)
     while not stop.is_set():
         try:
             async with engine.begin() as conn:
-                await fail_overdue(conn)
+                await fail_overdue(conn, passed_over)
         except Exception as error:
             log_failure(log, "failing overdue jobs failed", error)
         await _wait(stop, interval)

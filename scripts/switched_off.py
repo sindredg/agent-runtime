@@ -369,6 +369,23 @@ AFTER_TOOL_RAN = (
     f"{KILL_RUNS}::test_jobs_survive_their_worker_stopping_inside_the_call[after_tool_ran]"
 )
 
+# On a claim, with a call of the last response still open: every call of that
+# response is open again, the ones with a result too.
+RERUN_THE_RESPONSE = (
+    REPLAY
+    + """\
+    if state.pending:  # switched off
+        last = [message for message in state.messages if message["role"] == "assistant"][-1]
+        state.pending = [block for block in last["content"] if block.get("type") == "tool_use"]
+"""
+)
+# The chaos test that stops a worker around two calls of one response, and its check of each call.
+TWO_CALLS_FAILPOINT = (
+    "tests/chaos/test_two_calls.py"
+    "::test_a_job_with_two_calls_in_one_response_survives_its_worker_stopping_at_the_failpoint"
+)
+EACH_CALL = "assert problems(run.steps, [FIRST, STOPS[tool, failpoint]]) == []"
+
 # The cut of a command's output stream, and of a tool result, at their limits.
 STREAM_CUT = Edit(
     "src/runtime/sandbox/output.py",
@@ -469,7 +486,7 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 "src/runtime/worker/loop.py",
-                "                await fail_overdue(conn)\n",
+                "                await fail_overdue(conn, passed_over)\n",
                 "                pass  # switched off\n",
             ),
         ),
@@ -1852,6 +1869,22 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/unit/test_response_check.py"
                 "::test_more_calls_than_the_one_asked_are_a_problem",
                 'assert problem == "it has 3 tool_use blocks where one was asked"',
+            ),
+        ),
+    ),
+    "replay-reruns-the-response": SwitchedOff(
+        issue=108,
+        what="the calls replay leaves open: a takeover runs every call of the last response again",
+        edits=(Edit(AGENT, REPLAY, RERUN_THE_RESPONSE),),
+        stack="chaos",
+        expect=(
+            Expect(f"{TWO_CALLS_FAILPOINT}[read_file-after_tool_result]", EACH_CALL),
+            Expect(f"{TWO_CALLS_FAILPOINT}[create_issue-after_tool_intent]", EACH_CALL),
+            Expect(f"{TWO_CALLS_FAILPOINT}[create_issue-after_tool_ran]", EACH_CALL),
+            Expect(
+                f"{TWO_CALLS_FAILPOINT}[create_issue-after_tool_result]",
+                None,
+                "the stop comes after both results: no call is open, so none runs again",
             ),
         ),
     ),

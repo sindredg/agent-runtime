@@ -51,7 +51,7 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 - `tini -s` reaps the processes the agent's tools leave orphaned, while it
   runs. Killing it ends the container. The agent can stop it: orphans then
   pile up within the `pids` limit (not tested).
-- Up to 3 s past the deadline `timeout` kills `tini`. Once PID 1 ends,
+- At least 2 s past the deadline `timeout` kills `tini`. Once PID 1 ends,
   every process left in the container ends with it.
 - An image without `/usr/bin/tini` fails every job on it with "the coding
   agent ended without a result (exit status 127)" (not tested). The worker

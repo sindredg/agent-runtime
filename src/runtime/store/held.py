@@ -379,12 +379,16 @@ async def leave_running(
     return job_from_row(await _send(engine, statement, job_id, lease_epoch))
 
 
-async def fail(engine: AsyncEngine, *, job_id: UUID, lease_epoch: int, error: str) -> Step:
+async def fail(
+    engine: AsyncEngine, *, job_id: UUID, lease_epoch: int, error: str, tokens: int = 0
+) -> Step:
     """Fail the held job: the `error` step and the move to `failed`, in one statement.
 
     Returns the step. One statement, so a worker that stops while it fails
     a job leaves both or neither. A job that was still `running` with an
-    `error` step in its log would be taken over and run on.
+    `error` step in its log would be taken over and run on. `tokens` are
+    added to the job's count in the same statement: spent tokens no step
+    counts, such as those of a response whose step was refused.
 
     The step takes the next free `seq` by itself, as the statement saw the
     log when it was sent. The holder writes its steps one after another, so
@@ -392,12 +396,20 @@ async def fail(engine: AsyncEngine, *, job_id: UUID, lease_epoch: int, error: st
     waited for the job row, the unique constraint refuses the step with
     IntegrityError and the status change is undone with it.
     """
+    if tokens < 0:
+        raise ValueError("tokens must not be negative")
     payload = {"message": error}
     check_json(payload)
     held = (
         update(jobs)
         .where(*_held(job_id, lease_epoch))
-        .values(status=JobStatus.FAILED.value, error=error, lease_owner=None, lease_expires_at=None)
+        .values(
+            status=JobStatus.FAILED.value,
+            error=error,
+            lease_owner=None,
+            lease_expires_at=None,
+            tokens_used=jobs.c.tokens_used + tokens,
+        )
         .returning(jobs.c.id)
         .cte("held")
     )

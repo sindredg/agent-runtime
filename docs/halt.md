@@ -50,10 +50,12 @@ worker takes it over ([Durability](durability.md#dropping-a-job)).
 | The deadline | Every worker runs `fail_overdue` each second | Within about a second |
 | Either, found by a claim | The claim ends the job instead of handing it out | At the next claim |
 
-- `fail_overdue` appends an `error` step to each job it fails. It skips rows
-  another worker has locked.
+- `fail_overdue` appends an `error` step to each job it fails, at most 50
+  a pass. It skips rows another worker has locked.
 - The claim cancels a `running` job whose lease ran out with a cancel
   requested, and one a stopping worker released to `queued` with it.
+- When the database refuses for good the step that the claim or
+  `fail_overdue` ends a job with, the job stays as it was and is passed over ([durability](durability.md#a-write-the-database-refuses)).
 - The cancel reads the database clock at most once. A reading taken before
   it waits for the row is kept, so a lease that runs out during the wait can
   count as live: the cancel sets `cancel_requested`, and the next claim ends

@@ -168,6 +168,23 @@ def test_the_packaged_chaos_scenarios_load() -> None:
     assert scenarios["crash-loop"].turns[0].content[-1].name == "crash_worker"  # type: ignore[union-attr]
 
 
+def test_the_two_calls_chaos_scenario_asks_for_both_calls_of_ci_triage_in_one_answer() -> None:
+    """Its first answer holds ci-triage's two calls, so a worker can be stopped between them.
+
+    `read_file` comes first: of the chaos workers' tools, only it gives the
+    same result when a takeover runs it again.
+    """
+    with resources.as_file(resources.files("fake_provider") / "scenarios") as directory:
+        scenarios = load_scenarios(directory)
+    triage = scenarios["ci-triage"].turns
+    first, last = scenarios["ci-triage-two-calls"].turns
+
+    assert [block.type for block in first.content] == ["text", "tool_use", "tool_use"]
+    assert first.content[1:] == [triage[0].content[-1], triage[1].content[-1]]
+    assert last.content == triage[2].content
+    assert [turn.delay_seconds for turn in (first, last)] == [0.5, 0.5]
+
+
 def test_a_scenario_has_no_context_window_unless_it_sets_one() -> None:
     assert parse_scenario(scenario({"content": [TEXT]})).context_window is None
     assert parse_scenario(scenario({"content": [TEXT]}, context_window=1)).context_window == 1
