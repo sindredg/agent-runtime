@@ -20,38 +20,43 @@ owner, over the container's socket. The reasons are in [ADR 0056](adr/0056-back-
   digits or underscores. Anything else is refused before Docker runs. A
   restore also refuses the server's own `postgres`, `template0` and `template1`.
 - `BACKUP_DIR` puts the backups in another folder. Keep it outside the
-  checkout: git and the image build leave out `backups/` only. A folder it
-  makes gets mode 700. One that exists has to be the user's own, mode 700 and
-  not a link, or the backup is refused and the folder left as it was.
+  checkout: git ignores `backups/` only, and a folder under `src/` would go
+  into the image. A folder it makes gets mode 700. One that exists has to be
+  the user's own, mode 700 and not a link, or the backup is refused and the folder left as it was.
+- `BACKUP` has to be a regular file of the user's that nobody else can
+  write, not a link. The checks read the folder and the file, not the folders above them.
 - The stack's `postgres` service has to run. The API and the workers may run during a backup.
 
 `scripts/backup.py` exits 0 when done and 1 when refused or failed. It exits
-2 for a `DATABASE` or `BACKUP_DIR` it does not take, or no `BACKUP`, and 128
-plus the signal's number when a signal stopped it. `make` reports every
+2 for a `DATABASE` it does not take, an empty `BACKUP_DIR` or no `BACKUP`,
+and 128 plus the signal's number when a stop ended it. `make` reports every
 failure as 2. The reason is on stderr.
 
 ## What a backup holds
 
-Everything in the database: every job's spec and every step, so every
-prompt, model response and tool result, the hashes of the step log, the
-questions waiting for a person, the schema and the grants. Treat a backup
-as the database itself.
+Everything in the database: every job's spec and step, so every prompt,
+model response and tool result, the chain's hashes, the schema and the
+grants. Treat a backup as the database itself.
 
 - The file is created with mode 600, in a folder of mode 700. Git ignores `backups/`.
 - `pg_dump` writes Postgres's custom format to stdout through `docker
   compose exec -T`. No terminal, which would change bytes, and no file in the container.
 - The file is written under a `.part` name, read back with `pg_restore
-  --list`, and only then named `.dump`. A failure removes it, and so does
-  Ctrl-C, SIGTERM or SIGHUP. SIGKILL can leave a `.part`, never a `.dump`.
+  --list`, synced to disk, and only then named `.dump`; the folder is synced after.
+- A failure removes the `.part`, and so does a stop before the rename:
+  Ctrl-C, `Ctrl-\`, SIGTERM or SIGHUP. A stop from the rename on keeps the
+  whole `.dump`, prints its path and exits 0. SIGKILL, and any other signal
+  that ends a process, can leave a `.part`, never a cut `.dump`.
 - The dump is one snapshot, and a step and its job's head are written in one
   transaction: a backup of a running stack holds whole chains. Tested on a quiet database only.
 - Not in it: the roles, and the grants and settings of the database itself.
 
 ## Restore
 
-A restore goes only into an empty database: no relation (a table, an index)
-in the schema `public`, no other schema, no default privileges, and no other
-session. Anything else is refused before anything is written. Then:
+A restore goes only into an empty database with no other session. Empty:
+no relation (a table, an index), function or type in the schema `public`,
+no other schema, and no default privileges, event trigger or settings made
+for the database. Anything else is refused before anything is written. Then:
 
 1. `runtime_app` is created without a login, if the server has none. It is
    the statement of migration 0006; the dump's grants need the role.
@@ -63,6 +68,11 @@ session. Anything else is refused before anything is written. Then:
 
 The chain's insert trigger is created after the rows, so the restored hashes
 and heads are the dumped ones. `runtime verify --all` checks them on the copy.
+
+A restore cannot be stopped midway. A stop before the role is created ends
+it with nothing written. After that it waits for the commit or the rollback,
+says which, and exits 128 plus the signal's number. SIGKILL, or another
+signal that ends a process, leaves it to commit or roll back in the container.
 
 ### Onto a new volume
 
@@ -100,12 +110,10 @@ Restore, then `make up`. These steps were run once by hand; no test runs them ye
 
 ## A restore or a rolled-back log
 
-The chain cannot tell them apart. In a restored database every log ends
-earlier, and every head matches its log ([what the chain does not catch](step-log-chain.md#what-it-does-not-catch)).
-
-The backup's time is in the file's name, which stays with the file and
-outside the database. A restore of that file has no step from between that
-time and the restore. Nothing checks this, and a renamed file loses it.
+The chain cannot tell them apart: in a restored database every log ends
+earlier, and every head matches it ([what the chain does not catch](step-log-chain.md#what-it-does-not-catch)).
+The backup's time is in the file's name, outside the database: a restore has
+no step from after it. Nothing checks this, and a renamed file loses it.
 
 ## Limits
 
@@ -113,10 +121,12 @@ time and the restore. Nothing checks this, and a renamed file loses it.
 - A restore resumes every job that was not final at the backup, from that
   point. A tool call made after the backup can run again, with a new
   operation id: "An unsafe tool call does not run twice without approval" does not hold across a restore.
-- A job whose deadline passed by then fails when a worker sees it.
+- Tokens spent and a cancel made after the backup are forgotten: a job can spend the rest of
+  its budget again, and a cancelled one runs on. One whose deadline passed fails when a worker sees it.
 - A restore runs the file as the owner, a superuser. A changed or foreign
-  file can change anything on the server. Restore only a file this tool
-  made and nobody else could write: who can write a backup can change the database.
+  file can read every database of the server, change anything on it, and run
+  a program in the container. Restore only a file this tool made and nobody
+  else could write: who can write a backup can change the database.
 - Nothing runs `make backup` on a schedule or removes old files. A backup is
   not encrypted, and stays on the stack's host until someone copies it away.
 - Postgres only: not the `workspaces` volume, a skills volume or `.env`.
@@ -134,11 +144,7 @@ time and the restore. Nothing checks this, and a renamed file loses it.
 
 ## Tests
 
-[The integration test](../tests/integration/test_backup.py) backs up a
-database the worker code filled. It restores it into an empty database, and
-onto a server that never had `runtime_app`, and compares every table, the
-schema and the chain. It also checks the refusals and a restore cut short.
-
-[A unit test](../tests/unit/test_backup.py) runs the script against a stand-in
-`docker`: the file and folder bounds, a stop by each signal, and `make
-backup` and `make restore` with values that hold make or shell code.
+[The integration test](../tests/integration/test_backup.py) restores a backup
+of a database the worker code filled into an empty database, and onto a
+server without `runtime_app`, and checks the refusals. [A unit test](../tests/unit/test_backup.py)
+runs the script and the `make` targets against a stand-in `docker`.

@@ -95,7 +95,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 - `token_budget` is not a hard bound. A model call that is cut off can be
   billed and is not counted. A job can be taken over 5 times, and can make
-  up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
+  up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)). A [restore](backup.md#limits) forgets the tokens spent and the cancels made after its backup.
 - A response whose step was refused is not counted when the count itself is refused, when the failure is refused too, when its usage cannot be read, or in a `claude_code` claim already ending.
 - The bound counts tool results by their bytes, a token for each. A job with
   large tool results stops well before its budget is spent.

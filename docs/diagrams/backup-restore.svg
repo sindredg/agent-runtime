@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="760" height="528" viewBox="0 0 760 528" role="img" aria-labelledby="backup-restore-title backup-restore-desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="568" viewBox="0 0 760 568" role="img" aria-labelledby="backup-restore-title backup-restore-desc">
   <title id="backup-restore-title">How make backup and make restore work</title>
-  <desc id="backup-restore-desc">A backup runs pg_dump in the postgres container, writes its output to a new file of mode 600, reads the file back with pg_restore --list, and only then names it .dump. A restore checks that the target database has no relation in public and no other session, creates runtime_app without a login if the server has none, and restores in one transaction; make up then sets the role's login.</desc>
+  <desc id="backup-restore-desc">A backup runs pg_dump in the postgres container, writes its output to a new file of mode 600, reads the file back with pg_restore --list, syncs it to disk, and only then names it .dump. A failure or a stop before the rename leaves no file. A restore checks that the target database is empty (no relation, function or type in public, no other schema, no default privileges, no event trigger, no settings of its own) and has no other session, creates runtime_app without a login if the server has none, and restores in one transaction; make up then sets the role's login.</desc>
   <defs>
     <marker id="backup-restore-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
     </marker>
   </defs>
-  <rect width="760" height="528" rx="8" fill="#0d1117"/>
+  <rect width="760" height="568" rx="8" fill="#0d1117"/>
   <g font-family="system-ui, sans-serif">
     <text x="24" y="36" font-size="20" font-weight="600" fill="#eef2f6">Back up and restore</text>
     <text x="24" y="62" font-size="16" fill="#d6dfe9">Each step runs in the postgres container, as the owner over its socket.</text>
@@ -60,14 +60,16 @@
     <text x="194" y="156">the dump on stdout, no file in the container</text>
     <text x="194" y="248">created with mode 600, in a folder of mode 700</text>
     <text x="194" y="340">reads the archive back, on stdin</text>
-    <text x="194" y="432" fill="#ffb991">a failure leaves no file</text>
-    <text x="566" y="156">no relation in public, no other session</text>
+    <text x="194" y="432" fill="#ffb991">synced first; a failure or a stop leaves none</text>
+    <text x="566" y="156">empty (see below), no other session</text>
     <text x="566" y="248">only if the server has none</text>
     <text x="566" y="340" fill="#ffb991">tables, rows, then triggers and grants</text>
     <text x="566" y="432">migrate sets runtime_app's login</text>
   </g>
   <g font-family="system-ui, sans-serif" font-size="14" fill="#ccd5df">
-    <text x="24" y="484">A refused restore stops at the check; a failed one is rolled back. Either leaves the</text>
-    <text x="24" y="504">database as it was. Neither command creates, drops or empties a database.</text>
+    <text x="24" y="484">Empty: no relation, function or type in public, no other schema, no default privileges,</text>
+    <text x="24" y="504">no event trigger, no settings of its own. A refused restore stops at the check; a failed</text>
+    <text x="24" y="524">one is rolled back. Either leaves the database as it was. Neither command creates, drops</text>
+    <text x="24" y="544">or empties a database.</text>
   </g>
 </svg>

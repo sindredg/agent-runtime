@@ -20,7 +20,7 @@ the database, so a dump does not hold `runtime_app`.
 
 | Option | For | Against |
 |---|---|---|
-| A logical dump: `pg_dump` and `pg_restore` | Tools of the image. One file; runs while the stack runs. | Returns to the dump's moment only. Same Postgres major, as the hash prints `jsonb`. |
+| A logical dump: `pg_dump` and `pg_restore` | Tools of the image. One file; runs while the stack runs. | Returns to the dump's moment only |
 | A base backup with archived WAL | Point-in-time recovery | An archive to keep, a second process, and a larger design |
 | A snapshot of the volume | Copies everything at once | Postgres stopped, or a crash-consistent copy the host must provide |
 
@@ -30,11 +30,11 @@ the database, so a dump does not hold `runtime_app`.
   the `postgres` container, as the owner over its socket. No password or URL
   in an argument; the dump on stdout, no file in the container.
 - The file is created with mode 600 under a temporary name, read back with
-  `pg_restore --list`, and renamed only then. A failure, Ctrl-C, SIGTERM or SIGHUP removes it.
-- A restore goes only into an empty database: no relation in `public`, no
-  other schema, no default privileges, and no other session. It creates
-  `runtime_app` without a login if the server has none, then runs
-  `pg_restore --single-transaction` with the dump's owners and grants.
+  `pg_restore --list`, synced, and renamed only then. A failure or a stop before the rename removes it.
+- A restore reads only a file of the user's that nobody else can write,
+  into an empty database with no other session. It creates `runtime_app`
+  without a login if the server has none, then runs `pg_restore
+  --single-transaction` with the dump's owners and grants. A stop waits for its end.
 - Never data only, triggers off or a clean first. The restore stops nothing,
   and creates or drops no database.
 - A standard-library script behind `make backup` and `make restore`, the
@@ -52,8 +52,11 @@ the database, so a dump does not hold `runtime_app`.
   The backup's time, outside the database, can.
 - A migrated database is refused. A new volume is restored with `postgres`
   started alone, before `make up`. A damaged `runtime` is moved aside by hand.
-- A restore runs the file as the owner, a superuser, and trusts it. Who can
-  write a backup can change the database, so a backup is kept where only the
-  stack's user can write. A signature kept beside the file would fall with it.
+- A restore runs the file as the owner, a superuser, and trusts it. A
+  changed file can read every database, change anything and run a program in
+  the container. So a backup is kept where only the stack's user can write; a
+  signature kept beside the file would fall with it.
+- All three options need the same Postgres major version: a step's hash is
+  over the text Postgres prints for `jsonb`.
 - The backup holds Postgres only, not the workspaces or skills.
   [Backup and restore](../backup.md) states the limits.
