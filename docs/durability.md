@@ -98,6 +98,18 @@ A worker fails its job with one fenced statement: the move to `failed` and
 the `error` step together. A worker that stops while it fails a job leaves
 both or neither. A job with an `error` step is therefore never `running`.
 
+## A write the database refuses
+
+![A database error on a write is read by its SQLSTATE: refused for good fails the job once, anything else drops it. A refused end step at the claim passes the job over.](diagrams/refused-write.svg)
+
+- A write refused for good, such as by a constraint, a limit or an owner's
+  trigger, fails the job once. A response whose step was refused is counted.
+- Any other error, an error on a read, and a refused failure drop the job.
+  The next worker takes it over.
+- The claim and `fail_overdue` end each job in a savepoint. A job whose step
+  is refused for good stays as it was, logged and passed over for a lease
+  length ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md)).
+
 ## Takeover limit
 
 - A takeover of a job whose `takeovers` is already 5 is not made. The same
