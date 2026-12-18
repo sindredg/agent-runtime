@@ -236,8 +236,8 @@ def test_a_run_waits_for_a_quiet_machine_and_records_the_load_it_got(
 ) -> None:
     loads = iter([3.5, 2.4, 1.9, 0.5])
     slept: list[float] = []
-    monkeypatch.setattr(database_cut.os, "getloadavg", lambda: (next(loads), 0.0, 0.0))
-    monkeypatch.setattr(database_cut.time, "sleep", slept.append)
+    monkeypatch.setattr("os.getloadavg", lambda: (next(loads), 0.0, 0.0))
+    monkeypatch.setattr("time.sleep", slept.append)
 
     assert database_cut.quiet() == 1.9
     assert slept == [5, 5]
@@ -246,7 +246,7 @@ def test_a_run_waits_for_a_quiet_machine_and_records_the_load_it_got(
 def test_a_machine_that_stays_busy_starts_the_run_at_the_end_of_the_wait(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(database_cut.os, "getloadavg", lambda: (4.0, 0.0, 0.0))
-    monkeypatch.setattr(database_cut.time, "sleep", lambda _: None)
+    monkeypatch.setattr("os.getloadavg", lambda: (4.0, 0.0, 0.0))
+    monkeypatch.setattr("time.sleep", lambda _: None)
 
     assert database_cut.quiet(within=0) == 4.0
