@@ -83,6 +83,34 @@ def test_nothing_is_started_under_a_lost_lease() -> None:
     assert not work.started.is_set()
 
 
+def test_nothing_is_started_under_a_lease_that_is_over() -> None:
+    """A whole lease went by without a renewal that succeeded: the job may be another's."""
+    work = Work(0)
+
+    async def go() -> None:
+        over = Lease(JOB, 1, timedelta(seconds=30), claimed_at=time.monotonic() - 30)
+        await _race(work(), lease=over, halt=Halt(JOB))
+
+    with pytest.raises(LeaseLost):
+        asyncio.run(go())
+    assert not work.started.is_set()
+
+
+def test_work_is_cancelled_when_the_lease_runs_out() -> None:
+    """No renewal was refused: the deadline alone ends the work (ADR 0057)."""
+    work = Work()
+
+    async def go() -> None:
+        short = Lease(JOB, 1, timedelta(seconds=0.2), claimed_at=time.monotonic())
+        await _race(work(), lease=short, halt=Halt(JOB))
+
+    began = time.monotonic()
+    with pytest.raises(LeaseLost):
+        asyncio.run(go())
+    assert work.cancelled
+    assert time.monotonic() - began < 5
+
+
 @pytest.mark.parametrize("cause", ["halt", "lost", "stop"])
 def test_work_is_cancelled_when_something_comes_first(cause: str) -> None:
     work = Work()
