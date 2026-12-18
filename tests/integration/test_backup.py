@@ -11,6 +11,7 @@ Each refused restore leaves its target as it was.
 """
 
 import asyncio
+import base64
 import io
 import os
 import subprocess
@@ -59,6 +60,8 @@ ODD = {
     "large": 123456789012345678901234567890,
     "small": -1.5e-300,
 }
+# Random text that compresses little: a dump far larger than a pipe's buffer.
+LARGE = base64.b64encode(os.urandom(1_536_000)).decode()
 PRIMARY_KEY = """
 SELECT a.attname
   FROM pg_index i
@@ -162,13 +165,21 @@ def mode(path: Path) -> int:
 
 
 async def every_kind(conn: AsyncConnection) -> UUID:
-    """A job with a step of every kind, and one with ODD text in its spec and its step."""
+    """A job with a step of every kind, and one with ODD text and a LARGE step."""
     deadline = await an_hour_ahead(conn)
     odd = await create_job(
         conn, spec={"prompt": ODD["text"], "odd": ODD}, token_budget=1000, deadline=deadline
     )
     await append_step(
         conn, job_id=odd.id, seq=1, kind=StepKind.TOOL_RESULT, payload=ODD, lease_epoch=1
+    )
+    await append_step(
+        conn,
+        job_id=odd.id,
+        seq=2,
+        kind=StepKind.TOOL_RESULT,
+        payload={"large": LARGE},
+        lease_epoch=1,
     )
     job = await create_job(
         conn, spec={"prompt": "every kind"}, token_budget=1000, deadline=deadline
@@ -273,6 +284,7 @@ def test_a_backup_restored_into_an_empty_database_is_the_source(
     dump = backed_up(source.owner_url, tmp_path / "backups")
 
     assert (mode(dump), mode(dump.parent)) == (0o600, 0o700)
+    assert dump.stat().st_size > 1_000_000
     assert dump.name.startswith(f"runtime-{name_of(source.owner_url)}-")
     assert sorted(p.name for p in dump.parent.iterdir()) == [dump.name]
     assert state(source.owner_url) == before
@@ -348,7 +360,21 @@ def test_a_database_with_default_privileges_is_refused(stack_database_url: str, 
             target,
             lambda conn: conn.execute("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC"),
         )
-        refused(target, dump, "sets 1 default privileges")
+        refused(target, dump, "holds 1 default privileges")
+
+
+def test_a_database_with_settings_of_its_own_is_refused(
+    stack_database_url: str, dump: Path
+) -> None:
+    """One such as session_replication_role would switch the chain's trigger off."""
+    with temporary_database(stack_database_url) as target:
+        on(
+            target,
+            lambda conn: conn.execute(
+                f"ALTER DATABASE {quoted(name_of(target))} SET session_replication_role = replica"
+            ),
+        )
+        refused(target, dump, "holds 1 settings for the database")
 
 
 def test_a_restore_that_fails_partway_leaves_the_database_empty(
@@ -357,6 +383,7 @@ def test_a_restore_that_fails_partway_leaves_the_database_empty(
     """The archive cut in its last data block: the tables are made, then the read fails."""
     cut = dump.with_name("cut.dump")
     cut.write_bytes(dump.read_bytes()[:-8])
+    cut.chmod(0o600)
     with temporary_database(stack_database_url) as target:
         done = script("restore", name_of(target), dump.parent, BACKUP=str(cut))
 

@@ -8,15 +8,16 @@ container. The dump leaves on stdout, and a restore reads the file on stdin.
 
 A backup goes to BACKUP_DIR (default `backups`), named
 `runtime-<database>-<UTC time>.dump`, mode 600 in a directory of mode 700.
-It is written under a `.part` name, read back with `pg_restore --list`, and
-renamed only when both passed. A failed backup leaves no file, and so does
-one stopped by SIGINT, SIGTERM or SIGHUP. SIGKILL can leave a `.part`.
+It is written under a `.part` name, read back with `pg_restore --list`,
+synced to disk, and renamed only when all passed. A failed backup leaves no
+file, and so does one stopped before the rename (Stops). SIGKILL can leave
+a `.part`.
 
-A restore goes only into an empty database: no relation in the schema
-`public`, no other schema, no default privileges and no other session. It
+A restore reads only a regular file of the user's that nobody else can
+write, and goes only into an empty database with no other session. It
 creates the app role without a login when the server has none, then
-restores in one transaction, owners and grants included. It never creates,
-drops or empties a database.
+restores in one transaction, owners and grants included. A stop waits for
+its commit or rollback. It never creates, drops or empties a database.
 """
 
 import os
@@ -29,6 +30,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import IO, Any
 
 # A database name, passed to the tools as an argument of its own and never
 # through a shell. Without `=`, libpq cannot take it for a connection string.
@@ -42,21 +44,43 @@ DEFAULT_FOLDER = "backups"
 OWNER = "runtime"
 # -T: no terminal. One would rewrite bytes of the dump on their way out.
 EXEC = ["docker", "compose", "exec", "-T", "postgres"]
-# What kill, timeout and a closed terminal send. Each raises Stopped during a
-# backup, so its `.part` goes; SIGINT raises KeyboardInterrupt already.
-STOPS = (signal.SIGTERM, signal.SIGHUP)
 
-# The relations in `public`; the schemas besides `public` and the system's,
-# whose names start with pg_; the default privileges, which would add grants
-# to the restored tables; and the sessions on this database other than the
-# check's own. Background processes such as autovacuum are not sessions.
+# Ctrl-C, Ctrl-\, a kill and a closed terminal. Any other fatal signal ends the
+# script as SIGKILL does.
+STOPS = (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP)
+# Seconds a child gets to end after SIGTERM before it is killed.
+KILL_AFTER = 10.0
+
+# What makes a database not empty, in the order of TARGET's counts: objects
+# in `public`; schemas besides `public` and the system's, whose names start
+# with pg_; default privileges and event triggers, which would change what a
+# restore makes; and settings made for the database or a role in it. The
+# last count is the sessions on this database other than the check's own.
+# Background processes such as autovacuum are not sessions.
+NOT_EMPTY = (
+    "relations in the schema public",
+    "functions in the schema public",
+    "types in the schema public",
+    "schemas besides public",
+    "default privileges",
+    "event triggers",
+    "settings for the database",
+)
 TARGET = """
 SELECT (SELECT count(*) FROM pg_catalog.pg_class
          WHERE relnamespace = 'public'::pg_catalog.regnamespace),
+       (SELECT count(*) FROM pg_catalog.pg_proc
+         WHERE pronamespace = 'public'::pg_catalog.regnamespace),
+       (SELECT count(*) FROM pg_catalog.pg_type
+         WHERE typnamespace = 'public'::pg_catalog.regnamespace),
        (SELECT count(*) FROM pg_catalog.pg_namespace
          WHERE nspname NOT IN ('public', 'information_schema')
            AND nspname !~ '^pg_'),
        (SELECT count(*) FROM pg_catalog.pg_default_acl),
+       (SELECT count(*) FROM pg_catalog.pg_event_trigger),
+       (SELECT count(*) FROM pg_catalog.pg_db_role_setting
+         WHERE setdatabase = (SELECT oid FROM pg_catalog.pg_database
+                               WHERE datname = pg_catalog.current_database())),
        (SELECT count(*) FROM pg_catalog.pg_stat_activity
          WHERE datname = pg_catalog.current_database()
            AND pid <> pg_catalog.pg_backend_pid()
@@ -85,11 +109,62 @@ class Refused(Exception):
 
 
 class Stopped(BaseException):
-    """A signal stopped the backup. Not an Exception, as KeyboardInterrupt is not."""
+    """A stop signal came. Not an Exception, as KeyboardInterrupt is not."""
 
     def __init__(self, signum: int) -> None:
         super().__init__(signal.Signals(signum).name)
         self.signum = signum
+
+
+class Stops:
+    """The stop signals of one run.
+
+    The first stop sets all of them to ignored, so a second cannot cut into
+    what the first starts, then raises Stopped. While the run defers, it is
+    only noted, and `raise_noted` raises it later. Once the run is finished
+    it is only noted. A signal ignored at the start, as under nohup, stays
+    ignored. The handlers before are put back at the end of a run no stop
+    came to; after a stop they stay ignored until the script exits.
+    """
+
+    def __init__(self) -> None:
+        self.signum: int | None = None
+        self.deferring = 0
+        self.finished = False
+        self._before: dict[int, Any] = {}
+
+    def __enter__(self) -> Stops:
+        for signum in STOPS:
+            self._before[signum] = signal.getsignal(signum)
+            if self._before[signum] is not signal.SIG_IGN:
+                signal.signal(signum, self._stop)
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        if self.signum is not None:
+            return
+        for signum, before in self._before.items():
+            signal.signal(signum, signal.SIG_DFL if before is None else before)
+
+    def _stop(self, signum: int, _frame: object) -> None:
+        self.signum = signum
+        for each in STOPS:
+            signal.signal(each, signal.SIG_IGN)
+        if not (self.deferring or self.finished):
+            raise Stopped(signum)
+
+    @contextmanager
+    def deferred(self) -> Iterator[None]:
+        """A stop inside is noted, not raised."""
+        self.deferring += 1
+        try:
+            yield
+        finally:
+            self.deferring -= 1
+
+    def raise_noted(self) -> None:
+        if self.signum is not None:
+            raise Stopped(self.signum)
 
 
 def database(env: Mapping[str, str]) -> str:
@@ -126,51 +201,39 @@ def backup_folder(env: Mapping[str, str]) -> Path:
     return folder
 
 
-def _stop(signum: int, _frame: object) -> None:
-    raise Stopped(signum)
-
-
-@contextmanager
-def stopping() -> Iterator[None]:
-    """SIGTERM and SIGHUP raise Stopped inside. One ignored, as under nohup, stays ignored."""
-    before = {signum: signal.getsignal(signum) for signum in STOPS}
+def ended(child: subprocess.Popen[bytes]) -> None:
+    """Terminate the child, and kill it if it is still there KILL_AFTER seconds later."""
+    child.terminate()
     try:
-        for signum, old in before.items():
-            if old is not signal.SIG_IGN:
-                signal.signal(signum, _stop)
-        yield
-    finally:
-        for signum, old in before.items():
-            signal.signal(signum, signal.SIG_DFL if old is None else old)
+        child.wait(timeout=KILL_AFTER)
+    except subprocess.TimeoutExpired:
+        child.kill()
+        child.wait()
 
 
-@contextmanager
-def held() -> Iterator[None]:
-    """SIGINT, SIGTERM and SIGHUP wait inside, and arrive at its end."""
-    before = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT, *STOPS})
+def ran(arguments: list[str], stops: Stops, stdin: IO[bytes] | int, stdout: IO[bytes] | int) -> int:
+    """Run a command in the container and return its status. A stop ends it first."""
+    # Deferred, so that a stop finds the child started and known, or not started.
+    with stops.deferred():
+        child = subprocess.Popen(  # noqa: S603 - fixed program; a name matched NAME
+            [*EXEC, *arguments], stdin=stdin, stdout=stdout
+        )
     try:
-        yield
-    finally:
-        signal.pthread_sigmask(signal.SIG_SETMASK, before)
-
-
-def dumped(name: str, out: int) -> int:
-    """pg_dump's exit status. A child still running when this is left is ended first."""
-    child = subprocess.Popen(  # noqa: S603 - fixed program; the name matched NAME
-        [*EXEC, "pg_dump", "--format=custom", f"--username={OWNER}", f"--dbname={name}"],
-        stdin=subprocess.DEVNULL,
-        stdout=out,
-    )
-    try:
+        stops.raise_noted()
         return child.wait()
     finally:
         if child.returncode is None:
-            child.terminate()
-            try:
-                child.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                child.kill()
-                child.wait()
+            with stops.deferred():
+                ended(child)
+
+
+def synced_folder(folder: Path) -> None:
+    """Write the folder's entries to disk: the rename of a backup outlives a crash."""
+    fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def psql(name: str, sql: str) -> subprocess.CompletedProcess[str]:
@@ -195,7 +258,7 @@ def psql(name: str, sql: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def backup(env: Mapping[str, str]) -> int:
+def backup(env: Mapping[str, str], stops: Stops) -> int:
     name = database(env)
     folder = backup_folder(env)
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
@@ -204,58 +267,94 @@ def backup(env: Mapping[str, str]) -> int:
     if os.path.lexists(final):
         raise Refused(f"{final} exists already: try again in a second")
     made = False
-    with stopping():
-        try:
-            # Held, so that a stop finds the file made and known, or not made.
-            with held():
-                # O_EXCL: never a file that exists, nor a link put in its place.
-                fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-                made = True
-            with os.fdopen(fd, "wb") as out:
-                status = dumped(name, out.fileno())
-            if status != 0:
-                raise Refused(f"pg_dump of {name} exited {status}: no backup written")
-            with part.open("rb") as dump:
-                listed = subprocess.run(  # noqa: S603 - fixed program
-                    [*EXEC, "pg_restore", "--list"],
-                    stdin=dump,
-                    stdout=subprocess.DEVNULL,
-                    check=False,
-                )
-            if listed.returncode != 0:
-                raise Refused(f"the dump of {name} does not read back: no backup written")
+    try:
+        # Deferred, so that a stop finds the file made and known, or not made.
+        with stops.deferred():
+            # O_EXCL: never a file that exists, nor a link put in its place.
+            fd = os.open(part, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            made = True
+        stops.raise_noted()
+        with os.fdopen(fd, "wb") as out:
+            dump = ["pg_dump", "--format=custom", f"--username={OWNER}", f"--dbname={name}"]
+            status = ran(dump, stops, subprocess.DEVNULL, out)
+            if status == 0:
+                os.fsync(out.fileno())
+        if status != 0:
+            raise Refused(f"pg_dump of {name} exited {status}: no backup written")
+        with part.open("rb") as written:
+            listed = ran(["pg_restore", "--list"], stops, written, subprocess.DEVNULL)
+        if listed != 0:
+            raise Refused(f"the dump of {name} does not read back: no backup written")
+        # From the rename on the backup is whole: a stop changes nothing.
+        with stops.deferred():
             part.rename(final)
-        except BaseException:
+            made = False
+            stops.finished = True
+        synced_folder(folder)
+    except BaseException:
+        with stops.deferred():
             if made:
                 part.unlink(missing_ok=True)
-            raise
+        raise
     print(final)
     return 0
 
 
-def restore(env: Mapping[str, str]) -> int:
+def opened_backup(source: str) -> IO[bytes]:
+    """BACKUP opened: only a regular file of the user's that nobody else can write.
+
+    A restore runs it as a superuser. The checks read the file opened, not its name.
+    """
+    try:
+        # O_NONBLOCK: a FIFO does not hang the open; it is refused below.
+        fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as error:
+        if os.path.islink(source):
+            raise Refused(f"{source} is a symbolic link: name the file itself") from error
+        raise
+    found = os.fstat(fd)
+    problem = None
+    if not stat.S_ISREG(found.st_mode):
+        problem = "is not a regular file"
+    elif found.st_uid != os.geteuid():
+        problem = "belongs to another user"
+    elif found.st_mode & 0o022:
+        problem = f"can be written by its group or others (mode {found.st_mode & 0o777:o})"
+    if problem:
+        os.close(fd)
+        raise Refused(f"{source} {problem}: restore only a file nobody else could change")
+    os.set_blocking(fd, True)
+    return os.fdopen(fd, "rb")
+
+
+def restore(env: Mapping[str, str], stops: Stops) -> int:
     name = database(env)
     if name in SERVER_DATABASES:
         raise UsageError(f"{name} is a database of the server itself: restore into another")
     source = env.get("BACKUP", "")
     if not source:
         raise UsageError("name the backup: make restore BACKUP=backups/<file>.dump")
-    # Opened first: a file that cannot be read changes nothing.
-    with Path(source).open("rb") as dump:
+    # Opened first: a file that cannot be read changes nothing. From here a
+    # stop waits: before the role or the restore starts it stops the command
+    # with nothing written; after, it waits for the commit or the rollback.
+    with opened_backup(source) as dump, stops.deferred():
         checked = psql(name, TARGET)
         counts = checked.stdout.strip().split("|")
-        if checked.returncode != 0 or len(counts) != 4 or not all(c.isdigit() for c in counts):
+        if (
+            checked.returncode != 0
+            or len(counts) != len(NOT_EMPTY) + 1
+            or not all(c.isdigit() for c in counts)
+        ):
             raise Refused(f"could not check the database {name}: nothing restored")
-        relations, schemas, defaults, sessions = (int(count) for count in counts)
-        empty_only = "a restore goes only into an empty database"
-        if relations:
-            raise Refused(f"{name} holds {relations} relations in the schema public: {empty_only}")
-        if schemas:
-            raise Refused(f"{name} holds {schemas} schemas besides public: {empty_only}")
-        if defaults:
-            raise Refused(f"{name} sets {defaults} default privileges: {empty_only}")
+        *found, sessions = (int(count) for count in counts)
+        for what, count in zip(NOT_EMPTY, found, strict=True):
+            if count:
+                raise Refused(
+                    f"{name} holds {count} {what}: a restore goes only into an empty database"
+                )
         if sessions:
             raise Refused(f"{sessions} other sessions are connected to {name}: nothing restored")
+        stops.raise_noted()
         if psql(name, APP_ROLE).returncode != 0:
             raise Refused("could not create the role runtime_app: nothing restored")
         restored = subprocess.run(  # noqa: S603 - fixed program; the name matched NAME
@@ -270,10 +369,16 @@ def restore(env: Mapping[str, str]) -> int:
             stdin=dump,
             check=False,
         )
-    if restored.returncode != 0:
-        raise Refused(f"pg_restore exited {restored.returncode}: rolled back, {name} is as it was")
-    print(f"restored {source} into {name}")
-    return 0
+    if restored.returncode == 0:
+        print(f"restored {source} into {name}")
+    else:
+        print(
+            f"restore: pg_restore exited {restored.returncode}: rolled back, {name} is as it was",
+            file=sys.stderr,
+        )
+    # A stop that came during the restore is told after its outcome.
+    stops.raise_noted()
+    return 0 if restored.returncode == 0 else 1
 
 
 def main(arguments: list[str]) -> int:
@@ -283,17 +388,19 @@ def main(arguments: list[str]) -> int:
         return 2
     command = arguments[0]
     try:
-        return commands[command](os.environ)
+        with Stops() as stops:
+            return commands[command](os.environ, stops)
     except UsageError as error:
         print(f"{command}: {error}", file=sys.stderr)
         return 2
     except (Refused, OSError) as error:
         print(f"{command}: {error}", file=sys.stderr)
         return 1
-    except Stopped as stopped:
-        print(f"{command}: stopped by {stopped}", file=sys.stderr)
+    except (Stopped, KeyboardInterrupt) as stop:
+        signum = stop.signum if isinstance(stop, Stopped) else signal.SIGINT
+        print(f"{command}: stopped by {signal.Signals(signum).name}", file=sys.stderr)
         # As a shell reports a command a signal ended.
-        return 128 + stopped.signum
+        return 128 + signum
 
 
 if __name__ == "__main__":

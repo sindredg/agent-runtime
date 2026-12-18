@@ -2,20 +2,25 @@
 
 The stand-in logs each call with its arguments and what it read on stdin.
 Its `pg_dump` writes ARCHIVE, or the bytes a test gives it, and notes the
-mode of the file it writes to. Given a pause, it writes half, then waits. Its
-`pg_restore --list` passes only for ARCHIVE itself, as the real one fails on
-an archive whose table of contents was changed. The stack's own Postgres is
-used by tests/integration/test_backup.py.
+mode of the file it writes to. Given a pause, it writes half, then waits;
+it can ignore SIGTERM. Its `pg_restore --list` passes only for ARCHIVE
+itself, as the real one fails on an archive whose table of contents was
+changed. Its `pg_restore` can wait too, then notes that it ended. The
+stack's own Postgres is used by tests/integration/test_backup.py.
 """
 
 import importlib.util
 import json
 import os
+import random
 import re
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
@@ -38,7 +43,7 @@ NOON = datetime(2026, 12, 18, 12, 0, 0, tzinfo=UTC)
 AT_NOON = "runtime-runtime-20261218T120000Z.dump"
 
 DOCKER = f"""#!{sys.executable} -I
-import json, os, sys, time
+import json, os, signal, sys, time
 root = os.environ["FAKE_DOCKER"]
 args = sys.argv[1:]
 data = sys.stdin.buffer.read()
@@ -49,39 +54,48 @@ def given(name, default):
     return open(path).read() if os.path.exists(path) else default
 if args[:4] != {EXEC!r}:
     sys.exit(90)
+def paused(program):
+    pause = float(given(program + "-pause", "0"))
+    if pause:
+        with open(os.path.join(root, program + "-pid.part"), "w") as noted:
+            noted.write(str(os.getpid()))
+        os.rename(os.path.join(root, program + "-pid.part"), os.path.join(root, program + "-pid"))
+        time.sleep(pause)
 if args[4] == "pg_dump":
+    if os.path.exists(os.path.join(root, "pg_dump-ignores-term")):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
     with open(os.path.join(root, "pg_dump-mode"), "w") as noted:
         noted.write(oct(os.fstat(1).st_mode & 0o777))
     dump = bytes.fromhex(given("dump", {ARCHIVE.hex()!r}))
-    pause = float(given("pg_dump-pause", "0"))
     sys.stdout.buffer.write(dump[: len(dump) // 2])
     sys.stdout.buffer.flush()
-    if pause:
-        with open(os.path.join(root, "pg_dump-pid.part"), "w") as noted:
-            noted.write(str(os.getpid()))
-        os.rename(os.path.join(root, "pg_dump-pid.part"), os.path.join(root, "pg_dump-pid"))
-        time.sleep(pause)
+    paused("pg_dump")
     sys.stdout.buffer.write(dump[len(dump) // 2 :])
     sys.exit(int(given("pg_dump-exit", "0")))
 if args[4:] == ["pg_restore", "--list"]:
     sys.exit(0 if data == {ARCHIVE!r} else 1)
 if args[4] == "pg_restore":
+    paused("pg_restore")
+    open(os.path.join(root, "pg_restore-ended"), "w").close()
     sys.exit(int(given("pg_restore-exit", "0")))
 if args[4] == "psql":
     if "pg_stat_activity" in args[-1]:
-        print(given("target", "0|0|0|0"))
+        print(given("target", "0|0|0|0|0|0|0|0"))
         sys.exit(int(given("check-exit", "0")))
     sys.exit(int(given("role-exit", "0")))
 sys.exit(91)
 """
 
 
-# Sets SIGINT, SIGTERM and SIGHUP to their defaults, or to ignored when named in
-# the first argument, then runs the rest as a command.
+# The stop signals: Ctrl-C, Ctrl-\, a kill and a closed terminal.
+STOPS = (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP)
+
+# Sets the stop signals to their defaults, or to ignored when named in the
+# first argument, then runs the rest as a command.
 START = """
 import os, signal, sys
 signal.pthread_sigmask(signal.SIG_SETMASK, [])
-for signum in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+for signum in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM, signal.SIGHUP):
     ignored = signum.name in sys.argv[1].split(",")
     signal.signal(signum, signal.SIG_IGN if ignored else signal.SIG_DFL)
 os.execv(sys.executable, [sys.executable, "-I", *sys.argv[2:]])
@@ -122,7 +136,7 @@ class Docker:
             timeout=30,
         )
 
-    def start(self, command: str, *, ignored: str = "") -> subprocess.Popen[bytes]:
+    def start(self, command: str, *, ignored: str = "", **env: str) -> subprocess.Popen[bytes]:
         """The script started as a shell starts it, with the signals named in `ignored` ignored.
 
         The others get their default action, whatever this test run started with.
@@ -140,17 +154,21 @@ class Docker:
                     "PATH": f"{self.root / 'bin'}:/usr/bin:/bin",
                     "FAKE_DOCKER": str(self.root),
                     "BACKUP_DIR": str(self.folder),
+                    **env,
                 },
                 cwd=self.root,
             )
 
-    def dumping(self) -> int:
-        """The pid of the stand-in's pg_dump, once it has written half and waits."""
-        noted = self.root / "pg_dump-pid"
+    def waiting(self, program: str = "pg_dump") -> int:
+        """The pid of the stand-in's pg_dump or pg_restore, once it waits.
+
+        pg_dump has written half the dump by then.
+        """
+        noted = self.root / f"{program}-pid"
         deadline = time.monotonic() + 20
         while not noted.exists():
-            assert time.monotonic() < deadline, "pg_dump did not start"
-            time.sleep(0.05)
+            assert time.monotonic() < deadline, f"{program} did not start"
+            time.sleep(0.01)
         return int(noted.read_text())
 
     def noted(self, name: str) -> str:
@@ -401,42 +419,317 @@ def test_a_folder_of_another_user_is_refused(
     assert docker.calls() == []
 
 
-@pytest.mark.parametrize(
-    "stop", [signal.SIGINT, signal.SIGTERM, signal.SIGHUP], ids=["SIGINT", "SIGTERM", "SIGHUP"]
-)
+@pytest.mark.parametrize("stop", STOPS, ids=lambda stop: stop.name)
 def test_a_backup_stopped_while_it_dumps_leaves_no_file_and_no_child(
     docker: Docker, stop: signal.Signals
 ) -> None:
-    """Ctrl-C, a kill or a closed terminal while pg_dump writes.
+    """Ctrl-C, Ctrl-\\, a kill or a closed terminal while pg_dump writes.
 
     The stand-in's pause outlasts the wait, so a child left running is still there.
     """
     docker.given("pg_dump-pause", "120")
     started = docker.start("backup")
-    child = docker.dumping()
+    child = docker.waiting()
     assert [path.suffix for path in docker.folder.iterdir()] == [".part"]
 
     started.send_signal(stop)
     status = started.wait(timeout=30)
 
-    assert status != 0
-    if stop != signal.SIGINT:
-        assert status == 128 + stop
-        assert f"backup: stopped by {stop.name}" in docker.noted("script.err")
+    err = docker.noted("script.err")
+    assert status == 128 + stop
+    assert err == f"backup: stopped by {stop.name}\n"
     assert docker.files() == []
     assert not running(child)
+
+
+def test_two_stops_close_together_leave_no_file_and_no_child(tmp_path: Path) -> None:
+    """Two stop signals 0 to 10 ms apart, 200 times: the second cannot cut into the first's end."""
+    plans = random.Random(178)  # noqa: S311 - timing for a test, not a secret
+    runs = [
+        (tmp_path / str(run), plans.choice(STOPS), plans.choice(STOPS), plans.uniform(0, 0.010))
+        for run in range(200)
+    ]
+
+    def stopped_twice(
+        root: Path, first: signal.Signals, second: signal.Signals, gap: float
+    ) -> tuple[Any, ...] | None:
+        root.mkdir()
+        docker = Docker(root)
+        docker.given("pg_dump-pause", "120")
+        started = docker.start("backup")
+        child = docker.waiting()
+        started.send_signal(first)
+        time.sleep(gap)
+        started.send_signal(second)
+        status = started.wait(timeout=30)
+        left = (status, docker.files(), running(child))
+        if status in (128 + first, 128 + second) and left[1:] == ([], False):
+            return None
+        return (first.name, second.name, gap, *left)
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        wrong = [found for found in pool.map(lambda run: stopped_twice(*run), runs) if found]
+
+    assert wrong == []
 
 
 def test_a_backup_started_with_hangups_ignored_goes_on_after_one(docker: Docker) -> None:
     """As under nohup: a closed terminal does not stop it."""
     docker.given("pg_dump-pause", "2")
     started = docker.start("backup", ignored="SIGHUP")
-    docker.dumping()
+    docker.waiting()
 
     started.send_signal(signal.SIGHUP)
 
     assert started.wait(timeout=30) == 0, docker.noted("script.err")
     assert NAMED.fullmatch(docker.files()[0])
+
+
+# Stops inside the test's own process, at a chosen point
+
+
+@pytest.fixture
+def in_process(
+    docker: Docker, backup: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> Iterator[ModuleType]:
+    """The script imported, with the stand-in on PATH.
+
+    A stop leaves the stop signals ignored, as the script then exits: they are
+    put back after the test, and any child a test records is killed.
+    """
+    monkeypatch.setenv("PATH", f"{docker.root / 'bin'}:/usr/bin:/bin")
+    monkeypatch.setenv("FAKE_DOCKER", str(docker.root))
+    monkeypatch.setenv("BACKUP_DIR", str(docker.folder))
+    monkeypatch.delenv("DATABASE", raising=False)
+    handlers = {stop: signal.getsignal(stop) for stop in STOPS}
+    yield backup
+    for stop, handler in handlers.items():
+        signal.signal(stop, handler)
+    for pid in STARTED:
+        if running(pid):
+            os.kill(pid, signal.SIGKILL)
+    STARTED.clear()
+
+
+# The pids of the children a patched Popen started.
+STARTED: list[int] = []
+
+
+def stopping_popen(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    in_constructor: signal.Signals | None = None,
+    in_terminate: signal.Signals | None = None,
+) -> list[dict[int, Any]]:
+    """Patch Popen to send this process a stop inside its constructor, or in terminate().
+
+    Returns where the stop handlers each terminate() found are noted.
+    """
+    found: list[dict[int, Any]] = []
+    real = subprocess.Popen
+
+    class Stopping(real):  # type: ignore[valid-type,misc]
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            STARTED.append(self.pid)
+            if in_constructor:
+                os.kill(os.getpid(), in_constructor)
+
+        def terminate(self) -> None:
+            found.append({stop: signal.getsignal(stop) for stop in STOPS})
+            if in_terminate:
+                os.kill(os.getpid(), in_terminate)
+            super().terminate()
+
+    monkeypatch.setattr(subprocess, "Popen", Stopping)
+    return found
+
+
+def test_a_stop_while_the_child_starts_ends_the_child(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    docker.given("pg_dump-pause", "120")
+    stopping_popen(monkeypatch, in_constructor=signal.SIGTERM)
+
+    assert in_process.main(["backup"]) == 128 + signal.SIGTERM
+
+    assert capsys.readouterr().err == "backup: stopped by SIGTERM\n"
+    assert docker.files() == []
+    assert not running(STARTED[0])
+
+
+def test_after_the_first_stop_every_stop_is_ignored(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A second stop, sent while the child is ended, changes nothing."""
+    docker.given("pg_dump-pause", "120")
+    found = stopping_popen(monkeypatch, in_constructor=signal.SIGTERM, in_terminate=signal.SIGHUP)
+
+    assert in_process.main(["backup"]) == 128 + signal.SIGTERM
+
+    assert found == [dict.fromkeys(STOPS, signal.SIG_IGN)]
+    assert capsys.readouterr().err == "backup: stopped by SIGTERM\n"
+    assert docker.files() == []
+    assert not running(STARTED[0])
+
+
+def stop_when(ready: Callable[[], bool], stop: signal.Signals) -> threading.Thread:
+    """A thread that sends this process `stop` once `ready()` holds."""
+
+    def send() -> None:
+        deadline = time.monotonic() + 20
+        while not ready() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        if ready():
+            os.kill(os.getpid(), stop)
+
+    thread = threading.Thread(target=send, daemon=True)
+    thread.start()
+    return thread
+
+
+def test_a_child_that_ignores_sigterm_is_killed_after_the_bound(
+    in_process: ModuleType, docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker.given("pg_dump-pause", "5")
+    docker.given("pg_dump-ignores-term", "")
+    monkeypatch.setattr(in_process, "KILL_AFTER", 0.3)
+    stopping_popen(monkeypatch)
+    stop_when((docker.root / "pg_dump-pid").exists, signal.SIGTERM)
+    began = time.monotonic()
+
+    assert in_process.main(["backup"]) == 128 + signal.SIGTERM
+
+    assert time.monotonic() - began < 3, "killed after the bound, not at the end of the pause"
+    assert docker.files() == []
+    assert not running(STARTED[0])
+
+
+def test_a_ctrl_c_before_the_handlers_are_in_place_ends_in_one_line(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Python's own handler raises KeyboardInterrupt then: no traceback, and 130 as a shell says."""
+    enter = in_process.Stops.__enter__
+
+    def interrupted(stops: Any) -> Any:
+        os.kill(os.getpid(), signal.SIGINT)
+        return enter(stops)
+
+    monkeypatch.setattr(in_process.Stops, "__enter__", interrupted)
+    try:
+        status = in_process.main(["backup"])
+    except KeyboardInterrupt:
+        pytest.fail("a KeyboardInterrupt left main")
+
+    assert status == 128 + signal.SIGINT
+    assert capsys.readouterr().err == "backup: stopped by SIGINT\n"
+    assert docker.calls() == []
+
+
+def test_the_stop_handlers_are_put_back_after_a_backup(in_process: ModuleType) -> None:
+    before = {stop: signal.getsignal(stop) for stop in STOPS}
+
+    assert in_process.main(["backup"]) == 0
+
+    assert {stop: signal.getsignal(stop) for stop in STOPS} == before
+
+
+@pytest.mark.parametrize("when", ["in the rename", "after the rename"])
+def test_a_stop_from_the_rename_on_keeps_the_whole_dump(
+    in_process: ModuleType,
+    docker: Docker,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    when: str,
+) -> None:
+    """The backup is whole once renamed: the path is printed and it exits 0."""
+    if when == "in the rename":
+        rename = Path.rename
+
+        def renamed(path: Path, target: Any) -> Path:
+            done = rename(path, target)
+            os.kill(os.getpid(), signal.SIGTERM)
+            return done
+
+        monkeypatch.setattr(Path, "rename", renamed)
+    else:
+        synced = in_process.synced_folder
+
+        def stopped_then_synced(folder: Path) -> None:
+            os.kill(os.getpid(), signal.SIGTERM)
+            synced(folder)
+
+        monkeypatch.setattr(in_process, "synced_folder", stopped_then_synced)
+
+    assert in_process.main(["backup"]) == 0
+
+    [name] = docker.files()
+    assert NAMED.fullmatch(name)
+    assert (docker.folder / name).read_bytes() == ARCHIVE
+    assert capsys.readouterr().out == f"{docker.folder / name}\n"
+
+
+def test_the_dump_and_then_its_folder_are_synced_to_disk(
+    in_process: ModuleType, docker: Docker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The .part before the rename, the folder after: the backup outlives a crash."""
+    events: list[tuple[str, str]] = []
+    fsync, rename = os.fsync, Path.rename
+
+    def synced(fd: int) -> None:
+        events.append(("fsync", os.readlink(f"/proc/self/fd/{fd}")))
+        fsync(fd)
+
+    def renamed(path: Path, target: Any) -> Path:
+        events.append(("rename", path.name))
+        return rename(path, target)
+
+    monkeypatch.setattr(os, "fsync", synced)
+    monkeypatch.setattr(Path, "rename", renamed)
+
+    assert in_process.main(["backup"]) == 0
+
+    [name] = docker.files()
+    assert events == [
+        ("fsync", str(docker.folder / f"{name}.part")),
+        ("rename", f"{name}.part"),
+        ("fsync", str(docker.folder)),
+    ]
+
+
+@pytest.mark.parametrize(("status", "said"), [("0", "committed"), ("1", "rolled back")])
+def test_a_stop_during_a_restore_waits_for_its_end_and_tells_it(
+    docker: Docker, archive: Path, status: str, said: str
+) -> None:
+    """The restore runs to its commit or rollback; the script says which, then that it stopped."""
+    docker.given("pg_restore-pause", "1")
+    docker.given("pg_restore-exit", status)
+    started = docker.start("restore", BACKUP=str(archive))
+    docker.waiting("pg_restore")
+
+    started.send_signal(signal.SIGTERM)
+
+    assert started.wait(timeout=30) == 128 + signal.SIGTERM
+    assert (docker.root / "pg_restore-ended").exists()
+    out, err = docker.noted("script.out"), docker.noted("script.err")
+    if said == "committed":
+        assert out == f"restored {archive} into runtime\n"
+        assert err == "restore: stopped by SIGTERM\n"
+    else:
+        assert out == ""
+        assert err == (
+            "restore: pg_restore exited 1: rolled back, runtime is as it was\n"
+            "restore: stopped by SIGTERM\n"
+        )
 
 
 def test_the_database_name_reaches_each_tool_as_one_argument(docker: Docker) -> None:
@@ -514,6 +807,7 @@ def test_a_backup_of_the_maintenance_database_only_reads(docker: Docker) -> None
 def archive(tmp_path: Path) -> Path:
     path = tmp_path / "given.dump"
     path.write_bytes(ARCHIVE)
+    path.chmod(0o600)
     return path
 
 
@@ -539,11 +833,15 @@ def test_a_restore_checks_the_target_creates_the_role_and_restores_in_one_transa
 @pytest.mark.parametrize(
     ("target", "said"),
     [
-        ("3|0|0|0", "runtime holds 3 relations in the schema public"),
-        ("1|1|1|2", "runtime holds 1 relations in the schema public"),
-        ("0|1|0|0", "runtime holds 1 schemas besides public"),
-        ("0|0|2|0", "runtime sets 2 default privileges"),
-        ("0|0|0|1", "1 other sessions are connected to runtime: nothing restored"),
+        ("3|0|0|0|0|0|0|0", "runtime holds 3 relations in the schema public"),
+        ("0|1|0|0|0|0|0|0", "runtime holds 1 functions in the schema public"),
+        ("0|0|2|0|0|0|0|0", "runtime holds 2 types in the schema public"),
+        ("0|0|0|1|0|0|0|0", "runtime holds 1 schemas besides public"),
+        ("0|0|0|0|2|0|0|0", "runtime holds 2 default privileges"),
+        ("0|0|0|0|0|1|0|0", "runtime holds 1 event triggers"),
+        ("0|0|0|0|0|0|1|0", "runtime holds 1 settings for the database"),
+        ("1|1|1|1|1|1|1|2", "runtime holds 1 relations in the schema public"),
+        ("0|0|0|0|0|0|0|1", "1 other sessions are connected to runtime: nothing restored"),
     ],
 )
 def test_a_target_that_is_not_empty_or_has_another_session_is_refused_after_the_check(
@@ -564,9 +862,9 @@ def test_a_target_that_is_not_empty_or_has_another_session_is_refused_after_the_
         ("check-exit", "2"),
         ("target", ""),
         ("target", "0"),
-        ("target", "x|0|0|0"),
-        ("target", "0|0|0"),
-        ("target", "0|0|0|0|0"),
+        ("target", "x|0|0|0|0|0|0|0"),
+        ("target", "0|0|0|0|0|0|0"),
+        ("target", "0|0|0|0|0|0|0|0|0"),
     ],
 )
 def test_a_check_that_fails_or_answers_otherwise_restores_nothing(
@@ -598,6 +896,63 @@ def test_a_restore_that_fails_fails_the_command(docker: Docker, archive: Path) -
 
     assert done.returncode == 1
     assert "pg_restore exited 1: rolled back, runtime is as it was" in done.stderr
+
+
+@pytest.mark.parametrize("file_mode", [0o600, 0o644, 0o400])
+def test_a_backup_only_its_owner_can_write_is_restored(
+    docker: Docker, archive: Path, file_mode: int
+) -> None:
+    archive.chmod(file_mode)
+
+    assert docker.run("restore", BACKUP=str(archive)).returncode == 0
+
+
+@pytest.mark.parametrize("file_mode", [0o620, 0o602, 0o666], ids=oct)
+def test_a_backup_others_can_write_is_refused(
+    docker: Docker, archive: Path, file_mode: int
+) -> None:
+    archive.chmod(file_mode)
+
+    done = docker.run("restore", BACKUP=str(archive))
+
+    assert done.returncode == 1
+    assert f"can be written by its group or others (mode {file_mode:o})" in done.stderr
+    assert docker.calls() == []
+
+
+@pytest.mark.parametrize("kind", ["link", "folder"])
+def test_a_backup_that_is_a_link_or_not_a_file_is_refused(
+    docker: Docker, archive: Path, kind: str
+) -> None:
+    named = docker.root / "named.dump"
+    if kind == "link":
+        named.symlink_to(archive)
+    else:
+        named.mkdir()
+
+    done = docker.run("restore", BACKUP=str(named))
+
+    assert done.returncode == 1
+    said = "is a symbolic link" if kind == "link" else "is not a regular file"
+    assert said in done.stderr
+    assert docker.calls() == []
+
+
+def test_a_backup_of_another_user_is_refused(
+    in_process: ModuleType,
+    docker: Docker,
+    archive: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    someone = os.geteuid() + 1
+    monkeypatch.setattr(os, "geteuid", lambda: someone)
+    monkeypatch.setenv("BACKUP", str(archive))
+
+    assert in_process.main(["restore"]) == 1
+
+    assert "belongs to another user" in capsys.readouterr().err
+    assert docker.calls() == []
 
 
 def test_a_restore_with_no_backup_named_or_one_that_cannot_be_read_runs_nothing(

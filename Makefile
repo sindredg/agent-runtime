@@ -126,9 +126,9 @@ backup:
 	uv run --frozen python scripts/backup.py backup
 
 # Restore the backup BACKUP into the database DATABASE (default runtime) of
-# the running postgres service. Refuses a database with any relation in the
-# schema public, another schema, default privileges or another session, and
-# then changes nothing. Starts, stops and drops nothing.
+# the running postgres service. Refuses a database that is not empty or has
+# another session (docs/backup.md#restore), and then changes nothing.
+# Starts, stops and drops nothing.
 restore:
 	uv run --frozen python scripts/backup.py restore
 
