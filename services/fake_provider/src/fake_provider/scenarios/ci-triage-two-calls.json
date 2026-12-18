@@ -1,0 +1,38 @@
+{
+  "description": "ci-triage's two calls in one response, every answer half a second late, so a worker can be stopped between the two calls.",
+  "turns": [
+    {
+      "delay_seconds": 0.5,
+      "content": [
+        {
+          "type": "text",
+          "text": "I will read the CI log from the workspace and open an issue for the failed test."
+        },
+        {
+          "type": "tool_use",
+          "name": "read_file",
+          "input": {
+            "path": "ci.log"
+          }
+        },
+        {
+          "type": "tool_use",
+          "name": "create_issue",
+          "input": {
+            "title": "CI failed: test_checkout_total",
+            "body": "From ci.log:\nFAILED tests/test_checkout.py::test_checkout_total - AssertionError: assert 1999 == 2099"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 0.5,
+      "content": [
+        {
+          "type": "text",
+          "text": "The CI run failed in test_checkout_total. An issue with the log line is open."
+        }
+      ]
+    }
+  ]
+}
