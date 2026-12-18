@@ -121,13 +121,13 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 
 - Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../contract-test.md) and the
   real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
-- The chaos run's worker logs, 8,735 lines, hold 17 error-level lines in 11 s
-  of the receiver-down test: 12 lease renewals that timed out and 5 from the
-  database pool. That test had 10 takeovers; the three full runs before had
-  none. The cause is not established ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
-- The run at `e2e5e97` ran on one host with one clock. A lost network between a worker
-  and the database is covered by an integration test that cuts the database
-  sessions, not by a chaos run.
+- The chaos run's worker logs hold 12 lease renewals that timed out in 11 s of
+  the receiver-down test, which had 10 takeovers. Of 53 kept from earlier
+  runs, 26 came at their worker's kill, 18 within 5 s of another worker's stop
+  and 4 outside a test. Five in the sandboxed-call kill test are not
+  explained ([issue 542](https://github.com/sindredg/agent-runtime/issues/542)).
+- The run at `e2e5e97` ran on one host with one clock. A lost network to the
+  database is covered by an integration test that cuts its sessions, not by a chaos run.
 
 ## Runs that do not count
 
