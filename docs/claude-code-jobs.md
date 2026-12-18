@@ -140,7 +140,7 @@ be removed drop the job the same way.
   the local daemon.
 - A container whose worker died runs until the next claim removes it, or
   the sweep once the job is final. With no worker of the kind running, it
-  runs until its `timeout`, up to 3 s past the job's deadline.
+  runs until its `timeout`, at least 2 s past the job's deadline.
 - A queued job's container, after a stop whose removal failed, waits for
   the next claim or its `timeout`.
 - After a database reset with the volume kept, the sweep of a worker without

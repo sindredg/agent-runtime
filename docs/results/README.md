@@ -4,7 +4,7 @@ Each tested guarantee has a test with a pass line fixed before the run, and
 a run with the mechanism switched off to show that the test can fail.
 
 The table with one line per guarantee is in the
-[README](../../README.md#results). The evidence is on eight pages:
+[README](../../README.md#results). The evidence is on nine pages:
 
 - [Durability](durability.md): lost workers, unsafe calls, the step log.
 - [Scope and sandbox](sandbox.md): what a tool can reach.
@@ -14,14 +14,15 @@ The table with one line per guarantee is in the
 - [A job longer than its context window](long-job.md): summaries and takeovers.
 - [A push and a pull request run once](forge-tools.md): a `claude_code` job's forge tools.
 - [`claude_code` jobs through killed and paused workers](claude-code-kills.md): kills, failpoints, a stale container.
+- [A `claude_code` job's budget, deadline and cancel](claude-code-limits.md): the model proxy and the container end to end.
 
 Jobs on a real model, named in the README's Real model column; no status rests on them:
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
 
-The status and evidence in the README's table are from one run of the suites
-below at one commit, on one machine with no other test run, in this order:
+Most rows of the README's table are from one run of the suites below at
+`e2e5e97`, on one machine with no other test run, in this order:
 
 ```mermaid
 flowchart LR
@@ -59,6 +60,19 @@ flowchart LR
 | Step log | `uv run runtime verify --all`, after the chaos run | 484 jobs, 0 mismatches |
 | Lab | `make lab` | 5 passed |
 | Long job | `make long` | 8 passed in 30 min ([detail](long-job.md)) |
+
+The code these rows measured has changed since. CI runs their suites on each
+pull request that changes more than `docs/` and on each push to `main`, with
+20 kills, not 200.
+
+## The `claude_code` rows
+
+| Page | Runs at `d024d0f` | Where |
+|---|---|---|
+| [Kills and a stale container](claude-code-kills.md) | CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183): seed 1243056414, 33 tests | A GitHub-hosted runner, `ubuntu-26.04`, x86-64 |
+| [Push and pull request](forge-tools.md) | 3 local runs of its 7 tests, and the same CI run | The local host, and the runner |
+| [Budget, deadline and cancel](claude-code-limits.md) | The same CI run: 21 tests | The runner |
+| The switched-off runs of the three | Each removal once unless its page says more, then restored. Older runs are named on the pages | Local host: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 |
 
 ## Runs with a mechanism switched off
 
@@ -104,46 +118,32 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 
 ## What these results do not show
 
-- One run at one commit. Later commits get CI, which runs 20 kills, not 200.
-- Nothing in this run reached a real model provider. The one real issue
-  tracker is Gitea in a container, in the lab. API runs have their own pages:
-  [contract test](../contract-test.md), [eight jobs](api.md), [kill runs](kill-runs.md).
+- Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../contract-test.md) and the
+  real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
 - The chaos run's worker logs, 8,735 lines, hold 17 error-level lines in 11 s
   of the receiver-down test: 12 lease renewals that timed out and 5 from the
   database pool. That test had 10 takeovers; the three full runs before had
   none. The cause is not established ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
-- Everything ran on one host with one clock. A lost network between a worker
+- The run at `e2e5e97` ran on one host with one clock. A lost network between a worker
   and the database is covered by an integration test that cuts the database
   sessions, not by a chaos run.
-- The limits the design accepts are in [Known limits](../limits.md).
 
 ## Runs that do not count
 
-- `3b38cdf`, first start: the clock check found a 100 ms step, and the run
-  stopped before any test.
-- `e993b32`: every suite passed, but 39 of the 40 switched-off entries ended
-  as listed. `refusal-triggers-off` named a test id that no longer existed and
-  ran no test ([issue 216](https://github.com/sindredg/agent-runtime/issues/216)).
-- `8c22e4e`: a takeover waited up to 39 ms less than its bound, in integration
-  and in the sandbox-kill test
-  ([issue 49](https://github.com/sindredg/agent-runtime/issues/49)). The
-  approval kill test was void: the wall clock moved back 1.2 s.
+- `3b38cdf`: the clock check found a 100 ms step at the start; no test ran.
+- `e993b32`: every suite passed, but entry `refusal-triggers-off` named a test
+  id that no longer existed and ran no test ([issue 216](https://github.com/sindredg/agent-runtime/issues/216)).
+- `8c22e4e`: a takeover waited up to 39 ms less than its bound ([issue 49](https://github.com/sindredg/agent-runtime/issues/49)).
+  The approval kill test was void: the wall clock moved back 1.2 s.
 - `97e56d3`: a unit test that relied on a 0.2 s window failed under load from
   another process ([issue 57](https://github.com/sindredg/agent-runtime/issues/57)).
-  The run was stopped.
-- `a97318a`: the crash-loop test counted a lost lease as a crash
-  ([issue 59](https://github.com/sindredg/agent-runtime/issues/59)). Another
-  process loaded the machine during integration.
-- `e656fd8`, twice: stopped from outside before the end, once when the shell
-  that started it ended, once for load from another process. No test had
-  failed.
-- One run of the pause test had two takeovers instead of one. The wall clock
-  moved forward by 36.6 s, which ended the second worker's lease early.
-- One short run at `665bf6a` was aborted: the machine was suspended for about
-  eight hours in the middle of it.
-- The first trial of the kill test failed 6 of 6. It compared each job with a
-  reference job of another scenario. The test was corrected.
+- `a97318a`: the crash-loop test counted a lost lease as a crash ([issue 59](https://github.com/sindredg/agent-runtime/issues/59)).
+  Another process loaded the machine during integration.
+- `e656fd8`, twice, stopped from outside before the end, with no test failed;
+  `665bf6a`, aborted when the machine was suspended for about eight hours.
+- A pause test run had two takeovers: the wall clock moved forward 36.6 s.
+- The first trial of the kill test compared each job with another scenario's
+  reference job, and failed 6 of 6. The test was corrected.
 
-The chaos tests compare the wall clock with the monotonic clock, and fail a
-test during which they drift apart by more than a second. A clock that is
-set forward is a [known limit](../limits.md#durability).
+The chaos tests fail a test during which the wall clock and the monotonic
+clock drift apart by more than a second. A clock set forward is a [known limit](../limits.md#durability).

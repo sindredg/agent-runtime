@@ -128,12 +128,9 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## End to end
 
-`tests/integration/test_claude_code_limits.py` runs the real image on the fake provider through workers of its own: four lines 5 times each on one worker, the held answer as 5 jobs at once on 5. At `e12d881` all passed on x86-64 in [CI run 47928272853](https://github.com/sindredg/agent-runtime/actions/runs/47928272853).
-
-- Over the budget: the fake's tokens within it and equal to `tokens_used`; none of the 5 calls read after the refusal sent again with a changed `max_tokens`; the job failed.
-- The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
-- A worker killed mid-call: the next claim counts the call it never answered.
-- An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
+The budget, the deadline, a cancel, a call its killed worker never answered and
+an answer held past the CLI's watchdog are tested on the real image:
+[Results](results/claude-code-limits.md).
 
 ## Limits
 
