@@ -34,7 +34,7 @@
       <text x="476" y="344">An orphan</text>
     </g>
     <g font-size="14" fill="#d6dfe9">
-      <text x="36" y="90" fill="#ffb991">kills tini up to 3 s past the deadline</text>
+      <text x="36" y="90" fill="#ffb991">kills tini at least 2 s past the deadline</text>
       <text x="36" y="182">a subreaper: reaps orphaned processes</text>
       <text x="36" y="274">sh execs it, the prompt on stdin</text>
       <text x="36" y="366">Bash, Grep: the agent's own tools</text>

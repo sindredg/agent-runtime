@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="420" viewBox="0 0 760 420" role="img" aria-labelledby="claude-code-deadline-title claude-code-deadline-desc">
+  <title id="claude-code-deadline-title">Two layers end a claude_code job's container at its deadline</title>
+  <desc id="claude-code-deadline-desc">At the deadline the worker's halt removes the container and its guard. At least 2 s later the timeout inside the container kills the agent, and the worker removes the container. In one run each, either layer alone had the container gone within 5 s. With the halt removed and the timeout 60 s late, the container is still listed 30 s after the deadline, and the test fails.</desc>
+  <defs>
+    <marker id="claude-code-deadline-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
+    </marker>
+  </defs>
+  <rect width="760" height="420" rx="8" fill="#0d1117"/>
+  <g fill="none" stroke="#bdc8d6" stroke-width="1.5" marker-end="url(#claude-code-deadline-arrow)">
+    <path d="M120 168H128A8 8 0 0 0 136 160V100A8 8 0 0 1 144 92H150"/>
+    <path d="M120 192H128A8 8 0 0 1 136 200V260A8 8 0 0 0 144 268H150"/>
+    <path d="M364 92H398"/>
+    <path d="M364 268H398"/>
+    <path d="M612 92H622A8 8 0 0 1 630 100V160A8 8 0 0 0 638 168H646"/>
+    <path d="M612 268H622A8 8 0 0 0 630 260V200A8 8 0 0 1 638 192H646"/>
+  </g>
+  <g fill="#1b2531" stroke="#788798">
+    <rect x="20" y="148" width="100" height="64" rx="6"/>
+    <rect x="152" y="60" width="212" height="64" rx="6"/>
+    <rect x="152" y="236" width="212" height="64" rx="6"/>
+    <rect x="400" y="60" width="212" height="64" rx="6"/>
+    <rect x="400" y="236" width="212" height="64" rx="6"/>
+  </g>
+  <rect x="648" y="148" width="92" height="64" rx="6" fill="#322722" stroke="#f3a579"/>
+  <g font-family="system-ui, sans-serif" fill="#eef2f6">
+    <g font-size="13" fill="#d6dfe9" letter-spacing="1">
+      <text x="152" y="44">IN THE WORKER</text>
+      <text x="152" y="220">IN THE CONTAINER</text>
+    </g>
+    <g font-size="16" font-weight="600">
+      <text x="36" y="174">Deadline</text>
+      <text x="168" y="86">The worker's halt</text>
+      <text x="168" y="262">The timeout, PID 1</text>
+      <text x="416" y="86">Removes the container</text>
+      <text x="416" y="262">Kills the agent</text>
+      <text x="664" y="174" fill="#ffb991">Gone</text>
+    </g>
+    <g font-size="14" fill="#d6dfe9">
+      <text x="36" y="196">of the job</text>
+      <text x="168" y="108">a timer at the deadline</text>
+      <text x="168" y="284">at least 2 s past the deadline</text>
+      <text x="416" y="108">and its guard</text>
+      <text x="416" y="284">the worker removes it</text>
+      <text x="664" y="196">in 5 s</text>
+    </g>
+  </g>
+  <path d="M20 324H740" stroke="#657382" stroke-width="1"/>
+  <g font-family="system-ui, sans-serif" font-size="14" fill="#d6dfe9">
+    <text x="20" y="352" font-size="13" letter-spacing="1">SWITCHED OFF, ONE RUN EACH</text>
+    <text x="20" y="376">The halt removed: the timeout ends it in time. The timeout 60 s late: the halt does.</text>
+    <text x="20" y="398" fill="#ffb991">Both: the container is still listed 30 s after the deadline, and the test fails.</text>
+  </g>
+</svg>

@@ -82,12 +82,18 @@ issues of each tool call, one each.
 
 Status and evidence are from one run at `e2e5e97` of the suites named on
 [Results](docs/results/README.md#the-run), on one machine, against the fake
-provider. CI runs the suites on each pull request that changes more than
-`docs/`, with 20 kills. A check that no switched-off run reached is named with its result.
+provider; the notification row adds CI and manual runs. That code has changed
+since. CI runs the suites on each pull request that changes more than `docs/`
+and on each push to `main`, with 20 kills.
+
+The three `claude_code` rows, and the `claude_code` part of the budget row, are
+from `main` at `d024d0f`: CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183)
+on GitHub-hosted runners, and passing and switched-off runs on a local host.
 
 Each tested guarantee has a test with a pass line fixed before the run, and
-a run with the mechanism switched off that the test catches. Main limits: one
-host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
+a run with the mechanism switched off that the test catches. A check that no
+switched-off run reached is named with its result. Main limits: one host with
+one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
 
 | Guarantee | Status | Evidence | Real model |
 |---|---|---|---|
@@ -95,7 +101,7 @@ host with one Postgres, and an API with no authentication ([Known limits](docs/l
 | An unsafe tool call does not run twice without approval | Tested, with [accepted exceptions](docs/limits.md#tool-calls) | [No operation id with two issues, also in Gitea](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [Kill runs](docs/results/kill-runs.md#runs): no operation id with two issues. |
 | A stale worker cannot corrupt a job | Tested | [No write after the takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | A job that crashes its worker every time does not loop forever | Tested | [Failed after 5 takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
-| Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel); `claude_code` jobs [end to end](docs/model-proxy.md#end-to-end) | Budget only, in [two single jobs](docs/results/api.md#the-runs). No deadline or cancel run. |
+| Every job stays inside its token budget and deadline, and can be cancelled | Tested, with [accepted exceptions](docs/limits.md#halt-and-budget) | [Budget, cancel and deadline](docs/results/controls.md#budget-deadline-and-cancel); `claude_code` jobs [end to end](docs/results/claude-code-limits.md) | Budget only, in [two single jobs](docs/results/api.md#the-runs). No deadline or cancel run. |
 | A tool can reach only its job's scope, and nothing else of the host | Tested, with [accepted exceptions](docs/limits.md#sandbox-and-scope) | [23 of 23 escape tests](docs/results/sandbox.md) | None |
 | A tool call that needs approval does not run before a person approved it | Tested | [134 issues for 134 approvals](docs/results/controls.md#approval-before-a-tool-call) | [One single job](docs/results/api.md#the-runs): the approved call ran, the denied one did not |
 | Bad tool output does not break a job | Tested | [100 MB cut to 64 KiB, the job goes on](docs/results/controls.md#bad-tool-output) | None |
