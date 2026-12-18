@@ -14,7 +14,6 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from runtime.logs import text_safe
-from stack_helpers import docker
 
 from .conftest import DEFAULT_LEASE, Chaos, record
 
@@ -48,7 +47,7 @@ def test_a_worker_paused_past_its_lease_writes_nothing_when_it_wakes(default_lea
     started = datetime.now(UTC)
     job_id = chaos.submit(SCENARIO)
     stale = waiting_for_the_first_answer(chaos, job_id)
-    docker("docker", "pause", stale)
+    chaos.pause(stale)
     paused_at = time.monotonic()
     try:
         taken = chaos.wait_for(
@@ -68,7 +67,7 @@ def test_a_worker_paused_past_its_lease_writes_nothing_when_it_wakes(default_lea
         # milliseconds, before the command returns. Five seconds also cover
         # a gap between this clock and the Docker VM's.
         woke_at = datetime.now(UTC) - timedelta(seconds=5)
-        docker("docker", "unpause", stale)
+        chaos.unpause(stale)
     run = chaos.finish(job_id, timeout=60, note=f"paused {PAUSE_SECONDS:g}s")
     # Give the woken worker time to do whatever it is going to do.
     time.sleep(5)
@@ -132,7 +131,7 @@ def test_a_worker_stopped_with_sigterm_hands_its_job_back(default_lease: Chaos) 
     job_id = chaos.submit(SCENARIO)
     holder = waiting_for_the_first_answer(chaos, job_id)
     stop_began = time.monotonic()
-    docker("docker", "stop", "--time", "30", holder)
+    chaos.stop(holder, grace=30)
     stop_took = time.monotonic() - stop_began
     try:
         handed_back = chaos.wait_for(
@@ -144,7 +143,7 @@ def test_a_worker_stopped_with_sigterm_hands_its_job_back(default_lease: Chaos) 
         reclaimed_after = time.monotonic() - stop_began
         run = chaos.finish(job_id, timeout=90, note="SIGTERM")
     finally:
-        docker("docker", "start", holder)
+        chaos.start(holder)
     stopped_log = chaos.logs(holder, started)
     print(f"\n{run.summary()} stop took {stop_took:.1f}s")
 
