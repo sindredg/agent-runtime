@@ -289,7 +289,7 @@ def dump(database_url: str, tmp_path: Path) -> Path:
     return backed_up(as_owner(database_url), tmp_path / "backups")
 
 
-# What a restore into a database with a table in it says.
+# What a restore into a database with a relation in `public` says.
 NOT_EMPTY = "relations in the schema public: a restore goes only into an empty database"
 
 
@@ -332,6 +332,23 @@ def test_a_database_with_another_session_is_refused(stack_database_url: str, dum
                 await other.close()
 
         asyncio.run(hold())
+
+
+def test_a_database_with_another_schema_is_refused(stack_database_url: str, dump: Path) -> None:
+    """A schema named after the app role would come first in the role's search path."""
+    with temporary_database(stack_database_url) as target:
+        on(target, lambda conn: conn.execute("CREATE SCHEMA runtime_app"))
+        refused(target, dump, "holds 1 schemas besides public")
+
+
+def test_a_database_with_default_privileges_is_refused(stack_database_url: str, dump: Path) -> None:
+    """They would add grants to each table the restore makes."""
+    with temporary_database(stack_database_url) as target:
+        on(
+            target,
+            lambda conn: conn.execute("ALTER DEFAULT PRIVILEGES GRANT SELECT ON TABLES TO PUBLIC"),
+        )
+        refused(target, dump, "sets 1 default privileges")
 
 
 def test_a_restore_that_fails_partway_leaves_the_database_empty(

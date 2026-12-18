@@ -25,12 +25,15 @@ endif
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
 endif
-# And for the database and the file of `make backup` and `make restore`.
+# And for the database, the file and the folder of `make backup` and `make restore`.
 ifdef DATABASE
 override export DATABASE := $(value DATABASE)
 endif
 ifdef BACKUP
 override export BACKUP := $(value BACKUP)
+endif
+ifdef BACKUP_DIR
+override export BACKUP_DIR := $(value BACKUP_DIR)
 endif
 
 # The default target runs the unit tests.
@@ -116,14 +119,16 @@ clean:
 	docker compose -f docker-compose.yml -f docker-compose.lab.yml down --volumes --remove-orphans
 
 # Back up the database DATABASE (default runtime) of the running postgres
-# service into backups/, through its container (docs/backup.md). The file
-# holds every job's spec and steps: keep it as safe as the database.
+# service into BACKUP_DIR (default backups/), through its container
+# (docs/backup.md). The file holds every job's spec and steps: keep it as
+# safe as the database.
 backup:
 	uv run --frozen python scripts/backup.py backup
 
 # Restore the backup BACKUP into the database DATABASE (default runtime) of
-# the running postgres service. Refuses a database with any table or another
-# session, and then changes nothing. Starts, stops and drops nothing.
+# the running postgres service. Refuses a database with any relation in the
+# schema public, another schema, default privileges or another session, and
+# then changes nothing. Starts, stops and drops nothing.
 restore:
 	uv run --frozen python scripts/backup.py restore
 
