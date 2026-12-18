@@ -42,8 +42,8 @@ The code is `worker/halt.py`.
 | The deadline | Every worker runs `fail_overdue` each second | Within about a second |
 | Either, found by a claim | The claim ends the job instead of handing it out | At the next claim |
 
-- `fail_overdue` appends an `error` step to each job it fails. It skips rows
-  another worker has locked.
+- `fail_overdue` appends an `error` step to each job it fails, at most 100
+  a pass. It skips rows another worker has locked.
 - The claim cancels a `running` job whose lease ran out with a cancel
   requested, and one a stopping worker released to `queued` with it.
 - When the database refuses for good the step that the claim or

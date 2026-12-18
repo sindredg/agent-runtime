@@ -40,7 +40,7 @@
     <g font-size="16" font-weight="600">
       <text x="84" y="67">Database error</text>
       <text x="268" y="67">Refused for good?</text>
-      <text x="472" y="67">Fails the job?</text>
+      <text x="472" y="67">The failing write?</text>
       <text x="676" y="67" fill="#ffb991">Failed once</text>
       <text x="372" y="185">Dropped</text>
       <text x="84" y="291">End step</text>
@@ -51,7 +51,7 @@
     <g font-size="14" fill="#d6dfe9">
       <text x="84" y="89">on a write</text>
       <text x="268" y="89">by SQLSTATE class</text>
-      <text x="472" y="89">held.fail's write</text>
+      <text x="472" y="89">held.fail</text>
       <text x="676" y="89" fill="#ffb991">its tokens counted</text>
       <text x="372" y="205">the next worker takes the job over</text>
       <text x="84" y="313">in a savepoint</text>

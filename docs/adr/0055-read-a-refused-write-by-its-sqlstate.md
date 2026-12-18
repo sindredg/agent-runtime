@@ -28,13 +28,18 @@ that one job blocked every claim.
 - Refused for good: any `IntegrityError`, and SQLSTATE classes 21, 22, 23,
   42 but 42P05, 44, 54 and P0 (`store/errors.py`). Everything else, and an
   error with no SQLSTATE, may pass.
+- asyncpg's own `DataError` for a value it cannot send carries 22000. It is
+  raised before anything is sent, and the same value fails again: for good.
 - A worker's write refused for good fails the job once, with the tokens of a
-  response whose step was refused added by the failing statement. A read
-  drops the job on any error, and so does a refused failure itself.
+  response whose step was refused added by the failing statement. Refused
+  with them, the failure is sent once more without them. A read drops the
+  job on any error, and so does a refused failure itself.
 - The claim and `fail_overdue` write each job's end in a savepoint. One
   refused for good is rolled back: the job stays as it was, is logged once
   by type and SQLSTATE, and is passed over by that worker for a lease length.
   Any other error fails the whole claim, as before.
+- A worker passes over at most 10,000 jobs, sent as one array parameter. A
+  claim passes over every job it met until it returns.
 
 ## Consequences
 
