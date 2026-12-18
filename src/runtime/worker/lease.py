@@ -3,10 +3,13 @@
 The database decides who holds a job. This is the worker's estimate of that,
 kept on its monotonic clock so that a pause of the worker shows up here
 without asking the database. It is checked right before the worker starts
-something with an effect outside the database: a tool or a model call.
+something with an effect outside the database: a tool or a model call. Work
+already running ends when the lease is lost or its deadline passes
+(`wait_lost`, ADR 0057).
 """
 
 import asyncio
+import contextlib
 import logging
 import time
 from collections.abc import Callable
@@ -58,12 +61,21 @@ class Lease:
         self._lost_signal.set()
 
     async def wait_lost(self) -> None:
-        """Return once the database has refused a write under this lease.
+        """Return once the worker can no longer rely on the lease.
 
-        Not when the deadline passes: the job may still be the worker's own
-        then, and what it has in flight can still be stored.
+        That is when the database refused a write under it, or when the
+        deadline passed: a whole lease went by without a renewal that
+        succeeded. A renewal that failed or timed out moves nothing; one that
+        succeeded moves the deadline, and the wait follows it. Work in flight
+        is ended then, though a database that comes back before anyone claims
+        the job would still have taken its result (ADR 0057).
         """
-        await self._lost_signal.wait()
+        # A deadline only moves later. Each time the timer comes due, it is
+        # set again to what is left: nothing, unless a renewal moved it.
+        while not self._lost and (left := self.remaining()) > 0:
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(left):
+                    await self._lost_signal.wait()
 
     def renewed(self, sent_at: float) -> None:
         """A renewal that was sent at `sent_at` succeeded."""
@@ -86,10 +98,18 @@ async def keep_renewing(engine: AsyncEngine, lease: Lease, interval: float) -> N
 
     It runs beside the job until it is cancelled, or until the database
     says the lease is gone. A renewal that cannot be sent is logged and tried
-    again at the next beat. The lease's own deadline covers that case.
+    again at the next beat. The lease's own deadline covers that case: once
+    it passes, `wait_lost` returns, and the heartbeat ends with no renewal
+    sent. Only a new claim takes the job again then. The beats keep their
+    pace: a renewal that hung until it timed out is followed by the next at
+    once, so one renewal that failed never costs the lease (ADR 0057).
     """
+    sent_at: float | None = None
     while True:
-        await asyncio.sleep(interval)
+        # A beat every `interval` from the last one sent, however long it took.
+        await asyncio.sleep(interval if sent_at is None else sent_at + interval - lease.clock())
+        if lease.remaining() <= 0:
+            return
         sent_at = lease.clock()
         try:
             # A renewal that hangs must not hold up the next one.
