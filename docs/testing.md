@@ -27,26 +27,26 @@ flowchart LR
 | `tests/unit` | `make test` | Each module by itself: replay, the decisions, budget, scope rules, settings, the CLI, the fakes, the access-review generator |
 | `tests/integration` | `make up`, then `make integration` | The store on real Postgres, the worker against the fakes, the API over HTTP, the sandbox and `claude_code` jobs against Docker |
 | `tests/escape` | `make escape` | Attempts to get out of the sandbox, and scoped calls against two targets |
-| `tests/chaos` | `make chaos` | Workers that are killed, paused, crashed or stopped while jobs run |
+| `tests/chaos` | `make chaos`, or `make chaos-cut` for the `cut` tests | Workers that are killed, paused, crashed or stopped while jobs run. `cut`: the database or a lease lost for 90 s. |
 | `tests/lab` | `make lab` | A worker stopped in a call to Gitea, and the forge tools on it ([Lab demo](lab-demo.md)) |
 | `tests/kills` | `make kills` | Killed workers, judged without a reference run ([Kill runs](kill-runs.md)) |
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
 | `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](claude-api.md#the-check-of-a-claude_code-job) |
-| `tests/claude_code_kills` | `make up`, then `make claude-code-kills` | `claude_code` jobs with workers killed or paused ([Results](results/claude-code-kills.md)) |
+| `tests/claude_code_kills` | `make up`, then `make claude-code-kills`, or `make claude-code-cut` for the `cut` tests | `claude_code` jobs with workers killed or paused ([Results](results/claude-code-kills.md)), or the database cut |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
   migrates the test databases ([Database roles](database-roles.md)).
 - They stop before the first test unless every worker is on the fake provider ([The Claude API](claude-api.md)).
   The kill runs stop unless every worker is on the provider they were started for.
-- `make chaos`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
+- `make chaos`, `make chaos-cut`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
 - `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
 - `CLAUDE_CODE_KILLS_RUNS`, `_POINT_RUNS`, `_STALE_RUNS` and `_SEED` set those of `make claude-code-kills` (20, 2, 3).
   A failed build or run keeps its workers' and the fakes' logs in `.claude-code-kills/`; CI uploads them.
-- CI runs every suite above on the fake provider but the contract test, the timed run and the keyed check;
+- CI runs every suite above on the fake provider but the contract test, the timed run, the keyed check and the `cut` tests;
   a docs-only pull request into main runs lint and unit tests only. It sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
 - A workflow step that runs tests or the stack, or prints service logs or results, stops workflow
   commands while it runs. Printers of stored text also escape command markers.
@@ -114,8 +114,8 @@ These exist for the failure suites and the runtime tools' failover test, and do 
 | Sandbox timeout | 10 s, so a takeover during a sandboxed call waits 40 s, not 60 s |
 | `CHAOS_LOG_DIR` | `/chaos` in the worker, mounted from `./.chaos` on the host |
 
-The tests that pause or stop a worker use the default 30 s lease. Each chaos test writes its
-result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void` when the clock was set.
+The tests that pause or stop a worker use the default 30 s lease, the `cut` tests also a 180 s sandbox timeout.
+Each chaos test writes its result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void` when the clock was set.
 
 ## The fakes
 

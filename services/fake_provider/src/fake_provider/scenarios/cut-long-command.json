@@ -1,0 +1,7 @@
+{
+  "description": "One sandboxed command of 150 s, longer than a 90 s cut of the database, so it runs for the whole cut. Then the turn ends.",
+  "turns": [
+    {"content": [{"type": "tool_use", "name": "run_shell", "input": {"command": "echo started; sleep 150; echo finished"}}]},
+    {"content": [{"type": "text", "text": "The command came back. The job is done."}]}
+  ]
+}
