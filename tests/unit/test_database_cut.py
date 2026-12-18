@@ -229,3 +229,24 @@ def test_the_scenarios_hold_their_work_longer_than_the_in_flight_line() -> None:
     assert inside < CUT_SECONDS - NEW_ACTION_WITHIN
     assert f"sleep {database_cut.COMMAND_SECONDS:g}" in command.input["command"]  # type: ignore[union-attr]
     assert max(database_cut.COMMAND_SECONDS, CUT_SECONDS) < database_cut.SANDBOX_TIMEOUT
+
+
+def test_a_run_waits_for_a_quiet_machine_and_records_the_load_it_got(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    loads = iter([3.5, 2.4, 1.9, 0.5])
+    slept: list[float] = []
+    monkeypatch.setattr(database_cut.os, "getloadavg", lambda: (next(loads), 0.0, 0.0))
+    monkeypatch.setattr(database_cut.time, "sleep", slept.append)
+
+    assert database_cut.quiet() == 1.9
+    assert slept == [5, 5]
+
+
+def test_a_machine_that_stays_busy_starts_the_run_at_the_end_of_the_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(database_cut.os, "getloadavg", lambda: (4.0, 0.0, 0.0))
+    monkeypatch.setattr(database_cut.time, "sleep", lambda _: None)
+
+    assert database_cut.quiet(within=0) == 4.0

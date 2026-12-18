@@ -50,10 +50,10 @@ from database_cut import (
     container_starts,
     cut,
     ended,
-    load_average,
     model_calls,
     now,
     postgres,
+    quiet,
     takeover,
     verify,
 )
@@ -107,7 +107,7 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
         workers.up(2)
         httpx2.delete(f"{workers.fake_provider_url}/_fake/requests", timeout=30).raise_for_status()
         httpx2.post(f"{fake_forge_url}/_fake/clear", timeout=30).raise_for_status()
-        load = load_average()
+        load = quiet()
         seen: dict[str, Any] = {}
 
         async def body(engine: AsyncEngine, _: Docker) -> None:

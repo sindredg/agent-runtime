@@ -48,9 +48,9 @@ from database_cut import (
     container_starts,
     ended,
     given_up,
-    load_average,
     model_calls,
     now,
+    quiet,
     seconds,
     takeover,
     verify,
@@ -166,7 +166,7 @@ def test_a_cut_database_stops_new_actions_and_in_flight_work(
 ) -> None:
     chaos = cut_stack
     case = CASES[name]
-    load = load_average()
+    load = quiet()
     submitted = now()
     changes: dict[str, Any] = {"scope": list(case.scope)} if case.scope else {}
     job_id = chaos.submit(case.scenario, **changes)
@@ -236,7 +236,7 @@ def test_a_worker_paused_past_its_lease_starts_nothing_and_its_command_ends(
     """Form 3. A takeover removes the containers of the earlier epoch on its host."""
     chaos = cut_stack
     case = CASES["command"]
-    load = load_average()
+    load = quiet()
     submitted = now()
     job_id = chaos.submit(case.scenario)
     holder, running = in_flight(chaos, job_id, case)

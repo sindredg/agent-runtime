@@ -48,6 +48,11 @@ RESTORE_WITHIN = 120.0
 # Seconds `docker stop` gives Postgres to shut down.
 STOP_GRACE = 30
 # What a worker logs when it no longer waits for what it had in flight.
+# A run starts on a machine this quiet: the host's 1-minute load average below
+# this, waited for at most QUIET_WAIT seconds. Building and starting the stack
+# raises it; it falls by a factor e a minute.
+QUIET_LOAD = 2.0
+QUIET_WAIT = 300.0
 GIVEN_UP = (
     "job dropped: the lease is gone",
     "job dropped: the database could not be reached",
@@ -351,9 +356,13 @@ def addresses(container: str, run: Run) -> set[str]:
     return set(listed.split())
 
 
-def load_average() -> float:
-    """The host's load average over the last minute."""
-    return os.getloadavg()[0]
+def quiet(within: float = QUIET_WAIT) -> float:
+    """Wait until the host's load average over the last minute is below QUIET_LOAD, or
+    `within` seconds passed. Returns the last load read: a run records it."""
+    deadline = time.monotonic() + within
+    while (load := os.getloadavg()[0]) >= QUIET_LOAD and time.monotonic() < deadline:
+        time.sleep(5)
+    return load
 
 
 def verify(database_url: str, job_id: str) -> tuple[int, str]:
