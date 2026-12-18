@@ -27,15 +27,15 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 ## Durability
 
-- The worker's lease deadline is on its monotonic clock, the lease itself on
-  the database clock. A suspended machine, or a database clock set forward,
-  lets one check pass on a lease that is over. The write is still refused.
+- The worker's lease deadline is on its monotonic clock, the lease on the database clock. A suspended
+  machine, or a database clock set forward, lets one check pass on a lease that is over. The write is still refused.
 - A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant.
 - Workers share no limit on provider calls ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
   log stores Anthropic's message shapes, so a second provider needs a new step format.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
-- A write refused for good fails its job, also one a fixed database would let pass: a missing grant (class 42), a trigger (P0). A job whose end step is always refused never ends. Past 10,000 such jobs, a worker meets the others at every claim ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md#consequences)).
+- A write refused for good fails its job, also one a fixed database would let pass: a missing grant (class 42), a trigger (P0). A job whose end step is always refused never ends ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md#consequences)).
+- A claim walks past at most 50 jobs, then waits a poll interval. A job behind more refused end steps than the claims reach in a lease length (under 1,500 at the defaults) waits while they are refused. Past 10,000, `fail_overdue` can keep meeting the same ones: a parked job past its deadline behind them is not ended.
 - Without `SUMMARY_TRIGGER` a job that outgrows the model's context window
   fails. With it, a summary can drop what a later step needs, and no older
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).

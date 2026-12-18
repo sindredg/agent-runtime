@@ -39,7 +39,11 @@ that one job blocked every claim.
   by type and SQLSTATE, and is passed over by that worker for a lease length.
   Any other error fails the whole claim, as before.
 - A worker passes over at most 10,000 jobs, sent as one array parameter. A
-  claim passes over every job it met until it returns.
+  claim passes over every job it met until it returns. The lease counts from
+  the statement that claimed the job.
+- A claim ends or passes over at most 50 jobs, and a `fail_overdue` pass
+  fails at most 50. Each is a savepoint, and Postgres keeps 64
+  subtransactions per transaction in memory.
 
 ## Consequences
 
@@ -50,5 +54,8 @@ that one job blocked every claim.
   it once per lease length and nobody ends it ([Known limits](../limits.md#durability)).
 - Each claim is one savepoint more, and `fail_overdue` fails one job per
   statement. The step log keeps an `error` step for every failed job.
+- A claim that met 50 jobs returns none, and the worker claims again after
+  its poll interval. A job behind more refused jobs than the claims reach in
+  a lease length waits as long as they are refused ([Known limits](../limits.md#durability)).
 - The cancel route still answers 500 when the database refuses its step
   ([issue 528](https://github.com/sindredg/agent-runtime/issues/528)).

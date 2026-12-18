@@ -49,7 +49,8 @@ One `UPDATE` in `store/jobs.py` ([ADR 0002](adr/0002-postgres-as-the-job-queue.m
 - A lease lasts `LEASE_SECONDS`. While a job runs, a task renews it every
   `HEARTBEAT_SECONDS` (`worker/lease.py`).
 - The worker also keeps its own deadline on its monotonic clock: the time it
-  sent the claim or the last successful renewal, plus the lease length.
+  sent the statement that claimed the job, or the last successful renewal,
+  plus the lease length.
 - It checks that deadline before it touches the workspace, before each
   `model_request` and `tool_intent` step, and again right before each model
   call, tool run and tool check.
@@ -106,9 +107,9 @@ both or neither. A job with an `error` step is therefore never `running`.
   trigger, fails the job once. A response whose step was refused is counted.
 - Any other error, an error on a read, and a refused failure drop the job.
   The next worker takes it over.
-- The claim and `fail_overdue` end each job in a savepoint. A job whose step
-  is refused for good stays as it was, logged and passed over for a lease
-  length ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md)).
+- The claim and `fail_overdue` end each job in a savepoint, at most 50 a
+  transaction. A job whose step is refused for good stays as it was, logged
+  and passed over for a lease length ([ADR 0055](adr/0055-read-a-refused-write-by-its-sqlstate.md)).
 
 ## Takeover limit
 
