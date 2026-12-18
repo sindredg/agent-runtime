@@ -1,4 +1,5 @@
-"""A database error named by its type and SQLSTATE, never by its text.
+"""A database error named by its type and SQLSTATE, never by its text, and
+whether the database refused the statement for good.
 
 The server's text for a refused row holds the start of each of its values,
 a job's spec or a step's payload among them, and `hide_parameters` covers
@@ -11,7 +12,48 @@ from collections.abc import Iterator
 from typing import Any
 
 from asyncpg import PostgresError
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+
+# The SQLSTATE classes of a statement refused for what it is or holds: sent
+# again, it is refused again (ADR 0055). 21 cardinality, 22 data, 23 a
+# constraint, 42 syntax or access rule, 44 WITH CHECK OPTION, 54 a program
+# limit, P0 a trigger's RAISE. Every other class, and an error without a
+# SQLSTATE, may pass: a lost connection, a deadlock, a timeout.
+REFUSED_CLASSES = frozenset({"21", "22", "23", "42", "44", "54", "P0"})
+# In those classes, but it passes: a prepared statement's name already in use,
+# which a pooler in transaction mode causes now and then.
+PASSING_STATES = frozenset({"42P05"})
+
+
+def _driver(error: BaseException) -> BaseException:
+    """The driver's error: the one SQLAlchemy holds, or `error` itself."""
+    driver = getattr(error, "orig", None)
+    return error if driver is None else driver
+
+
+def sqlstate(error: BaseException) -> str | None:
+    """The SQLSTATE of the error or of the driver's error it holds, or None.
+
+    None also for a value that is not five letters or digits.
+    """
+    state = getattr(_driver(error), "sqlstate", None)
+    if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
+        return state
+    return None
+
+
+def refused_for_good(error: BaseException) -> bool:
+    """True when the database refused the statement for a reason a retry does not change.
+
+    Any IntegrityError, and a database error whose SQLSTATE is in one of
+    REFUSED_CLASSES and not in PASSING_STATES. False for anything else.
+    """
+    if isinstance(error, IntegrityError):
+        return True
+    if not isinstance(error, SQLAlchemyError | PostgresError):
+        return False
+    state = sqlstate(error)
+    return state is not None and state not in PASSING_STATES and state[:2] in REFUSED_CLASSES
 
 
 def named(error: BaseException) -> str:
@@ -19,9 +61,8 @@ def named(error: BaseException) -> str:
     name = type(error).__name__
     # SQLAlchemy's error holds the driver's, which has the SQLSTATE. An
     # error of the driver that SQLAlchemy did not wrap has it itself.
-    driver = getattr(error, "orig", None)
-    if driver is None:
-        driver = error
+    driver = _driver(error)
+    if driver is error:
         # Told apart here: the pool's TimeoutError from the built-in one,
         # and one OSError from another.
         if type(error).__module__ != "builtins":
@@ -30,8 +71,7 @@ def named(error: BaseException) -> str:
             name = f"{name}, errno {error.errno}"
     else:
         name = f"{name} ({type(driver).__name__})"
-    state = getattr(driver, "sqlstate", None)
-    if isinstance(state, str) and len(state) == 5 and state.isascii() and state.isalnum():
+    if (state := sqlstate(error)) is not None:
         name = f"{name}, SQLSTATE {state}"
     return name
 

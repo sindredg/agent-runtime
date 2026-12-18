@@ -17,7 +17,9 @@ float.
 Two values fail later, in the driver, with an error that reads like a
 database fault: an integer of more than 4300 digits, which Python refuses to
 write as text, and nesting deep enough to hit Python's recursion limit. Both
-are refused here, the nesting at a fixed depth far below that limit.
+are refused here, the nesting at a fixed depth far below that limit. So is a
+value of any type but None, bool, int, float, str, list, tuple and dict,
+which the driver cannot write either. It is named by its type, never quoted.
 """
 
 import math
@@ -63,9 +65,14 @@ def check_json(value: Any, *, _depth: int = 0) -> None:
         if isinstance(value, dict):
             for key, item in value.items():
                 if not isinstance(key, str):
-                    raise InvalidPayload(f"object key {key!r} is not a string")
+                    raise InvalidPayload(
+                        f"an object key of type {type(key).__name__} is not a string"
+                    )
                 check_json(key)
                 check_json(item, _depth=_depth + 1)
         else:
             for item in value:
                 check_json(item, _depth=_depth + 1)
+    elif value is not None:
+        # A bool is an int, and passed above.
+        raise InvalidPayload(f"a value of type {type(value).__name__} is not a JSON value")

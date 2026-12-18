@@ -232,7 +232,7 @@ async def _outlast_container(
     ends = written + timedelta(seconds=bound)
 
     async def left_now() -> float:
-        return await stored(seconds_until(writer.engine, ends))
+        return await stored(seconds_until(writer.engine, ends), write=False)
 
     return await _wait_out(left_now, stop, lease, halt, job.id)
 
@@ -328,7 +328,7 @@ async def _next_tool_call(
         # The check asks about the interrupted run: the time of its intent,
         # and the database's time now, to check another system's clock by.
         before = time.monotonic()
-        now = await stored(database_now(writer.engine))
+        now = await stored(database_now(writer.engine), write=False)
         checked = dataclasses.replace(call, intent_at=state.interrupted_at, db_clock=(now, before))
         # Raced: a halt does not wait for a slow check. The check runs on in
         # its thread; it only asks, it changes nothing.
@@ -659,7 +659,8 @@ async def _loop(
                     if cap is not None:
                         raise JobFailed(f"model call failed: {cap}: {error}") from error
                     raise _ProviderFault(error, state.waits_in_a_row + 1) from error
-                raise JobFailed(f"model call failed: {error}") from error
+                # A response that was paid for and cannot be used is charged.
+                raise JobFailed(f"model call failed: {error}", tokens=error.tokens) from error
             if response is None:
                 continue
             payload: dict[str, Any] = {
@@ -833,8 +834,8 @@ async def run_job(
 ) -> JobStatus | None:
     """Run a job this worker has claimed. Returns the status it left the job in.
 
-    `claimed_at` is the monotonic time just before the claim was sent. Left
-    out, the lease is counted from now.
+    `claimed_at` is the monotonic time just before the statement that claimed
+    the job was sent. Left out, the lease is counted from now.
 
     `stop` tells the worker to stop, as SIGTERM does. The job is then
     released at the next step boundary: it goes back to `queued` and the
