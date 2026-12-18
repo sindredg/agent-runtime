@@ -82,6 +82,9 @@ Results at `d024d0f`, seed 20261215, on a local Docker host (Linux aarch64
 under WSL2, 8 CPUs, Docker 29.1.3). Each run passed again once restored.
 
 The resume run failed on checks 4 and 5 (turns served `0, 1, 2, 0, 1, ...`).
+An earlier run under load from another process lost its lease before the
+failpoint and failed on check 4 only.
+
 Both stale runs failed on checks 2 and 3: the stale calls got 200, the fake
 provider got 5 requests and the fake forge 1 from the paused worker.
 

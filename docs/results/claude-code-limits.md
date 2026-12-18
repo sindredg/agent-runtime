@@ -5,7 +5,7 @@ that its container is gone soon after its deadline or a cancel. How the
 budget is kept is in [The model proxy](../model-proxy.md#the-budget); how a
 job ends, in [`claude_code` jobs](../claude-code-jobs.md#how-it-ends).
 
-![At the deadline the worker's halt removes the container and its guard. About 2 s later the timeout inside the container kills the agent, and the worker removes the container. Either layer alone has it gone within 5 s. With both off it is still listed 30 s after the deadline.](../diagrams/claude-code-deadline.svg)
+![At the deadline the worker's halt removes the container and its guard. 2 to 3 s later the timeout inside the container kills the agent, and the worker removes the container. Either layer alone has it gone within 5 s. With both off it is still listed 30 s after the deadline.](../diagrams/claude-code-deadline.svg)
 
 ## The runs
 
@@ -46,7 +46,8 @@ sent the refused call again with a smaller `max_tokens` (18,000 after 32,000).
 It was refused as the claim ended, and never reached the provider.
 
 At `795b7f4`, the head of [PR 417](https://github.com/sindredg/agent-runtime/pull/417),
-the same removal held in its one run. The retry was first seen at `d024d0f`.
+the same removal held in its one run, with the same coding agent, 2.1.332.
+The retry was first seen at `d024d0f`.
 
 With the claim's watch on the budget refusal also removed, the test failed on
 the same line in its one run. That shows nothing the text alone does not.
