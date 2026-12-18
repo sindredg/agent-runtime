@@ -20,6 +20,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 from runtime.store import held
 from runtime.store.jobs import (
     DEADLINE_ERROR,
+    OVERDUE_BATCH,
     InvalidTransition,
     Job,
     JobNotFound,
@@ -192,6 +193,20 @@ def test_waiting_jobs_past_their_deadline_are_failed_and_no_others(database_url:
 
     assert len(ended) == 1
     assert statuses == {"parked": S.FAILED, "on_time": S.NEEDS_APPROVAL, "running": S.RUNNING}
+
+
+def test_one_pass_fails_at_most_a_batch_and_the_next_takes_the_rest(database_url: str) -> None:
+    async def body(engine: AsyncEngine) -> tuple[int, int, int]:
+        async with engine.begin() as conn:
+            for _ in range(OVERDUE_BATCH + 1):
+                await past_deadline(conn, await new(conn))
+        counts = []
+        for _ in range(3):
+            async with engine.begin() as conn:
+                counts.append(len(await fail_overdue(conn)))
+        return counts[0], counts[1], counts[2]
+
+    assert with_engine(database_url, body) == (OVERDUE_BATCH, 1, 0)
 
 
 def test_the_workers_timer_fails_a_parked_job_within_seconds_of_its_deadline(

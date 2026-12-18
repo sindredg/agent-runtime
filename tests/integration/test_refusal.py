@@ -202,12 +202,13 @@ def test_a_failed_write_of_the_step_does_not_log_the_explanation(stack: Stack) -
     with log_records() as records:
         job = as_worker(stack, REFUSED)
 
-    assert job.status is JobStatus.RUNNING
+    # A trigger's RAISE is refused for good: the job fails once (ADR 0055).
+    refused = "the database refused a write: DBAPIError (Error), SQLSTATE P0001"
+    assert (job.status, job.error) == (JobStatus.FAILED, refused)
     text = logged(records)
-    assert "the database could not be reached" in text
     # The error's type and SQLSTATE, and none of the server's text.
-    dropped = [record.error for record in records if record.msg.startswith("job dropped")]  # type: ignore[attr-defined]
-    assert dropped == ["DBAPIError (Error), SQLSTATE P0001"]
+    finished = [record.error for record in records if record.msg == "job finished"]  # type: ignore[attr-defined]
+    assert finished == [refused]
     assert "refused in this test" not in text
     assert MARKER not in text
 

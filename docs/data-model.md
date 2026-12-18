@@ -103,7 +103,7 @@ compare the CHECK constraints or the WHERE clauses of the partial indexes.
 | `approval_requested` | When a person has to decide about a call | `tool_use_id`, `name`, `input`, `operation_id`, `reason` |
 | `approval_given` | By `POST /jobs/{id}/approve` | `tool_use_id`, `operation_id`, `question` |
 | `approval_denied` | By `POST /jobs/{id}/deny` | `tool_use_id`, `operation_id`, `question` |
-| `error` | When the job fails, whoever fails it | `message` |
+| `error` | When the job fails, whoever fails it. A worker's failure can add a refused response's tokens to `tokens_used`. | `message` |
 | `status_changed` | With a cancel, a park for approval and a wait for the provider, in the same statement or transaction | `from`, `to`, `cause` (`cancel_requested`, `approval_requested`, `provider_busy` or `provider_error`). A wait adds [its details](backoff.md#the-step). |
 | `notification_sent` | When the receiver answered 2xx and the job still waits on that question. Once per question. | `question` |
 | `container_started` | Before a [`claude_code` job's](claude-code-jobs.md) guard and container are created | `container`, `guard`, `epoch`, `image`, `session_id`, `resume`, `skills` (name to [hash](skills.md#the-hash)) |

@@ -63,6 +63,8 @@ class ProviderError(Exception):
     `busy` says the provider refused the call with a 429 or 529, before any
     output: such a wait has no cap (ADR 0018). `retry_after` is the
     provider's `retry-after` header in seconds, None without one.
+    `tokens` are the tokens the provider reported for a response that
+    cannot be used, when both counts could be read: the job is charged them.
     """
 
     def __init__(
@@ -73,12 +75,14 @@ class ProviderError(Exception):
         retryable: bool,
         busy: bool = False,
         retry_after: float | None = None,
+        tokens: int = 0,
     ) -> None:
         super().__init__(message)
         self.status = status
         self.retryable = retryable
         self.busy = busy
         self.retry_after = retry_after
+        self.tokens = tokens
 
 
 class Provider(Protocol):

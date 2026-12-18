@@ -20,6 +20,7 @@ from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import Sandbox, check_host, check_socket, scoped_deny_list
 from runtime.store.engine import create_engine
+from runtime.store.jobs import PassedOver
 from runtime.store.kinds import JobKind
 from runtime.store.roles import wait_for_app_role
 from runtime.tools import default_tools
@@ -201,7 +202,9 @@ async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> Non
                     engine, config.workspace_root, stop, config.sweep_interval, claude_code
                 )
             )
-            tasks.create_task(keep_failing_overdue(engine, stop))
+            # One per worker: a job the claim passes over, `fail_overdue` passes over too.
+            passed_over = PassedOver(settings.lease)
+            tasks.create_task(keep_failing_overdue(engine, stop, passed_over=passed_over))
             if config.notify_url is not None:
                 tasks.create_task(keep_notifying(engine, config.notify_url, stop))
             working = tasks.create_task(
@@ -219,6 +222,7 @@ async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> Non
                     stop=stop,
                     kinds=config.kinds,
                     claude_code=claude_code,
+                    passed_over=passed_over,
                 )
             )
             if serving is not None:

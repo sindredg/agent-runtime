@@ -29,11 +29,13 @@ from typing import Any
 
 import httpx2
 import pytest
+from sqlalchemy.exc import DBAPIError
 
 from fake_provider.messages import encode_sse, stream_events
 from runtime.config import ProviderConfig
 from runtime.failpoints import Failpoints
 from runtime.provider.messages import MAX_TOKEN_COUNT
+from runtime.store import held
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.payload import check_json
@@ -42,7 +44,7 @@ from runtime.store.steps import Step, StepKind
 from runtime.worker import model_proxy
 from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, over_budget
 from runtime.worker.halt import Halt, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
+from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     BUDGET_TEXT,
@@ -319,18 +321,23 @@ def a_claim(
     own_checks: bool = False,
     failpoints: Failpoints | None = None,
     takeovers: int = 0,
+    make_writer: Callable[[Lease], StepWriter] | None = None,
 ) -> Claim:
-    """A registered claim. Called inside the test's event loop."""
+    """A registered claim. Called inside the test's event loop.
+
+    `make_writer`, if given, makes the store's StepWriter from the claim's lease.
+    """
     client = httpx2.AsyncClient(transport=httpx2.MockTransport(upstream))
     proxy = ModelProxy(PROVIDER, client=client, checks=None if own_checks else checks())
-    writer = Writer()
     lease = Lease(JOB, 3, timedelta(hours=1), claimed_at=0.0, clock=lambda: 1.0)
+    # The fake or the store's: the tests read the fake's steps.
+    writer: Any = Writer() if make_writer is None else make_writer(lease)
     running = HeldJob(
         a_job(budget, tokens_used, takeovers),
         lease,
         Halt(JOB),
         asyncio.Event(),
-        writer,  # type: ignore[arg-type]
+        writer,
         steps or [],
     )
     state = proxy.register(running, MODEL, failpoints=failpoints)
@@ -2177,6 +2184,48 @@ def test_a_call_whose_response_step_fails_counts_its_reservation_in_the_next() -
     one, two = claim.writer.of(StepKind.MODEL_REQUEST)
     assert one["tokens_used"] == 0
     assert two["tokens_used"] == bound + 500
+
+
+def test_a_response_step_refused_for_good_ends_the_claim_with_the_responses_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The store's writer, refused the step: the claim's failure carries what it would have
+    counted, for the write that fails the job."""
+
+    class Refused(Exception):
+        sqlstate = "54000"
+
+    async def append_step(
+        engine: Any,
+        *,
+        job_id: uuid.UUID,
+        lease_epoch: int,
+        seq: int,
+        kind: StepKind,
+        payload: dict[str, Any],
+        tokens: int,
+    ) -> Step:
+        if kind is StepKind.MODEL_RESPONSE:
+            raise DBAPIError("INSERT INTO steps", None, Refused())
+        return Step(job_id, seq, kind, payload, lease_epoch, NOW)
+
+    monkeypatch.setattr(held, "append_step", append_step)
+
+    async def scenario() -> Claim:
+        claim = a_claim(
+            Upstream(),
+            make_writer=lambda lease: StepWriter(None, lease, last_seq=0),  # type: ignore[arg-type]
+        )
+        await ask(claim, raw(a_body()))
+        await settle(claim)
+        return claim
+
+    claim = in_loop(scenario)
+    failure = claim.state.failure()
+    assert isinstance(failure, JobFailed)
+    assert str(failure) == "the database refused a write: DBAPIError (Refused), SQLSTATE 54000"
+    # Input, output and both cache counts of the default answer.
+    assert failure.tokens == 100 + 20 + 30 + 40
 
 
 def test_a_reservation_is_released_by_its_call_when_the_client_closes_right_after_it() -> None:

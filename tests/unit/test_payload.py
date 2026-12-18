@@ -2,6 +2,10 @@
 
 import asyncio
 import uuid
+from collections import deque
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import MappingProxyType
 from typing import Any
 
 import pytest
@@ -117,6 +121,45 @@ def test_a_tuple_counts_as_a_level() -> None:
 
 def test_width_is_not_depth() -> None:
     check_json([nested(MAX_DEPTH - 1) for _ in range(50)])
+
+
+# A value of a type JSON does not have: named by its type, never quoted
+
+MARKER = "payload-value-marker"
+
+
+class Holder:
+    def __repr__(self) -> str:
+        return MARKER
+
+
+@pytest.mark.parametrize(
+    ("value", "kind"),
+    [
+        (MARKER.encode(), "bytes"),
+        ({MARKER}, "set"),
+        (frozenset({MARKER}), "frozenset"),
+        (Decimal("1.5"), "Decimal"),
+        (uuid.UUID(int=7), "UUID"),
+        (deque([MARKER]), "deque"),
+        (MappingProxyType({"a": MARKER}), "mappingproxy"),
+        (datetime(2026, 1, 1, tzinfo=UTC), "datetime"),
+        (Holder(), "Holder"),
+    ],
+)
+def test_a_value_of_another_type_is_refused_by_its_type(value: Any, kind: str) -> None:
+    with pytest.raises(InvalidPayload) as refused:
+        check_json({"a": [value]})
+
+    assert str(refused.value) == f"a value of type {kind} is not a JSON value"
+
+
+@pytest.mark.parametrize(("key", "kind"), [((MARKER,), "tuple"), (7, "int"), (None, "NoneType")])
+def test_a_key_that_is_not_a_string_is_named_by_its_type(key: Any, kind: str) -> None:
+    with pytest.raises(InvalidPayload) as refused:
+        check_json({key: 1})
+
+    assert str(refused.value) == f"an object key of type {kind} is not a string"
 
 
 # The store refuses such a value before it sends anything
