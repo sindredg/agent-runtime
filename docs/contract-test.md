@@ -81,7 +81,7 @@ test on made-up answers that fail its asserts: none of their text is printed.
 |---|---|
 | `block type thinking` | The worker sends every block back unchanged. The API accepted its own `thinking` block back, also after a takeover ([API runs](results/api.md)). |
 | `tool_use block field caller` | The worker does not read it and sends the block back unchanged. |
-| `more than one tool_use block in a response` | Only `two-calls.json` has two calls in a turn, for unit tests. A job with a trigger fails on them ([ADR 0037](adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)). |
+| `more than one tool_use block in a response` | `two-calls.json` (unit tests) and `ci-triage-two-calls.json` (chaos tests) have two calls in a turn. A job with a trigger fails on them ([ADR 0037](adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)). |
 | `message field container` | The worker does not read it. It was `null` in the run of 2026-11-19. |
 | `message field diagnostics` | The worker does not read it. It was `null` in that run. |
 | `message field stop_details` | Read on a refusal. A run cannot provoke one, so the field is not compared. |
