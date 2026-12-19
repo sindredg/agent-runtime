@@ -65,10 +65,9 @@ sequenceDiagram
   worker's mount (`src/runtime/sandbox/workspace.py`). Links are not
   followed. A sparse file counts what it uses.
 - The walk stops at 100,000 files and directories, 256 levels and 3 s
-  ([ADR 0017](adr/0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md)).
-  Past the first two, a directory it cannot read or a walk that takes too
-  long, it is not measurable, which counts as over the limit. An entry deleted or
-  replaced during the walk is skipped.
+  ([ADR 0017](adr/0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md)). Past the first
+  two, a directory it cannot read or a walk that takes too long, it is not measurable, which
+  counts as over the limit. An entry deleted or replaced during the walk is skipped.
 - The limit is soft. A command writes on for up to one interval, plus the
   time a measurement and the kill take.
 - The walk does not see a file deleted while a process holds it open, or a file moved

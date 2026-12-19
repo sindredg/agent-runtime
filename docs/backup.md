@@ -70,9 +70,9 @@ The chain's insert trigger is created after the rows, so the restored hashes
 and heads are the dumped ones. `runtime verify --all` checks them on the copy.
 
 A restore cannot be stopped midway. Its commands run in a session of their
-own, so Ctrl-C, a closed terminal or `timeout` stop the script alone. A stop
-before the role is created ends it with nothing written. A later one waits
-for the commit or the rollback, says which, and exits 128 plus its number.
+own, so the signal of Ctrl-C, a closed terminal or `timeout` reaches the script
+alone. A stop before the role is created ends it with nothing written. A later
+one waits for the commit or the rollback, says which, and exits 128 plus its number.
 
 A failed `pg_restore` is followed by a second check: "rolled back" only if the
 target is as empty as before, else what it holds and that the outcome is not

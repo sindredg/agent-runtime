@@ -4,24 +4,7 @@
 Gitea, a real issue tracker in a container. Another worker takes the job
 over. Afterwards Gitea holds the issue exactly once.
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker 1
-    participant D as postgres
-    participant G as Gitea
-    participant W2 as worker 2
-    W1->>D: tool_intent create_issue
-    W1->>G: POST issue, last body line names the operation id
-    G-->>W1: 201, issue 3
-    Note over W1: stops at after_tool_ran:<br/>the result is not stored
-    Note over W2: the lease runs out (6 s)
-    W2->>D: claim: takeover, lease epoch 2
-    W2->>D: read the log: an intent without a result
-    W2->>G: whose token is this? list that user's recent issues
-    G-->>W2: issue 3 names the operation id
-    W2->>D: tool_result, marked recovered
-    W2->>D: job succeeded
-```
+![Worker 1 records its intent, opens the issue in Gitea and stops before storing the result. After its 6 s lease, worker 2 takes the job over, finds the issue by its operation id, and stores it as a recovered result.](diagrams/lab-takeover.svg)
 
 ## Run it
 
@@ -137,9 +120,10 @@ flowchart LR
 ## How the check finds the issue
 
 Gitea has no field for an operation id and no idempotency key. The tool
-appends the operation id as the body's last line. The check lists the token
-user's issues updated since 15 minutes before the intent, and matches that
-line exactly. It answers "not done" only after a whole, steady list
+appends the operation id as the body's last line.
+
+The check lists the token user's issues updated since 15 minutes before the intent, and
+matches that line exactly. It answers "not done" only after a whole, steady list
 ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md), [0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)).
 
 ## What it does not show

@@ -74,11 +74,10 @@ takeovers, with 2,833,266 tokens. The largest request had 56,198 input tokens.
 | Titles | 27 found, 5 missed, 0 false, 0 malformed, 0 repeated |
 | File recall | 7 of 7 carried facts used. 22 rereads ([issue 261](https://github.com/sindredg/agent-runtime/issues/261)). |
 
-The control did not pass, so the edited job did not run, and the entry
-ended as `FINDING: long-notices-dropped`
-([issue 243](https://github.com/sindredg/agent-runtime/issues/243)). Its
-record predates the notice counts, so whether the 2 misses were dropped
-notices is not known.
+The control did not pass, so the edited job did not run, and the entry ended as
+`FINDING: long-notices-dropped` ([issue 243](https://github.com/sindredg/agent-runtime/issues/243)).
+Its record predates the notice counts, so whether the 2 misses were dropped notices
+is not known.
 
 ## Earlier jobs, not graded
 

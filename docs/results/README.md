@@ -49,6 +49,8 @@ flowchart LR
 | Random kills and failpoints with two calls in one answer, added after this run | 2 s; 6 s for the failpoints | `ci-triage-two-calls`: `read_file` and `create_issue` in one answer, 0.5 s late |
 | Pause, stop | The default 30 s, renewed every 10 s | `ci-triage-stall`: two answers 10 s late |
 
+How a kill run works, and the stack's switches: [Failure switches](../failure-switches.md).
+
 ## The suites
 
 | Suite | Command | Result |
@@ -77,16 +79,13 @@ pull request that changes more than `docs/` and on each push to `main`, with
 
 ## Runs with a mechanism switched off
 
-Each switch is a change to the source, made for one run and then restored.
-At `f712da4`, all 62 fake-provider entries of `scripts/switched_off.py` ended
-as listed, 183 of 183 tests ([run](https://github.com/sindredg/agent-runtime/actions/runs/46384832246)), on GitHub from 08:48 to 09:03 UTC.
+Each switch is a change to the source, built into the stack its tests use for one run, then restored.
+The two chaos switches with a random-kill test ran 20 kills.
+The latest run of the whole list is on [Switched-off runs](switched-off.md).
 
 The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran
 them, not in the repository.
-
-Each switch was built into the stack its tests use, so its worker ran the
-changed code. The two chaos switches with a random-kill test ran 20 kills.
 
 Runs at other commits:
 
@@ -97,25 +96,6 @@ Runs at other commits:
 | `11b6792` | Seven switched-off runs. The pages name their entries. | [Durability](durability.md), [Controls](controls.md) |
 | `5a5bfa6` | Stored signature changed, Claude API: 5 of 5 jobs refused. Entry `thinking-signature-changed`. | [Kill runs](kill-runs.md#with-the-stored-signature-changed) |
 | `30108d4` | The notification's 5 s timing run | [Notification](notify.md#the-first-delivery-comes-within-5-s) |
-
-## How a kill run works
-
-```mermaid
-sequenceDiagram
-    participant T as test
-    participant S as stack (3 workers)
-    participant F as fake provider and fake tracker
-    T->>S: submit a job
-    T->>S: docker kill the worker that holds it, at a time from the seed
-    S->>S: another worker takes the job over when the lease runs out
-    S->>F: model calls and create_issue
-    T->>S: wait for the job to end
-    T->>F: read the request log and the list of issues
-    Note over T: compare with a job nobody interrupted
-```
-
-What happened outside a job is read from records other than the job's step
-log. See [Testing](../testing.md#records-a-test-trusts).
 
 ## What these results do not show
 

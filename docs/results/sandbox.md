@@ -78,11 +78,9 @@ Integration suite, `test_sandbox.py`:
   workspace held between 8 and 16 MiB, and the container was gone.
 - With a 1 MiB limit, a workspace already over it ran no command.
 
-With the mechanism off, at `1f57ee4`, each of 10 switches failed its tests.
-Among them:
-no measurement during a call, none before it, no cap on files, no deadline
-on the walk, and a watcher that leaves the run going on a cancel (a
-container was left).
+With the mechanism off, at `1f57ee4`, each of 10 switches failed its tests. Among them:
+no measurement during a call, none before it, no cap on files, no deadline on the walk,
+and a watcher that leaves the run going on a cancel (a container was left).
 
 Entries `workspace-watcher-off`, `workspace-precheck-off`, `workspace-entry-cap-off`,
 `workspace-walk-deadline-off` and `halt-leaves-the-call-running`, in that order.

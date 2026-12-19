@@ -1,10 +1,9 @@
 # Kill runs
 
-The chaos tests compare a killed job with a job nobody interrupted, request
-by request. A real model does not give the same answer twice, so that
-comparison cannot run on the Claude API. The kill runs judge a job by what
-is left when it is over, so the same runs work on the fake provider and on
-a real model.
+The chaos tests compare a killed job with a job nobody interrupted, request by request.
+A real model does not give the same answer twice, so that comparison cannot run on the
+Claude API. The kill runs judge a job by what is left when it is over, so the same runs
+work on the fake provider and on a real model.
 
 ```mermaid
 flowchart TD

@@ -1,10 +1,9 @@
 # Results: budget, approval and tool output
 
-The evidence for the guarantees about what a job may spend and do. Every
-result here is from the run at `e2e5e97`, and each outcome with a mechanism
-off from `1f57ee4`, unless a line names another commit. The run's conditions
-are on the [Results](README.md) page. What a job may reach is on
-[Scope and sandbox](sandbox.md).
+The evidence for the guarantees about what a job may spend and do. Every result here is
+from the run at `e2e5e97`, and each outcome with a mechanism off from `1f57ee4`, unless a
+line names another commit. The run's conditions are on the [Results](README.md) page.
+What a job may reach is on [Scope and sandbox](sandbox.md).
 
 The budget, approval and tool-output checks around one round of a job. The
 backoff and the repeat stop have their own sections:

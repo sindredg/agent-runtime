@@ -69,11 +69,10 @@ takeover came before the first block, or no answer held one.
 
 ### With the stored signature changed
 
-The switched-off run `thinking-signature-changed`
-([how it is judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)):
-on every claim, replay changed the first character of each stored
-signature. 5 jobs of the `after_tool_ran` test on `claude-fable-5-2`, at
-`5a5bfa6`, GitHub Actions, run [44901355863](https://github.com/sindredg/agent-runtime/actions/runs/44901355863). PASS.
+The switched-off run `thinking-signature-changed` ([how it is judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)):
+on every claim, replay changed the first character of each stored signature. 5 jobs of
+the `after_tool_ran` test on `claude-fable-5-2`, at `5a5bfa6`, GitHub Actions, run
+[44901355863](https://github.com/sindredg/agent-runtime/actions/runs/44901355863). PASS.
 
 | Jobs | Sent a changed block | Refused for its signature | Answered | Tokens |
 |---|---|---|---|---|

@@ -36,6 +36,7 @@ The code is `worker/halt.py`.
 The same path ends the work in flight when the worker can no longer rely on
 its lease: the database refused a renewal, or a whole lease went by without
 one that succeeded ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
+
 The job is not halted. The worker drops it without a write, and another
 worker takes it over ([Durability](durability.md#dropping-a-job)).
 
@@ -108,8 +109,8 @@ and a summary request counts its instruction.
 - `MAX_TOKENS` is the most a call asks for. A call asks for less when the
   budget has less left.
 
-The bound stops a job early when its tool results are large, and a lost call
-is not counted. Both are in [Known limits](limits.md#halt-and-budget).
+A job with large tool results stops well before its budget is spent: the
+bound counts each byte of a result as a token.
 
 ## A job that repeats itself
 
