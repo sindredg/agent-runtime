@@ -7,14 +7,13 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from runtime.api.bounds import MAX_TIMEOUT_SECONDS, MAX_TOKEN_BUDGET
 from runtime.spec import JobSpec
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind
 from runtime.unknown_keys import refuse_unknown_keys
 
-# One week. A longer job is a mistake more often than a plan.
-MAX_TIMEOUT_SECONDS = 7 * 24 * 3600
 # The largest `seq` the steps table can hold. A larger value in a request
 # is refused up front; the database would refuse it with an error.
 MAX_SEQ = 2**31 - 1
@@ -93,9 +92,8 @@ class JobSubmission(JobSpec):
     kind: Literal["agent", "claude_code"] = "agent"
 
     # Left out, the API's configured default is used.
-    # strict: JSON `true` or "500" is not a number here. The upper bound is
-    # the largest value the column holds.
-    token_budget: int | None = Field(default=None, ge=1, le=2**63 - 1, strict=True)
+    # strict: JSON `true` or "500" is not a number here.
+    token_budget: int | None = Field(default=None, ge=1, le=MAX_TOKEN_BUDGET, strict=True)
     # The job's deadline is this many seconds after submission.
     timeout_seconds: int | None = Field(default=None, ge=1, le=MAX_TIMEOUT_SECONDS, strict=True)
 

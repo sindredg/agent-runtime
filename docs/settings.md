@@ -90,12 +90,12 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | Variable | Default | Meaning |
 |---|---|---|
 | `CLAUDE_CODE_IMAGE` | unset | The image a `claude_code` job's container runs. It must hold `/bin/sh`, `/usr/bin/tini` and GNU coreutils' `timeout` at `/usr/bin/timeout`. |
-| `CLAUDE_CODE_MEMORY_MIB` | 1024 | Memory limit of the container. At least 6. |
-| `CLAUDE_CODE_PIDS` | 256 | Processes the container may hold |
-| `CLAUDE_CODE_CPUS` | 2 | CPUs the container may use. At least 0.01, and not above the host's. |
+| `CLAUDE_CODE_MEMORY_MIB` | 1024 | Memory limit of the container. From 6 to 2^43 - 1: Docker takes it in bytes, as a signed 64-bit number. |
+| `CLAUDE_CODE_PIDS` | 256 | Processes the container may hold. At most 4194304, the kernel's most. |
+| `CLAUDE_CODE_CPUS` | 2 | CPUs the container may use. At least 0.01, at most the Docker host's, which the worker reads at its start. |
 | `CLAUDE_CODE_WORKSPACE_LIMIT_MIB` | 2048 | Soft size limit of the job's workspace |
 | `CLAUDE_CODE_WORKSPACE_FILE_LIMIT` | 500000 | Files and directories the job's workspace may hold |
-| `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace, or one check of the job's [skills](skills.md#the-check), may take |
+| `CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS` | 10 | Time one measurement of the workspace, or one check of the job's [skills](skills.md#the-check), may take. At most a day. |
 | `CLAUDE_CODE_WORKSPACE_POLL_SECONDS` | 10 | Time between two measurements while the container runs. At most a day. |
 | `MODEL_PROXY_NETWORK` | unset | The container's [one path](claude-code-jobs.md#the-network): internal, labelled `agent-runtime.models=true`, in `SANDBOX_DENY_NETWORKS`. The worker needs an IPv4 address on it. |
 | `MODEL_PROXY_PORT` | 8081 | The worker's one TCP port on that network, where its [model proxy](model-proxy.md) listens |
@@ -104,8 +104,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 
 - The deadline rests on GNU coreutils' `timeout`, the only one tested. The
   worker checks neither `/usr/bin/timeout` nor `/usr/bin/tini` in the image.
-- Docker refuses a container that asks for more CPUs than the host has. On a
-  one-CPU host every job's container is refused: set 1 there (not tested).
+- On a one-CPU Docker host the default `CLAUDE_CODE_CPUS` stops the worker: set 1 there.
 - Measured needs: [the limits](claude-code-image.md#the-limits). The workspace limits are the sandbox's, raised: [its size](claude-code-workspace.md#its-size).
 - The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
@@ -114,8 +113,8 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 
 | Variable | Read by | Default | Meaning |
 |---|---|---|---|
-| `DEFAULT_TOKEN_BUDGET` | api | 1000000 | For a submission without `token_budget` |
-| `DEFAULT_TIMEOUT_SECONDS` | api | 3600 | For a submission without `timeout_seconds` |
+| `DEFAULT_TOKEN_BUDGET` | api | 1000000 | For a submission without `token_budget`. At most 2^63 - 1, as a submission's. |
+| `DEFAULT_TIMEOUT_SECONDS` | api | 3600 | For a submission without `timeout_seconds`. At most a week, as a submission's. |
 | `API_HOST`, `API_PORT` | api | `127.0.0.1`, `8000` | Where the API listens |
 | `API_ALLOWED_HOSTS` | api | `localhost,127.0.0.1` | The names a request may use in `Host`. No ports, no wildcards, no IPv6. |
 | `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](api.md#the-event-stream) open at once, at most 10. The next gets 429; a larger value, or `WEB_CONCURRENCY` above 1, stops the API. |

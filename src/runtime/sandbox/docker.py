@@ -117,6 +117,17 @@ class Docker:
             raise SandboxError("Docker gave no exit status")
         return status
 
+    async def info(self) -> dict[str, Any]:
+        """What Docker says of itself and its host, such as `NCPU`, its host's CPUs."""
+        response = await self._send("GET", "/info", 200)
+        try:
+            found = response.json()
+        except ValueError as error:
+            raise SandboxError("Docker's answer about itself is not JSON") from error
+        if not isinstance(found, dict):
+            raise SandboxError("Docker's answer about itself has an unexpected shape")
+        return found
+
     async def inspect(self, container_id: str) -> dict[str, Any]:
         """What Docker knows of the container: its config and its state, such as `OOMKilled`."""
         response = await self._send("GET", f"/containers/{container_id}/json", 200)
