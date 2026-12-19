@@ -63,7 +63,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 |---|---|---|
 | `WORKSPACE_ROOT` | `/tmp/workspaces` | Parent of the job workspaces. The stack sets the shared volume at `/workspaces`. |
 | `SWEEP_INTERVAL_SECONDS` | 300 | Time between two sweeps of `WORKSPACE_ROOT`, and of `claude_code` containers on workers of the kind |
-| `SANDBOX_IMAGE` | unset | The image of the tool containers, with `/bin/sh` and `/usr/bin/timeout`. Unset, `run_shell` and `list_dir` are not offered. |
+| `SANDBOX_IMAGE` | unset | The image of the tool containers, with `/bin/sh` and GNU `timeout` at `/usr/bin/timeout`. Unset, `run_shell` and `list_dir` are not offered. |
 | `SANDBOX_VOLUME` | required with `SANDBOX_IMAGE` | The named volume mounted at `WORKSPACE_ROOT` |
 | `SANDBOX_TIMEOUT_SECONDS` | 30 | Time a sandboxed command may run. See [Sandbox](sandbox.md#time-bounds). |
 | `SANDBOX_WORKSPACE_LIMIT_MIB` | 1024 | Soft size limit of a job's workspace. See [Sandbox](sandbox.md#workspace-size). |

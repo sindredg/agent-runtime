@@ -66,8 +66,8 @@ sequenceDiagram
   followed. A sparse file counts what it uses.
 - The walk stops at 100,000 files and directories, 256 levels and 3 s
   ([ADR 0017](adr/0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md)).
-  Past the first two the workspace is over its limit; a directory it cannot
-  read or a walk that takes too long counts the same. An entry deleted or
+  Past the first two, a directory it cannot read or a walk that takes too
+  long, it is not measurable, which counts as over the limit. An entry deleted or
   replaced during the walk is skipped.
 - The limit is soft. A command writes on for up to one interval, plus the
   time a measurement and the kill take.
@@ -115,8 +115,9 @@ flowchart LR
 - When `timeout` exits, every process left in the container ends.
 - ptrace could stop it too. A worker with the sandbox refuses to start on a
   host where `kernel.yama.ptrace_scope` is 0 or Yama is missing.
-- Nor can it pin, idle or renice `timeout` ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)),
-  or block it on unread output ([ADR 0047](adr/0047-give-timeout-no-write-that-can-block-its-deadline.md)).
+- Nor can it pin, idle or renice `timeout`, or block it on unread output ([ADR 0047](adr/0047-give-timeout-no-write-that-can-block-its-deadline.md)).
+- Scheduling calls work only with pid 0, the two priority calls only on one process with who 0 ([ADR 0045](adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)).
+  So a thread call (`pthread_setaffinity_np`, `pthread_setschedparam`, `pthread_setschedprio`) fails, on its own thread too: it names a tid.
 - Nothing reaps orphaned processes during a call. They count toward the 64.
 
 ## The result
@@ -138,8 +139,7 @@ keeps the first 64 KiB. The result, at most 64 KiB in all, is in this order:
 
 ## Removal
 
-- The worker names the container itself, and removes it by name after every
-  call.
+- The worker names the container itself, and removes it by name after every call.
 - That also holds when the call was cancelled: the removal runs in a task
   that a second cancel does not stop.
 - A removal that is not done by the call's bound goes on without the call.

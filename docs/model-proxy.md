@@ -38,7 +38,7 @@ A body is refused (400) for:
 - `stream` not `true`, a `model` that is not the job's, `max_tokens` not a whole number of at least 1;
 - a content block other than `text`, `tool_use`, `tool_result`, `thinking`,
   `redacted_thinking`, or `image` with a `base64` source;
-- any other error in the check, logged with its type and not the body. A check fails so
+- any other error in the check, logged with its type and not the body. A check fails (a counted 400)
   once its process holds over 896 MiB of data (heap and private mappings, 100 MiB idle;
   not the stack), as millions of small nested values need. The widest valid body needs 698 MiB.
 
@@ -93,17 +93,17 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 400 | A body check, the budget, the deadline, a cancel | Yes |
 | 413, 408 | Body over 32 MiB, or not read within 30 s | Yes |
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
-| 503 | The worker stops, fails to record the call or send its body, or the container ended. The agent may retry. | No |
+| 503 | The worker stops, cannot hand the body to a check process or record the call, or the container ended. The agent may retry. | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
-The 100th counted refusal of a claim fails the job: "the coding agent's
-calls were refused 100 times". [Runtime tools'](runtime-tools.md#refusals) count too. Refusals
-cost no tokens, so the budget alone would not end a loop of them.
+The 100th counted refusal of a claim fails the job: "the coding agent's calls were refused 100 times".
+[Runtime tools'](runtime-tools.md#refusals) count too: refusals cost no tokens, so a budget cannot end a loop.
+A model call refused here logs `model call refused` (job, status, error type), at most 100 lines a claim.
 
-None of the texts names `max_tokens` or the context length: the CLI would
-retry such a call with changed values. Only an upstream 400 or 413 whose
-text starts `prompt is too long` keeps that text, which the CLI acts on.
+The texts are fixed but for an unknown body key, quoted if printable and at most 256 characters ([ADR 0058](adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
+None names `max_tokens` or the context length: the CLI would retry such a call with changed values.
+Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that text, which the CLI acts on.
 
 ## The steps
 
@@ -112,8 +112,8 @@ text starts `prompt is too long` keeps that text, which the CLI acts on.
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
 | `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
 
-- An error answer, or a call that never reached the provider, is recorded
-  with `error_type` and 0 tokens.
+- `session_id` is the container's own `x-claude-code-session-id` header, kept if printable and at most 256 characters.
+- An error answer, or a call that never reached the provider, is recorded with `error_type` and 0 tokens.
 - Any other transport error, a 200 not an event stream, a cut answer or
   unknown usage (no final output count) counts the reservation, `cut: true`.
 - Content that cannot be stored is replaced by `content_dropped: true`.

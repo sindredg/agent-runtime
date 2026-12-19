@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="396" viewBox="0 0 760 396" role="img" aria-labelledby="claude-code-workspace-title claude-code-workspace-desc">
   <title id="claude-code-workspace-title">How a claude_code job's workspace is watched</title>
-  <desc id="claude-code-workspace-desc">The worker measures the workspace once before the start. Over a limit, or not measurable in time, fails the job with no container. Within, the container starts, and the workspace is measured every poll interval while it runs. Over a limit, or not measurable in time, removes the container, appends container_ended with workspace, and fails the job. A run that ends first ends the usual way.</desc>
+  <desc id="claude-code-workspace-desc">The worker measures the workspace once before the start. Over a limit, or not measurable, fails the job with no container. Not measurable means directories nested too deep, one that cannot be read, or a walk that did not end in time. Within, the container starts, and the workspace is measured every poll interval while it runs. Over a limit, or not measurable, removes the container, appends container_ended with workspace, and fails the job. A run that ends first ends the usual way.</desc>
   <defs>
     <marker id="claude-code-workspace-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">
       <path d="m0 0 8 4-8 4z" fill="#bdc8d6"/>
@@ -45,7 +45,7 @@
       <text x="182" y="234">WITHIN</text>
     </g>
     <g font-size="14" fill="#d6dfe9">
-      <text x="20" y="348">Not within: over the size or entry limit, or a walk that did not end in time.</text>
+      <text x="20" y="348">Not within: over the size or entry limit, too deep, unreadable, or not walked in time.</text>
       <text x="20" y="370">The workspace can pass a limit by what is written in one interval plus one walk.</text>
     </g>
   </g>
