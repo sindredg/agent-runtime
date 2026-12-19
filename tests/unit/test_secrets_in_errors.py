@@ -92,6 +92,18 @@ def test_a_database_url_that_does_not_parse_is_not_repeated(password: str) -> No
     assert refused.value.__suppress_context__ is True
 
 
+@pytest.mark.parametrize("key", ["port", "prepared_statement_cache_size"])
+def test_a_query_value_the_engine_cannot_read_is_not_repeated(key: str) -> None:
+    """The password `x@127.0.0.1:9?<key>=<marker>` was not URL-encoded: its tail is the value."""
+    url = f"postgresql://runtime:x@127.0.0.1:9?{key}={SECRET}@127.0.0.1:9/runtime"
+    with pytest.raises(DatabaseUrlError) as refused:
+        create_engine(url)
+    assert "query value" in str(refused.value)
+    assert SECRET not in str(refused.value)
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__ is True
+
+
 def test_a_query_key_the_driver_refuses_ends_the_start_check(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
