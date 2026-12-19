@@ -522,11 +522,12 @@ def test_the_load_refuses_a_volume_with_more_than_skills_and_no_marker(
 ) -> None:
     done, calls = skills_load(tmp_path, found, SKILLS_VOLUME="agent-runtime_pgdata")
 
+    # Only the read-only look ran: nothing emptied the volume.
+    emptied = [arg for call in calls for arg in call if EMPTIES in arg]
+    assert emptied == []
+    assert len(calls) == 1
     assert done.returncode != 0
     assert "The volume agent-runtime_pgdata holds more than skill folders" in done.stderr
-    # Only the read-only look ran: nothing emptied the volume.
-    assert len(calls) == 1
-    assert not any(EMPTIES in arg for call in calls for arg in call)
 
 
 def look_at(folder: Path) -> str:
