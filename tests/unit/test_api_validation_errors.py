@@ -337,17 +337,17 @@ def test_the_schema_describes_every_422_with_its_errors_total() -> None:
     client = TestClient(app(), base_url="http://127.0.0.1:8000")
     schema = client.get("/openapi.json").json()
 
-    answer = {"schema": {"$ref": "#/components/schemas/ValidationAnswer"}}
-    for path, operations in schema["paths"].items():
-        for method, operation in operations.items():
-            assert operation["responses"]["422"]["content"] == {"application/json": answer}, (
-                method,
-                path,
-            )
-    described = schema["components"]["schemas"]["ValidationAnswer"]
-    assert described["required"] == ["detail", "errors"]
-    assert described["properties"]["errors"]["type"] == "integer"
     assert "HTTPValidationError" not in json.dumps(schema)
+    answer = {"application/json": {"schema": {"$ref": "#/components/schemas/ValidationAnswer"}}}
+    described = {
+        (method, path): operation["responses"].get("422", {}).get("content")
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+    }
+    assert described == dict.fromkeys(described, answer)
+    model = schema["components"]["schemas"]["ValidationAnswer"]
+    assert model["required"] == ["detail", "errors"]
+    assert model["properties"]["errors"]["type"] == "integer"
 
 
 @pytest.mark.parametrize(
