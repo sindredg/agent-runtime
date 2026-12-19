@@ -2407,12 +2407,12 @@ def test_a_skill_that_changes_during_its_check_drops_the_job(
 
 
 def blocks_until_stopped(seen: list[float], told: list[bool] | None = None) -> Any:
-    """A walk of the skills that waits up to 10 s to be told to stop. `told`, if given,
-    gets whether it was."""
+    """A walk of the skills that waits up to 5 s to be told to stop: inside the run's
+    10 s bound, whose cancel would tell it too. `told`, if given, gets whether it was."""
 
     def walk(root: Path, names: Any, *, deadline: float, stop: threading.Event) -> None:
         seen.append(time.monotonic())
-        stopped = stop.wait(10)
+        stopped = stop.wait(5)
         if told is not None:
             told.append(stopped)
         raise OSError("the check was stopped")
@@ -2438,7 +2438,7 @@ def test_a_check_of_the_skills_that_takes_too_long_drops_the_job(
     with pytest.raises(Dropped, match="the job's skills could not be read"):
         run.go({"prompt": "x", "skills": ["hello"]})
 
-    # Told to stop: the check gave up at its bound, before the walk's own 10 s.
+    # Told to stop: the check gave up at its bound, before the walk's own 5 s.
     assert told == [True]
     assert events == ["list"]
 
