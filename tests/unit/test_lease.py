@@ -98,6 +98,19 @@ def test_a_lease_marked_lost_is_over_whatever_the_clock_says() -> None:
         lease.check()
 
 
+def test_a_renewal_answered_after_the_deadline_does_not_bring_the_lease_back() -> None:
+    """Sent before the deadline, answered after it: the work was ended at the deadline."""
+    clock = FakeClock()
+    lease = lease_of(30, clock)
+    clock.now += 25
+    sent_at = clock()
+    clock.now += 6
+    lease.renewed(sent_at)
+    assert lease.remaining() == 0.0
+    with pytest.raises(LeaseLost):
+        lease.check()
+
+
 def test_a_lease_must_have_a_positive_length() -> None:
     with pytest.raises(ValueError, match="positive"):
         lease_of(0, FakeClock())

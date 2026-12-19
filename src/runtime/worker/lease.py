@@ -78,7 +78,13 @@ class Lease:
                     await self._lost_signal.wait()
 
     def renewed(self, sent_at: float) -> None:
-        """A renewal that was sent at `sent_at` succeeded."""
+        """A renewal that was sent at `sent_at` succeeded.
+
+        A deadline that has passed stays passed: the work was ended at it,
+        and a renewal answered later brings nothing back (ADR 0057).
+        """
+        if self.remaining() <= 0:
+            return
         self._deadline = max(self._deadline, sent_at + self.length.total_seconds())
 
     def remaining(self) -> float:
@@ -102,7 +108,8 @@ async def keep_renewing(engine: AsyncEngine, lease: Lease, interval: float) -> N
     it passes, `wait_lost` returns, and the heartbeat ends with no renewal
     sent. Only a new claim takes the job again then. The beats keep their
     pace: a renewal that hung until it timed out is followed by the next at
-    once, so one renewal that failed never costs the lease (ADR 0057).
+    once, so one renewal that failed does not cost the lease while two beats
+    fit in it (ADR 0057).
     """
     sent_at: float | None = None
     while True:

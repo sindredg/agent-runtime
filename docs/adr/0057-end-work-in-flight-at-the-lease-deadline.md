@@ -26,9 +26,10 @@ control plane asks for 60 s. The worker's own deadline
 ## Decision
 
 Option A. `Lease.wait_lost` returns when the database refused a write, or
-when the deadline passed. A renewal that succeeds moves the deadline, and the
-wait follows it. One that fails or times out moves nothing, so one failure
-never ends a job.
+when the deadline passed. A renewal that succeeds before the deadline moves
+it, and the wait follows; a passed deadline is final. A failed or timed-out
+one moves nothing: one failure does not end a job while two beats fit in the
+lease ([#553](https://github.com/sindredg/agent-runtime/issues/553)).
 
 The heartbeat keeps its pace after a renewal that hung, and sends none past
 the deadline.

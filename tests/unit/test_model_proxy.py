@@ -1625,6 +1625,12 @@ async def refused_as_lost(claim: Claim) -> list[Answered]:
     return [await ask(claim, raw(a_body()))]
 
 
+async def refused_as_over(claim: Claim) -> list[Answered]:
+    # No renewal was refused: the lease's deadline alone has passed (ADR 0057).
+    claim.running.lease.clock = lambda: 1.0 + 3600
+    return [await ask(claim, raw(a_body()))]
+
+
 async def refused_in_flight(claim: Claim) -> list[Answered]:
     gate = asyncio.Event()
     claim.upstream.answers = [streamed(sse(a_message()), gate), streamed(sse(a_message()), gate)]
@@ -1650,10 +1656,11 @@ async def refused_as_unreachable(claim: Claim) -> list[Answered]:
         (refused_for_the_budget, (400, "invalid_request_error")),
         (refused_as_halted, (400, "invalid_request_error")),
         (refused_as_lost, (401, "authentication_error")),
+        (refused_as_over, (401, "authentication_error")),
         (refused_in_flight, (429, "rate_limit_error")),
         (refused_as_unreachable, (502, "api_error")),
     ],
-    ids=["check", "budget", "halted", "lease-lost", "in-flight", "unreachable"],
+    ids=["check", "budget", "halted", "lease-lost", "lease-over", "in-flight", "unreachable"],
 )
 def test_each_call_the_proxy_refuses_logs_one_line_with_its_job_status_and_error_type(
     refuse: Callable[[Claim], Awaitable[list[Answered]]],
