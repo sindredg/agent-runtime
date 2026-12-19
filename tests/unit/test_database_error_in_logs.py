@@ -18,8 +18,19 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from asyncpg.exceptions import CheckViolationError
-from sqlalchemy.exc import IntegrityError
+from asyncpg.exceptions import CheckViolationError, PostgresError
+from sqlalchemy.exc import (
+    ArgumentError,
+    DisconnectionError,
+    IntegrityError,
+    InvalidatePoolError,
+    InvalidRequestError,
+    NoResultFound,
+    PendingRollbackError,
+    ResourceClosedError,
+    StatementError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 from runtime.logs import JsonFormatter
 from runtime.store import held
@@ -140,23 +151,106 @@ def test_a_database_error_is_logged_by_its_name_alone() -> None:
 
 
 def test_a_database_error_behind_another_error_is_named_with_it() -> None:
-    """As a cause, and as the error handled when another was raised. Neither text is kept."""
+    """Raised from a database error, an error is named with it. Neither text is kept."""
     caused = RuntimeError(MARKER)
     caused.__cause__ = refused()
+
+    assert described(caused) == f"RuntimeError, from {NAMED}"
+    entry = failure_of(caused)
+    assert entry["error"] == f"RuntimeError, from {NAMED}"
+    assert "exception" not in entry
+    assert MARKER not in json.dumps(entry)
+
+
+def raised_while_handling() -> KeyError:
+    """A bug: a KeyError raised in the handler of a database error."""
     try:
         try:
             raise refused()
         except IntegrityError:
-            raise KeyError(MARKER)  # noqa: B904 - the context is the case tested
+            raise KeyError("job")  # noqa: B904 - the context is the case tested
     except KeyError as raised:
-        handling = raised
+        return raised
+    raise AssertionError("not raised")
 
-    assert described(caused) == f"RuntimeError, from {NAMED}"
-    assert described(handling) == f"KeyError, from {NAMED}"
-    for error in (caused, handling):
-        entry = failure_of(error)
-        assert "exception" not in entry
-        assert MARKER not in json.dumps(entry)
+
+def test_an_error_raised_while_a_database_error_was_handled_keeps_its_own_traceback() -> None:
+    """The database error is cut out of the chain and named in its place."""
+    handling = raised_while_handling()
+
+    assert database_error(handling) is None
+    assert described(handling) == "KeyError"
+    entry = failure_of(handling)
+    assert MARKER not in json.dumps(entry)
+    assert "error" not in entry
+    shown = entry["exception"]
+    assert "in raised_while_handling" in shown
+    assert 'raise KeyError("job")' in shown
+    assert shown.endswith("KeyError: 'job'")
+    assert f"{NAMED} (a database error: its text is not logged)" in shown
+    assert "During handling of the above exception" in shown
+
+
+def test_a_database_error_deeper_in_the_chain_is_cut_out_too() -> None:
+    """Behind an error that is itself chained: the cut is where the database error is."""
+    outer = RuntimeError("outer")
+    outer.__cause__ = raised_while_handling()
+
+    entry = failure_of(outer)
+    assert MARKER not in json.dumps(entry)
+    assert "KeyError: 'job'" in entry["exception"]
+    assert NAMED in entry["exception"]
+    assert entry["exception"].endswith("RuntimeError: outer")
+
+
+# Each kind of database error, with the marker where its text would hold the server's
+
+DATABASE_ERRORS = {
+    "server error": PostgresError.new({"S": "ERROR", "C": "23514", "M": TEXT}),
+    # SQLSTATE class 01: asyncpg builds it apart from PostgresError.
+    "server warning": PostgresError.new({"S": "ERROR", "C": "01000", "M": TEXT}),
+    "value not bound": StatementError(TEXT, "INSERT INTO steps", {"payload": MARKER}, None),
+    "pool timeout": PoolTimeout(TEXT),
+    "disconnection": DisconnectionError(TEXT),
+    "pool invalidated": InvalidatePoolError(TEXT),
+    "pending rollback": PendingRollbackError(f"rolled back. Original exception was: {TEXT}"),
+}
+
+
+@pytest.mark.parametrize("error", DATABASE_ERRORS.values(), ids=DATABASE_ERRORS.keys())
+def test_each_kind_of_database_error_is_logged_by_its_name_alone(error: Exception) -> None:
+    entry = failure_of(error)
+
+    assert MARKER not in json.dumps(entry)
+    assert "exception" not in entry
+    assert entry["error"] == named(error)
+    assert database_error(error) is error
+
+
+def test_a_server_warning_is_named_by_its_class_and_sqlstate() -> None:
+    warning = DATABASE_ERRORS["server warning"]
+
+    assert named(warning) == "asyncpg.exceptions.PostgresWarning, SQLSTATE 01000"
+
+
+MISUSES = {
+    "invalid request": InvalidRequestError("a bug"),
+    "resource closed": ResourceClosedError("a bug"),
+    "no result": NoResultFound("a bug"),
+    "argument": ArgumentError("a bug"),
+}
+
+
+@pytest.mark.parametrize("error", MISUSES.values(), ids=MISUSES.keys())
+def test_a_misuse_of_the_library_is_a_bug_and_keeps_its_traceback(error: Exception) -> None:
+    try:
+        raise error
+    except Exception as raised:
+        entry = failure_of(raised)
+
+    assert f"{type(error).__name__}: a bug" in entry["exception"]
+    assert "error" not in entry
+    assert database_error(error) is None
 
 
 def test_a_database_error_in_a_group_is_found() -> None:
@@ -404,6 +498,32 @@ def test_a_crash_on_a_database_error_fails_the_job_with_its_name(
 
     assert status is JobStatus.FAILED
     assert stored == [NAMED]
+
+
+def test_a_crash_on_a_server_warning_keeps_its_text_out_of_the_log_and_the_job(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """SQLSTATE class 01, which asyncpg does not build as a PostgresError."""
+    warning = PostgresError.new({"S": "ERROR", "C": "01000", "M": TEXT})
+    status, stored = crash(monkeypatch, warning)
+
+    shown = "asyncpg.exceptions.PostgresWarning, SQLSTATE 01000"
+    assert status is JobStatus.FAILED
+    assert written(caplog, "job crashed")["error"] == shown
+    assert stored == [shown]
+
+
+def test_a_crash_on_a_bug_while_handling_a_database_error_keeps_the_bugs_traceback(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    status, stored = crash(monkeypatch, raised_while_handling())
+
+    assert status is JobStatus.FAILED
+    assert stored == ["KeyError: 'job'"]
+    (record,) = [r for r in caplog.records if r.getMessage() == "job crashed"]
+    shown = JsonFormatter().format(record)
+    assert MARKER not in shown
+    assert "in raised_while_handling" in json.loads(shown)["exception"]
 
 
 def test_a_crash_on_another_error_keeps_its_text(

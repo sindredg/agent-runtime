@@ -94,7 +94,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 413 | A request body over 72 MiB |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
-| 500 | A database error the driver reports: fixed text, logged by type and SQLSTATE. An unreachable database: the plain 500, with no server text. |
+| 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
