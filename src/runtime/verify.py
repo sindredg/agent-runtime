@@ -14,6 +14,7 @@ from typing import TextIO
 from uuid import UUID
 
 from asyncpg import PostgresError, PostgresWarning
+from asyncpg.exceptions import InterfaceError, InternalClientError
 from sqlalchemy import text
 from sqlalchemy.exc import ArgumentError, DBAPIError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -127,8 +128,18 @@ async def verify(
     # TypeError: asyncpg refuses a URL parameter it does not know, such as
     # libpq's `sslmode`. ValueError: it refuses the value of one it knows.
     # PostgresWarning: a server error of SQLSTATE class 01 or 02, which
-    # asyncpg builds apart from PostgresError.
-    except (SQLAlchemyError, OSError, TypeError, ValueError, PostgresWarning) as error:
+    # asyncpg builds apart from PostgresError. The driver's own errors,
+    # PostgresError among them, come unwrapped from reading the streamed log.
+    except (
+        SQLAlchemyError,
+        OSError,
+        TypeError,
+        ValueError,
+        PostgresWarning,
+        PostgresError,
+        InterfaceError,
+        InternalClientError,
+    ) as error:
         print(f"runtime: cannot check the database: {_reason(error)}", file=err)
         return EXIT_MISMATCH if mismatched else EXIT_CANNOT_CHECK
     finally:

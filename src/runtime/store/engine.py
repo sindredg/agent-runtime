@@ -44,6 +44,10 @@ def create_engine(
     keeps bound values, such as a password, out of SQLAlchemy's error text.
     `pool_size` and `max_overflow`, when given, set the pool: the connections
     kept open, and how many more it opens on demand.
+
+    A query value SQLAlchemy cannot read, such as `port` or
+    `prepared_statement_cache_size` that is not a number, raises
+    DatabaseUrlError.
     """
     connect_args = {}
     if application_name is not None:
@@ -53,9 +57,14 @@ def create_engine(
         pool["pool_size"] = pool_size
     if max_overflow is not None:
         pool["max_overflow"] = max_overflow
-    return create_async_engine(
-        sqlalchemy_url(database_url),
-        connect_args=connect_args,
-        hide_parameters=hide_parameters,
-        **pool,
-    )
+    url = sqlalchemy_url(database_url)
+    try:
+        return create_async_engine(
+            url, connect_args=connect_args, hide_parameters=hide_parameters, **pool
+        )
+    except ValueError, ArgumentError:
+        # SQLAlchemy's text repeats the value, which can be the tail of a
+        # password that was not URL-encoded.
+        raise DatabaseUrlError(
+            "the database URL has a query value that cannot be used; its password must be URL-safe"
+        ) from None

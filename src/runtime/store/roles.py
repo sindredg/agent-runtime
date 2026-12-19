@@ -16,6 +16,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from runtime.store.engine import DatabaseUrlError
+from runtime.store.errors import named
 
 # The name migration 0006 grants to.
 APP_ROLE = "runtime_app"
@@ -147,10 +148,17 @@ async def wait_for_app_role(
     With `summaries`, a schema that cannot hold a summary step raises
     SchemaError the same way; with `container_steps`, one that cannot hold
     the steps of a `claude_code` job's container.
+
+    A URL the driver refuses before it connects raises DatabaseUrlError at
+    once. A failed try is logged by `named`, without its text: the driver's
+    text can repeat a query value of the URL, and the server's can name a
+    role.
     """
     while not stop.is_set():
+        connected = False
         try:
             async with engine.connect() as conn:
+                connected = True
                 await check_app_role(conn)
                 if summaries:
                     await check_holds_summaries(conn)
@@ -159,20 +167,38 @@ async def wait_for_app_role(
         except RoleError, SchemaError:
             raise
         except Exception as error:
-            if isinstance(error, TypeError) and "unexpected keyword argument" in str(error):
-                # asyncpg refuses a query key of the URL it does not know. Trying
-                # again does not help, and the key may be the tail of a password.
-                raise DatabaseUrlError(
-                    "the database URL has a query parameter the driver does not take;"
-                    " its password must be URL-safe"
-                ) from None
-            log.warning("the database role could not be checked; trying again", exc_info=True)
+            if not connected:
+                _refuse_url(error)
+            log.warning(
+                "the database role could not be checked; trying again",
+                extra={"error": named(error)},
+            )
         else:
             return True
         # The pause before the next try ends early when the service is stopped.
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(stop.wait(), retry_seconds)
     return False
+
+
+def _refuse_url(error: Exception) -> None:
+    """Raise DatabaseUrlError when the driver refused the URL itself, before it connected.
+
+    Trying again does not help, and the key or the value it names may be
+    the tail of a password that was not URL-encoded.
+    """
+    if isinstance(error, TypeError) and "unexpected keyword argument" in str(error):
+        # asyncpg refuses a query key it does not know.
+        raise DatabaseUrlError(
+            "the database URL has a query parameter the driver does not take;"
+            " its password must be URL-safe"
+        ) from None
+    if isinstance(error, ValueError):
+        # asyncpg refuses a value it cannot use, such as `command_timeout`.
+        raise DatabaseUrlError(
+            "the database URL has a query value the driver cannot use;"
+            " its password must be URL-safe"
+        ) from None
 
 
 async def allow_login(conn: AsyncConnection, password: str, role: str = APP_ROLE) -> None:
