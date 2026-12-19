@@ -77,11 +77,8 @@ These are recorded runs at [specific commits](docs/results/README.md). Throughpu
 <summary>Detailed results, test conditions and failure cases</summary>
 
 Most fake-provider results come from [one host at `e2e5e97`](docs/results/README.md#the-run).
-The notification report includes additional runs. The `claude_code` reports
-cover [CI and local runs at `d024d0f`](docs/results/README.md#the-claude_code-rows).
-
-The lost database or lease row is from local runs of
-[PR 552](https://github.com/sindredg/agent-runtime/pull/552); the last ran the merged worker code.
+The notification report adds runs, and the `claude_code` reports are from [runs at `d024d0f`](docs/results/README.md#the-claude_code-rows).
+The lost database or lease row is from [the runs of PR 552](docs/results/database-cut.md#the-runs).
 See also [tests with safeguards disabled](docs/results/switched-off.md).
 
 | Mechanism | Recorded evidence | Real model |
@@ -103,21 +100,6 @@ See also [tests with safeguards disabled](docs/results/switched-off.md).
 | Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
 | Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
 | Lost database or lease | [The worker started nothing new after 5 s and ended its work within 60 s](docs/results/database-cut.md): 16 of 18 runs, then 3 of 3 of the failed case and 6 of 6 after a fix | None |
-| Throughput as workers increase | Not measured | None |
-
-### On the Claude API
-
-The [Claude API setup](docs/claude-api.md) uses paid model calls.
-See the [eight example jobs](docs/results/api.md), [provider contract tests](docs/contract-test.md#runs)
-and [long-job evaluation](docs/results/long-job-real-model.md). Both Sonnet jobs
-in that evaluation ended with `succeeded`. Only the one with the original
-summary passed the task grader.
-
-### With the safeguard disabled
-
-With [intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off),
-each run produced duplicate issues in five out of five jobs. These runs
-used the fake provider and the Claude API with Haiku.
 
 </details>
 
@@ -130,18 +112,14 @@ used the fake provider and the Claude API with Haiku.
 <details>
 <summary>Commands for testing, logs, backups and cleanup</summary>
 
-### Development
-
 | Command | Purpose |
 |---|---|
 | `make up-claude` | Start the stack with the worker using the paid Claude API |
 | `make logs` | Follow service logs |
-| `make test` | Run unit tests |
-| `make backup` | Back up Postgres to `backups/` |
+| `make test` | Run unit tests ([Testing](docs/testing.md)) |
+| `make backup` | Back up Postgres to `backups/` ([Backup and restore](docs/backup.md)) |
 | `make restore BACKUP=<file>` | Restore a backup into an empty database |
 | `make clean` | Delete the stack's volumes, including the lab's Gitea data |
-
-See [Testing](docs/testing.md) and [Backup and restore](docs/backup.md).
 
 </details>
 

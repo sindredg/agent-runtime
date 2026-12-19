@@ -79,5 +79,15 @@ A job in `needs_approval` leaves it by an approval, a denial, a cancel, or
 its deadline. A job whose cancel is requested while its worker would park it
 is `cancelled` instead.
 
-The log records that a call was approved or denied, not by whom: the API has
-no authentication. See [Known limits](limits.md#approval).
+## Limits
+
+- The gate is per tool, not per call ([ADR 0011](adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
+  The log records that a call was approved or denied, not by whom: the API has
+  [no authentication](limits.md#api).
+- A job that names no tool is asked only about an interrupted call that
+  nobody can vouch for, such as an interrupted `run_shell` call.
+- Entering a call's result by hand is not built.
+- A question is posted at least once: a kill, a lost answer or a stall past
+  the claim's 12 s repeats it. A worker posts one at a time, so a hanging
+  receiver delays the rest by up to 10 s each. No authentication; a token in
+  an `http` URL crosses the network in clear. Each park is one POST, not capped.

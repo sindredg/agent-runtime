@@ -48,7 +48,7 @@ same files again and pass check 3.
 3 runs, 3 passed: every stale call got 401, every control call 200.
 
 `KEEP_OLDER_CONTAINERS=1` keeps container A running after the takeover
-([Testing](../testing.md#failure-switches)). The worker that holds the job is
+([Failure switches](../failure-switches.md)). The worker that holds the job is
 paused while its container is in the stale step, for three leases, then
 unpaused while the job still runs.
 

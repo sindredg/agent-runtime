@@ -142,7 +142,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | `SWITCHED_OFF_MODEL` | the entry's | The model of a run on the Claude API. One the entry names, or the run does not start. |
 
 Read by the [kill runs](kill-runs.md) and the [switched-off runs](testing.md#must-fail-runs),
-not by a service. The switches for failure tests are in [Testing](testing.md#failure-switches).
+not by a service. The switches for failure tests are on [their own page](failure-switches.md).
 
 - A switched-off run on the kills stack sets the `KILLS_*` ones from its entry; on the Claude API it also passes on the key, and the seed to the long-job entry.
   Of the rest it passes on only `PASSED_ON` of `scripts/switched_off.py` and `UV_*`; compose reads `.env` for others.
