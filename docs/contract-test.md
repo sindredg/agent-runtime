@@ -30,10 +30,9 @@ flowchart LR
 ## The summary request
 
 One entry sends the request a worker makes for a summary
-([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)): one tool
-call answered, then `tool_choice: none` with the tools kept and the
-instruction as a text block after the last `tool_result`. It passes when the
-provider accepts it and the answer is a usable summary.
+([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md)): one tool call answered, then
+`tool_choice: none` with the tools kept and the instruction as a text block after the last
+`tool_result`. It passes when the provider accepts it and the answer is a usable summary.
 
 Status: tested twice, on `claude-sonnet-5-5` at `e2e5e97` and `cc20e88` ([Runs](#runs)).
 No run on `claude-haiku-5-5` in the table includes it.
@@ -107,13 +106,14 @@ refusal, `stop_details` (`src/runtime/provider/messages.py`).
 | 2026-11-29 | `e2e5e97` | `claude-sonnet-5-5` | 9 of 9: three cases on the fake and the API, both comparisons, the unknown-model error. The same nine entries, all declared. |
 | 2026-11-30 | `cc20e88` | `claude-sonnet-5-5` | 9 of 9. The same nine entries, all declared. |
 
-No log of the first two runs is kept. The two runs of 2026-11-19 are GitHub Actions runs
-[44603223641](https://github.com/sindredg/agent-runtime/actions/runs/44603223641)
-and [44614433826](https://github.com/sindredg/agent-runtime/actions/runs/44614433826).
-Between them the eight fields were declared and nothing else changed. The
-run of 2026-11-21 is [44901692199](https://github.com/sindredg/agent-runtime/actions/runs/44901692199),
-the first since the test passes the key differently
-([#124](https://github.com/sindredg/agent-runtime/pull/124)).
+No log of the first two runs is kept. Three later runs on GitHub Actions:
+
+- 2026-11-19: [44603223641](https://github.com/sindredg/agent-runtime/actions/runs/44603223641) and
+  [44614433826](https://github.com/sindredg/agent-runtime/actions/runs/44614433826). Between them the eight fields were
+  declared and nothing else changed.
+- 2026-11-21: [44901692199](https://github.com/sindredg/agent-runtime/actions/runs/44901692199), the first since the test
+  passes the key differently ([#124](https://github.com/sindredg/agent-runtime/pull/124)).
+
 Status: tested.
 
 The nine entries of the second run are the eight fields and `tool_use block

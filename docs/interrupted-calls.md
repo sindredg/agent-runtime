@@ -61,10 +61,9 @@ clock more than 5 minutes behind it answers unknown.
 ## Before the decision: a sandboxed call
 
 The container of a sandboxed call can outlive its worker
-([ADR 0008](adr/0008-run-each-tool-call-in-its-own-container.md)). Its intent
-records `ends_within`: the seconds after the intent by which the container
-has ended. See [Sandbox](sandbox.md#time-bounds) for the sum, 60 s with the
-defaults.
+([ADR 0008](adr/0008-run-each-tool-call-in-its-own-container.md)). Its intent records `ends_within`:
+the seconds after the intent by which the container has ended. See
+[Sandbox](sandbox.md#time-bounds) for the sum, 60 s with the defaults.
 
 ```mermaid
 sequenceDiagram

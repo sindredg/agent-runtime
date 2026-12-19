@@ -1,10 +1,9 @@
 # A claude_code job's workspace
 
-A [`claude_code` job's](claude-code-jobs.md) workspace is its directory under
-`WORKSPACE_ROOT`, mounted at `/workspace` in its container. The coding agent
-writes there as the worker's uid and keeps its session there. The worker
-makes it, writes the prompt, measures it, and removes it once the job is
-final and its containers are gone.
+A [`claude_code` job's](claude-code-jobs.md) workspace is its directory under `WORKSPACE_ROOT`,
+mounted at `/workspace` in its container. The coding agent writes there as the worker's uid
+and keeps its session there. The worker makes it, writes the prompt, measures it, and
+removes it once the job is final and its containers are gone.
 
 ![The worker measures the workspace before the start: not within fails the job with no container. While the container runs it measures again every poll interval: not within removes the container, appends container_ended with workspace and fails the job.](diagrams/claude-code-workspace.svg)
 
