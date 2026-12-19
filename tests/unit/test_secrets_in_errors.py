@@ -423,5 +423,25 @@ def test_the_provider_config_leaves_the_base_url_out_of_its_repr() -> None:
     base_url = f"https://user:{SECRET}@provider.example"
     provider = ProviderConfig(api_key="k", base_url=base_url, model="m", max_tokens=1)
     assert SECRET not in repr(provider)
-    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": base_url})
+    path = f"https://provider.example/{SECRET}"
+    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": path})
     assert SECRET not in repr(worker)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # A password that was not URL-encoded: httpx reads its tail as the port.
+        f"http://user:{SECRET}/x@provider:8000",
+        f"http://provider:{SECRET}",
+        f"http://provider:8000/?key={SECRET}",
+        f"ftp://provider/{SECRET}",
+    ],
+    ids=["login", "port not a number", "query", "not http"],
+)
+def test_a_refused_provider_url_is_not_repeated(value: str) -> None:
+    with pytest.raises(ConfigError) as refused:
+        WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": value})
+    assert str(refused.value).startswith("ANTHROPIC_BASE_URL ")
+    assert SECRET not in str(refused.value)
+    assert refused.value.__cause__ is None
