@@ -669,15 +669,14 @@ def test_a_run_that_fails_before_the_deadline_fails_the_job_for_its_exit(
 def test_the_deadline_of_a_failed_run_is_read_as_it_ends_before_the_removals(
     tmp_path: Path, events: list[str]
 ) -> None:
-    """It failed 0.5 s before the deadline; its removal took 1 s: not the deadline."""
-    run = a_run(tmp_path, events, exit_code=137, stdout=b"", remove_takes=1.0)
+    """The time left is 0.5 s until the first removal starts, and none after it: read
+    at the run's end, the failure is not the deadline's."""
+    run = a_run(tmp_path, events, exit_code=137, stdout=b"")
 
     async def claim() -> Outcome:
-        deadline = asyncio.get_running_loop().time() + 0.5
-
         async def time_left(engine: Any, at: datetime) -> float:
             run.events.append("time")
-            return deadline - asyncio.get_running_loop().time()
+            return 0.0 if any(event.startswith("remove ") for event in events) else 0.5
 
         running = HeldJob(job(), run.lease, run.halt, run.stop, run.writer, [])  # type: ignore[arg-type]
         settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=run.root)
