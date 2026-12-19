@@ -2406,28 +2406,41 @@ def test_a_skill_that_changes_during_its_check_drops_the_job(
     assert run.writer.steps == []
 
 
-def blocks_until_stopped(seen: list[float]) -> Any:
+def blocks_until_stopped(seen: list[float], told: list[bool] | None = None) -> Any:
+    """A walk of the skills that waits up to 10 s to be told to stop. `told`, if given,
+    gets whether it was."""
+
     def walk(root: Path, names: Any, *, deadline: float, stop: threading.Event) -> None:
         seen.append(time.monotonic())
-        stop.wait(10)
+        stopped = stop.wait(10)
+        if told is not None:
+            told.append(stopped)
         raise OSError("the check was stopped")
 
     return walk
 
 
+async def measured_at_once(*args: Any) -> None:
+    """The workspace walk, done at once: the bound under test is the skills check's."""
+
+
 def test_a_check_of_the_skills_that_takes_too_long_drops_the_job(
     tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from runtime.worker import claude_code
+
     seen: list[float] = []
-    monkeypatch.setattr(skills, "skill_hashes", blocks_until_stopped(seen))
+    told: list[bool] = []
+    monkeypatch.setattr(skills, "skill_hashes", blocks_until_stopped(seen, told))
+    monkeypatch.setattr(claude_code, "over_limits", measured_at_once)
     run = with_skills(tmp_path, events, "hello", config=limits(measure_within=0.2))
 
-    started_at = time.monotonic()
     with pytest.raises(Dropped, match="the job's skills could not be read"):
         run.go({"prompt": "x", "skills": ["hello"]})
 
-    assert time.monotonic() - started_at < 2
-    assert seen and events == ["list"]
+    # Told to stop: the check gave up at its bound, before the walk's own 10 s.
+    assert told == [True]
+    assert events == ["list"]
 
 
 def test_a_stop_during_the_check_of_the_skills_starts_nothing(
