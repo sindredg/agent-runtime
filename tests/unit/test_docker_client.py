@@ -162,6 +162,44 @@ def test_inspect_of_a_container_that_is_gone_is_a_docker_error() -> None:
     assert raised.value.status == 404
 
 
+def test_info_returns_what_docker_says_of_itself() -> None:
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, json={"NCPU": 8, "ServerVersion": "29.1.3"})
+
+    found = with_docker(handler, lambda docker: docker.info())
+
+    assert found == {"NCPU": 8, "ServerVersion": "29.1.3"}
+    assert seen[0].method == "GET"
+    assert seen[0].url.path == "/v1.45/info"
+
+
+@pytest.mark.parametrize(
+    ("body", "refusal"),
+    [
+        (b"not json", "is not JSON"),
+        (b"[]", "has an unexpected shape"),
+        (b'"abc"', "has an unexpected shape"),
+    ],
+)
+def test_an_info_answer_that_is_not_an_object_is_a_sandbox_error(body: bytes, refusal: str) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, content=body)
+
+    with pytest.raises(SandboxError, match=f"Docker's answer about itself {refusal}"):
+        with_docker(handler, lambda docker: docker.info())
+
+
+def test_an_info_refused_is_a_docker_error() -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(403, json={"message": "blocked"})
+
+    with pytest.raises(DockerError, match="403: blocked"):
+        with_docker(handler, lambda docker: docker.info())
+
+
 async def frames() -> AsyncIterator[bytes]:
     # A stream in two chunks, as a socket may deliver it.
     yield b"\x01\x00\x00\x00"

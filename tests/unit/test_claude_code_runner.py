@@ -26,6 +26,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
+from runtime.api.models import JobSubmission
 from runtime.config import ClaudeCodeConfig, ConfigError, ProviderConfig
 from runtime.failpoints import Failpoints
 from runtime.sandbox.docker import DockerError, SandboxError
@@ -1049,10 +1050,15 @@ def test_a_spec_the_api_refuses_for_the_kind_fails_before_anything_starts(
     tmp_path: Path, events: list[str], spec: dict[str, Any]
 ) -> None:
     run = a_run(tmp_path, events)
+    with pytest.raises(ValidationError) as api:
+        JobSubmission.model_validate({**spec, "kind": "claude_code"})
+    # The API's text, after pydantic's own prefix.
+    reason = api.value.errors()[0]["msg"].removeprefix("Value error, ")
 
-    with pytest.raises(JobFailed, match="does not fit its kind"):
+    with pytest.raises(JobFailed) as failed:
         run.go(spec)
 
+    assert str(failed.value) == f"the job's spec does not fit its kind: {reason}"
     assert events == []
     assert not run.root.exists()
 
