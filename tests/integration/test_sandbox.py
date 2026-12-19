@@ -1204,13 +1204,19 @@ def test_the_deadline_kills_a_running_command_and_fails_the_job(
 @dataclass
 class LostDuringACommand:
     status: JobStatus | None
-    # Seconds from the moment the worker learned its lease was gone (`mark_lost`)
-    # to the end of the run, and from the takeover.
+    # Seconds from the moment the worker could no longer rely on its lease to the
+    # end of the run, and from the takeover. That moment is a refused renewal
+    # (`mark_lost`), or the lease's deadline when renewals stalled for a whole
+    # lease (ADR 0057): whichever came first.
     took: float
     from_takeover: float
     left: list[str]
     # Renewals that hung until the heartbeat gave them up.
     timed_out: int
+    # "refused" or "deadline": which of the two came first.
+    ended_by: str
+    # Times the lease was marked lost: a refused renewal.
+    marked_lost: int
 
 
 def lost_during_a_command(
@@ -1220,22 +1226,33 @@ def lost_during_a_command(
     monkeypatch: pytest.MonkeyPatch,
     *,
     slow_renewals: int = 0,
+    worker_lease: float = 60.0,
 ) -> LostDuringACommand:
-    """Take the job of a running command over, and time the drop from when the worker learned it.
+    """Take the job of a running command over, and time the drop from when the worker
+    could no longer rely on its lease: a refused renewal or the lease's deadline.
 
     With `slow_renewals`, that many renewals hang until the heartbeat gives
-    them up, the first of them while the job is taken over.
+    them up, the first of them while the job is taken over. The worker's lease
+    is `worker_lease` long: at 60 s only a refused renewal ends the run in time;
+    at 2 s, renewals that hang for a whole lease end it at the deadline.
     """
     provider = OneLongCommand("sleep 300")
     volume = workspace_volume[1]
     learned: list[float] = []
     mark_lost = Lease.mark_lost
+    leases: list[Lease] = []
+    made = Lease.__init__
 
     def marked(lease: Lease) -> None:
         learned.append(time.monotonic())
         mark_lost(lease)
 
+    def kept(lease: Lease, *args: Any, **kwargs: Any) -> None:
+        made(lease, *args, **kwargs)
+        leases.append(lease)
+
     monkeypatch.setattr(Lease, "mark_lost", marked)
+    monkeypatch.setattr(Lease, "__init__", kept)
     renew_lease = held.renew_lease
     slow = asyncio.Event()
     hanging = asyncio.Event()
@@ -1261,7 +1278,7 @@ def lost_during_a_command(
                 provider,
                 default_tools(sandbox=OwnClientSandbox(settings)),
                 claimed,
-                stack.settings(lease=2.0, heartbeat=0.5),
+                stack.settings(lease=worker_lease, heartbeat=0.5),
             )
         )
         async with asyncio.timeout(30):
@@ -1271,18 +1288,34 @@ def lost_during_a_command(
                 await asyncio.sleep(0.1)
         if slow_renewals:
             slow.set()
-            await asyncio.wait_for(hanging.wait(), 5)
+            hung_one = asyncio.ensure_future(hanging.wait())
+            await asyncio.wait({hung_one, run}, timeout=5, return_when=asyncio.FIRST_COMPLETED)
+            hung_one.cancel()
+            assert hanging.is_set() or run.done(), "no renewal hung in 5 s"
         # Another worker takes the job: the first one's next renewal is refused.
         async with engine.begin() as conn:
             await expire_lease(conn, claimed.id)
             assert await claim_job(conn, worker_id="w2") is not None
         taken_at = time.monotonic()
-        status = await asyncio.wait_for(run, 30)
+        await asyncio.wait({run}, timeout=30)
+        if not run.done():
+            run.cancel()
+            await asyncio.wait({run})
+            raise AssertionError("the run did not end in 30 s of the takeover")
+        status = run.result()
         done = time.monotonic()
-        assert len(learned) == 1, f"the lease was marked lost {len(learned)} times"
+        assert len(learned) <= 1, f"the lease was marked lost {len(learned)} times"
+        (lease,) = [each for each in leases if each.job_id == claimed.id]
+        # Final once passed: a renewal answered later does not move it.
+        deadline = lease._deadline
+        lost_at = min([*learned, deadline])
+        assert lost_at <= done, "the run ended before the worker could no longer rely on its lease"
+        ended_by = "refused" if learned and learned[0] == lost_at else "deadline"
         # Before the loop closes, as in halted_during_a_call.
         left = await asyncio.to_thread(our_containers, volume)
-        return LostDuringACommand(status, done - learned[0], done - taken_at, left, hung[0])
+        return LostDuringACommand(
+            status, done - lost_at, done - taken_at, left, hung[0], ended_by, len(learned)
+        )
 
     return stack.run(body)
 
@@ -1295,14 +1328,16 @@ def test_a_lost_lease_kills_a_running_command(
 ) -> None:
     """Its result would be refused by the fenced write: there is nothing to wait for.
 
-    Timed from the moment the worker learns that its lease is gone. How long
-    that takes after the takeover is the heartbeat's part, not the halt's.
+    Timed from the refused renewal that tells the worker its lease is gone: its
+    own lease is 60 s, so its deadline cannot end the run first. How long the
+    refusal takes after the takeover is the heartbeat's part, not the halt's.
     """
     assert stack.workspace_root == workspace_volume[0]
 
     lost = lost_during_a_command(stack, workspace_volume, settings, monkeypatch)
     left = lost.left
 
+    assert (lost.ended_by, lost.marked_lost) == ("refused", 1)
     # Dropped, not ended: the job is the other worker's now.
     assert lost.status is None
     assert lost.took < 5.0
@@ -1316,14 +1351,38 @@ def test_a_lost_lease_kills_a_running_command_after_a_renewal_timed_out(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """A renewal that times out is logged and the next one tried: it does not count
-    against the time from learning of the loss to the kill."""
+    against the time from the refused renewal to the kill."""
     assert stack.workspace_root == workspace_volume[0]
 
     lost = lost_during_a_command(stack, workspace_volume, settings, monkeypatch, slow_renewals=1)
 
     assert lost.timed_out == 1
+    assert (lost.ended_by, lost.marked_lost) == ("refused", 1)
     assert lost.status is None
-    assert lost.took < 5.0, f"{lost.took:.1f} s, {lost.from_takeover:.1f} s from the takeover"
+    assert lost.took < 5.0, (
+        f"{lost.took:.1f} s from the {lost.ended_by} end, "
+        f"{lost.from_takeover:.1f} s from the takeover"
+    )
+    assert lost.left == []
+
+
+def test_renewals_that_hang_for_a_whole_lease_end_a_running_command_at_its_deadline(
+    stack: Stack,
+    workspace_volume: tuple[Path, str],
+    settings: SandboxSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No renewal reaches the database, so none is refused: the lease's deadline ends
+    the run (ADR 0057), and the kill is timed from it."""
+    assert stack.workspace_root == workspace_volume[0]
+
+    lost = lost_during_a_command(
+        stack, workspace_volume, settings, monkeypatch, slow_renewals=1000, worker_lease=2.0
+    )
+
+    assert (lost.ended_by, lost.marked_lost) == ("deadline", 0)
+    assert lost.status is None
+    assert lost.took < 5.0, f"{lost.took:.1f} s from the deadline"
     assert lost.left == []
 
 

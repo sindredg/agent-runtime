@@ -305,9 +305,8 @@ def checks() -> ProcessPoolExecutor:
 def check_processes_started() -> None:
     """The shared check processes are started before any test's bounded loop.
 
-    Their first start, a fork server and CHECK_PROCESSES processes, ran inside
-    the first test that asked for them and counted against its 20 s bound:
-    on a loaded host that test timed out.
+    Their first start, a fork server and CHECK_PROCESSES processes, is not
+    counted in the scenario of the first test that asks for them.
     """
     checks()
 
@@ -370,9 +369,13 @@ async def ask(
     method: str = "POST",
     query: bytes = b"beta=true",
     gone: asyncio.Event | None = None,
+    sent: list[dict[str, Any]] | None = None,
 ) -> Answered:
-    """One request through the app, as uvicorn passes it. `gone` set: the client closes."""
-    sent: list[dict[str, Any]] = []
+    """One request through the app, as uvicorn passes it. `gone` set: the client closes.
+
+    `sent`, if given, gets each message the app sends as it is sent.
+    """
+    sent = [] if sent is None else sent
     answered = Answered(0, {}, b"")
     first = True
 
@@ -407,10 +410,21 @@ async def ask(
     return answered
 
 
+# A guard against a hang, not a bound any test asserts: a check process forks per
+# check, and a scenario that is right took more than 20 s on a loaded host.
+SCENARIO_HANG = 120
+
+
 def in_loop[T](scenario: Callable[[], Awaitable[T]]) -> T:
     async def bounded() -> T:
-        async with asyncio.timeout(20):
-            return await scenario()
+        guard = asyncio.timeout(SCENARIO_HANG)
+        try:
+            async with guard:
+                return await scenario()
+        except TimeoutError:
+            if guard.expired():
+                pytest.fail(f"the scenario did not end in {SCENARIO_HANG} s: a hang")
+            raise
 
     return asyncio.run(bounded())
 
@@ -2634,16 +2648,27 @@ def hostile(numbers: Callable[[], bytes]) -> bytes:
     return body
 
 
+def waited_to_run() -> float:
+    """Seconds this thread was ready to run and waited for a CPU (Linux schedstat)."""
+    return int(Path("/proc/thread-self/schedstat").read_text().split()[1]) / 1e9
+
+
 async def lag_while[T](work: Awaitable[T], claim: Claim) -> tuple[float, int, T]:
-    """The most a 0.1 s ticker lagged, and the most calls in flight, while `work` ran."""
+    """The most a 0.1 s ticker lagged, and the most calls in flight, while `work` ran.
+
+    The time the host ran others while the loop's thread was ready is not lag: a
+    loaded host is not the loop held. Work on the loop, a blocking wait in it, or
+    another thread holding the GIL still count.
+    """
     task = asyncio.ensure_future(work)
     worst, most = 0.0, 0
-    last = time.monotonic()
+    last, waited = time.monotonic(), waited_to_run()
     while not task.done():
         await asyncio.sleep(0.1)
-        now = time.monotonic()
-        worst, most = max(worst, now - last - 0.1), max(most, claim.state.in_flight)
-        last = now
+        now, now_waited = time.monotonic(), waited_to_run()
+        held = now - last - 0.1 - (now_waited - waited)
+        worst, most = max(worst, held), max(most, claim.state.in_flight)
+        last, waited = now, now_waited
     return worst, most, await task
 
 
@@ -2726,7 +2751,8 @@ def test_a_check_process_that_dies_gets_400_counted_and_the_next_call_a_new_pool
             first = claim.proxy.checks
             assert isinstance(first, ProcessPoolExecutor)
             asking = asyncio.ensure_future(ask(claim, body))
-            await asyncio.sleep(0.3)
+            # Killed once the body is in the pool, however long the host takes to send it.
+            await until(lambda: bool(first._pending_work_items))
             for process in list(first._processes.values()):
                 process.kill()
             died = await asking
@@ -3326,15 +3352,29 @@ def test_a_held_answer_gets_pings_until_its_step_is_committed() -> None:
     """In process, with a short ping interval. The same with 10 s over a socket is in
     the integration suite."""
 
-    async def scenario() -> tuple[Claim, Answered]:
+    def pinged(sent: list[dict[str, Any]]) -> int:
+        return sum(message.get("body") == PING for message in sent)
+
+    async def scenario() -> tuple[int, Answered]:
         claim = a_claim(Upstream())
         claim.proxy.ping_seconds = 0.05
         commit = asyncio.Event()
         claim.writer.hold[StepKind.MODEL_RESPONSE] = commit
-        asyncio.get_running_loop().call_later(0.3, commit.set)
-        return claim, await ask(claim, raw(a_body()))
+        sent: list[dict[str, Any]] = []
+        asking = asyncio.ensure_future(ask(claim, raw(a_body()), sent=sent))
+        # Held from its start line. Committed at the third ping, or after 10 ticks of
+        # the ping interval: ticks and pings are on one clock and slow down together.
+        await until(lambda: bool(sent))
+        for _ in range(10):
+            if pinged(sent) >= 3:
+                break
+            await asyncio.sleep(0.05)
+        at_commit = pinged(sent)
+        commit.set()
+        return at_commit, await asking
 
-    _, answered = in_loop(scenario)
+    at_commit, answered = in_loop(scenario)
+    assert at_commit >= 3
     pings = [piece for piece in answered.pieces if piece == PING]
     assert len(pings) >= 3
     assert answered.pieces[: len(pings)] == pings

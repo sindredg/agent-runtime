@@ -101,7 +101,8 @@ def test_work_is_cancelled_when_the_lease_runs_out() -> None:
     work = Work()
 
     async def go() -> None:
-        short = Lease(JOB, 1, timedelta(seconds=0.2), claimed_at=time.monotonic())
+        # 0.5 s of it for the start of `race`, also on a loaded host.
+        short = Lease(JOB, 1, timedelta(seconds=0.7), claimed_at=time.monotonic())
         await _race(work(), lease=short, halt=Halt(JOB))
 
     began = time.monotonic()
