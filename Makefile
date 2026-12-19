@@ -2,6 +2,7 @@
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 .PHONY: chaos-cut claude-code-cut
+.PHONY: backup restore
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -24,6 +25,16 @@ endif
 # And for the model of `make claude-code-check-claude`.
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
+endif
+# And for the database, the file and the folder of `make backup` and `make restore`.
+ifdef DATABASE
+override export DATABASE := $(value DATABASE)
+endif
+ifdef BACKUP
+override export BACKUP := $(value BACKUP)
+endif
+ifdef BACKUP_DIR
+override export BACKUP_DIR := $(value BACKUP_DIR)
 endif
 
 # The default target runs the unit tests.
@@ -107,6 +118,20 @@ down:
 # Stop the services and delete the database volume, and the lab's Gitea data.
 clean:
 	docker compose -f docker-compose.yml -f docker-compose.lab.yml down --volumes --remove-orphans
+
+# Back up the database DATABASE (default runtime) of the running postgres
+# service into BACKUP_DIR (default backups/), through its container
+# (docs/backup.md). The file holds every job's spec and steps: keep it as
+# safe as the database.
+backup:
+	uv run --frozen python scripts/backup.py backup
+
+# Restore the backup BACKUP into the database DATABASE (default runtime) of
+# the running postgres service. Refuses a database that is not empty or has
+# another session (docs/backup.md#restore), and then changes nothing.
+# Starts, stops and drops nothing.
+restore:
+	uv run --frozen python scripts/backup.py restore
 
 logs:
 	docker compose logs --follow

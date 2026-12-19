@@ -17,7 +17,7 @@ flowchart LR
 
 | Role | Used by | `steps` | `jobs` |
 |---|---|---|---|
-| `runtime` | `migrate`, tests that build a database | Everything. It owns the tables and is a superuser. | Everything |
+| `runtime` | `migrate`, [backup and restore](backup.md), tests that build a database | Everything. It owns the tables and is a superuser. | Everything |
 | `runtime_app` | `api`, `worker` | SELECT, INSERT | SELECT, INSERT and UPDATE by column: not the [chain's head](step-log-chain.md), and no UPDATE of `id` or `kind`. No DELETE. |
 
 - `runtime_app` cannot alter a table, add, disable or drop a trigger, create a table in

@@ -39,8 +39,8 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 - Without `SUMMARY_TRIGGER` a job that outgrows the model's context window
   fails. With it, a summary can drop what a later step needs, and no older
   worker may run ([ADR 0033](adr/0033-summarise-a-long-conversation-as-a-step.md#consequences), [long jobs on a real model](results/long-job-real-model.md)).
-- The stack is one host with one Postgres and one workspace volume, which all workers
-  have to see. Losing the host or Postgres stops every job. No recovery objective is stated.
+- The stack is one host with one Postgres and one workspace volume, which all workers have to see. Losing the host or
+  Postgres stops every job. A [backup](backup.md#limits) returns Postgres to its time only; no recovery objective is stated.
 - A workspace left behind waits up to `SWEEP_INTERVAL_SECONDS` for the sweep, a `claude_code` job's for the sweep
   of a worker of that kind ([Cleanup](claude-code-jobs.md#cleanup)). A workspace root that no running worker mounts is not swept.
 
@@ -53,7 +53,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
   It trusts that the issue count Gitea sends with each page counts the list that page came from ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
 - On Gitea, the lookup reads issues updated since 15 minutes before the intent. Over 1,000 of them, an older issue edited during the read, or a Gitea clock over 5 minutes behind answers "cannot tell". A clock over 15 minutes behind at the stamp, back within 5 minutes by the check, makes a second issue ([ADR 0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)).
 - On Gitea, a list page over 4 MiB makes every lookup that reaches it answer "cannot tell", while that issue is in a lookup's window. Nothing is sent twice. Only issues not opened under the body cap make one: any job's from before the cap, or edited since. Measured on Gitea 28.4.0 ([create_issue](interrupted-calls.md#when-create_issue-gets-no-answer)).
-- The operation id protects a call the runtime runs again. In an `agent` job, a model told a call failed that asks again makes a new call with a new id.
+- The operation id protects a call the runtime runs again. In an `agent` job, a model told a call failed that asks again makes a new call with a new id. So does a job a [restore](backup.md#limits) resumes, for a call made after the backup.
 - A `claude_code` job's [runtime tools](runtime-tools.md#limits) key a call by its content: the same input is one call. A check that cannot tell gets no person, and every job gets every tool. A push makes a new branch only, with no deletion, mode or link ([forge tools](forge-tools.md#limits)).
 - A push holds at most 32 MiB of files and 1 MiB of paths, each file's and directory's whole path added up. 31.5 MiB of files raised the worker's peak memory by about 165 MiB on the fake forge; 0.94 MiB of paths in 9,808 files, 15 MiB more. A claim may run 2 tool calls at once; the worker has no memory limit in compose.
 - The model proxy's 4 check processes can hold 3.5 GiB of data at once, 896 MiB each: a claim's 2 model calls and 2 runtime tool calls can fill them ([model proxy](model-proxy.md#one-call-in-order)).
@@ -95,7 +95,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 - `token_budget` is not a hard bound. A model call that is cut off can be
   billed and is not counted. A job can be taken over 5 times, and can make
-  up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)).
+  up to 37 failed calls to a provider that errors ([Backoff](backoff.md#the-caps)). A [restore](backup.md#limits) forgets the tokens spent and the cancels made after its backup.
 - A response whose step was refused is not counted when the count itself is refused, when the failure is refused too, when its usage cannot be read, or in a `claude_code` claim already ending.
 - The bound counts tool results by their bytes, a token for each. A job with
   large tool results stops well before its budget is spent.
