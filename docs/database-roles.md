@@ -60,9 +60,12 @@ the role:
 - is a member of the role that owns `jobs` or `steps`,
 - holds UPDATE, DELETE, TRUNCATE or TRIGGER on `steps`,
 - may insert or update `head_seq` or `head_hash` on `jobs`,
+- may update `id` or `kind` on `jobs`, granted or inherited,
 - may run the chain's trigger function `steps_chain`,
 - may create objects in the schema `public`.
 
+Before that, both stop with `SchemaError` when `jobs` has no `kind` column
+(below migration 0013): every claim and job route would fail on it.
 A worker with `SUMMARY_TRIGGER` set also stops, with `SchemaError`, when the
 check on a step's kind does not name `summary` (a database below migration 0012).
 One whose kinds include `claude_code` stops the same way when the check does not
