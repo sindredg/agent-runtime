@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="584" viewBox="0 0 960 584" role="img" aria-labelledby="title desc"><title id="title">The runtime API queues jobs and streams their progress</title>
+  <desc id="desc">The client posts a job to the runtime API. The API stores it in Postgres. A worker claims it directly from the database. The API reads stored steps and streams them back to the client.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="584" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="584" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="556" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 570L19 570" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 565L14 575" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 570L485 570" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 565L480 575" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 570L951 570" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 565L946 575" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)" >
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–04   /   RUNTIME API</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<g transform="translate(112 120) scale(0.75)" >
+<g transform="translate(0 7) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<text x="112" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Client</text>
+<path d="M112 204L112 505" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<circle cx="112" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(356 120) scale(0.75)" >
+<g transform="translate(0 9) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="356" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Runtime API</text>
+<path d="M356 204L356 505" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<circle cx="356" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(604 120) scale(0.75)" >
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<text x="604" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<path d="M604 204L604 505" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<circle cx="604" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(848 120) scale(0.75)" >
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<text x="848" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
+<path d="M848 204L848 505" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<circle cx="848" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path d="M112 246H354" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(356 246) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="112" cy="246" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="234" y="236" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >POST /jobs</text>
+<path d="M356 281H602" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(604 281) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="356" cy="281" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="480" y="271" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Insert queued job</text>
+<path d="M356 316H114" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(112 316) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="356" cy="316" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="234" y="306" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >201 + job ID</text>
+<path d="M848 351H606" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(604 351) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="848" cy="351" r="3.8" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<text x="726" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Claim eligible job</text>
+<path d="M848 386H606" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(604 386) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="848" cy="386" r="3.8" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<text x="726" y="376" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Record steps</text>
+<path d="M112 421H354" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(356 421) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="112" cy="421" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="234" y="411" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >GET /jobs/{id}/events</text>
+<path d="M356 456H602" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(604 456) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="356" cy="456" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="480" y="446" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Read status and steps</text>
+<path d="M356 491H114" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(112 491) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="356" cy="491" r="3.8" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<text x="234" y="481" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Stream saved events</text>
+<path d="M35 520L925 520" fill="none" stroke="#416178" stroke-width="1" />
+<text x="38" y="552" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >JOB CONTROL</text>
+<text x="920" y="552" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The worker claims jobs directly from Postgres. The API serves the client.</text>
+</svg>

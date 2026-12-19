@@ -1,8 +1,12 @@
 # Jobs and steps
 
-Two tables hold a job's record: its row in `jobs` and its steps in `steps`.
-A third, `notifications`, holds the questions to send to a person. Its files
-are in the workspace. The migrations in `migrations/` define the tables.
+Postgres holds the queue and the execution history. The API and the
+[worker](durability.md) share these tables. Working files live in the
+[workspace](workspace.md). See `migrations/` for the schema.
+
+![A job has zero or more steps. An approval question step can have one delivery record in notifications. The workspace is on the workspace volume.](diagrams/component-postgres.svg)
+
+[All components](../README.md#how-it-works) · [Full-size diagram](diagrams/component-postgres.svg)
 
 ## Who moves a job
 

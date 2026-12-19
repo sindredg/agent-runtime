@@ -1,17 +1,19 @@
 # API
 
-The API accepts jobs, serves them with their steps, and takes cancels and
-approval answers. It holds no state. The code is `src/runtime/api/app.py`.
+The [API](../src/runtime/api/app.py) queues jobs and streams saved events.
+[Workers](durability.md) claim jobs from Postgres and [call the model](model-provider.md).
 
-It has no authentication. The stack publishes it on `127.0.0.1` only: do not
-publish its port on another interface.
+![A client submits a job to the API. A worker claims it from Postgres and records steps. The API streams those steps to the client.](diagrams/component-api.svg)
 
-A browser reaches localhost for any page it shows, so the API answers only
-requests that name it by an allowed name (`API_ALLOWED_HOSTS`):
+[All components](../README.md#how-it-works) · [Full-size diagram](diagrams/component-api.svg)
+
+## Request checks
+
+Keep the API on `127.0.0.1`. It checks `Host` but has no authentication.
 
 ```mermaid
 flowchart LR
-    R[request] --> H{Host one of<br/>the allowed names?}
+    R[request] --> H{Host in<br/>API_ALLOWED_HOSTS?}
     H -->|no| X[400]
     H -->|yes| C{a change, with an Origin<br/>that is not the API's own?}
     C -->|yes| Y[403]
