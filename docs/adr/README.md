@@ -70,7 +70,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0054](0054-bound-the-gitea-lookup-by-the-calls-intent.md) | List only the token user's Gitea issues updated since 15 minutes before the call's intent, after a check of Gitea's clock | The code, by unit tests. Gitea's `since` and `Date`: measured once on 28.4.0, an accepted gap. |
 | [0055](0055-read-a-refused-write-by-its-sqlstate.md) | Read a refused write by its SQLSTATE: fail a job once on a write refused for good, and pass over a job whose end step is refused | [Yes](../durability.md#a-write-the-database-refuses), on Postgres with triggers that refuse steps |
 | [0056](0056-back-up-postgres-as-a-logical-dump-and-restore-only-into-an-empty-database.md) | Back up Postgres as a logical dump through its container, and restore it only into an empty database with no other session | [Yes](../backup.md), tested on the stack's Postgres and on a server without the app role |
-| [0057](0057-end-work-in-flight-at-the-lease-deadline.md) | End a job's model call or command at the lease's deadline on the worker's clock, not only when the database refuses a renewal | [Yes](../results/database-cut.md): the worker ended work in flight 26 to 54 s after a cut. 16 of 18 runs passed, then 3 of 3 of the case that failed. |
+| [0057](0057-end-work-in-flight-at-the-lease-deadline.md) | End a job's model call or command at the lease's deadline on the worker's clock, not only when the database refuses a renewal | [Yes](../results/database-cut.md): the worker ended work in flight 26 to 54 s after a cut. 16 of 18 runs passed, then 3 of 3 of the case that failed and 6 of 6 after a fix. |
 
 There is no record 0024: it was withdrawn before anything was built.
 

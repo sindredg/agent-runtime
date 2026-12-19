@@ -89,7 +89,7 @@ and on each push to `main`, with 20 kills.
 The three `claude_code` rows, and the `claude_code` part of the budget row, are
 from `main` at `d024d0f`: CI run [50089080183](https://github.com/sindredg/agent-runtime/actions/runs/50089080183)
 on GitHub-hosted runners, and passing and switched-off runs on a local host.
-The lost database or lease row is from runs of [PR 552](https://github.com/sindredg/agent-runtime/pull/552) on a local host, on the worker code that was merged.
+The lost database or lease row is from runs of [PR 552](https://github.com/sindredg/agent-runtime/pull/552) on a local host; the last ran the merged worker code.
 
 Each tested guarantee has a test with a pass line fixed before the run, and a run with the mechanism switched off that the test catches.
 A check that no switched-off run reached is named with its result. Main limits: one host with one Postgres, and an API with no authentication ([Known limits](docs/limits.md)).
@@ -112,7 +112,7 @@ A check that no switched-off run reached is named with its result. Main limits: 
 | A `claude_code` job's push and pull request do not run twice | Tested on the fake forge, with [stated limits](docs/forge-tools.md#limits) | [One create request per call at each failpoint, 3 runs each](docs/results/forge-tools.md) | None |
 | A `claude_code` job survives a worker stopping | Tested on the fake provider | [30 of 30 builds, killed at random times and at five failpoints](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
 | A stale `claude_code` container cannot act after a takeover | Tested on the fake provider | [Every stale call refused, in 3 runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
-| A worker that loses its database or lease starts nothing new after 5 s and ends its work within 60 s | Tested on the fake provider | [16 of 18 runs, then 3 of 3 of the case that failed; work the worker ended took 26 to 54 s](docs/results/database-cut.md) | None |
+| A worker that loses its database or lease starts nothing new after 5 s and ends its work within 60 s | Tested on the fake provider | [16 of 18 runs, then 3 of 3 of the case that failed and 6 of 6 after a fix; work the worker ended took 26 to 54 s](docs/results/database-cut.md) | None |
 | Throughput scales with workers | Not measured | | None |
 
 ## Documentation

@@ -84,7 +84,7 @@ limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 
 | Requirement | What it asks | What the runtime does | Status |
 |---|---|---|---|
-| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and the deadline kill a running command. A lost lease or database stops new calls at their next write, running ones by the lease's end (30 s). | tested. A lost lease or database: `make chaos-cut` and `make claude-code-cut`, 16 of 18 runs, then 3 of 3 of the failed case ([results](results/database-cut.md)). |
+| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and the deadline kill a running command. A lost lease or database stops new calls at their next write, running ones by the lease's end (30 s). | tested. A lost lease or database: `make chaos-cut` and `make claude-code-cut`, 16 of 18 runs, then 3 of 3 of the failed case and 6 of 6 after a fix ([results](results/database-cut.md)). |
 | HO-001, HO-010 | A person's approval before high-risk or irreversible actions | A tool's definition or the job's spec makes each call wait for a person. The answer names the question. | tested |
 | HO-003 | A time limit per decision, and a safe default when nobody answers | A job that waits for an answer is failed at its deadline and the call never runs. One deadline per job. | tested |
 | HO-006 | An operator's pause, with the state kept for resuming | No pause command. A waiting job holds no worker, and a stopped worker hands its job back at a step boundary. | gap |

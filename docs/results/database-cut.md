@@ -28,24 +28,28 @@ Three ways to lose control, with the default 30 s lease renewed every 10 s:
 
 ## The runs
 
-| | First set | The `claude_code` case again |
-|---|---|---|
-| Commit | `a4e047c`, 2026-12-18, 19:50 to 23:42 UTC | `18c8dfc`, 2026-12-18 23:43 to 2026-12-19 00:01 UTC |
-| Runs | 3 rounds of 6 cases: 18 runs, 33 tests | 3 runs, 6 tests |
-| Seeds | `claude_code`: 1197668474, 1385457093, 289185147. The other cases draw none. | 819502871, 1829190014, 4105593948 |
-| Workers | 3 in the chaos stack. `claude_code`: 2 of the test's own, on the coding agent's real image. | The same |
-| Provider | The fake provider | The fake provider |
-| Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 | The same machine |
+| | First set | The `claude_code` case again | After a fix |
+|---|---|---|---|
+| Commit | `a4e047c`, 2026-12-18, 19:50 to 23:42 UTC | `18c8dfc`, 2026-12-18 23:43 to 2026-12-19 00:01 UTC | `ef530e8`, 2026-12-19 11:30 to 12:44 UTC |
+| Runs | 3 rounds of 6 cases: 18 runs, 33 tests | 3 runs, 6 tests | 1 round of 6 cases: 6 runs, 11 tests |
+| Seeds | `claude_code`: 1197668474, 1385457093, 289185147. The other cases draw none. | 819502871, 1829190014, 4105593948 | `claude_code`: 137643781 |
+| Workers | 3 in the chaos stack. `claude_code`: 2 of the test's own, on the coding agent's real image. | The same | The same |
+| Provider | The fake provider | The fake provider | The fake provider |
+| Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 | The same machine | The same machine |
 
-Both commits are on [PR 552](https://github.com/sindredg/agent-runtime/pull/552).
-The worker code they ran is the code merged: after `a4e047c`, nothing under
-`src/` changed, and outside `docs/` only the backup and restore of
-[PR 545](https://github.com/sindredg/agent-runtime/pull/545) and the cut test's cancel did.
+All three commits are on [PR 552](https://github.com/sindredg/agent-runtime/pull/552).
+After `a4e047c`, `src/` changed in one place: a renewal answered after the
+deadline no longer moves it (`337d340`). The round at `ef530e8` ran the worker
+code that was merged. Outside `src/` and `docs/`, only tests, the README and
+the backup and restore of [PR 545](https://github.com/sindredg/agent-runtime/pull/545) changed.
 
 Commands: `make chaos-cut` and `make claude-code-cut`. The 1-minute load
 average was below 2 at each recorded cut, except 6 tests of the first set:
 3.1 to 9.6, and 23 and 27 in `claude_code` round 1. The 4 failed tests
 recorded none; their runs began at 7.5 and 3.1.
+
+At `ef530e8` the load was 4.6 at `claude_code` paused and 6.5 at the
+lease-lost test, and below 2 at the other cuts.
 
 ## Times
 
@@ -53,17 +57,17 @@ Seconds from the loss until the work in flight had ended, one number per
 round. No judged run started a new action later than 5 s after the loss, and
 `runtime verify` passed on each of their jobs.
 
-| Case | Paused | Stopped |
-|---|---|---|
-| A held model answer, 120 s | 29.2, 27.6, 29.3 | 29.3, 29.2, 29.3 |
-| An answer that arrives 15 s into the cut | 14.5, 14.4, 14.3 | 14.4, 14.4, 14.3 |
-| A sandboxed command, 150 s | 26.2, 29.2, 29.1 | 26.5, 29.1, 28.7 |
-| A scoped sandboxed command | 28.8, 28.1, 28.5 | 28.7, 29.0, 28.8 |
-| `claude_code`, first set | 54.0, failed, failed | 31.9, failed, failed |
-| `claude_code`, again | 28.2, 28.7, 28.6 | 28.8, 28.7, 28.9 |
+| Case | Paused | Stopped | At `ef530e8`, paused and stopped |
+|---|---|---|---|
+| A held model answer, 120 s | 29.2, 27.6, 29.3 | 29.3, 29.2, 29.3 | 29.4, 29.3 |
+| An answer that arrives 15 s into the cut | 14.5, 14.4, 14.3 | 14.4, 14.4, 14.3 | 14.1, 13.6 |
+| A sandboxed command, 150 s | 26.2, 29.2, 29.1 | 26.5, 29.1, 28.7 | 29.1, 29.2 |
+| A scoped sandboxed command | 28.8, 28.1, 28.5 | 28.7, 29.0, 28.8 | 29.0, 29.0 |
+| `claude_code`, first set | 54.0, failed, failed | 31.9, failed, failed | |
+| `claude_code`, again | 28.2, 28.7, 28.6 | 28.8, 28.7, 28.9 | 26.8, 28.8 |
 
 - Lease lost: the old holder's command ended 0.42, 0.31 and 0.12 s after the
-  takeover. The old holder started nothing after its unpause.
+  takeover, and 0.13 s at `ef530e8`. The old holder started nothing after its unpause.
 - The answer inside the cut ended when it arrived. Its tool call was not started.
 - Calls made after the database was back belong to the claim that took the
   job over. They are not new actions of the worker that lost control.
@@ -77,8 +81,10 @@ session. The test's own cancel then raised: the job had already ended.
 
 The worker that lost control behaved as designed in both runs, by its logs.
 The test now takes a job that another worker ended (`18c8dfc`). The case's
-second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests. Each
-job ended `failed` on the fake's refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
+second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests.
+
+Each job of that set and of the round at `ef530e8` ended `failed` on the fake's
+refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
 
 `claude_code` round 1, paused, ended its container 54.0 s after the loss:
 inside the line, but close. The load average was 27, with another test run
