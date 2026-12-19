@@ -3,8 +3,7 @@
 Each tested guarantee has a test with a pass line fixed before the run, and
 a run with the mechanism switched off to show that the test can fail.
 
-The table with one line per guarantee is in the
-[README](../../README.md#results). The evidence is on nine pages:
+The table with one line per guarantee is in the [README](../../README.md#results). The evidence is on ten pages:
 
 - [Durability](durability.md): lost workers, unsafe calls, the step log.
 - [Scope and sandbox](sandbox.md): what a tool can reach.
@@ -15,6 +14,7 @@ The table with one line per guarantee is in the
 - [A push and a pull request run once](forge-tools.md): a `claude_code` job's forge tools.
 - [`claude_code` jobs through killed and paused workers](claude-code-kills.md): kills, failpoints, a stale container.
 - [A `claude_code` job's budget, deadline and cancel](claude-code-limits.md): the model proxy and the container end to end.
+- [A worker that loses its database or its lease](database-cut.md): Postgres paused or stopped, a worker paused past its lease.
 
 Jobs on a real model, named in the README's Real model column; no status rests on them:
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
@@ -121,13 +121,12 @@ log. See [Testing](../testing.md#records-a-test-trusts).
 
 - Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../contract-test.md) and the
   real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
-- The chaos run's worker logs, 8,735 lines, hold 17 error-level lines in 11 s
-  of the receiver-down test: 12 lease renewals that timed out and 5 from the
-  database pool. That test had 10 takeovers; the three full runs before had
-  none. The cause is not established ([issue 69](https://github.com/sindredg/agent-runtime/issues/69)).
-- The run at `e2e5e97` ran on one host with one clock. A lost network between a worker
-  and the database is covered by an integration test that cuts the database
-  sessions, not by a chaos run.
+- 12 lease renewals timed out in 11 s of the chaos run's receiver-down test,
+  which had 10 takeovers ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)). Of 53
+  earlier ones, 26 came at a kill, 18 near another worker's stop and 4 outside
+  a test; 5 are not explained ([issue 542](https://github.com/sindredg/agent-runtime/issues/542)).
+- The run at `e2e5e97` ran on one host with one clock. A lost network to the
+  database is covered by an integration test that cuts its sessions, not by a chaos run.
 
 ## Runs that do not count
 

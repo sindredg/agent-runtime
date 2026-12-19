@@ -42,6 +42,7 @@ from runtime.sandbox.runner import (
 )
 from runtime.sandbox.workspace import Bounds, workspace_size
 from runtime.scope import FIXED_DENY, Resolved
+from runtime.store import held
 from runtime.store.jobs import DEADLINE_ERROR, Job, cancel_job, claim_job, create_job, get_job
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind, read_steps
@@ -50,6 +51,7 @@ from runtime.tools.base import ToolCall, ToolResult
 from runtime.tools.run_shell import run_shell_tool
 from runtime.tools.sandboxed import SandboxTool
 from runtime.worker.agent import run_job
+from runtime.worker.lease import Lease
 
 from .conftest import Ran, Stack, database_now, expire_lease
 from .test_resume import PARKED
@@ -1199,17 +1201,56 @@ def test_the_deadline_kills_a_running_command_and_fails_the_job(
     assert steps[-1].kind is StepKind.ERROR
 
 
-def test_a_lost_lease_kills_a_running_command(
-    stack: Stack, workspace_volume: tuple[Path, str], settings: SandboxSettings
-) -> None:
-    """Its result would be refused by the fenced write: there is nothing to wait for."""
-    assert stack.workspace_root == workspace_volume[0]
+@dataclass
+class LostDuringACommand:
+    status: JobStatus | None
+    # Seconds from the moment the worker learned its lease was gone (`mark_lost`)
+    # to the end of the run, and from the takeover.
+    took: float
+    from_takeover: float
+    left: list[str]
+    # Renewals that hung until the heartbeat gave them up.
+    timed_out: int
+
+
+def lost_during_a_command(
+    stack: Stack,
+    workspace_volume: tuple[Path, str],
+    settings: SandboxSettings,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    slow_renewals: int = 0,
+) -> LostDuringACommand:
+    """Take the job of a running command over, and time the drop from when the worker learned it.
+
+    With `slow_renewals`, that many renewals hang until the heartbeat gives
+    them up, the first of them while the job is taken over.
+    """
     provider = OneLongCommand("sleep 300")
     volume = workspace_volume[1]
+    learned: list[float] = []
+    mark_lost = Lease.mark_lost
 
-    async def body(
-        engine: AsyncEngine, _: AnthropicProvider
-    ) -> tuple[JobStatus | None, float, list[str]]:
+    def marked(lease: Lease) -> None:
+        learned.append(time.monotonic())
+        mark_lost(lease)
+
+    monkeypatch.setattr(Lease, "mark_lost", marked)
+    renew_lease = held.renew_lease
+    slow = asyncio.Event()
+    hanging = asyncio.Event()
+    hung = [0]
+
+    async def renew(*args: Any, **kwargs: Any) -> datetime:
+        if slow.is_set() and hung[0] < slow_renewals:
+            hung[0] += 1
+            hanging.set()
+            await asyncio.sleep(60)
+        return await renew_lease(*args, **kwargs)
+
+    monkeypatch.setattr(held, "renew_lease", renew)
+
+    async def body(engine: AsyncEngine, _: AnthropicProvider) -> LostDuringACommand:
         async with engine.begin() as conn:
             await stack.create(conn, {"prompt": "wait"})
             claimed = await claim_job(conn, worker_id="w1", lease=timedelta(seconds=2))
@@ -1228,22 +1269,62 @@ def test_a_lost_lease_kills_a_running_command(
                 await asyncio.sleep(0.1)
             while not await asyncio.to_thread(running, found[0]):  # noqa: ASYNC110 - Docker has no event to wait on
                 await asyncio.sleep(0.1)
+        if slow_renewals:
+            slow.set()
+            await asyncio.wait_for(hanging.wait(), 5)
         # Another worker takes the job: the first one's next renewal is refused.
         async with engine.begin() as conn:
             await expire_lease(conn, claimed.id)
             assert await claim_job(conn, worker_id="w2") is not None
-        taken = time.monotonic()
+        taken_at = time.monotonic()
         status = await asyncio.wait_for(run, 30)
-        took = time.monotonic() - taken
+        done = time.monotonic()
+        assert len(learned) == 1, f"the lease was marked lost {len(learned)} times"
         # Before the loop closes, as in halted_during_a_call.
-        return status, took, await asyncio.to_thread(our_containers, volume)
+        left = await asyncio.to_thread(our_containers, volume)
+        return LostDuringACommand(status, done - learned[0], done - taken_at, left, hung[0])
 
-    status, took, left = stack.run(body)
+    return stack.run(body)
+
+
+def test_a_lost_lease_kills_a_running_command(
+    stack: Stack,
+    workspace_volume: tuple[Path, str],
+    settings: SandboxSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Its result would be refused by the fenced write: there is nothing to wait for.
+
+    Timed from the moment the worker learns that its lease is gone. How long
+    that takes after the takeover is the heartbeat's part, not the halt's.
+    """
+    assert stack.workspace_root == workspace_volume[0]
+
+    lost = lost_during_a_command(stack, workspace_volume, settings, monkeypatch)
+    left = lost.left
 
     # Dropped, not ended: the job is the other worker's now.
-    assert status is None
-    assert took < 5.0
+    assert lost.status is None
+    assert lost.took < 5.0
     assert left == []
+
+
+def test_a_lost_lease_kills_a_running_command_after_a_renewal_timed_out(
+    stack: Stack,
+    workspace_volume: tuple[Path, str],
+    settings: SandboxSettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A renewal that times out is logged and the next one tried: it does not count
+    against the time from learning of the loss to the kill."""
+    assert stack.workspace_root == workspace_volume[0]
+
+    lost = lost_during_a_command(stack, workspace_volume, settings, monkeypatch, slow_renewals=1)
+
+    assert lost.timed_out == 1
+    assert lost.status is None
+    assert lost.took < 5.0, f"{lost.took:.1f} s, {lost.from_takeover:.1f} s from the takeover"
+    assert lost.left == []
 
 
 # The workspace watcher (ADR 0014)

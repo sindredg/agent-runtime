@@ -137,5 +137,8 @@ testpaths = ["tests/unit"]
 pythonpath = ["tests"]
 # A typo in a marker or a config key fails the run instead of being ignored.
 addopts = "--strict-markers --strict-config"
+markers = [
+    "cut: cuts the stack's database or a worker's lease for long; run by `make chaos-cut` and `make claude-code-cut` only",
+]
 # A warning, such as a deprecation in a dependency, fails the run.
 filterwarnings = ["error"]

@@ -509,9 +509,9 @@ async def _complete_unless_stopped(
     without a response, and such a request is sent again by whoever runs
     the job next. A complete answer is never thrown away.
 
-    The call is cancelled as well when the heartbeat learns that the lease
-    is gone (raises LeaseLost: its answer would be refused by the fenced
-    write), and when the job is halted (raises Halted).
+    The call is cancelled as well when the lease is gone or its deadline
+    passed (raises LeaseLost: another worker may hold the job), and when the
+    job is halted (raises Halted).
     """
     if stop.is_set():
         # The stop arrived while the request step was written. Nothing is sent.

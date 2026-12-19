@@ -173,19 +173,20 @@ async def read_log(engine: AsyncEngine, job_id: UUID) -> list[Step]:
 async def race[T](
     work: Awaitable[T], *, lease: Lease, halt: Halt, stop: asyncio.Event | None = None
 ) -> tuple[bool, T | None]:
-    """Await `work` unless the job is halted, the lease is lost, or `stop` is set first.
+    """Await `work` unless the job is halted, the lease is lost or over, or `stop` is set first.
 
     Returns (True, its result) when `work` completed, also if something
     else happened at the same moment: a complete answer is never thrown
     away. Returns (False, None) when `stop` came first. Raises LeaseLost or
-    Halted when one of those came first. Unless it completed, `work` is
-    cancelled and waited for: a sandboxed call removes its containers then.
+    Halted when one of those came first: LeaseLost also once the lease's
+    deadline passed (ADR 0057). Unless it completed, `work` is cancelled and
+    waited for: a sandboxed call removes its containers then.
     """
-    if lease.lost or halt.reason is not None:
+    if lease.remaining() <= 0 or halt.reason is not None:
         # Nothing is started for a job that is already halted or dropped.
         if inspect.iscoroutine(work):
             work.close()
-        if lease.lost:
+        if lease.remaining() <= 0:
             raise LeaseLost(lease.job_id, lease.epoch)
         halt.check()
     task = asyncio.ensure_future(work)
@@ -210,7 +211,7 @@ async def race[T](
             raise broken
     if task.done() and not task.cancelled():
         return True, task.result()
-    if lease.lost:
+    if lease.remaining() <= 0:
         raise LeaseLost(lease.job_id, lease.epoch)
     halt.check()
     return False, None

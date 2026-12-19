@@ -7,6 +7,10 @@ and runs these tests.
 A test never trusts the step log alone. What happened is read from the fake
 provider's request log, the fake tracker's list of issues, and the crash
 tool's own log file.
+
+Every kill, pause and stop goes through `Chaos`, which records it
+(`chaos_record`). After each test the workers' `lease renewal failed` lines
+are counted by cause and printed with the test's result.
 """
 
 import json
@@ -17,6 +21,7 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +30,10 @@ from typing import Any
 import httpx2
 import pytest
 
+import chaos_record
+import database_cut
 import stack_helpers
+from chaos_record import Act, Failure
 from runtime.logs import json_safe, text_safe
 from stack_helpers import FINAL, REPO_ROOT, commit, docker
 
@@ -39,12 +47,24 @@ SHORT_LEASE, DEFAULT_LEASE = 2.0, 30.0
 # loaded machine before it does. These tests do not need a takeover within
 # seconds of a kill; the random kills do, and keep the short lease.
 FAILPOINT_LEASE = 6.0
+# The heartbeat of the short lease.
+SHORT_HEARTBEAT = 0.5
+# Seconds a stop grace period needs beyond the sandbox timeout: a call's
+# start and removal bounds (`call_within`, 40 s) and the 5 s of steps around it.
+STOP_GRACE_MARGIN = 50
+# What `commit()` adds to a changed checkout, as a switched-off run's is.
+EDITED_MARK = " (uncommitted changes)"
 # What a worker logs when it loses a lease.
 LEASE_TROUBLE = ("lease renewal failed", "lease lost", "job dropped: the lease is gone")
 # The job the kill tests run: the CI triage workload with every answer half a
 # second late, so that there is a middle to be stopped in.
 WORKLOAD = "ci-triage-slow"
 EXAMPLE = json.loads((REPO_ROOT / "examples" / "ci-triage.json").read_text())
+
+
+def heartbeat_of(lease: float) -> float:
+    """The heartbeat `workers_up` gives a lease: a third of it, 0.5 s for the short one."""
+    return lease / 3 if lease > SHORT_LEASE else SHORT_HEARTBEAT
 
 
 def normalized(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -118,6 +138,51 @@ class Chaos:
         )
         self.lease = SHORT_LEASE
         self.failpoint = ""
+        # Runs a docker command. A unit test puts a stand-in here.
+        self.run: Callable[..., str] = docker
+        # Everything this session did to a container, in order.
+        self.acts: list[Act] = []
+        # The last log saved of each worker, by container: a recreated one's
+        # log is gone from Docker.
+        self.saved_logs: dict[str, str] = {}
+
+    # What is done to containers, each act recorded
+
+    def act(self, action: str, container: str, *command: str, check: bool = True) -> str:
+        """Record the act, then run its docker command."""
+        self.acts.append(Act(action, container, datetime.now(UTC), heartbeat_of(self.lease)))
+        return self.run(*command, check=check)
+
+    def kill(self, container: str, *, check: bool = True) -> None:
+        self.act(chaos_record.KILL, container, "docker", "kill", container, check=check)
+
+    def start(self, container: str, *, check: bool = True) -> None:
+        self.act(chaos_record.START, container, "docker", "start", container, check=check)
+
+    def stop(self, container: str, *, grace: int) -> None:
+        """`docker stop`: SIGTERM, and SIGKILL after `grace` seconds."""
+        self.act(chaos_record.STOP, container, "docker", "stop", "--time", str(grace), container)
+
+    def pause(self, container: str) -> None:
+        self.act(chaos_record.PAUSE, container, "docker", "pause", container)
+
+    def unpause(self, container: str, *, check: bool = True) -> None:
+        self.act(chaos_record.UNPAUSE, container, "docker", "unpause", container, check=check)
+
+    def database(self) -> str:
+        """The Postgres container's id."""
+        return database_cut.postgres(self.run)
+
+    @contextmanager
+    def cut_database(self, form: str) -> Iterator[database_cut.Cut]:
+        """Cut the database for the body (`database_cut.cut`), the cut and the restore recorded."""
+        container = self.database()
+
+        def acted(action: str, at: datetime) -> None:
+            self.acts.append(Act(action, container, at, heartbeat_of(self.lease)))
+
+        with database_cut.cut(container, form, self.run, acted) as done:
+            yield done
 
     # Workers
 
@@ -130,15 +195,37 @@ class Chaos:
         directory = CHAOS_DIR / "logs"
         directory.mkdir(parents=True, exist_ok=True)
         for container in self.workers():
-            text = docker("docker", "logs", "--timestamps", container, check=False, both=True)
+            text = self.run("docker", "logs", "--timestamps", container, check=False, both=True)
             (directory / f"worker-{container[:12]}.log").write_text(text, encoding="utf-8")
+            self.saved_logs[container] = text
 
     def workers_up(
-        self, *, lease: float = SHORT_LEASE, failpoint: str = "", failpoint_tool: str = ""
+        self,
+        *,
+        lease: float = SHORT_LEASE,
+        failpoint: str = "",
+        failpoint_tool: str = "",
+        sandbox_timeout: int | None = None,
     ) -> None:
-        """Bring all workers up with these settings. Containers that already match are kept."""
+        """Bring all workers up with these settings. Containers that already match are kept.
+
+        A worker that is replaced is recorded as recreated, until the
+        command returned. `sandbox_timeout` sets the sandbox's timeout and
+        a stop grace period it fits in; unset, the chaos stack's own.
+        """
         self.save_logs()
-        docker(
+        before = set(self.workers())
+        began = datetime.now(UTC)
+        env = {
+            "CHAOS_LEASE_SECONDS": f"{lease:g}",
+            "CHAOS_HEARTBEAT_SECONDS": f"{heartbeat_of(lease):g}",
+            "FAILPOINT": failpoint,
+            "FAILPOINT_TOOL": failpoint_tool,
+        }
+        if sandbox_timeout is not None:
+            env["CHAOS_SANDBOX_TIMEOUT_SECONDS"] = str(sandbox_timeout)
+            env["STOP_GRACE_SECONDS"] = str(sandbox_timeout + STOP_GRACE_MARGIN)
+        self.run(
             *COMPOSE,
             "up",
             "--detach",
@@ -148,24 +235,23 @@ class Chaos:
             "--scale",
             f"worker={WORKERS}",
             "worker",
-            env={
-                "CHAOS_LEASE_SECONDS": f"{lease:g}",
-                "CHAOS_HEARTBEAT_SECONDS": f"{lease / 3 if lease > SHORT_LEASE else 0.5:g}",
-                "FAILPOINT": failpoint,
-                "FAILPOINT_TOOL": failpoint_tool,
-            },
+            env=env,
         )
+        ended = datetime.now(UTC)
+        heartbeat = heartbeat_of(self.lease)
+        for container in sorted(before - set(self.workers())):
+            self.acts.append(Act(chaos_record.RECREATE, container, began, heartbeat, until=ended))
         self.lease, self.failpoint = lease, failpoint
 
     def workers(self) -> dict[str, str]:
         """Container id -> state, for every worker container, running or not."""
-        out = docker(*COMPOSE, "ps", "--all", "--format", "{{.ID}} {{.State}}", "worker")
+        out = self.run(*COMPOSE, "ps", "--all", "--format", "{{.ID}} {{.State}}", "worker")
         return dict(line.split() for line in out.splitlines() if line.strip())
 
     def start_stopped_workers(self) -> None:
         for container, state in self.workers().items():
             if state != "running":
-                docker("docker", "start", container, check=False)
+                self.start(container, check=False)
 
     def holder(self, job_id: str) -> str | None:
         """The container that holds the job's lease, or None."""
@@ -179,6 +265,25 @@ class Chaos:
 
     def worker_logs(self, since: datetime) -> str:
         return "".join(self.logs(container, since) for container in self.workers())
+
+    def logs_by_worker(self, since: datetime) -> dict[str, str]:
+        """Each worker's log from `since` on, by container, a recreated one's from its saved log."""
+        found = dict(self.saved_logs)
+        for container in self.workers():
+            found[container] = self.logs(container, since)
+        return found
+
+    def renewal_failures(self, since: datetime, *, switched_off: bool) -> list[tuple[Failure, str]]:
+        """The workers' `lease renewal failed` lines from `since` on, each with its cause."""
+        texts = self.logs_by_worker(since)
+        acts = list(self.acts)
+        heartbeat = heartbeat_of(self.lease)
+        lines: list[Failure] = []
+        for container, text in texts.items():
+            lines += chaos_record.failures(container, text, since=since)
+            acts += chaos_record.failpoint_exits(container, text, heartbeat, since=since)
+        lines.sort(key=lambda line: line.at)
+        return chaos_record.causes(lines, acts, switched_off=switched_off)
 
     # The API
 
@@ -338,6 +443,28 @@ def _write_results(verdict: str, void: str | None = None) -> None:
     _pending.clear()
 
 
+def count_renewal_failures(chaos: Chaos, since: datetime) -> dict[str, int]:
+    """Count the workers' `lease renewal failed` lines since the test began, by cause.
+
+    The counts go into each of the test's results and are printed, with the
+    lines nothing explains.
+    """
+    assigned = chaos.renewal_failures(since, switched_off=commit().endswith(EDITED_MARK))
+    counted = chaos_record.counts(assigned)
+    print(f"\nRENEWAL FAILURES {json.dumps(counted)}")
+    for failure, cause in assigned:
+        if cause == chaos_record.UNEXPLAINED:
+            print(
+                text_safe(
+                    f"  unexplained: {failure.at.isoformat()} worker {failure.container[:12]}"
+                    f" job {failure.job_id} {failure.error}"
+                )
+            )
+    for entry in _pending:
+        entry["renewal_failures"] = counted
+    return counted
+
+
 @pytest.fixture(autouse=True)
 def steady_clock(request: pytest.FixtureRequest) -> Iterator[None]:
     """Void a run during which the machine's clock was set.
@@ -350,10 +477,18 @@ def steady_clock(request: pytest.FixtureRequest) -> Iterator[None]:
 
     The test's results are written here, after that check, so that a line in
     the results file never reads like a pass when the run was void or failed.
+    A test on the stack first gets its count of renewal failures.
     """
     _pending.clear()
     started = stack_helpers.read_clocks()
+    since = datetime.now(UTC)
     yield
+    if "chaos" in request.fixturenames:
+        try:
+            count_renewal_failures(request.getfixturevalue("chaos"), since)
+        except (RuntimeError, OSError) as error:
+            # A stack that cannot be read keeps the test's result unwritten otherwise.
+            print(text_safe(f"\nRENEWAL FAILURES not counted: {error!r}"))
     moved = stack_helpers.clock_moved(started)
     if moved is not None:
         _write_results("void", void=moved)
