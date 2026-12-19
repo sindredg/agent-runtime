@@ -44,8 +44,11 @@ sequenceDiagram
 
 `python -m runtime.store.migrate` does both. The password never sits in a
 migration. Compose puts it unencoded into the API's and the worker's URL,
-so it has to be URL-safe. A URL that does not parse, or a query key or
-value the driver refuses, stops the service and is not repeated.
+so it has to be URL-safe.
+
+A URL that does not parse, or a query key or value the driver refuses
+before it connects, stops the service and is not repeated. Three values it
+refuses later are retried ([issue 570](https://github.com/sindredg/agent-runtime/issues/570)).
 
 ## The start check
 

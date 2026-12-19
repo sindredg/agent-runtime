@@ -67,7 +67,7 @@ holds, 1: a mismatch, 2: a job could not be checked.
 Each error is one line. A network error shows its class and its text. An
 error the database sent shows its class and SQLSTATE, such as
 `InvalidPasswordError (28P01)`, and none of its text. Any other error of
-the driver shows its class only.
+the driver shows its class, and says its text is not shown.
 
 ## What it does not catch
 
