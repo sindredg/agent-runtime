@@ -44,8 +44,8 @@ sequenceDiagram
 
 `python -m runtime.store.migrate` does both. The password never sits in a
 migration. Compose puts it unencoded into the API's and the worker's URL,
-so it has to be URL-safe. A URL that does not parse stops the service and
-is not repeated. One that parses otherwise fails to connect and is retried.
+so it has to be URL-safe. A URL that does not parse, or a query key or
+value the driver refuses, stops the service and is not repeated.
 
 ## The start check
 
@@ -67,7 +67,8 @@ name `container_started` and `container_ended` (below migration 0014).
 
 Connected as the owner, both would run, and nothing on the step log would
 hold them back. A database that cannot be reached yet is tried again every
-2 seconds until the service is stopped.
+2 seconds until the service is stopped. Each failed try is logged by error
+type and SQLSTATE, without the error's text.
 
 ## What this does not protect
 
