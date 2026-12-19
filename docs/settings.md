@@ -108,6 +108,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 - Measured needs: [the limits](claude-code-image.md#the-limits). The workspace limits are the sandbox's, raised: [its size](claude-code-workspace.md#its-size).
 - The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
+  Neither it nor the API starts below 0013 ([the start check](database-roles.md#the-start-check)).
 
 ## API, CLI and the fakes
 
