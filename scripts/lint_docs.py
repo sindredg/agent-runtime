@@ -1,12 +1,14 @@
 """Check that each Markdown file given on the command line can be skimmed.
 
 A page fails when it is too long, when a paragraph, list item or table cell
-is too long, when it has no diagram, when a link inside the repository leads
-nowhere, when a link to a line does not name a commit, or when it has an em
-dash. The limits are the constants below.
+is too long, when a paragraph or list item spans too many source lines, when
+it has no diagram, when a link inside the repository leads nowhere, when a
+link to a line does not name a commit, or when it has an em dash. The limits
+are the constants below.
 
 Decision records that were accepted before the limits keep their text, so
-only their length, links and diagram are checked.
+only their length, links and diagram are checked. No decision record is held
+to the source-line count: an accepted record keeps its text.
 """
 
 import re
@@ -17,11 +19,15 @@ from pathlib import Path
 MAX_LINES = 150
 # Four lines of 80 characters, counted without link targets.
 MAX_BLOCK = 320
+# Source lines a paragraph or list item spans, as the source is read.
+MAX_BLOCK_LINES = 4
 MAX_CELL = 160
 MAX_CELL_SENTENCES = 2
 
 # Accepted before the limits: the text stays as it was written.
 KEPT_TEXT = re.compile(r"docs/adr/00(0[1-9]|1[0-2])-[^/]*\.md$")
+# Every decision record: its lines stay as they were accepted.
+RECORD = re.compile(r"docs/adr/[^/]*\.md$")
 # Records of a choice with no mechanism to draw, and a skill's SKILL.md: the
 # coding agent's instructions, not a page. Every other check holds for both.
 NO_DIAGRAM = re.compile(r"docs/adr/000[17]-[^/]*\.md$|/skills/[a-z0-9-]+/SKILL\.md$")
@@ -56,15 +62,15 @@ def _prose(lines: list[str]) -> Iterator[tuple[int, str]]:
             yield number, line
 
 
-def _blocks(lines: list[str]) -> Iterator[tuple[int, str]]:
-    """Paragraphs and list items, each joined into one line."""
+def _blocks(lines: list[str]) -> Iterator[tuple[int, str, int]]:
+    """Paragraphs and list items, each joined into one line, with its source lines."""
     start = 0
     parts: list[str] = []
     for number, line in [*_prose(lines), (0, "")]:
         text = line.strip()
         ends = not text or text.startswith(("#", "|")) or _ITEM.match(line)
         if ends and parts:
-            yield start, " ".join(parts)
+            yield start, " ".join(parts), len(parts)
             parts = []
         if text and not text.startswith(("#", "|")):
             if not parts:
@@ -127,11 +133,15 @@ def check(path: Path) -> list[str]:
         problems.append("an em dash")
     if KEPT_TEXT.search(name):
         return problems
-    for number, block in _blocks(lines):
+    for number, block, count in _blocks(lines):
         length = len(_shown(block))
         if length > MAX_BLOCK:
             problems.append(
                 f"line {number}: a paragraph of {length} characters, at most {MAX_BLOCK}"
+            )
+        if count > MAX_BLOCK_LINES and not RECORD.search(name):
+            problems.append(
+                f"line {number}: a paragraph of {count} lines, at most {MAX_BLOCK_LINES}"
             )
     for number, cell in _cells(lines):
         sentences = len(_SENTENCE_END.findall(cell))
