@@ -361,6 +361,7 @@ TARGETS = (
     "integration",
     "escape",
     "chaos",
+    "chaos-cut",
     "notify-timing",
     "switched-off",
     "switched-off-rehearsal",
@@ -374,6 +375,7 @@ TARGETS = (
     "claude-code-check",
     "claude-code-check-claude",
     "claude-code-kills",
+    "claude-code-cut",
 )
 # What runs tests or the stack, or prints stored text: pytest, one of the
 # targets, a container's logs, or a record file.

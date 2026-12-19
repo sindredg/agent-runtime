@@ -29,7 +29,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from runtime.logs import text_safe
-from stack_helpers import FINAL, docker
+from stack_helpers import FINAL
 
 from .conftest import SHORT_LEASE, WORKERS, WORKLOAD, Chaos, record
 
@@ -241,8 +241,8 @@ def test_every_question_reaches_the_receiver_when_workers_are_killed(chaos: Chao
         running = sorted(c for c, state in chaos.workers().items() if state == "running")
         if running:
             victim = rng.choice(running)
-            docker("docker", "kill", victim, check=False)
-            docker("docker", "start", victim, check=False)
+            chaos.kill(victim, check=False)
+            chaos.start(victim, check=False)
             kills += 1
         next_kill = time.monotonic() + rng.uniform(*KILL_EVERY)
 

@@ -1,0 +1,10 @@
+{
+  "description": "An answer held 120 s, longer than a 90 s cut of the database, so it is in flight for the whole cut. It calls a tool, so a worker that went on would start a command.",
+  "turns": [
+    {
+      "delay_seconds": 120,
+      "content": [{"type": "tool_use", "name": "run_shell", "input": {"command": "echo after the answer"}}]
+    },
+    {"content": [{"type": "text", "text": "The command came back. The job is done."}]}
+  ]
+}

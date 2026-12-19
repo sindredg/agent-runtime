@@ -1,0 +1,10 @@
+{
+  "description": "An answer held 15 s, so it arrives inside a 90 s cut of the database that starts just after the request. It calls a tool: a worker that went on without the database would start a command.",
+  "turns": [
+    {
+      "delay_seconds": 15,
+      "content": [{"type": "tool_use", "name": "run_shell", "input": {"command": "echo after the answer"}}]
+    },
+    {"content": [{"type": "text", "text": "The command came back. The job is done."}]}
+  ]
+}
