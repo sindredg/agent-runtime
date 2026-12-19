@@ -39,8 +39,8 @@ one that succeeded ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline
 The job is not halted. The worker drops it without a write, and another
 worker takes it over ([Durability](durability.md#dropping-a-job)).
 
-With the database cut, work in flight ended 14 to 54 s after the loss
-([results](results/database-cut.md)).
+With the database cut, work in flight that the worker ended took 26 to 54 s
+from the loss ([results](results/database-cut.md)).
 
 ## A job no worker holds
 

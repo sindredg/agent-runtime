@@ -43,8 +43,9 @@ The worker code they ran is the code merged: after `a4e047c`, nothing under
 [PR 545](https://github.com/sindredg/agent-runtime/pull/545) and the cut test's cancel did.
 
 Commands: `make chaos-cut` and `make claude-code-cut`. The 1-minute load
-average was below 2 at each cut, except in 6 tests of the first set: 3.1 to
-9.6, and 23 and 27 in `claude_code` round 1.
+average was below 2 at each recorded cut, except 6 tests of the first set:
+3.1 to 9.6, and 23 and 27 in `claude_code` round 1. The 4 failed tests
+recorded none; their runs began at 7.5 and 3.1.
 
 ## Times
 
@@ -76,7 +77,8 @@ session. The test's own cancel then raised: the job had already ended.
 
 The worker that lost control behaved as designed in both runs, by its logs.
 The test now takes a job that another worker ended (`18c8dfc`). The case's
-second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests.
+second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests. Each
+job ended `failed` on the fake's refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
 
 `claude_code` round 1, paused, ended its container 54.0 s after the loss:
 inside the line, but close. The load average was 27, with another test run
@@ -92,7 +94,7 @@ Each mechanism removed at `a4e047c`, its test run once, on the same machine:
 | The wait for a step's write before the next action | Answer inside the cut | Container starts and model calls 13.4 to 18.3 s after the loss |
 | The takeover's removal of the earlier claim's containers | Lease lost | The old command ended 73.0 s after the takeover |
 
-Before ADR 0057, at `b0ab918`, the same tests saw a held answer, a command
+Before ADR 0057, at `d68b36a` and `2e7196f`, the same tests saw a held answer, a command
 and a `claude_code` container end 90 to 99 s after the loss, once Postgres was back.
 
 ## What these results do not show

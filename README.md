@@ -112,7 +112,7 @@ A check that no switched-off run reached is named with its result. Main limits: 
 | A `claude_code` job's push and pull request do not run twice | Tested on the fake forge, with [stated limits](docs/forge-tools.md#limits) | [One create request per call at each failpoint, 3 runs each](docs/results/forge-tools.md) | None |
 | A `claude_code` job survives a worker stopping | Tested on the fake provider | [30 of 30 builds, killed at random times and at five failpoints](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
 | A stale `claude_code` container cannot act after a takeover | Tested on the fake provider | [Every stale call refused, in 3 runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
-| A worker that loses its database or lease starts nothing new after 5 s and ends its work within 60 s | Tested on the fake provider | [16 of 18 runs, then 3 of 3 of the case that failed; work ended 14 to 54 s after the loss](docs/results/database-cut.md) | None |
+| A worker that loses its database or lease starts nothing new after 5 s and ends its work within 60 s | Tested on the fake provider | [16 of 18 runs, then 3 of 3 of the case that failed; work the worker ended took 26 to 54 s](docs/results/database-cut.md) | None |
 | Throughput scales with workers | Not measured | | None |
 
 ## Documentation
