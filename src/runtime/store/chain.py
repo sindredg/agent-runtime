@@ -120,7 +120,11 @@ async def verify_job(conn: AsyncConnection, job_id: UUID) -> ChainCheck:
         last_seq = row.seq
     if head is None:
         raise UnknownJob(job_id)
-    if head.head_seq != last_seq:
+    if type(head.head_seq) is not int:
+        # The column is an integer. Anything else came from somewhere other
+        # than this schema, and is not printed: it could be any text.
+        found.append(Mismatch(None, "head is not a step number"))
+    elif head.head_seq != last_seq:
         found.append(Mismatch(None, f"head is step {head.head_seq}, the log ends at {last_seq}"))
     elif head.head_hash != (prev if last_seq else None):
         found.append(Mismatch(None, "head hash differs from the last step's"))

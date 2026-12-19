@@ -12,11 +12,14 @@ import socketserver
 import struct
 import threading
 from collections.abc import AsyncIterator, Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from asyncpg import InvalidPasswordError, PostgresError
+from asyncpg.exceptions import InterfaceError, InternalClientError, ProtocolError
 
+from runtime import verify as verify_module
 from runtime.cli import build_parser, main
 from runtime.config import ApiConfig, ConfigError, ProviderConfig, WorkerConfig
 from runtime.store import migrate, roles
@@ -445,3 +448,105 @@ def test_a_refused_provider_url_is_not_repeated(value: str) -> None:
     assert str(refused.value).startswith("ANTHROPIC_BASE_URL ")
     assert SECRET not in str(refused.value)
     assert refused.value.__cause__ is None
+
+
+# What `runtime verify` prints of what an open connection answers
+
+VERIFIED_JOB = "01a1d655-88bd-7468-afc4-5ca3a1947906"
+
+
+class AnsweringConnection:
+    """Stands for a database that let the login through: the log query answers
+    `rows`, then fails with `error` while they are read, as a server or the
+    driver can."""
+
+    def __init__(self, rows: list[Any], error: Exception | None) -> None:
+        self.rows, self.error = rows, error
+
+    async def execute(self, *_: Any) -> None:
+        return None
+
+    async def stream(self, *_: Any) -> AsyncIterator[Any]:
+        return self._read()
+
+    async def _read(self) -> AsyncIterator[Any]:
+        for row in self.rows:
+            yield row
+        if self.error is not None:
+            raise self.error
+
+    async def rollback(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def verify_against(
+    monkeypatch: pytest.MonkeyPatch, rows: list[Any], error: Exception | None = None
+) -> tuple[int, str, str]:
+    """The exit status, the output and the errors of `runtime verify <job>`."""
+    answering = AnsweringConnection(rows, error)
+
+    async def connect(engine: Any) -> AnsweringConnection:
+        return answering
+
+    monkeypatch.setattr(verify_module, "_connect", connect)
+    out, err = io.StringIO(), io.StringIO()
+    url = "postgresql://runtime:x@127.0.0.1:9/runtime"
+    status = main(["verify", "--database-url", url, VERIFIED_JOB], out=out, err=err)
+    return status, out.getvalue(), err.getvalue()
+
+
+def head_row(head_seq: Any) -> SimpleNamespace:
+    """The log query's one row for a job without steps."""
+    return SimpleNamespace(head_seq=head_seq, head_hash=None, seq=None)
+
+
+@pytest.mark.parametrize(
+    "head_seq",
+    [f"{SECRET}{CONTROL}{'A' * 5000}", 1.5, None, True],
+    ids=["text", "float", "null", "bool"],
+)
+def test_verify_prints_no_part_of_a_head_that_is_not_a_step_number(
+    monkeypatch: pytest.MonkeyPatch, head_seq: Any
+) -> None:
+    status, out, err = verify_against(monkeypatch, [head_row(head_seq)])
+
+    assert status == 1
+    assert out == (
+        f"{VERIFIED_JOB}: head: head is not a step number\n1 jobs checked, 1 with a mismatch\n"
+    )
+    assert err == ""
+
+
+def test_verify_still_names_a_head_that_is_another_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, out, _ = verify_against(monkeypatch, [head_row(3)])
+
+    assert status == 1
+    assert out.startswith(f"{VERIFIED_JOB}: head: head is step 3, the log ends at 0\n")
+
+
+DRIVER_ERRORS = {
+    "interface": (InterfaceError(f"{SECRET}{CONTROL}"), "InterfaceError: its text is not shown"),
+    "internal": (InternalClientError(f"{SECRET}{CONTROL}"), "InternalClientError: its text"),
+    "protocol": (ProtocolError(f"{SECRET}{CONTROL}"), "ProtocolError: its text is not shown"),
+    "server": (
+        PostgresError.new({"S": "ERROR", "C": "57014", "M": f"{SECRET}{CONTROL}"}),
+        "QueryCanceledError (57014)",
+    ),
+}
+
+
+@pytest.mark.parametrize(("error", "shown"), DRIVER_ERRORS.values(), ids=DRIVER_ERRORS.keys())
+def test_verify_ends_a_driver_error_while_reading_the_log_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, shown: str
+) -> None:
+    """Read from a streamed query, asyncpg's own errors come without SQLAlchemy's wrapper."""
+    status, out, err = verify_against(monkeypatch, [], error)
+
+    assert status == 2
+    assert out == ""
+    assert err.startswith(f"runtime: cannot check the database: {shown}")
+    assert err.count("\n") == 1
+    assert SECRET not in err
