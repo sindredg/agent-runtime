@@ -185,7 +185,7 @@ def test_an_error_of_the_start_checks_queries_is_tried_again_and_named(
     started = asyncio.run(wait_for_app_role(Engine(), stop, retry_seconds=0.01))  # type: ignore[arg-type]
     assert started is False
     (record,) = [r for r in caplog.records if "trying again" in r.getMessage()]
-    assert record.error == kind.__name__
+    assert record.__dict__["error"] == kind.__name__
     assert record.exc_info is None
     assert SECRET not in caplog.text
 
@@ -246,7 +246,7 @@ def test_the_start_check_names_a_refused_login_without_the_servers_text(
     assert users == [SECRET]
     (record,) = [r for r in caplog.records if "trying again" in r.getMessage()]
     assert record.exc_info is None
-    assert record.error.endswith("SQLSTATE 28P01")
+    assert record.__dict__["error"].endswith("SQLSTATE 28P01")
     assert SECRET not in caplog.text
 
 
