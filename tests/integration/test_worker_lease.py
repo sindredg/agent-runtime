@@ -99,7 +99,9 @@ def test_a_worker_whose_heartbeat_stopped_loses_the_job_and_writes_nothing_more(
 
     A second worker's claim wins. When the first worker's tool returns, its
     result is refused, it leaves the status and the workspace alone, and the
-    second worker finishes the job.
+    second worker finishes the job. The first worker's own deadline is set
+    past the takeover, so its write reaches the database's fence: the fence
+    alone refuses it, not the worker's deadline (ADR 0057).
     """
     started, release = threading.Event(), threading.Event()
 
@@ -116,8 +118,9 @@ def test_a_worker_whose_heartbeat_stopped_loses_the_job_and_writes_nothing_more(
                 provider,
                 stub_tool(blocks),
                 job,
-                # An hour between renewals: the heartbeat never comes.
-                stack.settings(lease=1.0, heartbeat=3600),
+                # An hour between renewals: the heartbeat never comes. The
+                # database's lease is 1 s; the worker's own deadline is 60 s.
+                stack.settings(lease=60.0, heartbeat=3600),
                 claimed_at=sent_at,
             )
         )

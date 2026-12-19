@@ -45,5 +45,6 @@ which comes before the database's, and a takeover moves the epoch.
 - A database back before anyone claims the job still loses the call or the
   command. The next claim calls the model again, or treats the command as
   interrupted ([0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md)).
-- An outage longer than a lease costs each running job one takeover, counted
-  against the limit of 5.
+- An outage across two renewals in a row, which can be as short as one
+  heartbeat (10 s at the defaults), costs each running job one takeover,
+  counted against the limit of 5.

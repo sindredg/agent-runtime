@@ -45,7 +45,7 @@ the backup and restore of [PR 545](https://github.com/sindredg/agent-runtime/pul
 
 Commands: `make chaos-cut` and `make claude-code-cut`. The 1-minute load
 average was below 2 at each recorded cut, except 6 tests of the first set:
-3.1 to 9.6, and 23 and 27 in `claude_code` round 1. The 4 failed tests
+4 at 3.1 to 9.6, and `claude_code` round 1 at 23 and 27. The 4 failed tests
 recorded none; their runs began at 7.5 and 3.1.
 
 At `ef530e8` the load was 4.6 at `claude_code` paused and 6.5 at the
@@ -107,6 +107,8 @@ and a `claude_code` container end 90 to 99 s after the loss, once Postgres was b
 
 - One machine, one Postgres, cuts of 90 s. Each cut outlasted the lease and
   cost its job one takeover ([Known limits](../limits.md#durability)).
+- In 40 of the 42 judged cut tests the cut began 0.7 to 4.1 s after the job
+  was submitted, before its first renewal: the work ended at the claim's own deadline.
 - The cut tests are not in CI: a set takes about 3.5 hours.
 - A tool that runs as a thread in the worker, and tools the coding agent runs
   inside its container, are outside both lines ([Known limits](../limits.md#tool-calls)).

@@ -29,7 +29,7 @@ A stale worker that makes a workspace has the same window: its rename replaces a
 
 - The worker's lease deadline is on its monotonic clock, the lease on the database clock. A suspended
   machine, or a database clock set forward, lets one check pass on a lease that is over. The write is still refused.
-- A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant. Postgres out of reach for a lease costs each running job one takeover and the call or command in flight ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
+- A job fails at its sixth takeover, also when its workers were lost for reasons outside the job. The cap is a constant. Postgres out of reach across two renewals in a row, as little as one heartbeat, costs each running job one takeover and the call or command in flight ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
 - Workers share no limit on provider calls ([Backoff](backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
   log stores Anthropic's message shapes, so a second provider needs a new step format.
