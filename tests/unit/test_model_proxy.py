@@ -305,9 +305,8 @@ def checks() -> ProcessPoolExecutor:
 def check_processes_started() -> None:
     """The shared check processes are started before any test's bounded loop.
 
-    Their first start, a fork server and CHECK_PROCESSES processes, ran inside
-    the first test that asked for them and counted against its 20 s bound:
-    on a loaded host that test timed out.
+    Their first start, a fork server and CHECK_PROCESSES processes, is not
+    counted in the scenario of the first test that asks for them.
     """
     checks()
 
@@ -3353,23 +3352,29 @@ def test_a_held_answer_gets_pings_until_its_step_is_committed() -> None:
     """In process, with a short ping interval. The same with 10 s over a socket is in
     the integration suite."""
 
-    async def scenario() -> tuple[Claim, Answered]:
+    def pinged(sent: list[dict[str, Any]]) -> int:
+        return sum(message.get("body") == PING for message in sent)
+
+    async def scenario() -> tuple[int, Answered]:
         claim = a_claim(Upstream())
         claim.proxy.ping_seconds = 0.05
         commit = asyncio.Event()
         claim.writer.hold[StepKind.MODEL_RESPONSE] = commit
         sent: list[dict[str, Any]] = []
         asking = asyncio.ensure_future(ask(claim, raw(a_body()), sent=sent))
-        # Committed at the third ping. Counted ticks, not time, end a wait for pings
-        # that never come: each tick is one more ping interval on the same clock.
-        for _ in range(100):
-            if sum(message.get("body") == PING for message in sent) >= 3:
+        # Held from its start line. Committed at the third ping, or after 10 ticks of
+        # the ping interval: ticks and pings are on one clock and slow down together.
+        await until(lambda: bool(sent))
+        for _ in range(10):
+            if pinged(sent) >= 3:
                 break
             await asyncio.sleep(0.05)
+        at_commit = pinged(sent)
         commit.set()
-        return claim, await asking
+        return at_commit, await asking
 
-    _, answered = in_loop(scenario)
+    at_commit, answered = in_loop(scenario)
+    assert at_commit >= 3
     pings = [piece for piece in answered.pieces if piece == PING]
     assert len(pings) >= 3
     assert answered.pieces[: len(pings)] == pings
