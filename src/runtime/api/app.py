@@ -13,7 +13,7 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from fastapi import FastAPI, Header, HTTPException, Query, Request
@@ -35,6 +35,7 @@ from runtime.api.models import (
     JobView,
     StepList,
     StepView,
+    ValidationAnswer,
 )
 from runtime.config import API_POOL_OVERFLOW, API_POOL_SIZE, ApiConfig, allowed_hosts
 from runtime.store.engine import create_engine
@@ -144,7 +145,15 @@ def create_app(
     # No Swagger UI or ReDoc page: each loads a script from a CDN, and a
     # script at the API's origin passes the Origin check. The status page is
     # the only HTML. `/openapi.json` stays.
-    app = FastAPI(title="agent-runtime", lifespan=lifespan, docs_url=None, redoc_url=None)
+    # Every route's 422 is described as `invalid_request` answers it, in
+    # place of FastAPI's own, which has no `errors`.
+    app = FastAPI(
+        title="agent-runtime",
+        lifespan=lifespan,
+        docs_url=None,
+        redoc_url=None,
+        responses={422: {"model": ValidationAnswer, "description": "A refused body or parameter"}},
+    )
     # A middleware added later runs first: the host check, the body size, then
     # database errors.
     app.add_middleware(DatabaseErrors)
@@ -440,4 +449,16 @@ def create_app(
 
         return EventStream(events(), free)
 
+    # FastAPI describes an added response in the route's media type. The
+    # status page's 422 is JSON, as every other route's is.
+    schema = app.openapi
+
+    def openapi() -> dict[str, Any]:
+        found = schema()
+        content = found["paths"]["/"]["get"]["responses"]["422"]["content"]
+        if "text/html" in content:
+            content["application/json"] = content.pop("text/html")
+        return found
+
+    app.openapi = openapi  # type: ignore[method-assign]
     return app

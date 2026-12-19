@@ -180,3 +180,22 @@ class JobSummaryView(BaseModel):
 
 class JobList(BaseModel):
     jobs: list[JobSummaryView]
+
+
+class ValidationProblem(BaseModel):
+    """One reason a request was refused, and where in it."""
+
+    # Path to the refused part: `body`, `query` or `path`, then names and indexes.
+    loc: list[str | int]
+    msg: str
+    type: str
+
+
+class ValidationAnswer(BaseModel):
+    """The 422 for a refused body or parameter.
+
+    `detail` lists the first errors, each text cut; `errors` counts them all.
+    """
+
+    detail: list[ValidationProblem]
+    errors: int

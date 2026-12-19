@@ -5,6 +5,7 @@ unknown keys are one error, so the errors are bounded by the fields. The 422
 lists at most MAX_ERRORS of them with their total, and cuts each text.
 """
 
+import json
 import subprocess
 import sys
 import textwrap
@@ -19,7 +20,7 @@ from pydantic import BaseModel, ValidationError
 from pydantic.types import FailFast
 
 from runtime.api.app import CUT, MAX_ERROR_TEXT, MAX_ERRORS, create_app
-from runtime.api.models import Answer, JobSubmission
+from runtime.api.models import Answer, JobSubmission, ValidationAnswer
 from runtime.config import ApiConfig
 from runtime.scope import Target
 from runtime.unknown_keys import NAMED_KEYS, SHOWN_KEY
@@ -330,3 +331,40 @@ def test_every_body_model_bounds_its_errors() -> None:
             if is_collection(field.annotation):
                 fail_fast = [m for m in field.metadata if isinstance(m, FailFast)]
                 assert fail_fast and fail_fast[0].fail_fast, f"{model.__name__}.{name}"
+
+
+def test_the_schema_describes_every_422_with_its_errors_total() -> None:
+    client = TestClient(app(), base_url="http://127.0.0.1:8000")
+    schema = client.get("/openapi.json").json()
+
+    answer = {"schema": {"$ref": "#/components/schemas/ValidationAnswer"}}
+    for path, operations in schema["paths"].items():
+        for method, operation in operations.items():
+            assert operation["responses"]["422"]["content"] == {"application/json": answer}, (
+                method,
+                path,
+            )
+    described = schema["components"]["schemas"]["ValidationAnswer"]
+    assert described["required"] == ["detail", "errors"]
+    assert described["properties"]["errors"]["type"] == "integer"
+    assert "HTTPValidationError" not in json.dumps(schema)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/jobs", {"prompt": ""}),
+        ("GET", "/jobs?limit=0", None),
+        ("GET", "/?limit=0", None),
+        ("POST", f"{JOB}/approve", {"question": 0}),
+    ],
+)
+def test_a_422_answer_is_what_the_schema_describes(
+    method: str, path: str, body: dict[str, Any] | None
+) -> None:
+    client = TestClient(app(), base_url="http://127.0.0.1:8000")
+    response = client.request(method, path, json=body)
+
+    assert (response.status_code, response.headers["content-type"]) == (422, "application/json")
+    assert set(response.json()) == set(ValidationAnswer.model_fields)
+    ValidationAnswer.model_validate_json(response.content, strict=True)
