@@ -47,8 +47,10 @@ class BodyLimit:
             await self.app(scope, receive, send)
             return
         declared = dict(scope["headers"]).get(b"content-length")
-        # The server refuses a Content-Length that is not a number.
-        if declared is not None and declared.isdigit() and int(declared) > self.limit:
+        # The server refuses a Content-Length that is not a number. A form
+        # `int()` takes but the server does not, such as `+11`, is passed over
+        # here: the body is counted as it is read.
+        if declared is not None and declared.isdigit() and _over(declared, self.limit):
             await _answer(send, 413, f"the request body is over {self.limit} bytes")
             return
         try:
@@ -91,6 +93,18 @@ class BodyLimit:
             body += chunk
             if not message.get("more_body", False):
                 return bytes(body)
+
+
+def _over(digits: bytes, limit: int) -> bool:
+    """True when `digits` name a number over `limit`.
+
+    A number with more digits than `limit`, leading zeros left out, is over
+    it and is not converted: `int()` refuses more than 4300 digits.
+    """
+    significant = digits.lstrip(b"0")
+    if len(significant) > len(str(limit)):
+        return True
+    return int(significant or b"0") > limit
 
 
 async def _answer(send: Send, status: int, detail: str) -> None:

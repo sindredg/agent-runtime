@@ -1135,6 +1135,18 @@ def _size(limit: int) -> str:
     return f"{limit // MIB} MiB" if limit % MIB == 0 else f"{limit // 1024} KiB"
 
 
+def _over(digits: str, limit: int) -> bool:
+    """True when the ASCII `digits` name a number over `limit`.
+
+    A number with more digits than `limit`, leading zeros left out, is over
+    it and is not converted: `int()` refuses more than 4300 digits.
+    """
+    significant = digits.lstrip("0")
+    if len(significant) > len(str(limit)):
+        return True
+    return int(significant or "0") > limit
+
+
 async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX_BODY) -> bytes:
     """The request body, up to `limit` bytes, within READ_SECONDS. Raises Refused or _Gone.
 
@@ -1142,7 +1154,8 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
     """
     too_large = Refused(413, "request_too_large", f"the request body is over {_size(limit)}")
     length = headers.get("content-length", "")
-    if length.isdigit() and int(length) > limit:
+    # isascii: `isdigit` alone is true of digits such as `²`, which `int()` refuses.
+    if length.isascii() and length.isdigit() and _over(length, limit):
         raise too_large
     body = bytearray()
     try:
