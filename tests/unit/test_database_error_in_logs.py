@@ -219,12 +219,12 @@ DATABASE_ERRORS = {
 
 @pytest.mark.parametrize("error", DATABASE_ERRORS.values(), ids=DATABASE_ERRORS.keys())
 def test_each_kind_of_database_error_is_logged_by_its_name_alone(error: Exception) -> None:
-    assert database_error(error) is error
     entry = failure_of(error)
 
-    assert entry["error"] == named(error)
-    assert "exception" not in entry
     assert MARKER not in json.dumps(entry)
+    assert "exception" not in entry
+    assert entry["error"] == named(error)
+    assert database_error(error) is error
 
 
 def test_a_server_warning_is_named_by_its_class_and_sqlstate() -> None:
