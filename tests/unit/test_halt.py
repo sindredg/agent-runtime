@@ -116,21 +116,22 @@ def test_a_renewal_answered_while_the_work_ends_does_not_bring_it_back() -> None
 
     The work was ended for the lease, so `race` says so: it does not read as a stop.
     """
-    began = time.monotonic()
-    # Due 0.1 s from now; a renewal sent 0.05 s ago would run it to 0.95 s from now.
-    short = Lease(JOB, 1, timedelta(seconds=1), claimed_at=began - 0.9)
     renewed: list[float] = []
 
-    async def work() -> str:
-        try:
-            await asyncio.sleep(30)
-        except asyncio.CancelledError:
-            short.renewed(began - 0.05)
-            renewed.append(short.remaining())
-            raise
-        return "done"
-
     async def go() -> None:
+        began = time.monotonic()
+        # Due 0.5 s from now; a renewal sent just now would run it to 30 s from now.
+        short = Lease(JOB, 1, timedelta(seconds=30), claimed_at=began - 29.5)
+
+        async def work() -> str:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                short.renewed(began)
+                renewed.append(short.remaining())
+                raise
+            return "done"
+
         await _race(work(), lease=short, halt=Halt(JOB))
 
     with pytest.raises(LeaseLost):
