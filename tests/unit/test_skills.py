@@ -1,14 +1,16 @@
 """The check and the hash of a job's skill folders, on a temporary skills volume."""
 
 import asyncio
+import contextlib
 import os
 import shutil
 import stat
 import subprocess
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -195,6 +197,43 @@ def test_more_entries_than_the_limit_are_refused(root: Path) -> None:
 
     reason = refused(root, "hello")
 
+    assert reason == (
+        "the skill 'hello' passes the job's limit of 10000 files and directories in its skills"
+    )
+
+
+def test_a_directory_past_the_limit_is_refused_before_its_other_names_are_read(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    many = root / "hello" / "many"
+    many.mkdir()
+    inode = many.stat().st_ino
+    listing = os.scandir
+    read = [0]
+
+    def names() -> Iterator[SimpleNamespace]:
+        """Three times the limit of names, each counted as it is read."""
+        for number in range(3 * MAX_SKILL_ENTRIES):
+            read[0] += 1
+            yield SimpleNamespace(name=f"{number:05}")
+
+    def scandir(fd: Any) -> Any:
+        if isinstance(fd, int) and os.fstat(fd).st_ino == inode:
+            return contextlib.nullcontext(names())
+        return listing(fd)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    try:
+        hashes(root, "hello")
+    except Exception as error:
+        # Kept, not raised: the count is checked first, then the error.
+        reason = str(error)
+    else:
+        reason = ""
+
+    # hello's SKILL.md, empty and many itself are counted first.
+    assert read[0] == MAX_SKILL_ENTRIES - 3 + 1
     assert reason == (
         "the skill 'hello' passes the job's limit of 10000 files and directories in its skills"
     )
