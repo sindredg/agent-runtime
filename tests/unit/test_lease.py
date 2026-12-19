@@ -242,3 +242,46 @@ def test_a_failed_renewal_alone_does_not_end_the_wait(
     else:
         # No renewal is sent for a lease that is over.
         assert sent == pytest.approx([10, 20], abs=0.5)
+
+
+def test_a_slow_renewal_runs_the_lease_from_its_send_not_its_answer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The database started the renewed lease when the renewal arrived, before its answer.
+
+    So the worker's deadline must count from the send: counted from the
+    answer, it would come later than the database's, and a worker could act
+    after another one took the job over.
+    """
+    clock = FakeClock()
+    start = clock.now
+    sent: list[float] = []
+
+    async def renew_lease(engine: object, **_: object) -> None:
+        sent.append(clock.now - start)
+        if len(sent) == 1:
+            # The first renewal succeeds, 4 s after it was sent.
+            await asyncio.sleep(4)
+            return
+        raise OSError("the database is not answering")
+
+    monkeypatch.setattr(held, "renew_lease", renew_lease)
+
+    async def body() -> float | None:
+        lease = lease_of(30, clock)
+        heart = asyncio.ensure_future(keep_renewing(cast(AsyncEngine, None), lease, 10))
+        waiting = asyncio.ensure_future(lease.wait_lost())
+        ended = None
+        while clock.now - start < 59:
+            await advance(clock, 0.5)
+            if ended is None and waiting.done():
+                ended = clock.now - start
+        heart.cancel()
+        waiting.cancel()
+        await asyncio.gather(heart, waiting, return_exceptions=True)
+        return ended
+
+    ended = on_the_clock(clock, monkeypatch, body)
+    # Sent at 10 and answered at 14: the lease runs to 40, not 44.
+    assert sent[0] == pytest.approx(10, abs=0.5)
+    assert ended == pytest.approx(40, abs=0.5)
