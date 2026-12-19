@@ -1689,6 +1689,20 @@ def test_each_call_the_proxy_refuses_logs_one_line_with_its_job_status_and_error
     assert claim.state.token not in repr(record.__dict__)
 
 
+def test_a_claim_past_its_deadline_is_refused_before_anything_is_written() -> None:
+    """No renewal was refused, but the lease's deadline passed: the claim is over (ADR 0057)."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(sse(a_message()))))
+        claim.running.lease.clock = lambda: 1.0 + 3600
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, answered.error["type"]) == (401, "authentication_error")
+    assert claim.upstream.sent == []
+    assert claim.writer.steps == []
+
+
 def test_an_answer_withheld_after_its_200_logs_a_refusal(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
