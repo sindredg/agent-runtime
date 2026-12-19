@@ -3,8 +3,7 @@
 Each tested guarantee has a test with a pass line fixed before the run, and
 a run with the mechanism switched off to show that the test can fail.
 
-The table with one line per guarantee is in the
-[README](../../README.md#results). The evidence is on nine pages:
+The table with one line per guarantee is in the [README](../../README.md#results). The evidence is on ten pages:
 
 - [Durability](durability.md): lost workers, unsafe calls, the step log.
 - [Scope and sandbox](sandbox.md): what a tool can reach.
@@ -15,6 +14,7 @@ The table with one line per guarantee is in the
 - [A push and a pull request run once](forge-tools.md): a `claude_code` job's forge tools.
 - [`claude_code` jobs through killed and paused workers](claude-code-kills.md): kills, failpoints, a stale container.
 - [A `claude_code` job's budget, deadline and cancel](claude-code-limits.md): the model proxy and the container end to end.
+- [A worker that loses its database or its lease](database-cut.md): Postgres paused or stopped, a worker paused past its lease.
 
 Jobs on a real model, named in the README's Real model column; no status rests on them:
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).

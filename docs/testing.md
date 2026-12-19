@@ -27,7 +27,7 @@ flowchart LR
 | `tests/unit` | `make test` | Each module by itself: replay, the decisions, budget, scope rules, settings, the CLI, the fakes, the access-review generator |
 | `tests/integration` | `make up`, then `make integration` | The store on real Postgres, the worker against the fakes, the API over HTTP, the sandbox and `claude_code` jobs against Docker |
 | `tests/escape` | `make escape` | Attempts to get out of the sandbox, and scoped calls against two targets |
-| `tests/chaos` | `make chaos`, or `make chaos-cut` for the `cut` tests | Workers that are killed, paused, crashed or stopped while jobs run. `cut`: the database or a lease lost for 90 s. |
+| `tests/chaos` | `make chaos`, or `make chaos-cut` for the `cut` tests | Workers that are killed, paused, crashed or stopped while jobs run. `cut`: the database or a lease lost for 90 s ([Results](results/database-cut.md)). |
 | `tests/lab` | `make lab` | A worker stopped in a call to Gitea, and the forge tools on it ([Lab demo](lab-demo.md)) |
 | `tests/kills` | `make kills` | Killed workers, judged without a reference run ([Kill runs](kill-runs.md)) |
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
