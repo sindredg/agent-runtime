@@ -52,6 +52,8 @@ Workers share one Docker host, one Postgres instance and a workspace volume.
 In the [Gitea demo](docs/lab-demo.md), a worker opens an issue and stops
 before saving the result. Run `make lab` to reproduce this sequence.
 
+![Worker 1 records its intent, opens the issue in Gitea and stops before storing the result. Worker 2 takes the job over, finds the issue by its operation id in Gitea, and stores it as a recovered result.](docs/diagrams/lab-takeover.svg)
+
 1. **Before the call**, the worker records `tool_intent` in Postgres.
 2. **After the lease expires**, a new worker claims the job and finds the intent without a result.
 3. **Before retrying**, it checks Gitea for the operation ID. It finds the issue and records the result without opening a second one.
