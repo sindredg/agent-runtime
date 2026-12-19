@@ -2432,6 +2432,42 @@ def test_a_length_that_is_not_ascii_digits_or_is_zeros_first_is_read(length: str
     assert body == b"x" * 5
 
 
+def read_with_length(length: str, body: bytes, limit: int = 10) -> tuple[bytes | int, int]:
+    """`_read_body` on its own: the body it returns or the status it refuses with, and the reads."""
+    reads = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        return {"type": "http.request", "body": body, "more_body": False}
+
+    try:
+        found = asyncio.run(
+            model_proxy._read_body(receive, {"content-length": length}, limit=limit)
+        )
+    except model_proxy.Refused as refused:
+        return refused.status, reads
+    return found, reads
+
+
+@pytest.mark.parametrize(
+    ("length", "body"),
+    [("10", b"x" * 10), ("0000000010", b"x" * 10), ("0", b""), ("0000", b"")],
+    ids=["at the limit", "zeros then the limit", "zero", "zeros"],
+)
+def test_a_length_at_or_under_the_limit_is_read(length: str, body: bytes) -> None:
+    assert read_with_length(length, body) == (body, 1)
+
+
+@pytest.mark.parametrize(
+    "length",
+    ["11", "100", "0" * 4301 + "11"],
+    ids=["one over", "one digit more", "zeros then over"],
+)
+def test_a_length_over_the_limit_is_refused_before_a_read(length: str) -> None:
+    assert read_with_length(length, b"x" * 11) == (413, 0)
+
+
 def test_a_body_that_takes_too_long_gets_408(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(model_proxy, "READ_SECONDS", 0.1)
 

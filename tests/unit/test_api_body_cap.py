@@ -223,6 +223,12 @@ def test_a_length_with_leading_zeros_at_the_limit_is_read(length: bytes) -> None
     assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
 
 
+@pytest.mark.parametrize("length", [b"0", b"0000"])
+def test_a_length_of_zero_is_read(length: bytes) -> None:
+    inner, status, reads = call([b""], length=length)
+    assert (status, inner.bodies, reads) == (200, [b""], 1)
+
+
 @pytest.mark.parametrize("length", [b"1e3", b"-1", b"0x10", b"\xd9\xa1", b"+11", b"1_1", b" 11 "])
 def test_a_length_that_is_not_digits_is_passed_over_and_the_body_counted(length: bytes) -> None:
     """The server refuses such a length first; past it, the count still holds.

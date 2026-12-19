@@ -5,6 +5,7 @@ unknown keys are one error, so the errors are bounded by the fields. The 422
 lists at most MAX_ERRORS of them with their total, and cuts each text.
 """
 
+import asyncio
 import json
 import subprocess
 import sys
@@ -13,7 +14,8 @@ import types
 from typing import Annotated, Any, Union, get_args, get_origin
 
 import pytest
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
@@ -157,6 +159,38 @@ def test_a_files_content_that_is_not_text_names_its_path_cut() -> None:
         }
     ]
     assert size < SMALL
+
+
+@pytest.mark.parametrize(
+    ("files", "kind"), [(["a"], "list"), ("a", "str")], ids=["a list", "a string"]
+)
+def test_files_that_are_not_an_object_get_the_types_own_message(files: Any, kind: str) -> None:
+    answer, _ = post("/jobs", {"prompt": "go", "files": files})
+
+    assert answer["detail"] == [
+        {"loc": ["body", "files"], "msg": "Input should be a valid dictionary", "type": "dict_type"}
+    ]
+
+
+def test_a_long_part_of_a_location_is_cut() -> None:
+    """No route of the API puts client text in a location now: the error is made here.
+
+    A later field, such as a map keyed by the client, would.
+    """
+    handler = app().exception_handlers[RequestValidationError]
+    key = "k" * 2**20
+    error = RequestValidationError(
+        [{"loc": ("body", "notes", key, 0), "msg": "Input should be a valid string", "type": "t"}]
+    )
+
+    response = asyncio.run(handler(Request({"type": "http"}), error))  # type: ignore[arg-type]
+
+    [shown] = json.loads(bytes(response.body))["detail"]
+    assert shown["loc"][:2] == ["body", "notes"]
+    assert shown["loc"][3] == 0
+    assert len(shown["loc"][2]) == MAX_ERROR_TEXT
+    assert shown["loc"][2].replace(CUT, "") == "k" * (MAX_ERROR_TEXT - len(CUT))
+    assert len(response.body) < SMALL
 
 
 # One 422 through the app in a fresh process. Prints the peak RSS in KiB

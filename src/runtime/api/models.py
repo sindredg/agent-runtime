@@ -185,7 +185,7 @@ class JobList(BaseModel):
 class ValidationProblem(BaseModel):
     """One reason a request was refused, and where in it."""
 
-    # Path to the refused part: `body`, `query` or `path`, then names and indexes.
+    # Path to the refused part: `body`, `query`, `path` or `header`, then names and indexes.
     loc: list[str | int]
     msg: str
     type: str
