@@ -1,36 +1,35 @@
 # agent-runtime
 
-A Python runtime for long-running AI agent jobs. Workers record model calls
-and tool actions in Postgres. If a worker dies, another can claim the same
-job when its lease expires and continue from the step log and shared workspace.
+A Python runtime for long-running AI agent jobs. If a worker stops, another
+can take over the job when its lease expires. Postgres keeps the step log
+and the shared workspace keeps the files.
 
-[Quickstart](#quickstart) · [How it works](#how-it-works) · [Recovery demo](docs/lab-demo.md) · [Results](#results) · [Known limits](docs/limits.md)
+[Quickstart](#quickstart) · [Architecture](docs/architecture.md) · [Results](#results) · [Known limits](docs/limits.md)
 
-## What happens when a worker dies mid-request?
+## How it works
 
-Gitea creates an issue, then the worker dies before saving the result in
-Postgres. Repeating the request could open a duplicate.
+![The CLI submits a job through the API. A worker claims it from Postgres, uses the model provider and workspace, and runs either the Python agent loop or Claude Code.](docs/diagrams/runtime-overview.svg)
 
-![Worker A records a step and stops. After its lease expires, Worker B claims the job and reads the step log.](docs/diagrams/worker-handoff.svg)
+| Component | Role |
+|---|---|
+| [Job](docs/usage.md) | A task with a prompt, optional files, a token budget and a deadline. |
+| CLI | Submits job files, follows progress and sends approval decisions to the API. |
+| [Runtime API](docs/api.md) | Queues jobs, streams events and handles approvals and cancellations. |
+| [Postgres](docs/architecture.md#where-a-jobs-state-lives) | Stores the queue, job status, leases and step log. |
+| [Worker](docs/durability.md) | Claims one job at a time, renews its lease and enforces its budget and deadline. |
+| Agent loop | Sends context to the model, runs the tools it requests and feeds the results back. |
+| Model provider | Supplies Claude API responses or scripted replies for local testing. |
+| [Workspace](docs/architecture.md#workspace) | Preserves files and any saved Claude Code session between claims. |
 
-Before calling `create_issue`, the worker records its intent in Postgres.
-The next worker sees an intent without a result and checks Gitea for the
-operation ID. It records the existing issue if it finds one and can retry
-the call if the check reports that nothing happened.
+**The job kind determines where the agent runs.**
 
-If the check is inconclusive, an `agent` job [waits for a person](docs/interrupted-calls.md).
-For a `claude_code` job, the [runtime tool](docs/runtime-tools.md)
-returns an error without repeating the action.
-
-[Duplicate writes are still possible](docs/limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world)
-if a worker checks its lease, pauses until another worker takes over, then
-sends the request.
+- **`agent`** (default) runs the Python loop in the worker. Each `run_shell` or `list_dir` call gets its own Docker container. On takeover the worker rebuilds the conversation from the step log.
+- **[`claude_code`](docs/claude-code-jobs.md)** runs Claude Code in a fresh container per claim. Model calls go through the [worker's proxy](docs/model-proxy.md). On takeover the worker [resumes the session](docs/claude-code-workspace.md#the-session) if the session file exists.
 
 ## Quickstart
 
-Use Linux with GNU `stat`, Docker with Compose, Make and [uv](https://docs.astral.sh/uv/).
-The default stack uses a local fake model provider and requires no API key.
-Keep the API on localhost. It [has no authentication](docs/limits.md#api).
+Requires Linux with GNU `stat`, Docker with Compose, Make and [uv](https://docs.astral.sh/uv/).
+The default stack uses a local fake model provider and needs no API key.
 
 ```sh
 git clone https://github.com/sindredg/agent-runtime.git
@@ -39,46 +38,39 @@ make up
 uv run runtime submit examples/hello.json --follow
 ```
 
-The [example job](examples/hello.json) asks the agent to read `hello.txt`.
-The local provider scripts the model replies. The worker reads the file.
-Look for `tool_result` with `Hello from the workspace.`, followed by a
-final status of `succeeded`.
+The [example](examples/hello.json) reads `hello.txt`. Look for
+`Hello from the workspace.` in the tool result and `succeeded` at the end.
+Run `make down` to stop the stack and keep the data.
 
-- Run `make lab` to [reproduce the Gitea recovery example](docs/lab-demo.md).
-- Try [shell commands, CI triage or human approval](docs/usage.md#examples).
-- Stop the stack with `make down` to keep the database. `make clean` deletes the volumes, including the lab's Gitea data.
+**Keep the API on localhost.** It [has no authentication](docs/limits.md#api).
+Workers share one Docker host, one Postgres instance and a workspace volume.
 
-## How it works
+## What happens when a worker dies mid-request?
 
-1. The **API** accepts a job spec and stores it in Postgres. The CLI can follow the job through the API's event stream.
-2. A **worker** claims one eligible job at a time directly from Postgres. By default it renews a 30-second lease every 10 seconds.
-3. The **agent loop** calls the model and runs tools. The worker enforces the token budget and deadline, watches for cancellation and records progress.
+In the [Gitea demo](docs/lab-demo.md), a worker opens an issue and stops
+before saving the result. Run `make lab` to reproduce this sequence.
 
-| Job kind | Where the loop runs | How a new worker continues |
-|---|---|---|
-| [`agent`](docs/architecture.md) | Python in the worker. Each `run_shell` or `list_dir` call gets its own container. | Rebuilds the conversation from the step log and checks any interrupted tool call. |
-| [`claude_code`](docs/claude-code-jobs.md) | Claude Code in a container per claim. Model calls go through the [worker's proxy](docs/model-proxy.md). | Starts a fresh container on the same workspace and [resumes the session](docs/claude-code-workspace.md#the-session) if the session file exists. |
+1. **Before the call**, the worker records `tool_intent` in Postgres.
+2. **After the lease expires**, a new worker claims the job and finds the intent without a result.
+3. **Before retrying**, it checks Gitea for the operation ID. It finds the issue and records the result without opening a second one.
 
-The default worker runs `agent` jobs. To run `claude_code` jobs,
-[configure the worker and coding agent image](docs/claude-code-jobs.md#a-worker-that-runs-them).
-
-**Deployment limits.** Workers share one Docker host, one Postgres instance
-and a workspace volume. Losing the host or database stops all jobs.
+If the check is inconclusive, an `agent` job [waits for a person](docs/interrupted-calls.md).
+A [`claude_code` runtime tool](docs/runtime-tools.md) returns an error instead.
+[Duplicate writes remain possible](docs/limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world)
+if a paused worker sends a request after losing its lease.
 
 ## Results
 
-The [test reports](docs/results/README.md) document the commits, setup and
-limitations of these runs. Throughput scaling has not been measured.
+These are recorded runs at [specific commits](docs/results/README.md). Throughput scaling remains unmeasured.
 
-| Test | Observed result |
+| Recorded run | Outcome |
 |---|---|
-| [Worker recovery](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded. The test sent 169 kill signals and 143 jobs needed a takeover. |
-| [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds finished with the expected files. |
-| [Interrupted issue creation](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API | All five Sonnet jobs recovered with one issue per operation ID. |
-| [Intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off) · fake provider and Claude API | All five jobs in each run created duplicate issues. The Claude API runs used Haiku. |
+| [Python agent](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | 200 of 200 jobs succeeded. The test sent 169 kill signals and 143 jobs needed a takeover. |
+| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds finished with the expected files. |
+| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API | All five Sonnet jobs recovered with one issue per operation ID. |
 
 <details>
-<summary>Full results by mechanism, including tests on real models</summary>
+<summary>Detailed results, test conditions and failure cases</summary>
 
 Most fake-provider results come from [one host at `e2e5e97`](docs/results/README.md#the-run).
 The notification report includes additional runs. The `claude_code` reports
@@ -105,23 +97,32 @@ See also [tests with safeguards disabled](docs/results/switched-off.md).
 | Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
 | Throughput as workers increase | Not measured | None |
 
-</details>
-
-## On the Claude API
+### On the Claude API
 
 The [Claude API setup](docs/claude-api.md) uses paid model calls.
-See the [eight example runs](docs/results/api.md), [provider contract tests](docs/contract-test.md#runs)
-and [long-job evaluation](docs/results/long-job-real-model.md). In the Sonnet run,
-both jobs ended with `succeeded`. Only the job with the original summary
-passed the task grader.
+See the [eight example jobs](docs/results/api.md), [provider contract tests](docs/contract-test.md#runs)
+and [long-job evaluation](docs/results/long-job-real-model.md). Both Sonnet jobs
+in that evaluation ended with `succeeded`. Only the one with the original
+summary passed the task grader.
+
+### With the safeguard disabled
+
+With [intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off),
+each run produced duplicate issues in five out of five jobs. These runs
+used the fake provider and the Claude API with Haiku.
+
+</details>
 
 ## Documentation
 
-- [Job files and CLI](docs/usage.md) · [API](docs/api.md) · [Settings](docs/settings.md)
-- [Architecture](docs/architecture.md) · [Worker recovery](docs/durability.md) · [Design decisions](docs/adr/README.md)
-- [Known limits](docs/limits.md) · [OWASP APTS coverage and gaps](docs/apts.md) · [Backup and restore](docs/backup.md)
+- **Run jobs** · [CLI and examples](docs/usage.md) · [Claude API](docs/claude-api.md) · [Settings](docs/settings.md)
+- **Explore the design** · [Architecture](docs/architecture.md) · [Worker handoff](docs/diagrams/worker-handoff.svg) · [Decisions](docs/adr/README.md)
+- **Check the limits** · [Test reports](docs/results/README.md) · [Known limits](docs/limits.md) · [OWASP APTS](docs/apts.md)
 
-## Development
+<details>
+<summary>Commands for testing, logs, backups and cleanup</summary>
+
+### Development
 
 | Command | Purpose |
 |---|---|
@@ -130,8 +131,11 @@ passed the task grader.
 | `make test` | Run unit tests |
 | `make backup` | Back up Postgres to `backups/` |
 | `make restore BACKUP=<file>` | Restore a backup into an empty database |
+| `make clean` | Delete the stack's volumes, including the lab's Gitea data |
 
-See [Testing](docs/testing.md) for the integration suites, failure tests and lint commands.
+See [Testing](docs/testing.md) and [Backup and restore](docs/backup.md).
+
+</details>
 
 ## License
 

@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="440" viewBox="0 0 900 440" role="img" aria-labelledby="title desc">
+  <title id="title">How agent-runtime runs a job</title>
+  <desc id="desc">A client submits a job through the API to Postgres. A worker claims the job from Postgres, records steps, calls the model provider and accesses the job workspace. It runs the Python agent loop itself or starts Claude Code in a container.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#93b4d7"/>
+    </marker>
+  </defs>
+  <rect width="900" height="440" rx="14" fill="#0d131e"/>
+  <!-- Requests and responses -->
+  <g fill="none" stroke="#93b4d7" stroke-width="2" marker-end="url(#arrow)">
+    <path d="M251 69H315"/>
+    <path d="M585 69H649"/>
+    <g marker-start="url(#arrow)">
+      <path d="M763 117V141Q763 151 753 151H460Q450 151 450 161V185"/>
+      <path d="M251 233H315"/>
+      <path d="M585 233H649"/>
+    </g>
+    <path d="M450 281V309H244Q235 309 235 318V337"/>
+    <path d="M450 309H656Q665 309 665 318V337"/>
+  </g>
+  <g fill="#162334" stroke="#38506a" stroke-width="1.5">
+    <rect x="24" y="24" width="224" height="90" rx="11"/>
+    <rect x="318" y="24" width="264" height="90" rx="11"/>
+    <rect x="652" y="24" width="224" height="90" rx="11"/>
+    <rect x="24" y="188" width="224" height="90" rx="11"/>
+    <rect x="318" y="188" width="264" height="90" rx="11" fill="#10312e" stroke="#4cbda2"/>
+    <rect x="652" y="188" width="224" height="90" rx="11"/>
+    <rect x="24" y="340" width="422" height="76" rx="11" fill="#102824" stroke="#316159"/>
+    <rect x="454" y="340" width="422" height="76" rx="11" fill="#231f35" stroke="#574974"/>
+  </g>
+  <!-- Component icons -->
+  <g fill="none" stroke="#8dc9ff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="63" y="46" width="24" height="18" rx="3"/>
+    <path d="m68 51 4 4-4 4m8 0h6"/>
+    <path d="m384 46-8 9 8 9m10-18 8 9-8 9m-3-19-5 20"/>
+    <ellipse cx="711" cy="48" rx="11" ry="4"/>
+    <path d="M700 48v14c0 5 22 5 22 0V48m-22 7c0 5 22 5 22 0"/>
+    <path d="M46 228h-2a7 7 0 0 1-1-14 9 9 0 0 1 17 2 6 6 0 0 1-1 12H46Z"/>
+    <rect x="388" y="208" width="20" height="20" rx="3" stroke="#65e4bf"/>
+    <path d="M394 204v4m8-4v4m-8 20v4m8-4v4m-18-14h4m-4 8h4m20-8h4m-4 8h4" stroke="#65e4bf"/>
+    <path d="M681 228v-19h9l4 4h12v15h-25Zm0-11h25"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="19" font-weight="600" fill="#f0f6fc">
+    <text x="98" y="62">CLI or client</text>
+    <text x="414" y="62">Runtime API</text>
+    <text x="734" y="62">Postgres</text>
+    <text x="76" y="226">Model provider</text>
+    <text x="425" y="226" fill="#76eac8">Worker</text>
+    <text x="717" y="226">Workspace</text>
+    <g text-anchor="middle" font-family="ui-monospace, monospace" font-size="19">
+      <text x="235" y="370" fill="#76eac8">agent</text>
+      <text x="665" y="370" fill="#d0b6ff">claude_code</text>
+    </g>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="16" text-anchor="middle" fill="#c5d4e6">
+    <text x="136" y="92">Submit a job</text>
+    <text x="450" y="92">Validate and queue</text>
+    <text x="764" y="92">Jobs, leases and steps</text>
+    <text x="605" y="140" fill="#a7c9ec">Claim job and log steps</text>
+    <text x="136" y="256" font-size="15">Claude API or fake provider</text>
+    <text x="450" y="256">Run one job at a time</text>
+    <text x="764" y="256">Files for this job</text>
+    <text x="235" y="397">Python loop in the worker</text>
+    <text x="665" y="397">Claude Code in a Docker container</text>
+  </g>
+</svg>
