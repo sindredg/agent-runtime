@@ -73,7 +73,11 @@ CUT = " [cut] "
 
 
 def _cut(text: str) -> str:
-    """`text`, or its start and end around CUT: a message gives its reason after the quote."""
+    """`text`, or its start and end around CUT.
+
+    A message that quotes client text gives its reason first or last, so the
+    reason is kept.
+    """
     if len(text) <= MAX_ERROR_TEXT:
         return text
     head = (MAX_ERROR_TEXT - len(CUT)) // 2

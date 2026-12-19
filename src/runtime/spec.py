@@ -111,7 +111,8 @@ class JobSpec(BaseModel):
                 raise ValueError(f"a path is longer than {MAX_PATH_BYTES} bytes")
             plain = check_relative(path)
             if str(plain) != path:
-                raise ValueError(f"{path!r} is not a plain path; write it as {str(plain)!r}")
+                # The reason first: a 422 keeps the start and end of a long message.
+                raise ValueError(f"a path is not a plain path; write {str(plain)!r} for {path!r}")
             if any(_size(part) > MAX_NAME_BYTES for part in plain.parts):
                 raise ValueError(f"a name in a path is longer than {MAX_NAME_BYTES} bytes")
             if len(plain.parts) > MAX_FILES_DEPTH:

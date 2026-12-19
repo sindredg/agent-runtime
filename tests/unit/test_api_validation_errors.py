@@ -152,17 +152,60 @@ def test_a_files_key_of_a_megabyte_is_cut_in_the_location() -> None:
     assert size < SMALL
 
 
-def test_a_message_that_quotes_a_long_path_keeps_its_reason() -> None:
-    """The path is quoted first and the reason given last: the cut is in the middle."""
-    path = "/" + "a" * 1000
+# A path at its longest in bytes, in names of at most 255 bytes, and a host at
+# its longest. A control character is four characters once quoted.
+NAMES = "/".join(["\x01" * 200] * 4)
+LONG_HOST = "\x01" * 253
 
-    answer, _ = post("/jobs", {"prompt": "go", "files": {path: "x"}})
+# Each refusal of the request models that quotes client text, the longest
+# text it can quote, the reason the answer keeps, and whether it is cut. A
+# host that passes as an address or a name is short, so those are not cut.
+QUOTING: dict[str, tuple[dict[str, Any], str, bool]] = {
+    "not plain": ({"files": {"./" + "a" * 1000: "x"}}, "is not a plain path", True),
+    "file and directory": (
+        {"files": {NAMES: "x", f"{NAMES}/a": "y"}},
+        "is given as a file and as a directory",
+        True,
+    ),
+    "absolute": (
+        {"files": {"/" + "\x01" * 1000: "x"}},
+        "is absolute; paths are relative to the workspace",
+        True,
+    ),
+    "dot dot": ({"files": {"\x01" * 1000 + "/..": "x"}}, "contains '..'", True),
+    "no file": ({"files": {"./" * 500 + ".": "x"}}, "does not name a file", True),
+    "not a range": (
+        {"scope": [{"host": LONG_HOST[:-3] + "/24"}]},
+        "does not appear to be an IPv4 or IPv6 network",
+        True,
+    ),
+    "not a name": (
+        {"scope": [{"host": LONG_HOST}]},
+        "is not an address, a range or a host name",
+        True,
+    ),
+    "numeric": ({"scope": [{"host": "0x7f.1"}]}, "spells an IPv4 address", False),
+    "IPv6": ({"scope": [{"host": "2001:db8::1"}]}, "is IPv6", False),
+    "loopback": (
+        {"scope": [{"host": "127.0.0.1"}]},
+        "is a loopback or unspecified address",
+        False,
+    ),
+    "deny list": ({"scope": [{"host": "169.254.169.254"}]}, "which no scope can open", False),
+}
 
-    [error] = answer["detail"]
-    assert len(error["msg"]) == MAX_ERROR_TEXT
-    assert error["msg"].startswith("Value error, '/aaa")
-    assert CUT in error["msg"]
-    assert error["msg"].endswith("' is absolute; paths are relative to the workspace")
+
+@pytest.mark.parametrize("case", QUOTING)
+def test_a_message_that_quotes_client_text_keeps_its_reason(case: str) -> None:
+    """The reason comes first or last: the cut is in the middle."""
+    fields, reason, cut = QUOTING[case]
+
+    answer, _ = post("/jobs", {"prompt": "go", **fields})
+
+    # A refused scope adds its `too_short` after: no target is left valid.
+    error = answer["detail"][0]
+    assert reason in error["msg"]
+    assert (CUT in error["msg"], len(error["msg"]) == MAX_ERROR_TEXT) == (cut, cut)
 
 
 def test_the_longest_message_the_models_write_is_shown_whole() -> None:
