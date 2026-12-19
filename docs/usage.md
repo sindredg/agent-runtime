@@ -1,8 +1,17 @@
 # Running jobs
 
-The `runtime` CLI submits a job file to the API and follows the job. Start
-the stack with `make up` first, as in the
-[quickstart](../README.md#quickstart).
+The CLI sends your job file to the [runtime API](api.md) and prints the
+job ID. Add `--follow` to read saved steps as the job runs.
+Start the stack with the [quickstart](../README.md#quickstart).
+
+![The CLI posts the job and follows its event stream by ID. The verify command reads Postgres directly.](diagrams/component-cli.svg)
+
+[All components](../README.md#how-it-works) · [Full-size diagram](diagrams/component-cli.svg)
+
+## Following a job
+
+The example above shows a job that finishes. If an [approval](approval.md)
+is needed, the CLI prints the question and exits. The job stays open.
 
 ```mermaid
 flowchart LR
