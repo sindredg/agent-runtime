@@ -248,9 +248,9 @@ def test_a_misuse_of_the_library_is_a_bug_and_keeps_its_traceback(error: Excepti
     except Exception as raised:
         entry = failure_of(raised)
 
-    assert database_error(error) is None
     assert f"{type(error).__name__}: a bug" in entry["exception"]
     assert "error" not in entry
+    assert database_error(error) is None
 
 
 def test_a_database_error_in_a_group_is_found() -> None:
