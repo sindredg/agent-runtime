@@ -120,9 +120,10 @@ flowchart LR
 ## How the check finds the issue
 
 Gitea has no field for an operation id and no idempotency key. The tool
-appends the operation id as the body's last line. The check lists the token
-user's issues updated since 15 minutes before the intent, and matches that
-line exactly. It answers "not done" only after a whole, steady list
+appends the operation id as the body's last line.
+
+The check lists the token user's issues updated since 15 minutes before the intent, and
+matches that line exactly. It answers "not done" only after a whole, steady list
 ([ADR 0019](adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md), [0054](adr/0054-bound-the-gitea-lookup-by-the-calls-intent.md)).
 
 ## What it does not show

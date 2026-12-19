@@ -27,7 +27,7 @@ flowchart LR
 | `tests/unit` | `make test` | Each module by itself: replay, the decisions, budget, scope rules, settings, the CLI, the fakes, the access-review generator |
 | `tests/integration` | `make up`, then `make integration` | The store on real Postgres, the worker against the fakes, the API over HTTP, the sandbox and `claude_code` jobs against Docker |
 | `tests/escape` | `make escape` | Attempts to get out of the sandbox, and scoped calls against two targets |
-| `tests/chaos` | `make chaos`, or `make chaos-cut` for the `cut` tests | Workers that are killed, paused, crashed or stopped while jobs run. `cut`: the database or a lease lost for 90 s ([Results](results/database-cut.md)). |
+| `tests/chaos` | `make chaos`, or `make chaos-cut` for the `cut` tests | Workers killed, paused, crashed or stopped while jobs run, and with `cut` the database or a lease lost for 90 s ([Results](results/database-cut.md)) |
 | `tests/lab` | `make lab` | A worker stopped in a call to Gitea, and the forge tools on it ([Lab demo](lab-demo.md)) |
 | `tests/kills` | `make kills` | Killed workers, judged without a reference run ([Kill runs](kill-runs.md)) |
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
@@ -41,6 +41,7 @@ flowchart LR
   migrates the test databases ([Database roles](database-roles.md)).
 - They stop before the first test unless every worker is on the fake provider ([The Claude API](claude-api.md)).
   The kill runs stop unless every worker is on the provider they were started for.
+- The chaos stack, and the switches that end a worker or slow a fake on purpose: [Failure switches](failure-switches.md).
 - `make chaos`, `make chaos-cut`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
 - `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
@@ -72,50 +73,16 @@ mechanism switched off, which had to fail. The outcomes are in
 |---|---|
 | `ESCAPE_DOCKER_DEFAULTS=1` | The escape attempts run as root with Docker's default container settings |
 | `ESCAPE_NO_RULES=1` | The scope tests run with a guard that has no rules |
-| `make switched-off SWITCHED_OFF=<name>` | One entry of `scripts/switched_off.py`: edits, tests, a verdict per test ([ADR 0021](adr/0021-run-switched-off-runs-from-a-reviewed-list.md)). It ends with the files back and a started stack down, its image removed. |
+| `make switched-off SWITCHED_OFF=<name>` | One entry of `scripts/switched_off.py`: edits, tests, a verdict per test ([ADR 0021](adr/0021-run-switched-off-runs-from-a-reviewed-list.md)) |
 | `make switched-off-rehearsal SWITCHED_OFF=<name>` | An entry of the Claude API on the fake provider, no key, not a result. Every step, or the long-job entry's control job only. |
 
 Recorded switched-off runs start from the Manual runs workflow, from `main`.
-One on the Claude API runs in a job with the key, and is
-[judged by its record](kill-runs.md#a-switched-off-run-on-the-claude-api) ([ADR 0022](adr/0022-run-switched-off-entries-on-the-claude-api-from-the-list.md), [0039](adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)),
-or by a control and an edited job ([ADR 0034](adr/0034-judge-a-keyed-long-job-entry-by-a-control-and-an-edited-job.md), [0036](adr/0036-judge-a-leak-first-and-require-the-edited-job-to-finish.md)).
+One on the Claude API runs in a job with the key. It is judged [by its record](kill-runs.md#a-switched-off-run-on-the-claude-api),
+or [by a control and an edited job](long-job-grader.md#on-the-claude-api).
 Such a run does not start while the kept database holds a job that is not final.
 
 `suite: switched-off-all` runs every entry of the fake provider from `main`, one job and one verdict each.
 The names come from `main`'s list, and no job of that start holds a secret.
-
-## Failure switches
-
-These exist for the failure suites and the runtime tools' failover test, and do nothing unless switched on.
-
-| Switch | Effect |
-|---|---|
-| `FAILPOINT` | Names a point at which the worker ends its own process with exit status 137 |
-| `FAILPOINT_TOOL` | Limits the three tool failpoints to calls of one tool |
-| `FAILPOINT_SUMMARY=1` | Limits `after_model_request` to a summary request |
-| `CHAOS_TOOLS=1` | Offers the `crash_worker` tool, which logs a line and then ends the process |
-| `KEEP_OLDER_CONTAINERS=1` | Neither a newer claim nor the sweep removes an older claim's `claude_code` container of a job that is not final ([Cleanup](claude-code-jobs.md#cleanup)) |
-| `delay_seconds` in a scenario turn or summary | The fake provider waits that long inside the stream, up to 900 s |
-
-- The seven failpoints: `after_claim`, `after_model_request`, `mid_stream`,
-  `after_tool_intent`, `after_tool_ran`, `after_tool_result`, `after_summary`.
-  A `claude_code` job passes five: `after_claim`, `after_model_request` in the model proxy
-  before upstream, and the three tool points in a [runtime tool](runtime-tools.md) call.
-- A failpoint fires only on a job with `takeovers` 0, so the worker that
-  takes the job over gets past it. `after_summary` fires at the job's first
-  stored summary instead ([Long job](long-job.md#the-two-stops)).
-
-`docker-compose.chaos.yml` sets up the chaos stack:
-
-| Setting | Value |
-|---|---|
-| Workers | Three, restarted when they end themselves |
-| Lease | 2 s, renewed every 0.5 s, poll 0.2 s. The failpoint tests use 6 s and 2 s. |
-| Sandbox timeout | 10 s, so a takeover during a sandboxed call waits 40 s, not 60 s |
-| `CHAOS_LOG_DIR` | `/chaos` in the worker, mounted from `./.chaos` on the host |
-
-The tests that pause or stop a worker use the default 30 s lease, the `cut` tests also a 180 s sandbox timeout.
-Each chaos test writes its result to `.chaos/results.jsonl` with a `verdict`: `passed`, `failed`, or `void` when the clock was set.
 
 ## The fakes
 

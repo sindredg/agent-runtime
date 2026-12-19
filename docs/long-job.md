@@ -88,7 +88,7 @@ prompt is the first message of the first window only.
 - `FAILPOINT_SUMMARY=1` limits `after_model_request` to a summary request:
   the request step is written and the call is not sent.
 
-The other failure switches are in [Testing](testing.md#failure-switches).
+The other switches are on [Failure switches](failure-switches.md).
 
 ## What a run reports
 

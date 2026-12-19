@@ -1,11 +1,9 @@
 # claude_code jobs
 
-A `claude_code` job runs a coding agent in one container per claim, behind a
-guard of its own. The worker removes both at every end, so a stop takes
-seconds and the next claim resumes the session, or ends the job if its run succeeded
-([ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
-A sweep removes what no claim does
-([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
+A `claude_code` job runs a coding agent in one container per claim, behind a guard of its own.
+The worker removes both at every end, so a stop takes seconds and the next claim resumes the
+session, or ends the job if its run succeeded ([ADR 0042](adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
+A [sweep](#cleanup) removes what no claim does ([ADR 0043](adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
 ![A claim removes older containers and ends there if the log holds its run's success. Else it writes the prompt, measures the workspace, checks the skills, appends container_started and starts a guard and a container. The worker removes both at the end, a stop, a halt, a lost lease or a limit.](diagrams/claude-code-claim.svg)
 
@@ -128,11 +126,10 @@ goes into a step cut to 1000 characters.
 
 ## A Docker daemon that fails
 
-Docker unreachable, a timeout or a 5xx drops the job: no `container_ended`
-and no outcome is written, and the lease runs out. The next claim is a
-takeover, and the sixth takeover fails the job with the
-[takeover limit](durability.md#takeover-limit). Older containers that cannot
-be removed drop the job the same way.
+Docker unreachable, a timeout or a 5xx drops the job: no `container_ended` and no
+outcome is written, and the lease runs out. The next claim is a takeover, and the sixth
+takeover fails the job with the [takeover limit](durability.md#takeover-limit). Older
+containers that cannot be removed drop the job the same way.
 
 ## Limits
 

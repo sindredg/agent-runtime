@@ -77,13 +77,35 @@ def test_a_page_past_a_limit_fails_and_says_why(tmp_path: Path, text: str, probl
     assert "good.md" not in result.stderr
 
 
+@pytest.mark.parametrize("item", [False, True])
+@pytest.mark.parametrize(("count", "expected"), [(4, 0), (5, 1)])
+def test_a_paragraph_spans_at_most_four_source_lines(
+    tmp_path: Path, item: bool, count: int, expected: int
+) -> None:
+    # Short lines: the character limit is far off, so only the line count can fail.
+    lines = ["A short line."] * count
+    block = "- " + "\n  ".join(lines) if item else "\n".join(lines)
+    result = lint(page(tmp_path, GOOD + "\n" + block + "\n"))
+    assert result.returncode == expected, result.stderr
+    if expected:
+        assert f"a paragraph of {count} lines, at most 4" in result.stderr
+
+
+def test_a_decision_record_keeps_its_source_lines(tmp_path: Path) -> None:
+    five = "\n".join(["A short line."] * 5)
+    record = page(tmp_path, GOOD + "\n" + five + "\n", "docs/adr/0057-a-record.md")
+    assert lint(record).returncode == 0, lint(record).stderr
+    other = page(tmp_path, GOOD + "\n" + five + "\n", "docs/adr-notes/0057-a-page.md")
+    assert "a paragraph of 5 lines" in lint(other).stderr
+
+
 def test_what_a_reader_does_not_see_is_not_counted(tmp_path: Path) -> None:
     page(tmp_path, "# Other\n\n## A `code` heading, twice\n", "other.md")
     link = "[there](other.md#a-code-heading-twice)"
     text = (
         GOOD
         + "\nSee "
-        + ",\n".join([link] * 12)
+        + ",\n".join([", ".join([link] * 3)] * 4)
         + ".\n"
         + "\n```text\n"
         + ("a line in a code block. " * 20 + "\n") * 3

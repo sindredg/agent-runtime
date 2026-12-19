@@ -89,9 +89,9 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 400 | A `Host` that is not one of the allowed names |
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
-| 408 | A request body not in within 30 s. The 30 s is for the whole body: one near 72 MiB needs about 20 Mbit/s. |
+| 408 | A request body not in whole within 30 s |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
-| 413 | A request body over 72 MiB |
+| 413 | A request body over 72 MiB, before it is parsed ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)) |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
@@ -106,10 +106,6 @@ steps. It takes the list's parameters and loads again every 5 s.
 - `prompt` and `system` are limited to 1,000,000 characters each, `files` to
   8 MiB of paths and contents, 10,000 entries and 32 levels
   ([ADR 0032](adr/0032-seed-files-up-to-8-mib.md)).
-- The 413 comes before the body is parsed. The largest valid job body is about
-  71.4 MiB with each character and port at its longest JSON escape. Whitespace,
-  numbers or ports padded with zeros and repeated keys can still take a valid
-  job body past the cap ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)).
 - A 422 with a list in `detail` lists at most 20 errors, with their total in
   `errors`. A list or map stops at its first bad element, unknown keys are one
   error, and a text over 1000 characters keeps its start and end.

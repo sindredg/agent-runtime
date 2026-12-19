@@ -1,10 +1,8 @@
 # Backoff
 
-A 429 or 529 from the provider slows a job; it does not fail it. An error
-that may pass, an overload inside a stream included, does the same up to a
-cap. The job waits in `waiting`
-and goes on from its step log
-([ADR 0018](adr/0018-wait-out-a-busy-provider-in-the-waiting-status.md),
+A 429 or 529 from the provider slows a job; it does not fail it. An error that may
+pass, an overload inside a stream included, does the same up to a cap. The job waits
+in `waiting` and goes on from its step log ([ADR 0018](adr/0018-wait-out-a-busy-provider-in-the-waiting-status.md),
 [ADR 0030](adr/0030-wait-out-a-provider-error-up-to-a-cap.md)).
 
 ![A five-second retry request plus 0.1 seconds of jitter makes the job eligible for a claim after 5.1 seconds. Any worker can then retry the request.](diagrams/provider-backoff.svg)
