@@ -41,13 +41,13 @@ from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from runtime.api.models import RESERVED_PATHS, UNUSED_FIELDS, refused_model
+from runtime.api.models import SPEC_REFUSED, refused_fields
 from runtime.config import ClaudeCodeConfig
 from runtime.sandbox.docker import REQUEST_TIMEOUT, Docker, DockerError, SandboxError
 from runtime.sandbox.output import Frames
@@ -253,21 +253,6 @@ def failure(exit_code: int, oom_killed: bool, transcript: Transcript) -> str | N
         return "the coding agent's result does not say is_error is false"
     reason = f"the coding agent ended with exit status {exit_code}"
     return f"{reason}: {transcript.stderr}" if transcript.stderr else reason
-
-
-def refused_fields(spec: JobSpec) -> list[str]:
-    """What the spec holds that the API refuses for this kind: it reached the table another way."""
-    kind = JobKind.CLAUDE_CODE
-    problems = [
-        f"{name} is refused for kind {kind}"
-        for name in UNUSED_FIELDS[kind]
-        if getattr(spec, name) is not None
-    ]
-    reserved = RESERVED_PATHS[kind]
-    taken = sorted({PurePosixPath(path).parts[0] for path in spec.files} & set(reserved))
-    problems += [f"files may not hold {name} or a path under it" for name in taken]
-    problems += refused_model(kind, spec.model)
-    return problems
 
 
 def recorded_session(steps: list[Step]) -> UUID | None:
@@ -878,8 +863,8 @@ class ClaudeCode:
             running.writer,
         )
         spec = JobSpec.model_validate(job.spec)
-        if problems := refused_fields(spec):
-            raise JobFailed("the job's spec does not fit its kind: " + "; ".join(problems))
+        if problems := refused_fields(JobKind.CLAUDE_CODE, spec):
+            raise JobFailed(SPEC_REFUSED + "; ".join(problems))
         lease.check()
         # A stop is no end: the job goes back to the queue with no Docker call.
         if stop.is_set():

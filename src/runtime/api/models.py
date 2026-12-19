@@ -33,6 +33,9 @@ UNUSED_FIELDS: dict[JobKind, dict[str, str]] = {
         " nothing to open",
     },
 }
+# The start of a stored job's error when a worker finds a field its kind
+# refuses.
+SPEC_REFUSED = "the job's spec does not fit its kind: "
 # Top-level names in the workspace a kind keeps for itself. A `files` path
 # that is one of them, or under one, is refused for that kind.
 RESERVED_PATHS: dict[JobKind, dict[str, str]] = {
@@ -56,6 +59,30 @@ def refused_model(kind: JobKind, model: str | None) -> list[str]:
     return []
 
 
+def refused_fields(kind: JobKind, spec: JobSpec) -> list[str]:
+    """What the spec holds that the kind refuses, each with why. Empty when it fits.
+
+    The API refuses a submission with one. A worker refuses a stored job with
+    one: it reached the table another way.
+    """
+    unused = UNUSED_FIELDS.get(kind, {})
+    problems = [
+        f"{name} is refused for kind {kind}: {reason}"
+        for name, reason in unused.items()
+        if getattr(spec, name) is not None
+    ]
+    reserved = RESERVED_PATHS.get(kind, {})
+    # Each path is already in its plain form: its first part is the name
+    # at the top of the workspace.
+    taken = sorted({PurePosixPath(path).parts[0] for path in spec.files} & set(reserved))
+    problems += [
+        f"files may not hold {name} or a path under it for kind {kind}: {reserved[name]}"
+        for name in taken
+    ]
+    problems += refused_model(kind, spec.model)
+    return problems
+
+
 class JobSubmission(JobSpec):
     """The body of `POST /jobs`: the job spec plus its kind and limits.
 
@@ -74,23 +101,7 @@ class JobSubmission(JobSpec):
 
     @model_validator(mode="after")
     def _only_fields_the_kind_uses(self) -> Self:
-        kind = JobKind(self.kind)
-        unused = UNUSED_FIELDS.get(kind, {})
-        problems = [
-            f"{name} is refused for kind {kind}: {unused[name]}"
-            for name in unused
-            if getattr(self, name) is not None
-        ]
-        reserved = RESERVED_PATHS.get(kind, {})
-        # Each path is already in its plain form: its first part is the name
-        # at the top of the workspace.
-        taken = sorted({PurePosixPath(path).parts[0] for path in self.files} & set(reserved))
-        problems += [
-            f"files may not hold {name} or a path under it for kind {kind}: {reserved[name]}"
-            for name in taken
-        ]
-        problems += refused_model(kind, self.model)
-        if problems:
+        if problems := refused_fields(JobKind(self.kind), self):
             raise ValueError("; ".join(problems))
         return self
 
