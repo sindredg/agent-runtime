@@ -19,11 +19,14 @@ in [Settings](settings.md#worker-claude_code-jobs).
 - While the container runs, one runs every `CLAUDE_CODE_WORKSPACE_POLL_SECONDS`.
   Not within removes the container, appends `container_ended` with
   `workspace`, and fails the job with the reason.
-- Not within is over the size or the entry limit, or a walk that did not
-  end in time. The walk is the sandbox's: blocks counted, no link followed
-  ([Sandbox](sandbox.md#workspace-size)).
-- A run that ends during a measurement is taken at once. A stop, a halt or a
-  lost lease during the first one cancels it, and nothing starts.
+- Not within is over the size or the entry limit, or not measurable:
+  directories nested deeper than 256, one the walk cannot read, or a walk that
+  did not end in time. The walk is the sandbox's: blocks counted, no link
+  followed ([Sandbox](sandbox.md#workspace-size)).
+- A run counts as ended once its container is removed. A measurement not within
+  before then fails the job with the workspace's reason.
+- A stop, a halt or a lost lease during the first measurement cancels it,
+  and nothing starts.
 - The limit is soft: the workspace can pass it by what is written in one
   interval plus one walk ([ADR 0014](adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 - The interval defaults to 10 s, not the sandbox's 1 s: one walk may take

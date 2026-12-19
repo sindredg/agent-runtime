@@ -22,7 +22,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 
 ## One claim
 
-1. Remove the job's containers of a lower epoch, in any state. When the last start's run [succeeded](#the-outcome) by the log, the job succeeds here.
+1. Remove the job's containers of a lower epoch, in any state. When the last start's run [succeeded](#the-outcome) by the log, the job succeeds here, also when cancelled or past its deadline since the claim.
 2. Make the workspace from the spec's files, at the first claim.
 3. Look for the [session file](claude-code-workspace.md#the-session), then write the prompt file.
 4. Measure the workspace. [Not within its limits](claude-code-workspace.md#its-size), the job fails here.
@@ -93,18 +93,19 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
 |---|---|---|
 | Finished | `container_ended` (`finished`) | Succeeded or failed: see below |
 | Stop | `container_ended` (`stopped`) | Back to `queued`. The next claim is not a takeover. |
-| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a failed run the worker sees end at or past it, unless out of memory. |
+| Cancel or deadline | `container_ended` (`cancelled` or `deadline`) | Cancelled, or failed for the deadline. So is a [failed run past it](#the-outcome). |
 | Docker refuses a call (4xx) | `container_ended` (`docker`) | Failed with Docker's status. Its message goes to the log only. |
 | A model call [ends the claim](model-proxy.md#the-claims-end) | `container_ended` (`proxy`) | Failed, or dropped |
 | A call refused for the [token budget](model-proxy.md#the-budget) | `container_ended` (`budget`) | Failed with the budget reason, whatever else ended the claim then |
-| Workspace over a limit, or not measurable in time | `container_ended` (`workspace`) | Failed with the reason |
+| Workspace [not within its limits](claude-code-workspace.md#its-size) | `container_ended` (`workspace`) | Failed with the reason |
 | Lost lease | No step | Held by the next worker |
 | Docker fails otherwise | No step | Dropped: see below |
 
 - A removal that fails is logged, and the outcome is written anyway. The
   workspace then stays for the sweep, which removes the container first.
-- A cancel or the deadline at the same moment as a workspace end fails the
-  job with the workspace's reason.
+- A workspace end waits for the container's removal. A cancel or the
+  deadline meanwhile ends the job that way, not with the workspace's reason.
+- A run that succeeded by the log is not ended by a cancel or the deadline after the claim: [One claim](#one-claim).
 
 ## The outcome
 
@@ -113,8 +114,7 @@ A failed run the worker sees end at or past the deadline fails for it, unless ou
 
 1. The result's text, when `is_error` is `true`.
 2. "the coding agent's container ran out of memory".
-3. "the coding agent ended without a result (exit status N)", with the lines
-   over 1 MiB.
+3. "the coding agent ended without a result (exit status N)", with the lines over 1 MiB.
 4. "the coding agent's result does not say is_error is false", after exit 0.
 5. "the coding agent ended with exit status N", with the last 4 KiB of stderr.
 

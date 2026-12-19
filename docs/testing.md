@@ -47,7 +47,7 @@ flowchart LR
 - `CLAUDE_CODE_KILLS_RUNS`, `_POINT_RUNS`, `_STALE_RUNS` and `_SEED` set those of `make claude-code-kills` (20, 2, 3).
   A failed build or run keeps its workers' and the fakes' logs in `.claude-code-kills/`; CI uploads them.
 - CI runs every suite above on the fake provider but the contract test, the timed run, the keyed check and the `cut` tests;
-  a docs-only pull request into main runs lint and unit tests only. It sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
+  a docs-only pull request into main runs lint and unit tests only. The integration job sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
 - A workflow step that runs tests or the stack, or prints service logs or results, stops workflow
   commands while it runs. Printers of stored text also escape command markers.
 

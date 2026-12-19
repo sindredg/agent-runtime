@@ -71,6 +71,8 @@ the fixed error of "cannot tell". The check's answer:
 - **Cannot tell**: a fixed error, "the check could not tell whether the call
   happened; nothing was sent". No step. Nobody is asked. It counts as a
   refusal, so a loop of them ends the claim.
+- A `create_issue` intent from before its fields were checked, with one besides `title` and `body`:
+  its issue found, cannot tell; none found, the run refuses the input. Nothing is sent twice.
 
 On a resume the coding agent gets an error for an interrupted call, and
 does not send it again itself. The skill tells the model to send it again.
