@@ -284,14 +284,15 @@ SKILLS_LOAD_LOOK = cd "$$1" 2>/dev/null && [ -r . ] || { echo unreadable; exit 0
   done; \
   if [ -n "$$m" ]; then echo marked; elif [ -n "$$o" ]; then echo other; \
   elif [ -n "$$s" ]; then echo skills; else echo empty; fi
+# What the look found: the load goes on, or stops with the reason.
+SKILLS_LOOK_PASSES = case "$$found" in marked|empty|skills) ;; \
+  unreadable) echo "The volume $(SKILLS_VOLUME) cannot be read by the look: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; \
+  *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; esac
 skills-load:
 	$(if $(call SKILLS_UNSAFE,$(value SKILLS_VOLUME)$(value SKILLS_DIR)),$(error SKILLS_VOLUME and SKILLS_DIR take no comma or quote or $$ or backtick))
 	@case '$(SKILLS_VOLUME)' in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "Name the volume: make skills-load SKILLS_VOLUME=<name>, of letters, digits, _ . and -" >&2; exit 1;; esac
 	@if [ -e '$(abspath $(SKILLS_DIR))/$(SKILLS_MARKER)' ] || [ -L '$(abspath $(SKILLS_DIR))/$(SKILLS_MARKER)' ]; then echo "SKILLS_DIR holds $(SKILLS_MARKER), the name of the load's own marker: rename or remove it" >&2; exit 1; fi
-	found=$$(docker run $(SKILLS_LOOK_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_LOOK)' look /to) \
-	  && case "$$found" in marked|empty|skills) ;; \
-	  unreadable) echo "The volume $(SKILLS_VOLUME) cannot be read by the look: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; \
-	  *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; esac
+	found=$$(docker run $(SKILLS_LOOK_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_LOOK)' look /to) && $(SKILLS_LOOK_PASSES)
 	docker run $(SKILLS_LOAD_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_COPY)'
 
 # One `claude_code` job through a worker of its own and its model proxy, on

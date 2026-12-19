@@ -39,7 +39,8 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
   create a new, empty volume, which the load then fills.
 - Then one container of the app image empties the volume, copies `SKILLS_DIR`
   with `cp -a`, makes every folder root-owned and not writable by others,
-  clears setuid and setgid, and last writes the marker.
+  clears setuid and setgid, and last writes the marker. A load that fails after
+  the emptying leaves no marker: the next passes the look as a load from before it.
 - That one runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
 - The repository holds three skills: `skills/hello`, the smallest that works,
