@@ -206,9 +206,35 @@ def test_a_declared_length_at_the_limit_is_read() -> None:
     assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
 
 
-@pytest.mark.parametrize("length", [b"1e3", b"-1", b"0x10", b"\xd9\xa1"])
+@pytest.mark.parametrize(
+    "length",
+    [b"9" * 4301, b"100", b"0" * 4301 + b"11"],
+    ids=["4301 digits", "one digit more than the limit", "zeros then over"],
+)
+def test_a_length_with_more_digits_than_the_limit_is_refused_unread(length: bytes) -> None:
+    """`int()` refuses more than 4300 digits: such a length is not converted."""
+    inner, status, reads = call([b"x" * 11], length=length)
+    assert (status, inner.bodies, reads) == (413, [], 0)
+
+
+@pytest.mark.parametrize("length", [b"0000000010", b"0" * 4301 + b"10"])
+def test_a_length_with_leading_zeros_at_the_limit_is_read(length: bytes) -> None:
+    inner, status, reads = call([b"x" * 10], length=length)
+    assert (status, inner.bodies, reads) == (200, [b"x" * 10], 1)
+
+
+@pytest.mark.parametrize("length", [b"0", b"0000"])
+def test_a_length_of_zero_is_read(length: bytes) -> None:
+    inner, status, reads = call([b""], length=length)
+    assert (status, inner.bodies, reads) == (200, [b""], 1)
+
+
+@pytest.mark.parametrize("length", [b"1e3", b"-1", b"0x10", b"\xd9\xa1", b"+11", b"1_1", b" 11 "])
 def test_a_length_that_is_not_digits_is_passed_over_and_the_body_counted(length: bytes) -> None:
-    """The server refuses such a length first; past it, the count still holds."""
+    """The server refuses such a length first; past it, the count still holds.
+
+    `int()` takes `+11`, `1_1` and ` 11 ` as 11: they are still passed over.
+    """
     over, over_status, _ = call([b"x" * 6, b"x" * 5], length=length)
     within, within_status, _ = call([b"x" * 10], length=length)
     assert (over_status, over.bodies, within_status, within.bodies) == (413, [], 200, [b"x" * 10])

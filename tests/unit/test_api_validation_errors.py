@@ -5,18 +5,24 @@ unknown keys are one error, so the errors are bounded by the fields. The 422
 lists at most MAX_ERRORS of them with their total, and cuts each text.
 """
 
+import asyncio
+import json
+import subprocess
+import sys
+import textwrap
 import types
 from typing import Annotated, Any, Union, get_args, get_origin
 
 import pytest
-from fastapi import Body, FastAPI
+from fastapi import Body, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 from pydantic.types import FailFast
 
 from runtime.api.app import CUT, MAX_ERROR_TEXT, MAX_ERRORS, create_app
-from runtime.api.models import Answer, JobSubmission
+from runtime.api.models import Answer, JobSubmission, ValidationAnswer
 from runtime.config import ApiConfig
 from runtime.scope import Target
 from runtime.unknown_keys import NAMED_KEYS, SHOWN_KEY
@@ -139,30 +145,149 @@ def test_an_unknown_key_of_a_megabyte_is_named_cut() -> None:
     assert size < SMALL
 
 
-def test_a_files_key_of_a_megabyte_is_cut_in_the_location() -> None:
+def test_a_files_content_that_is_not_text_names_its_path_cut() -> None:
+    """The location stops at `files`: the path is in the message, cut."""
     key = "k" * 2**20
 
     answer, size = post("/jobs", {"prompt": "go", "files": {key: 1}})
 
-    [error] = answer["detail"]
-    shown = error["loc"][2]
-    assert error["loc"][:2] == ["body", "files"]
-    assert len(shown) == MAX_ERROR_TEXT
-    assert shown.replace(CUT, "") == "k" * (MAX_ERROR_TEXT - len(CUT))
+    assert answer["detail"] == [
+        {
+            "loc": ["body", "files"],
+            "msg": f"Input should be a valid string: the content of {'k' * SHOWN_KEY!r} [cut]",
+            "type": "string_type",
+        }
+    ]
     assert size < SMALL
 
 
-def test_a_message_that_quotes_a_long_path_keeps_its_reason() -> None:
-    """The path is quoted first and the reason given last: the cut is in the middle."""
-    path = "/" + "a" * 1000
+@pytest.mark.parametrize(
+    ("files", "kind"), [(["a"], "list"), ("a", "str")], ids=["a list", "a string"]
+)
+def test_files_that_are_not_an_object_get_the_types_own_message(files: Any, kind: str) -> None:
+    answer, _ = post("/jobs", {"prompt": "go", "files": files})
 
-    answer, _ = post("/jobs", {"prompt": "go", "files": {path: "x"}})
+    assert answer["detail"] == [
+        {"loc": ["body", "files"], "msg": "Input should be a valid dictionary", "type": "dict_type"}
+    ]
 
-    [error] = answer["detail"]
-    assert len(error["msg"]) == MAX_ERROR_TEXT
-    assert error["msg"].startswith("Value error, '/aaa")
-    assert CUT in error["msg"]
-    assert error["msg"].endswith("' is absolute; paths are relative to the workspace")
+
+def test_a_long_part_of_a_location_is_cut() -> None:
+    """No route of the API puts client text in a location now: the error is made here.
+
+    A later field, such as a map keyed by the client, would.
+    """
+    handler = app().exception_handlers[RequestValidationError]
+    key = "k" * 2**20
+    error = RequestValidationError(
+        [{"loc": ("body", "notes", key, 0), "msg": "Input should be a valid string", "type": "t"}]
+    )
+
+    response = asyncio.run(handler(Request({"type": "http"}), error))  # type: ignore[arg-type]
+
+    [shown] = json.loads(bytes(response.body))["detail"]
+    assert shown["loc"][:2] == ["body", "notes"]
+    assert shown["loc"][3] == 0
+    assert len(shown["loc"][2]) == MAX_ERROR_TEXT
+    assert shown["loc"][2].replace(CUT, "") == "k" * (MAX_ERROR_TEXT - len(CUT))
+    assert len(response.body) < SMALL
+
+
+# One 422 through the app in a fresh process. Prints the peak RSS in KiB
+# (`ru_maxrss` on Linux): it sees the memory pydantic-core and FastAPI hold,
+# which tracemalloc does not.
+PEAK = textwrap.dedent(
+    """
+    import resource, sys
+    from fastapi.testclient import TestClient
+    from runtime.api.app import create_app
+    from runtime.config import ApiConfig
+
+    prefix = b'{"prompt": "go", "files": {"' if sys.argv[1] == "files" else b'{"prompt": "go", "'
+    body = prefix + b"k" * (70 * 1024 * 1024) + (b'": 1}}' if sys.argv[1] == "files" else b'": 1}')
+    config = ApiConfig(
+        database_url="postgresql+asyncpg://unused/unused",
+        default_token_budget=1000,
+        default_timeout_seconds=60,
+        host="127.0.0.1",
+        port=8000,
+        allowed_hosts=("127.0.0.1",),
+    )
+    client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
+    response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
+    assert response.status_code == 422, response.status_code
+    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    """
+)
+
+
+def peak_kib(body: str) -> int:
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", PEAK, body], capture_output=True, text=True, check=True
+    )
+    return int(done.stdout)
+
+
+def test_a_files_key_of_70_mib_peaks_no_higher_than_an_unknown_key() -> None:
+    """Neither error holds a copy of the key. Before, the files one held one more: 70 MiB."""
+    margin = 8 * 1024
+    assert peak_kib("files") <= peak_kib("unknown") + margin
+
+
+# A path at its longest in bytes, in names of at most 255 bytes, and a host at
+# its longest. A control character is four characters once quoted.
+NAMES = "/".join(["\x01" * 200] * 4)
+LONG_HOST = "\x01" * 253
+
+# Each refusal of the request models that quotes client text, the longest
+# text it can quote, the reason the answer keeps, and whether it is cut. A
+# host that passes as an address or a name is short, so those are not cut.
+QUOTING: dict[str, tuple[dict[str, Any], str, bool]] = {
+    "not plain": ({"files": {"./" + "a" * 1000: "x"}}, "is not a plain path", True),
+    "file and directory": (
+        {"files": {NAMES: "x", f"{NAMES}/a": "y"}},
+        "is given as a file and as a directory",
+        True,
+    ),
+    "absolute": (
+        {"files": {"/" + "\x01" * 1000: "x"}},
+        "is absolute; paths are relative to the workspace",
+        True,
+    ),
+    "dot dot": ({"files": {"\x01" * 1000 + "/..": "x"}}, "contains '..'", True),
+    "no file": ({"files": {"./" * 500 + ".": "x"}}, "does not name a file", True),
+    "not a range": (
+        {"scope": [{"host": LONG_HOST[:-3] + "/24"}]},
+        "does not appear to be an IPv4 or IPv6 network",
+        True,
+    ),
+    "not a name": (
+        {"scope": [{"host": LONG_HOST}]},
+        "is not an address, a range or a host name",
+        True,
+    ),
+    "numeric": ({"scope": [{"host": "0x7f.1"}]}, "spells an IPv4 address", False),
+    "IPv6": ({"scope": [{"host": "2001:db8::1"}]}, "is IPv6", False),
+    "loopback": (
+        {"scope": [{"host": "127.0.0.1"}]},
+        "is a loopback or unspecified address",
+        False,
+    ),
+    "deny list": ({"scope": [{"host": "169.254.169.254"}]}, "which no scope can open", False),
+}
+
+
+@pytest.mark.parametrize("case", QUOTING)
+def test_a_message_that_quotes_client_text_keeps_its_reason(case: str) -> None:
+    """The reason comes first or last: the cut is in the middle."""
+    fields, reason, cut = QUOTING[case]
+
+    answer, _ = post("/jobs", {"prompt": "go", **fields})
+
+    # A refused scope adds its `too_short` after: no target is left valid.
+    error = answer["detail"][0]
+    assert reason in error["msg"]
+    assert (CUT in error["msg"], len(error["msg"]) == MAX_ERROR_TEXT) == (cut, cut)
 
 
 def test_the_longest_message_the_models_write_is_shown_whole() -> None:
@@ -240,3 +365,40 @@ def test_every_body_model_bounds_its_errors() -> None:
             if is_collection(field.annotation):
                 fail_fast = [m for m in field.metadata if isinstance(m, FailFast)]
                 assert fail_fast and fail_fast[0].fail_fast, f"{model.__name__}.{name}"
+
+
+def test_the_schema_describes_every_422_with_its_errors_total() -> None:
+    client = TestClient(app(), base_url="http://127.0.0.1:8000")
+    schema = client.get("/openapi.json").json()
+
+    assert "HTTPValidationError" not in json.dumps(schema)
+    answer = {"application/json": {"schema": {"$ref": "#/components/schemas/ValidationAnswer"}}}
+    described = {
+        (method, path): operation["responses"].get("422", {}).get("content")
+        for path, operations in schema["paths"].items()
+        for method, operation in operations.items()
+    }
+    assert described == dict.fromkeys(described, answer)
+    model = schema["components"]["schemas"]["ValidationAnswer"]
+    assert model["required"] == ["detail", "errors"]
+    assert model["properties"]["errors"]["type"] == "integer"
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("POST", "/jobs", {"prompt": ""}),
+        ("GET", "/jobs?limit=0", None),
+        ("GET", "/?limit=0", None),
+        ("POST", f"{JOB}/approve", {"question": 0}),
+    ],
+)
+def test_a_422_answer_is_what_the_schema_describes(
+    method: str, path: str, body: dict[str, Any] | None
+) -> None:
+    client = TestClient(app(), base_url="http://127.0.0.1:8000")
+    response = client.request(method, path, json=body)
+
+    assert (response.status_code, response.headers["content-type"]) == (422, "application/json")
+    assert set(response.json()) == set(ValidationAnswer.model_fields)
+    ValidationAnswer.model_validate_json(response.content, strict=True)
