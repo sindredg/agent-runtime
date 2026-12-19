@@ -264,15 +264,18 @@ SKILLS_LOAD_FLAGS = --rm --user root --cap-drop ALL --cap-add CHOWN --cap-add DA
   --mount type=volume,source="$(SKILLS_VOLUME)",target=/to --entrypoint /bin/sh
 # The file at the volume's top that says a load filled it.
 SKILLS_MARKER = .skills-load
-SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && : > /to/$(SKILLS_MARKER) \
-  && cp -a /from/. /to/ && chown -R root:root /to && chmod -R a+rX,go-w,ug-s /to
+# The marker goes last: SKILLS_DIR may not hold one of its own.
+SKILLS_LOAD_COPY = find /to -mindepth 1 -delete && cp -a /from/. /to/ \
+  && chown -R root:root /to && chmod -R a+rX,go-w,ug-s /to && : > /to/$(SKILLS_MARKER)
 # The look before it: as nobody, with no capability and the volume read-only.
 SKILLS_LOOK_FLAGS = --rm --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges \
   --network none --read-only \
   --mount type=volume,source="$(SKILLS_VOLUME)",target=/to,readonly --entrypoint /bin/sh
 # Prints what the folder $$1 holds: marked, other, skills or empty. A link
-# is other. A folder it cannot read prints nothing, which is refused too.
-SKILLS_LOAD_LOOK = cd "$$1" 2>/dev/null || exit 0; m=; s=; o=; \
+# is other. A folder it cannot enter or list is unreadable: a folder it may
+# enter but not list would look empty.
+SKILLS_LOAD_LOOK = cd "$$1" 2>/dev/null && [ -r . ] || { echo unreadable; exit 0; }; \
+  m=; s=; o=; \
   for e in * .[!.]* ..?*; do \
     if [ -L "$$e" ]; then o=1; elif [ ! -e "$$e" ]; then continue; \
     elif [ "$$e" = $(SKILLS_MARKER) ] && [ -f "$$e" ]; then m=1; \
@@ -284,8 +287,11 @@ SKILLS_LOAD_LOOK = cd "$$1" 2>/dev/null || exit 0; m=; s=; o=; \
 skills-load:
 	$(if $(call SKILLS_UNSAFE,$(value SKILLS_VOLUME)$(value SKILLS_DIR)),$(error SKILLS_VOLUME and SKILLS_DIR take no comma or quote or $$ or backtick))
 	@case '$(SKILLS_VOLUME)' in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "Name the volume: make skills-load SKILLS_VOLUME=<name>, of letters, digits, _ . and -" >&2; exit 1;; esac
+	@if [ -e '$(abspath $(SKILLS_DIR))/$(SKILLS_MARKER)' ] || [ -L '$(abspath $(SKILLS_DIR))/$(SKILLS_MARKER)' ]; then echo "SKILLS_DIR holds $(SKILLS_MARKER), the name of the load's own marker: rename or remove it" >&2; exit 1; fi
 	found=$$(docker run $(SKILLS_LOOK_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_LOOK)' look /to) \
-	  && case "$$found" in marked|empty|skills) ;; *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; esac
+	  && case "$$found" in marked|empty|skills) ;; \
+	  unreadable) echo "The volume $(SKILLS_VOLUME) cannot be read by the look: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; \
+	  *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; esac
 	docker run $(SKILLS_LOAD_FLAGS) $(SKILLS_IMAGE) -c '$(SKILLS_LOAD_COPY)'
 
 # One `claude_code` job through a worker of its own and its model proxy, on

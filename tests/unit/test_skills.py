@@ -501,8 +501,9 @@ def test_the_load_looks_read_only_then_copies_as_root_and_clears_write_setuid_an
     assert look[look.index("--user") + 1] == "65534:65534"
     assert f"type=bind,source={ROOT / 'skills'},target=/from,readonly" in load
     assert "type=volume,source=test_skills.1,target=/to" in load
-    assert load[-1].startswith(f"{EMPTIES} && : > /to/.skills-load && ")
-    assert load[-1].endswith("chmod -R a+rX,go-w,ug-s /to")
+    assert load[-1].startswith(f"{EMPTIES} && cp -a /from/. /to/ && ")
+    # The marker last, after the copy and the modes.
+    assert load[-1].endswith("chmod -R a+rX,go-w,ug-s /to && : > /to/.skills-load")
 
 
 @pytest.mark.parametrize("found", ["marked", "empty", "skills"])
@@ -528,6 +529,37 @@ def test_the_load_refuses_a_volume_with_more_than_skills_and_no_marker(
     assert len(calls) == 1
     assert done.returncode != 0
     assert "The volume agent-runtime_pgdata holds more than skill folders" in done.stderr
+
+
+def test_the_load_refuses_a_volume_the_look_cannot_read_and_says_so(tmp_path: Path) -> None:
+    done, calls = skills_load(tmp_path, "unreadable", SKILLS_VOLUME="agent-runtime_pgdata")
+
+    assert [arg for call in calls for arg in call if EMPTIES in arg] == []
+    assert done.returncode != 0
+    assert "The volume agent-runtime_pgdata cannot be read by the look: not emptied" in done.stderr
+
+
+@pytest.mark.parametrize("kind", ["file", "folder", "link"])
+def test_the_load_refuses_a_skills_dir_that_holds_the_markers_name_before_docker(
+    tmp_path: Path, kind: str
+) -> None:
+    """Copied, it would replace the marker, or fail the copy after the volume was emptied."""
+    source = tmp_path / "source"
+    skill_folder(source, "a")
+    marker = source / ".skills-load"
+    match kind:
+        case "file":
+            marker.write_text("")
+        case "folder":
+            marker.mkdir()
+        case "link":
+            marker.symlink_to(tmp_path / "nowhere")
+
+    done, calls = skills_load(tmp_path, SKILLS_VOLUME="test_skills.1", SKILLS_DIR=str(source))
+
+    assert calls == []
+    assert done.returncode != 0
+    assert "SKILLS_DIR holds .skills-load, the name of the load's own marker" in done.stderr
 
 
 def look_at(folder: Path) -> str:
@@ -605,15 +637,19 @@ def test_the_look_tells_skills_and_its_marker_from_anything_else(
     assert look_at(volume) == found
 
 
-def test_the_look_prints_nothing_for_a_volume_it_cannot_read(tmp_path: Path) -> None:
-    """Nothing is none of the words the load takes: it refuses the volume."""
+@pytest.mark.parametrize("mode", [0o000, 0o311, 0o111])
+def test_the_look_calls_a_volume_it_cannot_enter_or_list_unreadable(
+    tmp_path: Path, mode: int
+) -> None:
+    """A folder it may enter but not list (0311, 0111 to its owner; 0711 to nobody) would
+    look empty."""
     volume = tmp_path / "volume"
     skill_folder(volume, "a")
-    volume.chmod(0)
+    volume.chmod(mode)
     try:
-        if os.access(volume, os.R_OK | os.X_OK):
+        if os.access(volume, os.R_OK):
             pytest.skip("runs as a user that reads any folder")
-        assert look_at(volume) == ""
+        assert look_at(volume) == "unreadable"
     finally:
         volume.chmod(0o755)
 

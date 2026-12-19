@@ -28,17 +28,18 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
 ```
 
 - First the target refuses a volume name out of `[A-Za-z0-9][A-Za-z0-9_.-]*`,
-  and a comma, a quote, `$` or a backtick in either setting.
+  a comma, a quote, `$` or a backtick in either setting, and a `SKILLS_DIR`
+  that holds a `.skills-load` of its own.
 - A first container only looks, as `nobody` with the volume read-only. The load
   goes on when the volume is empty, holds the `.skills-load` marker of an earlier
   load, or holds only folders with a `SKILL.md`. Anything else, such as another
-  service's volume or one it cannot read, is refused by name and left as it is.
+  service's volume or one it cannot list, is refused by name and left as it is.
 - A volume loaded before the marker passes only if its `SKILLS_DIR` held nothing
   but skill folders: empty it by hand otherwise. A mistyped name makes Docker
   create a new, empty volume, which the load then fills.
-- Then one container of the app image empties the volume, writes the marker,
-  copies `SKILLS_DIR` with `cp -a`, then makes every folder root-owned and not
-  writable by others, and clears setuid and setgid.
+- Then one container of the app image empties the volume, copies `SKILLS_DIR`
+  with `cp -a`, makes every folder root-owned and not writable by others,
+  clears setuid and setgid, and last writes the marker.
 - That one runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
 - The repository holds three skills: `skills/hello`, the smallest that works,
