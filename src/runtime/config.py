@@ -10,6 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx2
 
+from runtime.api.bounds import MAX_TIMEOUT_SECONDS, MAX_TOKEN_BUDGET
 from runtime.failpoints import NAMES as FAILPOINT_NAMES
 from runtime.sandbox.docker import REQUEST_TIMEOUT
 from runtime.sandbox.runner import (
@@ -306,9 +307,14 @@ class SandboxConfig:
 # processes and the CPUs. The rest is for the build's own tools, which is not
 # measured.
 CLAUDE_CODE_MEMORY_MIB = 1024
-# Docker refuses a memory limit below 6 MiB.
+# Docker refuses a memory limit below 6 MiB, and one in bytes past a
+# signed 64-bit number.
 MIN_MEMORY_MIB = 6
+MAX_MEMORY_MIB = 2**43 - 1
 CLAUDE_CODE_PIDS = 256
+# The kernel refuses a process limit above its own most, and Docker the
+# container with it.
+MAX_PIDS = 4_194_304
 CLAUDE_CODE_CPUS = 2.0
 # Its workspace limits. A coding job's dependencies can pass the sandbox's
 # 100,000 entries, and a walk over them its 3 s.
@@ -369,10 +375,25 @@ class ClaudeCodeConfig:
             raise ConfigError(
                 f"CLAUDE_CODE_MEMORY_MIB must be at least {MIN_MEMORY_MIB}, got {memory}"
             )
+        if memory > MAX_MEMORY_MIB:
+            raise ConfigError(
+                f"CLAUDE_CODE_MEMORY_MIB must be at most {MAX_MEMORY_MIB}, got {memory}"
+            )
+        pids = _positive_int(env, "CLAUDE_CODE_PIDS", CLAUDE_CODE_PIDS)
+        if pids > MAX_PIDS:
+            raise ConfigError(f"CLAUDE_CODE_PIDS must be at most {MAX_PIDS}, got {pids}")
         poll = _positive_float(env, "CLAUDE_CODE_WORKSPACE_POLL_SECONDS", CLAUDE_CODE_POLL_SECONDS)
         if poll > MAX_SECONDS:
             raise ConfigError(
                 f"CLAUDE_CODE_WORKSPACE_POLL_SECONDS must be at most {MAX_SECONDS:g}, got {poll:g}"
+            )
+        measure = _positive_float(
+            env, "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", CLAUDE_CODE_MEASURE_SECONDS
+        )
+        if measure > MAX_SECONDS:
+            raise ConfigError(
+                f"CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS must be at most {MAX_SECONDS:g},"
+                f" got {measure:g}"
             )
         port = _positive_int(env, "MODEL_PROXY_PORT", MODEL_PROXY_PORT)
         if port > 65535:
@@ -384,7 +405,7 @@ class ClaudeCodeConfig:
         config = cls(
             image=env.get("CLAUDE_CODE_IMAGE", ""),
             memory=memory * MIB,
-            pids=_positive_int(env, "CLAUDE_CODE_PIDS", CLAUDE_CODE_PIDS),
+            pids=pids,
             cpus=cpus,
             workspace_limit=(
                 _positive_int(
@@ -395,9 +416,7 @@ class ClaudeCodeConfig:
             workspace_entries=_positive_int(
                 env, "CLAUDE_CODE_WORKSPACE_FILE_LIMIT", CLAUDE_CODE_WORKSPACE_ENTRIES
             ),
-            measure_within=_positive_float(
-                env, "CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", CLAUDE_CODE_MEASURE_SECONDS
-            ),
+            measure_within=measure,
             watch_interval=poll,
             proxy_network=env.get("MODEL_PROXY_NETWORK") or None,
             proxy_port=port,
@@ -631,6 +650,17 @@ class ApiConfig:
     max_event_streams: int = DEFAULT_MAX_EVENT_STREAMS
 
     def __post_init__(self) -> None:
+        # A submission without its own value takes these: the same bounds.
+        if not 1 <= self.default_token_budget <= MAX_TOKEN_BUDGET:
+            raise ConfigError(
+                f"DEFAULT_TOKEN_BUDGET must be from 1 to {MAX_TOKEN_BUDGET},"
+                f" got {self.default_token_budget}"
+            )
+        if not 1 <= self.default_timeout_seconds <= MAX_TIMEOUT_SECONDS:
+            raise ConfigError(
+                f"DEFAULT_TIMEOUT_SECONDS must be from 1 to {MAX_TIMEOUT_SECONDS},"
+                f" got {self.default_timeout_seconds}"
+            )
         if self.max_event_streams < 1:
             raise ConfigError(
                 f"API_MAX_EVENT_STREAMS must be at least 1, got {self.max_event_streams}"

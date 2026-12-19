@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from runtime.config import CLAUDE_CODE_STOP_SECONDS, STOP_MARGIN_SECONDS, WorkerConfig
+from runtime.config import CLAUDE_CODE_STOP_SECONDS, STOP_MARGIN_SECONDS, ConfigError, WorkerConfig
 from runtime.sandbox.docker import SandboxError
 from runtime.scope import FIXED_DENY
 from runtime.store.jobs import Job, PassedOver
@@ -39,6 +39,10 @@ class Reached(Exception):
 
 async def no_networks(docker: Any, networks: Any) -> tuple[Any, ...]:
     return FIXED_DENY
+
+
+async def enough_cpus(docker: Any, cpus: float) -> None:
+    """The CPU check of a host with enough: these starts reach no Docker."""
 
 
 def start(monkeypatch: pytest.MonkeyPatch, env: dict[str, str]) -> None:
@@ -253,6 +257,7 @@ def test_a_claude_code_worker_hands_its_runner_to_the_container_cleanup(
     monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
     monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "check_cpus", enough_cpus)
     monkeypatch.setattr(worker_main, "model_path", path)
     monkeypatch.setattr(worker_main, "bind", local_port)
     monkeypatch.setattr(worker_main, "keep_sweeping", sweeping)
@@ -353,6 +358,9 @@ def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
         async def network_subnets(self, name: str) -> list[str]:
             return []
 
+        async def info(self) -> dict[str, Any]:
+            return {"NCPU": 8}
+
         async def network(self, name: str) -> dict[str, Any]:
             return {"Labels": {"agent-runtime.models": "true"}, "Internal": True}
 
@@ -373,6 +381,48 @@ def test_a_claude_code_worker_not_on_the_models_network_does_not_start(
     started = worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE}))
     with pytest.raises(SandboxError, match="no IPv4 address on the network models"):
         asyncio.run(asyncio.wait_for(started, 30))
+
+
+def test_a_claude_code_worker_asking_more_cpus_than_the_docker_host_has_does_not_start(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Docker would refuse each of its containers, at each claim: it stops before the path."""
+    reached: list[str] = []
+
+    async def ready(engine: Any, stop: Any, **flags: bool) -> bool:
+        return True
+
+    class OneCpu:
+        def __init__(self, socket_path: str) -> None:
+            pass
+
+        async def info(self) -> dict[str, Any]:
+            return {"NCPU": 1}
+
+        async def networks(self, labels: dict[str, str]) -> list[str]:
+            return []
+
+        async def aclose(self) -> None:
+            return None
+
+    async def path(docker: Any, **named: Any) -> ModelPath:
+        reached.append("model_path")
+        raise AssertionError("not reached")
+
+    monkeypatch.setattr(worker_main, "check_host", lambda: None)
+    monkeypatch.setattr(worker_main, "check_socket", lambda path: None)
+    monkeypatch.setattr(os, "getuid", lambda: 10001)
+    monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
+    monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
+    monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "Docker", OneCpu)
+    monkeypatch.setattr(worker_main, "model_path", path)
+
+    # Bounded: a worker that starts anyway runs until it is stopped.
+    started = worker_main.run(WorkerConfig.from_env({**ENV, **CLAUDE_CODE}))
+    with pytest.raises(ConfigError, match="CLAUDE_CODE_CPUS must be at most 1"):
+        asyncio.run(asyncio.wait_for(started, 30))
+    assert reached == []
 
 
 # The model proxy of a `claude_code` worker (ADR 0048)
@@ -396,6 +446,7 @@ def a_claude_code_start(monkeypatch: pytest.MonkeyPatch, **replaced: Any) -> Non
     monkeypatch.setattr(worker_main, "worker_engine", lambda url: Engine())
     monkeypatch.setattr(worker_main, "wait_for_app_role", ready)
     monkeypatch.setattr(worker_main, "scoped_deny_list", no_networks)
+    monkeypatch.setattr(worker_main, "check_cpus", enough_cpus)
     monkeypatch.setattr(worker_main, "model_path", path)
     for name in ("keep_sweeping", "work", "keep_alive", "keep_failing_overdue"):
         monkeypatch.setattr(worker_main, name, idle)

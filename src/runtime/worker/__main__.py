@@ -27,7 +27,7 @@ from runtime.tools import default_tools
 from runtime.tools.registration import worker_tools
 from runtime.tools.trackers import tracker_for
 from runtime.worker.agent import AgentSettings
-from runtime.worker.claude_code import ClaudeCode, check_same_user, model_path
+from runtime.worker.claude_code import ClaudeCode, check_cpus, check_same_user, model_path
 from runtime.worker.loop import keep_alive, keep_failing_overdue, work
 from runtime.worker.model_proxy import ModelProxy, Server, bind, shut, start, watch
 from runtime.worker.notify import keep_notifying
@@ -157,6 +157,9 @@ async def run(config: WorkerConfig, env: Mapping[str, str] | None = None) -> Non
         and config.claude_code is not None
         and config.claude_code.proxy_network is not None
     ):
+        # Docker refuses a container with more CPUs than its host has: here,
+        # once, and not at each claim.
+        await check_cpus(docker, config.claude_code.cpus)
         # The worker's own address on the network its jobs' containers reach
         # it by. Not there: the worker does not start (ADR 0049).
         path = await model_path(

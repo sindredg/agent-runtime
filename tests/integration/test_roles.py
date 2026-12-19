@@ -26,6 +26,7 @@ from runtime.store.engine import create_engine
 from runtime.store.roles import (
     APP_ROLE,
     RoleError,
+    SchemaError,
     allow_login,
     check_app_role,
     wait_for_app_role,
@@ -203,6 +204,9 @@ ROLE = "runtime_check_test"
         ("GRANT TRIGGER ON steps TO {role}", "add a trigger to them"),
         ("GRANT UPDATE (head_seq) ON jobs TO {role}", "may write the head"),
         ("GRANT INSERT ON jobs TO {role}", "may write the head"),
+        ("GRANT UPDATE (id) ON jobs TO {role}", "may update jobs.id"),
+        ("GRANT UPDATE (kind) ON jobs TO {role}", "may update jobs.kind"),
+        ("GRANT UPDATE ON jobs TO {role}", "may update jobs.id and may update jobs.kind"),
         ("GRANT EXECUTE ON FUNCTION steps_chain() TO {role}", "may hang the chain's trigger"),
         ("GRANT CREATE ON SCHEMA public TO {role}", "may create objects in the schema"),
     ],
@@ -220,21 +224,70 @@ def test_the_check_refuses_a_role_with_one_right_too_many(
         )
 
 
-def test_the_api_does_not_start_as_the_owner(database_url: str) -> None:
-    def config(url: str) -> ApiConfig:
-        return ApiConfig(
-            database_url=url,
-            default_token_budget=1000,
-            default_timeout_seconds=60,
-            host="127.0.0.1",
-            port=0,
+@pytest.mark.parametrize("column", ["id", "kind"])
+def test_the_check_refuses_an_update_of_a_jobs_column_the_role_inherits(
+    database_url: str, column: str
+) -> None:
+    """Granted to the app role, the right reaches every member that inherits it."""
+    with pytest.raises(RoleError, match=rf"may update jobs\.{column}"):
+        check(
+            as_owner(database_url),
+            f"CREATE ROLE {ROLE} NOLOGIN",
+            f"GRANT {APP_ROLE} TO {ROLE}",
+            f"GRANT UPDATE ({column}) ON jobs TO {APP_ROLE}",
+            f"SET LOCAL ROLE {ROLE}",
         )
 
-    with TestClient(create_app(config(database_url)), base_url="http://localhost") as client:
+
+def api_config(url: str) -> ApiConfig:
+    return ApiConfig(
+        database_url=url,
+        default_token_budget=1000,
+        default_timeout_seconds=60,
+        host="127.0.0.1",
+        port=0,
+    )
+
+
+def test_the_api_does_not_start_as_the_owner(database_url: str) -> None:
+    with TestClient(create_app(api_config(database_url)), base_url="http://localhost") as client:
         assert client.get("/healthz").status_code == 200
 
-    owner = create_app(config(as_owner(database_url)))
+    owner = create_app(api_config(as_owner(database_url)))
     with pytest.raises(RoleError, match="superuser"), TestClient(owner):
+        pass
+
+
+def drop_job_kind(database_url: str) -> None:
+    """Take migration 0013's column away, as the owner: the schema as at 0012."""
+
+    async def drop(conn: Connection) -> None:
+        await conn.execute("ALTER TABLE jobs DROP COLUMN kind")
+
+    on(as_owner(database_url), drop)
+
+
+def test_the_start_check_refuses_a_database_without_a_jobs_kind(database_url: str) -> None:
+    drop_job_kind(database_url)
+
+    async def run() -> bool:
+        engine = create_engine(database_url)
+        try:
+            # Bounded: a check that tries again instead of refusing fails the test.
+            return await asyncio.wait_for(
+                wait_for_app_role(engine, asyncio.Event(), retry_seconds=0.1), 10
+            )
+        finally:
+            await engine.dispose()
+
+    with pytest.raises(SchemaError, match=r"no kind column\. Run the migrations to 0013"):
+        asyncio.run(run())
+
+
+def test_the_api_does_not_start_on_a_database_without_a_jobs_kind(database_url: str) -> None:
+    drop_job_kind(database_url)
+
+    with pytest.raises(SchemaError, match="0013"), TestClient(create_app(api_config(database_url))):
         pass
 
 

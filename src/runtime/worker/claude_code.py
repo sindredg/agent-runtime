@@ -41,14 +41,14 @@ from collections.abc import Awaitable, Callable, Coroutine, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from runtime.api.models import RESERVED_PATHS, UNUSED_FIELDS, refused_model
-from runtime.config import ClaudeCodeConfig
+from runtime.api.models import SPEC_REFUSED, refused_fields
+from runtime.config import ClaudeCodeConfig, ConfigError
 from runtime.sandbox.docker import REQUEST_TIMEOUT, Docker, DockerError, SandboxError
 from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
@@ -255,21 +255,6 @@ def failure(exit_code: int, oom_killed: bool, transcript: Transcript) -> str | N
     return f"{reason}: {transcript.stderr}" if transcript.stderr else reason
 
 
-def refused_fields(spec: JobSpec) -> list[str]:
-    """What the spec holds that the API refuses for this kind: it reached the table another way."""
-    kind = JobKind.CLAUDE_CODE
-    problems = [
-        f"{name} is refused for kind {kind}"
-        for name in UNUSED_FIELDS[kind]
-        if getattr(spec, name) is not None
-    ]
-    reserved = RESERVED_PATHS[kind]
-    taken = sorted({PurePosixPath(path).parts[0] for path in spec.files} & set(reserved))
-    problems += [f"files may not hold {name} or a path under it" for name in taken]
-    problems += refused_model(kind, spec.model)
-    return problems
-
-
 def recorded_session(steps: list[Step]) -> UUID | None:
     """The session id the first start picked, from the step log."""
     for step in reversed(steps):
@@ -435,6 +420,22 @@ async def worker_address(docker: Docker, hostname: str, network: str) -> ipaddre
             f"the worker has no IPv4 address on the network {network}: attach it to that"
             " network, or leave claude_code out of WORKER_KINDS"
         ) from error
+
+
+async def check_cpus(docker: Docker, cpus: float) -> None:
+    """Raise ConfigError when CLAUDE_CODE_CPUS is more than the Docker host has.
+
+    Docker would refuse each of the kind's containers, at each claim. Asked
+    once, at the worker's start. Raises SandboxError when Docker does not say.
+    """
+    count = (await docker.info()).get("NCPU")
+    if not isinstance(count, int) or isinstance(count, bool) or count < 1:
+        raise SandboxError("Docker did not say how many CPUs its host has")
+    # As Docker compares them: in billionths of a CPU.
+    if round(cpus * 1_000_000_000) > count * 1_000_000_000:
+        raise ConfigError(
+            f"CLAUDE_CODE_CPUS must be at most {count}, the Docker host's CPUs, got {cpus:g}"
+        )
 
 
 async def model_path(
@@ -878,8 +879,8 @@ class ClaudeCode:
             running.writer,
         )
         spec = JobSpec.model_validate(job.spec)
-        if problems := refused_fields(spec):
-            raise JobFailed("the job's spec does not fit its kind: " + "; ".join(problems))
+        if problems := refused_fields(JobKind.CLAUDE_CODE, spec):
+            raise JobFailed(SPEC_REFUSED + "; ".join(problems))
         lease.check()
         # A stop is no end: the job goes back to the queue with no Docker call.
         if stop.is_set():

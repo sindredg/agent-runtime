@@ -26,7 +26,8 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from runtime.config import ClaudeCodeConfig, ProviderConfig
+from runtime.api.models import JobSubmission
+from runtime.config import ClaudeCodeConfig, ConfigError, ProviderConfig
 from runtime.failpoints import Failpoints
 from runtime.sandbox.docker import DockerError, SandboxError
 from runtime.sandbox.runner import EPOCH_LABEL, JOB_LABEL, KIND_LABEL, LABEL, MIB, MODELS_LABEL
@@ -47,6 +48,7 @@ from runtime.worker.claude_code import (
     ClaudeCode,
     ModelPath,
     Transcript,
+    check_cpus,
     command,
     failure,
     model_path,
@@ -839,6 +841,42 @@ def test_a_worker_without_an_ipv4_address_on_the_network_has_no_path(
         path_of(Networks(attached))
 
 
+# The CPUs of the Docker host, read once at the start
+
+
+class Host:
+    """Docker's answer about itself."""
+
+    def __init__(self, info: dict[str, Any]) -> None:
+        self.answer = info
+
+    async def info(self) -> dict[str, Any]:
+        return self.answer
+
+
+def check_cpus_of(info: dict[str, Any], cpus: float) -> None:
+    asyncio.run(check_cpus(Host(info), cpus))  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("cpus", [0.01, 7.9999999999, 8.0])
+def test_cpus_up_to_the_docker_hosts_pass(cpus: float) -> None:
+    check_cpus_of({"NCPU": 8}, cpus)
+
+
+@pytest.mark.parametrize("cpus", [8.01, 64.0])
+def test_cpus_past_the_docker_hosts_are_refused_by_the_settings_name(cpus: float) -> None:
+    """Docker would refuse each container of the kind, at each claim."""
+    refusal = f"CLAUDE_CODE_CPUS must be at most 8, the Docker host's CPUs, got {cpus:g}"
+    with pytest.raises(ConfigError, match=re.escape(refusal)):
+        check_cpus_of({"NCPU": 8}, cpus)
+
+
+@pytest.mark.parametrize("info", [{}, {"NCPU": "8"}, {"NCPU": 0}, {"NCPU": True}])
+def test_a_docker_that_does_not_say_its_cpus_stops_the_start(info: dict[str, Any]) -> None:
+    with pytest.raises(SandboxError, match="Docker did not say how many CPUs its host has"):
+        check_cpus_of(info, 1.0)
+
+
 @pytest.mark.parametrize(
     "models",
     [
@@ -1012,10 +1050,15 @@ def test_a_spec_the_api_refuses_for_the_kind_fails_before_anything_starts(
     tmp_path: Path, events: list[str], spec: dict[str, Any]
 ) -> None:
     run = a_run(tmp_path, events)
+    with pytest.raises(ValidationError) as api:
+        JobSubmission.model_validate({**spec, "kind": "claude_code"})
+    # The API's text, after pydantic's own prefix.
+    reason = api.value.errors()[0]["msg"].removeprefix("Value error, ")
 
-    with pytest.raises(JobFailed, match="does not fit its kind"):
+    with pytest.raises(JobFailed) as failed:
         run.go(spec)
 
+    assert str(failed.value) == f"the job's spec does not fit its kind: {reason}"
     assert events == []
     assert not run.root.exists()
 

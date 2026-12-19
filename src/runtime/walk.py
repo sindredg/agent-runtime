@@ -136,12 +136,28 @@ class Walk:
         if self.bytes > self.max_bytes:
             raise TooLarge(here)
 
+    def names(self, fd: int, parts: tuple[str, ...]) -> list[str]:
+        """The names in the open directory `fd`, at `parts`, sorted.
+
+        Read one at a time and counted against the entries bound as they are
+        read: a directory with more names than the bound leaves is refused
+        before the rest are read.
+        """
+        names: list[str] = []
+        left = self.max_entries - self.entries
+        with os.scandir(fd) as listing:
+            for entry in listing:
+                if not parts and entry.name in self.skip_top:
+                    continue
+                names.append(entry.name)
+                if len(names) > left:
+                    raise TooMany((*parts, entry.name))
+        return sorted(names)
+
     def list_tree(self, fd: int, parts: tuple[str, ...], found: list[Entry]) -> None:
         """Add every entry below the open directory `fd`, at `parts`, to `found`."""
-        for child in sorted(os.listdir(fd)):
+        for child in self.names(fd, parts):
             self.tick()
-            if not parts and child in self.skip_top:
-                continue
             here = (*parts, child)
             if self.check_name is not None:
                 self.check_name(here)

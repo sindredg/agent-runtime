@@ -4,7 +4,8 @@ The owner runs the migrations and owns the tables. The app role, used by the
 API and the worker, may read and add steps but not change them, and cannot
 switch a trigger off (ADR 0013). Migrations 0006 and 0007 grant its rights.
 
-The same start check refuses a worker that would write summaries (ADR 0033),
+The same start check refuses either service on a schema without a job's
+kind (migration 0013), and a worker that would write summaries (ADR 0033),
 or run `claude_code` jobs, on a schema that cannot hold their steps.
 """
 
@@ -46,6 +47,9 @@ _RIGHTS = text(
            has_column_privilege(r.oid, j.oid, 'head_seq', 'INSERT, UPDATE')
                OR has_column_privilege(r.oid, j.oid, 'head_hash', 'INSERT, UPDATE')
                AS writes_head,
+           -- The id ties a job to its steps; the kind picks its runner.
+           has_column_privilege(r.oid, j.oid, 'id', 'UPDATE') AS updates_id,
+           has_column_privilege(r.oid, j.oid, 'kind', 'UPDATE') AS updates_kind,
            has_function_privilege(r.oid, 'public.steps_chain()', 'EXECUTE') AS runs_chain,
            has_schema_privilege(r.oid, 'public', 'CREATE') AS creates
       FROM pg_roles r,
@@ -106,12 +110,33 @@ async def check_holds_container_steps(conn: AsyncConnection) -> None:
         )
 
 
+# Whether `jobs` has the column migration 0013 adds. Read from the catalog,
+# which shows a column the role has no right on.
+_HAS_KIND = text(
+    """
+    SELECT EXISTS (
+        SELECT FROM pg_attribute
+         WHERE attrelid = 'public.jobs'::regclass
+           AND attname = 'kind'
+           AND NOT attisdropped
+    )
+    """
+)
+
+
 async def check_app_role(conn: AsyncConnection) -> None:
     """Raise RoleError unless the connection's role is limited like the app role.
 
     Connected as the owner, the API and the worker would run, and nothing in
     the database would stop them changing a step.
+
+    Raises SchemaError first when `jobs` has no `kind` (migration 0013): each
+    claim and each job route would fail on it, and the rights check names it.
     """
+    if not (await conn.execute(_HAS_KIND)).scalar_one():
+        raise SchemaError(
+            "the database's jobs table has no kind column. Run the migrations to 0013 or later."
+        )
     row = (await conn.execute(_RIGHTS)).one()
     problems = [
         problem
@@ -120,6 +145,8 @@ async def check_app_role(conn: AsyncConnection) -> None:
             (row.owner, "owns the tables"),
             (row.changes_steps, "may change or delete steps, or add a trigger to them"),
             (row.writes_head, "may write the head of the step log"),
+            (row.updates_id, "may update jobs.id"),
+            (row.updates_kind, "may update jobs.kind"),
             (row.runs_chain, "may hang the chain's trigger on a table of its own"),
             (row.creates, "may create objects in the schema"),
         ]
@@ -145,6 +172,7 @@ async def wait_for_app_role(
     The API and the worker call this before they start. A database that
     cannot be reached yet is tried again, as the worker's loop does. A role
     with too many rights raises RoleError at once: waiting does not fix it.
+    A schema without a job's kind raises SchemaError the same way.
     With `summaries`, a schema that cannot hold a summary step raises
     SchemaError the same way; with `container_steps`, one that cannot hold
     the steps of a `claude_code` job's container.

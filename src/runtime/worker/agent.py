@@ -30,6 +30,7 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from runtime.api.models import SPEC_REFUSED, refused_fields
 from runtime.failpoints import Failpoints
 from runtime.provider.base import ModelRequest, ModelResponse, Provider, ProviderError
 from runtime.sandbox.docker import SandboxError
@@ -40,6 +41,7 @@ from runtime.store import held
 from runtime.store.clock import database_now, seconds_until
 from runtime.store.held import Wait
 from runtime.store.jobs import Job
+from runtime.store.kinds import JobKind
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import StatusCause, Step, StepKind
@@ -789,6 +791,8 @@ async def _run(
 
     async def body(running: HeldJob) -> Outcome:
         spec = JobSpec.model_validate(job.spec)
+        if problems := refused_fields(JobKind.AGENT, spec):
+            raise JobFailed(SPEC_REFUSED + "; ".join(problems))
         # A worker that was paused past its lease right after the claim must
         # not write to the workspace: the job may be finished and its
         # workspace removed by now.

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from runtime.api.bounds import MAX_TIMEOUT_SECONDS, MAX_TOKEN_BUDGET
 from runtime.config import (
     ApiConfig,
     ClaudeCodeConfig,
@@ -330,6 +331,31 @@ def test_api_needs_a_database_url() -> None:
         ApiConfig.from_env({})
 
 
+@pytest.mark.parametrize(
+    ("name", "most"),
+    [("DEFAULT_TOKEN_BUDGET", MAX_TOKEN_BUDGET), ("DEFAULT_TIMEOUT_SECONDS", MAX_TIMEOUT_SECONDS)],
+)
+def test_an_api_default_takes_the_bounds_a_submission_has(name: str, most: int) -> None:
+    """Past it, a submission without its own value would fail at the insert, or with a 500."""
+    env = {"DATABASE_URL": "postgresql://u:p@h/db"}
+    config = ApiConfig.from_env({**env, name: str(most)})
+    assert most in (config.default_token_budget, config.default_timeout_seconds)
+
+    with pytest.raises(ConfigError, match=rf"{name} must be from 1 to {most}, got {most + 1}"):
+        ApiConfig.from_env({**env, name: str(most + 1)})
+
+
+def test_an_api_config_made_directly_is_bounded_too() -> None:
+    with pytest.raises(ConfigError, match="DEFAULT_TIMEOUT_SECONDS must be from 1 to"):
+        ApiConfig(
+            database_url="postgresql://u:p@h/db",
+            default_token_budget=1000,
+            default_timeout_seconds=MAX_TIMEOUT_SECONDS + 1,
+            host="127.0.0.1",
+            port=8000,
+        )
+
+
 SANDBOX_ENV = {**WORKER_ENV, "SANDBOX_IMAGE": "sandbox:dev", "SANDBOX_VOLUME": "workspaces"}
 
 
@@ -549,8 +575,10 @@ def test_a_skills_root_that_is_holds_or_lies_inside_the_workspace_root_is_refuse
         ("CLAUDE_CODE_MEMORY_MIB", "0"),
         ("CLAUDE_CODE_MEMORY_MIB", "1.5"),
         ("CLAUDE_CODE_MEMORY_MIB", "5"),
+        ("CLAUDE_CODE_MEMORY_MIB", str(2**43)),
         ("CLAUDE_CODE_PIDS", "0"),
         ("CLAUDE_CODE_PIDS", "-1"),
+        ("CLAUDE_CODE_PIDS", "4194305"),
         ("CLAUDE_CODE_CPUS", "0"),
         ("CLAUDE_CODE_CPUS", "0.001"),
         ("CLAUDE_CODE_CPUS", "inf"),
@@ -559,6 +587,7 @@ def test_a_skills_root_that_is_holds_or_lies_inside_the_workspace_root_is_refuse
         ("CLAUDE_CODE_WORKSPACE_FILE_LIMIT", "many"),
         ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", "0"),
         ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", "nan"),
+        ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", "86401"),
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "0"),
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "-1"),
         ("CLAUDE_CODE_WORKSPACE_POLL_SECONDS", "86401"),
@@ -582,6 +611,26 @@ def test_the_poll_interval_is_read_up_to_a_day() -> None:
         assert config.claude_code.watch_interval == seconds
     with pytest.raises(ConfigError, match=r"must be at most 86400, got 86400\.5"):
         WorkerConfig.from_env({**env, "CLAUDE_CODE_WORKSPACE_POLL_SECONDS": "86400.5"})
+
+
+@pytest.mark.parametrize(
+    ("name", "most"),
+    [
+        ("CLAUDE_CODE_MEMORY_MIB", 2**43 - 1),
+        ("CLAUDE_CODE_PIDS", 4_194_304),
+        ("CLAUDE_CODE_WORKSPACE_MEASURE_SECONDS", 86_400),
+    ],
+)
+def test_a_claude_code_limit_is_read_up_to_what_docker_and_the_kernel_take(
+    name: str, most: int
+) -> None:
+    """Memory in bytes fits a signed 64-bit number; the kernel takes 4,194,304 processes."""
+    env = {**WORKER_ENV, "CLAUDE_CODE_IMAGE": "i"}
+    config = WorkerConfig.from_env({**env, name: str(most)}).claude_code
+    assert config is not None
+    assert most in (config.memory // MIB, config.pids, config.measure_within)
+    with pytest.raises(ConfigError, match=rf"{name} must be at most {most}, got {most + 1}"):
+        WorkerConfig.from_env({**env, name: str(most + 1)})
 
 
 def test_the_smallest_memory_limit_docker_takes_is_accepted() -> None:

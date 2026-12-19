@@ -17,7 +17,8 @@ from starlette.types import Message
 from runtime.api import body as body_module
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES, BodyLimit
-from runtime.api.models import MAX_TIMEOUT_SECONDS, JobSubmission
+from runtime.api.bounds import MAX_TIMEOUT_SECONDS
+from runtime.api.models import JobSubmission
 from runtime.config import ApiConfig
 from runtime.scope import MAX_PORTS, MAX_TARGETS, Target
 from runtime.spec import (
