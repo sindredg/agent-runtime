@@ -32,16 +32,17 @@ Three ways to lose control, with the default 30 s lease renewed every 10 s:
 |---|---|---|---|
 | Commit | `a4e047c`, 2026-12-18, 19:50 to 23:42 UTC | `18c8dfc`, 2026-12-18 23:43 to 2026-12-19 00:01 UTC | `ef530e8`, 2026-12-19 11:30 to 12:44 UTC |
 | Runs | 3 rounds of 6 cases: 18 runs, 33 tests | 3 runs, 6 tests | 1 round of 6 cases: 6 runs, 11 tests |
-| Seeds | `claude_code`: 1197668474, 1385457093, 289185147. The other cases draw none. | 819502871, 1829190014, 4105593948 | `claude_code`: 137643781 |
+| Seeds | None. No cut test draws one, the `claude_code` case included. | None | None |
 | Workers | 3 in the chaos stack. `claude_code`: 2 of the test's own, on the coding agent's real image. | The same | The same |
 | Provider | The fake provider | The fake provider | The fake provider |
 | Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 | The same machine | The same machine |
 
 All three commits are on [PR 552](https://github.com/sindredg/agent-runtime/pull/552).
+The round at `ef530e8` ran the worker code that was merged.
+
 After `a4e047c`, `src/` changed in one place: a renewal answered after the
-deadline no longer moves it (`337d340`). The round at `ef530e8` ran the worker
-code that was merged. Outside `src/` and `docs/`, only tests, the README and
-the backup and restore of [PR 545](https://github.com/sindredg/agent-runtime/pull/545) changed.
+deadline no longer moves it (`337d340`). Outside `src/` and `docs/`, only tests,
+the README and the backup and restore of [PR 545](https://github.com/sindredg/agent-runtime/pull/545) changed.
 
 Commands: `make chaos-cut` and `make claude-code-cut`. The 1-minute load
 average was below 2 at each recorded cut, except 6 tests of the first set:
