@@ -3,7 +3,7 @@
 Status: accepted, 2026-12-19. Adds to one line of
 [0046](0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md#consequences).
 
-![The coding agent posts calls. The proxy answers a refused call with a 400 that names the budget, the deadline or a cancel, and a call during the claim's end with a 503. Once a 200 and pings were sent, a call it cannot finish ends with an error event.](../diagrams/model-proxy-refusals.svg)
+![The coding agent posts calls. The proxy answers a refused call with a 400 that names the budget, the deadline or a cancel, and some calls with a 503, such as one during the claim's end. Once a 200 was sent, a call it cannot finish ends with an error event.](../diagrams/model-proxy-refusals.svg)
 
 ## Context
 
@@ -29,12 +29,12 @@ a failed tool call gets, and no record names them.
 
 Option A. The proxy's answers to a call it refuses or cannot finish are a
 fourth place: its status and error texts, and the stream's `error` event.
-Each is a fixed text in `model_proxy.py`, or names a limit. None holds task
-content.
+Each is a fixed text in `model_proxy.py`, names a limit, or quotes a key
+the call's own body set, if printable and at most 256 characters.
 
 ## Consequences
 
-- A new refusal text of the proxy stays fixed: no task content, and no
-  message of the provider's but one that starts `prompt is too long`
+- A new refusal text of the proxy stays fixed, or quotes only the call's own
+  body, cut short. No message of the provider's but one that starts `prompt is too long`
   ([model proxy](../model-proxy.md#refusals)).
 - 0046's "no more are added" holds for every other place.

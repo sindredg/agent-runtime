@@ -105,7 +105,7 @@ It joins a guard of its own, built as for a [scoped call](scope.md#the-deny-list
   workspace then stays for the sweep, which removes the container first.
 - A workspace end waits for the container's removal. A cancel or the
   deadline meanwhile ends the job that way, not with the workspace's reason.
-- A run that succeeded by the log is not ended by a later cancel or deadline: [One claim](#one-claim).
+- A run that succeeded by the log is not ended by a cancel or the deadline after the claim: [One claim](#one-claim).
 
 ## The outcome
 

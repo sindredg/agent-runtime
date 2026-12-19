@@ -98,10 +98,10 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
 The 100th counted refusal of a claim fails the job: "the coding agent's calls were refused 100 times".
-[Runtime tools'](runtime-tools.md#refusals) count too. Refusals cost no tokens, so the budget alone would not end a loop of them.
-Each refusal of the proxy's own logs `model call refused` with the job, status and error type, up to 100 a claim.
+[Runtime tools'](runtime-tools.md#refusals) count too: refusals cost no tokens, so a budget cannot end a loop.
+A model call refused here logs `model call refused` (job, status, error type), at most 100 lines a claim.
 
-The texts are fixed ([ADR 0058](adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
+The texts are fixed but for an unknown body key, quoted if printable and at most 256 characters ([ADR 0058](adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
 None names `max_tokens` or the context length: the CLI would retry such a call with changed values.
 Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that text, which the CLI acts on.
 
