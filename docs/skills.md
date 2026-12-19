@@ -27,12 +27,19 @@ The skills live on a Docker volume the operator fills. The runtime only reads it
 make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
 ```
 
-- One container of the app image empties the volume, copies `SKILLS_DIR`
-  with `cp -a`, then makes every folder root-owned and not writable by
-  others, and clears setuid and setgid.
-- Before it, the target refuses a volume name out of `[A-Za-z0-9][A-Za-z0-9_.-]*`,
+- First the target refuses a volume name out of `[A-Za-z0-9][A-Za-z0-9_.-]*`,
   and a comma, a quote, `$` or a backtick in either setting.
-- It runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
+- A first container only looks, as `nobody` with the volume read-only. The load
+  goes on when the volume is empty, holds the `.skills-load` marker of an earlier
+  load, or holds only folders with a `SKILL.md`. Anything else, such as another
+  service's volume or one it cannot read, is refused by name and left as it is.
+- A volume loaded before the marker passes only if its `SKILLS_DIR` held nothing
+  but skill folders: empty it by hand otherwise. A mistyped name makes Docker
+  create a new, empty volume, which the load then fills.
+- Then one container of the app image empties the volume, writes the marker,
+  copies `SKILLS_DIR` with `cp -a`, then makes every folder root-owned and not
+  writable by others, and clears setuid and setgid.
+- That one runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
 - The repository holds three skills: `skills/hello`, the smallest that works,
   `skills/runtime-tools`, the CLI of the [runtime tools](runtime-tools.md), and
@@ -122,6 +129,7 @@ points are root-owned: the job cannot add a skill or setting there.
 ## Limits
 
 - The worker hashes, then Docker mounts: a load in between is not caught.
+- The load looks, then empties, in two containers: a change in between is not seen.
 - A load while jobs run changes what they see. One in the middle of its copy
   can fail a start for good, as `missing`. Load with no `claude_code` job running.
 - On a mixed fleet, a worker without the volume fails a job another worker could run.

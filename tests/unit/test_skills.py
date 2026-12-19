@@ -451,13 +451,26 @@ def test_a_check_that_takes_too_long_raises_and_stops_its_walk(
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def skills_load(tmp_path: Path, **given: str) -> tuple[subprocess.CompletedProcess[str], str]:
-    """Run the target with `docker` a script that records its arguments."""
+# The line the stand-in writes after each call's arguments.
+CALL_END = "--call-end--"
+# The write run's first command.
+EMPTIES = "find /to -mindepth 1 -delete"
+
+
+def skills_load(
+    tmp_path: Path, found: str = "empty", **given: str
+) -> tuple[subprocess.CompletedProcess[str], list[list[str]]]:
+    """Run the target with `docker` a script that records each call's arguments.
+
+    Each call prints `found`, as the look at the volume does.
+    """
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
-    record = tmp_path / "docker-args"
+    record = tmp_path / "docker-calls"
     docker = bin_dir / "docker"
-    docker.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > {record}\n')
+    docker.write_text(
+        f'#!/bin/sh\nprintf "%s\\n" "$@" {CALL_END} >> {record}\nprintf "%s\\n" "{found}"\n'
+    )
     docker.chmod(0o755)
     done = subprocess.run(  # noqa: S603 - the test's own arguments
         ["make", "--no-print-directory", "skills-load", *(f"{k}={v}" for k, v in given.items())],  # noqa: S607
@@ -468,27 +481,151 @@ def skills_load(tmp_path: Path, **given: str) -> tuple[subprocess.CompletedProce
         check=False,
         timeout=30,
     )
-    return done, record.read_text() if record.exists() else ""
+    calls: list[list[str]] = [[]]
+    for line in record.read_text().splitlines() if record.exists() else []:
+        if line == CALL_END:
+            calls.append([])
+        else:
+            calls[-1].append(line)
+    return done, calls[:-1]
 
 
-def test_the_load_copies_as_root_and_clears_write_setuid_and_setgid(tmp_path: Path) -> None:
-    done, args = skills_load(tmp_path, SKILLS_VOLUME="test_skills.1", SKILLS_DIR="skills")
+def test_the_load_looks_read_only_then_copies_as_root_and_clears_write_setuid_and_setgid(
+    tmp_path: Path,
+) -> None:
+    done, calls = skills_load(tmp_path, SKILLS_VOLUME="test_skills.1", SKILLS_DIR="skills")
 
     assert done.returncode == 0, done.stderr
-    assert f"type=bind,source={ROOT / 'skills'},target=/from,readonly" in args.splitlines()
-    assert "type=volume,source=test_skills.1,target=/to" in args.splitlines()
-    assert args.splitlines()[-1].endswith("chmod -R a+rX,go-w,ug-s /to")
+    look, load = calls
+    assert "type=volume,source=test_skills.1,target=/to,readonly" in look
+    assert look[look.index("--user") + 1] == "65534:65534"
+    assert f"type=bind,source={ROOT / 'skills'},target=/from,readonly" in load
+    assert "type=volume,source=test_skills.1,target=/to" in load
+    assert load[-1].startswith(f"{EMPTIES} && : > /to/.skills-load && ")
+    assert load[-1].endswith("chmod -R a+rX,go-w,ug-s /to")
+
+
+@pytest.mark.parametrize("found", ["marked", "empty", "skills"])
+def test_the_load_empties_a_volume_it_filled_before_or_an_empty_one(
+    tmp_path: Path, found: str
+) -> None:
+    done, calls = skills_load(tmp_path, found, SKILLS_VOLUME="test_skills.1")
+
+    assert done.returncode == 0, done.stderr
+    assert len(calls) == 2
+    assert calls[-1][-1].startswith(EMPTIES)
+
+
+@pytest.mark.parametrize("found", ["other", ""])
+def test_the_load_refuses_a_volume_with_more_than_skills_and_no_marker(
+    tmp_path: Path, found: str
+) -> None:
+    done, calls = skills_load(tmp_path, found, SKILLS_VOLUME="agent-runtime_pgdata")
+
+    assert done.returncode != 0
+    assert "The volume agent-runtime_pgdata holds more than skill folders" in done.stderr
+    # Only the read-only look ran: nothing emptied the volume.
+    assert len(calls) == 1
+    assert not any(EMPTIES in arg for call in calls for arg in call)
+
+
+def look_at(folder: Path) -> str:
+    """The target's look at a volume, run here on `folder`."""
+    script = subprocess.run(
+        [  # noqa: S607
+            "make",
+            "-s",
+            "--no-print-directory",
+            "--eval",
+            "show-look: ; $(info $(SKILLS_LOAD_LOOK))",
+            "show-look",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    ).stdout.strip()
+    done = subprocess.run(  # noqa: S603 - the target's own script
+        ["/bin/sh", "-c", script, "look", str(folder)],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    return done.stdout.strip()
+
+
+def skill_folder(volume: Path, name: str) -> None:
+    (volume / name).mkdir(parents=True)
+    (volume / name / "SKILL.md").write_text(SKILL)
+
+
+@pytest.mark.parametrize(
+    ("layout", "found"),
+    [
+        ([], "empty"),
+        (["skill a", "skill b"], "skills"),
+        (["skill a", "marker"], "marked"),
+        (["skill a", "file README.md", "marker"], "marked"),
+        (["file PG_VERSION", "folder base"], "other"),
+        (["skill a", "folder b"], "other"),
+        (["skill a", "file .hidden"], "other"),
+        (["skill a", "link b"], "other"),
+        (["skill a", "skill-link b"], "other"),
+        (["marker-folder"], "other"),
+    ],
+)
+def test_the_look_tells_skills_and_its_marker_from_anything_else(
+    tmp_path: Path, layout: list[str], found: str
+) -> None:
+    volume = tmp_path / "volume"
+    volume.mkdir()
+    for item in layout:
+        what, _, name = item.partition(" ")
+        match what:
+            case "skill":
+                skill_folder(volume, name)
+            case "file":
+                (volume / name).write_text("x")
+            case "folder":
+                (volume / name).mkdir()
+            case "link":
+                (volume / name).symlink_to(volume / "a")
+            case "skill-link":
+                # A folder whose SKILL.md is a link to another skill's.
+                (volume / name).mkdir()
+                (volume / name / "SKILL.md").symlink_to(volume / "a" / "SKILL.md")
+            case "marker":
+                (volume / ".skills-load").write_text("")
+            case "marker-folder":
+                (volume / ".skills-load").mkdir()
+
+    assert look_at(volume) == found
+
+
+def test_the_look_prints_nothing_for_a_volume_it_cannot_read(tmp_path: Path) -> None:
+    """Nothing is none of the words the load takes: it refuses the volume."""
+    volume = tmp_path / "volume"
+    skill_folder(volume, "a")
+    volume.chmod(0)
+    try:
+        if os.access(volume, os.R_OK | os.X_OK):
+            pytest.skip("runs as a user that reads any folder")
+        assert look_at(volume) == ""
+    finally:
+        volume.chmod(0o755)
 
 
 @pytest.mark.parametrize("volume", ["", "a b", "-x", "_x", "a/b"])
 def test_the_load_refuses_a_volume_name_out_of_form_before_docker(
     tmp_path: Path, volume: str
 ) -> None:
-    done, args = skills_load(tmp_path, SKILLS_VOLUME=volume)
+    done, calls = skills_load(tmp_path, SKILLS_VOLUME=volume)
 
     assert done.returncode != 0
     assert "Name the volume" in done.stderr
-    assert args == ""
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -507,8 +644,8 @@ def test_the_load_refuses_a_volume_name_out_of_form_before_docker(
 def test_the_load_refuses_a_comma_quote_dollar_or_backtick_before_docker(
     tmp_path: Path, given: dict[str, str]
 ) -> None:
-    done, args = skills_load(tmp_path, **given)
+    done, calls = skills_load(tmp_path, **given)
 
     assert done.returncode != 0
     assert "take no comma or quote or $ or backtick" in done.stderr
-    assert args == ""
+    assert calls == []
