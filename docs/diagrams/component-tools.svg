@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="396" viewBox="0 0 880 396" role="img" aria-labelledby="title desc">
+  <title id="title">Where tools run</title>
+  <desc id="desc">For agent jobs the worker runs read_file and create_issue itself and starts one container per run_shell or list_dir call. For Claude Code, built-in tools run in the job container. Runtime tools call a route on the worker for external actions.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#91adca"/>
+    </marker>
+  </defs>
+  <rect width="880" height="396" rx="14" fill="#0d131e"/>
+  <g font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#c4d2e4">
+    <text x="24" y="35" fill="#77e6c3" font-size="15" font-weight="600" text-anchor="start">agent    /    Python loop</text>
+    <rect x="24" y="67" width="214" height="78" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="131" y="100" fill="#77e6c3" font-size="19" font-weight="600">Worker</text>
+    <text x="131" y="125" font-size="16">Dispatches the call</text>
+    <path d="M242 106H285V70H324" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M285 106V158H324" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <rect x="328" y="31" width="528" height="78" rx="11" fill="#151e2b" stroke="#34455b" stroke-width="1.4"/>
+    <text x="592" y="64" fill="#f0f6fc" font-size="19" font-weight="600">In the worker</text>
+    <text x="592" y="89" font-size="16">read_file and create_issue</text>
+    <rect x="328" y="119" width="528" height="78" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="592" y="152" fill="#9aceff" font-size="19" font-weight="600">Docker container per call</text>
+    <text x="592" y="177" font-size="16">run_shell and list_dir</text>
+    <path d="M24 219H856" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="24" y="252" fill="#d1baff" font-size="15" font-weight="600" text-anchor="start">claude_code    /    One job container per claim</text>
+    <rect x="24" y="273" width="215" height="101" rx="11" fill="#241e37" stroke="#5f4d83" stroke-width="1.4"/>
+    <text x="131.5" y="305.5" fill="#d1baff" font-size="19" font-weight="600">Claude Code</text>
+    <text x="131.5" y="330.5" font-size="16">Local tools such as</text>
+    <text x="131.5" y="353.5" font-size="16">Bash, Read and Edit</text>
+    <rect x="331" y="273" width="218" height="101" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="440" y="305.5" fill="#77e6c3" font-size="19" font-weight="600">Worker route</text>
+    <text x="440" y="330.5" font-size="16">Checks the claim</text>
+    <text x="440" y="353.5" font-size="16">and runs runtime tools</text>
+    <rect x="641" y="273" width="215" height="101" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="748.5" y="305.5" fill="#9aceff" font-size="19" font-weight="600">External service</text>
+    <text x="748.5" y="330.5" font-size="16">Issue tracker or</text>
+    <text x="748.5" y="353.5" font-size="16">configured forge</text>
+    <path d="M243 324H327" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M553 324H637" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <text x="285" y="312" font-size="15">Tool call</text>
+    <text x="595" y="312" font-size="15">Request</text>
+  </g>
+</svg>

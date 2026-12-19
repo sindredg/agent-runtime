@@ -1,7 +1,17 @@
 # Durability
 
-A job survives its worker. A worker holds a job through a lease, and when the
-lease runs out another worker continues the job from the step log.
+Each worker polls Postgres for one eligible job at a time. It renews a
+lease while it runs the [Python loop](agent-loop.md) or supervises
+[Claude Code](claude-code-jobs.md). If renewals stop, another eligible
+worker can claim the job after expiry.
+
+![Example with default timings. Worker A renews at 10 seconds and stalls. Its lease expires at 40 seconds. Worker B claims the job at 41 seconds.](diagrams/component-worker.svg)
+
+[All components](../README.md#how-it-works) · [Full-size diagram](diagrams/component-worker.svg)
+
+An epoch identifies a claim. The next claim changes it, blocking the old
+worker's [database writes](#fencing). An external service can still
+[receive a late request](limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world).
 
 ## When a worker goes away
 

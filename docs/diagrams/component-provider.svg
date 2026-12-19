@@ -1,0 +1,43 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="393" viewBox="0 0 880 393" role="img" aria-labelledby="title desc">
+  <title id="title">Which process calls the Claude API?</title>
+  <desc id="desc">For agent jobs the worker uses Anthropic's Python SDK. For claude_code jobs Claude Code calls the worker's model proxy with a claim token. The proxy sends the upstream request with the real API key. Both use the fake provider by default.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#91adca"/>
+    </marker>
+  </defs>
+  <rect width="880" height="393" rx="14" fill="#0d131e"/>
+  <g font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#c4d2e4">
+    <text x="24" y="34" fill="#77e6c3" font-size="15" font-weight="600" text-anchor="start">agent    /    Python in the worker</text>
+    <rect x="24" y="54" width="214" height="78" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="131" y="87" fill="#77e6c3" font-size="19" font-weight="600">Agent loop</text>
+    <text x="131" y="112" font-size="16">Builds the request</text>
+    <rect x="329" y="54" width="222" height="78" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="440" y="87" fill="#77e6c3" font-size="19" font-weight="600">Worker SDK client</text>
+    <text x="440" y="112" font-size="16">Anthropic Python SDK</text>
+    <rect x="642" y="54" width="214" height="78" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="749" y="87" fill="#9aceff" font-size="19" font-weight="600">Claude API</text>
+    <text x="749" y="112" font-size="16">POST /v1/messages</text>
+    <path d="M242 93H325" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M555 93H638" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <text x="595" y="81" font-size="15">API key</text>
+    <path d="M24 156H856" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="24" y="187" fill="#d1baff" font-size="15" font-weight="600" text-anchor="start">claude_code    /    Claude Code in Docker</text>
+    <rect x="24" y="207" width="214" height="78" rx="11" fill="#241e37" stroke="#5f4d83" stroke-width="1.4"/>
+    <text x="131" y="240" fill="#d1baff" font-size="19" font-weight="600">Claude Code</text>
+    <text x="131" y="265" font-size="16">POST /v1/messages</text>
+    <rect x="329" y="207" width="222" height="78" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="440" y="240" fill="#77e6c3" font-size="19" font-weight="600">Worker proxy</text>
+    <text x="440" y="265" font-size="16">Checks token and budget</text>
+    <rect x="642" y="207" width="214" height="78" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="749" y="240" fill="#9aceff" font-size="19" font-weight="600">Claude API</text>
+    <text x="749" y="265" font-size="16">POST /v1/messages</text>
+    <path d="M242 246H325" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M555 246H638" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <text x="284" y="233" font-size="13">Claim token</text>
+    <text x="595" y="234" font-size="15">API key</text>
+    <path d="M24 310H856" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="440" y="341" fill="#f0f6fc" font-weight="600">Live configuration shown. Responses return along the same path.</text>
+    <text x="440" y="369" font-size="16">The default stack sends both paths to the local fake provider.</text>
+  </g>
+</svg>

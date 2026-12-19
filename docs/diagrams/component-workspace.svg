@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="370" viewBox="0 0 880 370" role="img" aria-labelledby="title desc">
+  <title id="title">One working directory per job</title>
+  <desc id="desc">When a workspace is absent the worker creates it from the job's input files. The next worker reuses the same directory. Python reconstructs the conversation from Postgres, while Claude Code can resume from its session file. Final jobs are cleaned up.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#91adca"/>
+    </marker>
+  </defs>
+  <rect width="880" height="370" rx="14" fill="#0d131e"/>
+  <g font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#c4d2e4">
+    <rect x="24" y="25" width="216" height="101" rx="11" fill="#151e2b" stroke="#34455b" stroke-width="1.4"/>
+    <text x="132" y="57.5" fill="#f0f6fc" font-size="19" font-weight="600">First claim</text>
+    <text x="132" y="82.5" font-size="16">Seed missing directory</text>
+    <text x="132" y="105.5" font-size="16">from input files</text>
+    <rect x="304" y="25" width="272" height="101" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="440" y="57.5" fill="#77e6c3" font-size="19" font-weight="600">Shared volume</text>
+    <text x="440" y="82.5" font-size="16">WORKSPACE_ROOT</text>
+    <text x="440" y="105.5" font-size="16">one directory per job ID</text>
+    <rect x="640" y="25" width="216" height="101" rx="11" fill="#151e2b" stroke="#34455b" stroke-width="1.4"/>
+    <text x="748" y="57.5" fill="#f0f6fc" font-size="19" font-weight="600">Next claim</text>
+    <text x="748" y="82.5" font-size="16">Use the files left by</text>
+    <text x="748" y="105.5" font-size="16">the previous worker</text>
+    <path d="M244 75H300" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M576 75H636" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-start="url(#tip)" marker-end="url(#tip)"/>
+    <path d="M440 130V157H226V183" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M440 157H654V183" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <rect x="24" y="187" width="404" height="101" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="226" y="219.5" fill="#77e6c3" font-size="19" font-weight="600">agent</text>
+    <text x="226" y="244.5" font-size="16">Tools use the job directory.</text>
+    <text x="226" y="267.5" font-size="16">The conversation comes from Postgres.</text>
+    <rect x="452" y="187" width="404" height="101" rx="11" fill="#241e37" stroke="#5f4d83" stroke-width="1.4"/>
+    <text x="654" y="219.5" fill="#d1baff" font-size="19" font-weight="600">claude_code</text>
+    <text x="654" y="244.5" font-size="16">Mount the directory at /workspace.</text>
+    <text x="654" y="267.5" font-size="16">Resume if the session file exists.</text>
+    <path d="M24 311H856" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round"/>
+    <text x="440" y="345" font-size="16">Cleanup removes the directory after the job ends and its containers are gone.</text>
+  </g>
+</svg>

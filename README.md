@@ -12,19 +12,20 @@ and the shared workspace keeps the files.
 
 | Component | Role |
 |---|---|
-| [Job](docs/usage.md) | A task with a prompt, optional files, a token budget and a deadline. |
-| CLI | Submits job files, follows progress and sends approval decisions to the API. |
-| [Runtime API](docs/api.md) | Queues jobs, streams events and handles approvals and cancellations. |
-| [Postgres](docs/architecture.md#where-a-jobs-state-lives) | Stores the queue, job status, leases and step log. |
-| [Worker](docs/durability.md) | Claims one job at a time, renews its lease and enforces its budget and deadline. |
-| Agent loop | Sends context to the model, runs the tools it requests and feeds the results back. |
-| Model provider | Supplies Claude API responses or scripted replies for local testing. |
-| [Workspace](docs/architecture.md#workspace) | Preserves files and any saved Claude Code session between claims. |
+| [Job](docs/job-statuses.md) | A task with a prompt, optional files, a token budget and a deadline. |
+| [CLI](docs/usage.md) | Submits jobs, follows progress and sends approval decisions to the API. |
+| [Runtime API](docs/api.md) | Queues jobs in Postgres, streams events and handles approvals and cancellations. |
+| [Postgres](docs/data-model.md) | Stores the queue, job status, leases and step log. |
+| [Worker](docs/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
+| [Agent loop](docs/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
+| [Model provider](docs/model-provider.md) | Answers model requests from the worker. The default provider uses scripted replies. |
+| [Model proxy](docs/model-proxy.md) | Runs in the worker and forwards Claude Code requests with the worker's credentials. |
+| [Tools and sandbox](docs/tool-execution.md) | Determine which actions run in the worker and which run in Docker. |
+| [Workspace](docs/workspace.md) | Preserves files and any saved Claude Code session between claims. |
 
-**The job kind determines where the agent runs.**
-
-- **`agent`** (default) runs the Python loop in the worker. Each `run_shell` or `list_dir` call gets its own Docker container. On takeover the worker rebuilds the conversation from the step log.
-- **[`claude_code`](docs/claude-code-jobs.md)** runs Claude Code in a fresh container per claim. Model calls go through the [worker's proxy](docs/model-proxy.md). On takeover the worker [resumes the session](docs/claude-code-workspace.md#the-session) if the session file exists.
+The job kind determines who runs the loop. The default `agent` uses Python
+in the worker. [`claude_code`](docs/claude-code-jobs.md) runs Claude Code
+in a container. In both cases the **worker** [contacts the model provider](docs/model-provider.md).
 
 ## Quickstart
 
@@ -40,6 +41,7 @@ uv run runtime submit examples/hello.json --follow
 
 The [example](examples/hello.json) reads `hello.txt`. Look for
 `Hello from the workspace.` in the tool result and `succeeded` at the end.
+[Walk through the six recorded steps](docs/agent-loop.md#follow-the-quickstart).
 Run `make down` to stop the stack and keep the data.
 
 **Keep the API on localhost.** It [has no authentication](docs/limits.md#api).

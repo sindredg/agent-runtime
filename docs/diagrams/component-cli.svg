@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="332" viewBox="0 0 880 332" role="img" aria-labelledby="title desc">
+  <title id="title">Submitting and following a job</title>
+  <desc id="desc">The CLI posts a job, receives a job ID, then requests an event stream. The API sends saved steps and the final status. The verify command reads Postgres directly.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#91adca"/>
+    </marker>
+  </defs>
+  <rect width="880" height="332" rx="14" fill="#0d131e"/>
+  <g font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#c4d2e4">
+    <path d="M135 70V311" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="5 5"/>
+    <rect x="43" y="18" width="184" height="52" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="135" y="50" fill="#9aceff" font-size="19" font-weight="600">CLI</text>
+    <path d="M745 70V311" fill="none" stroke="#37495e" stroke-width="1.5" stroke-linejoin="round" stroke-dasharray="5 5"/>
+    <rect x="653" y="18" width="184" height="52" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="745" y="50" fill="#77e6c3" font-size="19" font-weight="600">Runtime API</text>
+    <path d="M135 108H745" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <text x="440" y="98" fill="#f0f6fc" font-size="16">runtime submit file.json --follow   →   POST /jobs</text>
+    <path d="M745 154H135" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 5" marker-end="url(#tip)"/>
+    <text x="440" y="144" fill="#9aceff" font-size="16">201 · job record with its ID</text>
+    <path d="M135 200H745" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <text x="440" y="190" fill="#f0f6fc" font-size="16">GET /jobs/{id}/events</text>
+    <path d="M745 246H135" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" stroke-dasharray="5 5" marker-end="url(#tip)"/>
+    <text x="440" y="236" fill="#9aceff" font-size="16">Server-sent events · steps, then the final status</text>
+    <rect x="24" y="269" width="832" height="46" rx="11" fill="#151e2b" stroke="#34455b" stroke-width="1.4"/>
+    <text x="440" y="298" fill="#f0f6fc" font-size="19" font-weight="600">runtime verify reads the step log directly from Postgres.</text>
+  </g>
+</svg>

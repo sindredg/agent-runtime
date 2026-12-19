@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="292" viewBox="0 0 880 292" role="img" aria-labelledby="title desc">
+  <title id="title">What stays with one job</title>
+  <desc id="desc">The API stores the job spec and initial state. An eligible worker claims the job, adds steps and updates its status. A takeover keeps the job ID.</desc>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse">
+      <path d="M0 0 10 5 0 10Z" fill="#91adca"/>
+    </marker>
+  </defs>
+  <rect width="880" height="292" rx="14" fill="#0d131e"/>
+  <g font-family="system-ui, sans-serif" font-size="17" text-anchor="middle" fill="#c4d2e4">
+    <text x="25" y="35" fill="#9aceff" font-size="15" font-weight="600" text-anchor="start">SUBMIT</text>
+    <text x="330" y="35" fill="#9aceff" font-size="15" font-weight="600" text-anchor="start">STORE IN POSTGRES</text>
+    <text x="643" y="35" fill="#77e6c3" font-size="15" font-weight="600" text-anchor="start">RUN</text>
+    <rect x="24" y="53" width="212" height="101" rx="11" fill="#14253a" stroke="#395979" stroke-width="1.4"/>
+    <text x="130" y="85.5" fill="#9aceff" font-size="19" font-weight="600">Job spec</text>
+    <text x="130" y="110.5" font-size="16">Prompt and inputs</text>
+    <text x="130" y="133.5" font-size="16">Kind and limits</text>
+    <rect x="330" y="53" width="220" height="101" rx="11" fill="#151e2b" stroke="#34455b" stroke-width="1.4"/>
+    <text x="440" y="85.5" fill="#f0f6fc" font-size="19" font-weight="600">Job record</text>
+    <text x="440" y="110.5" font-size="16">ID and status</text>
+    <text x="440" y="133.5" font-size="16">Lease and deadline</text>
+    <rect x="642" y="53" width="214" height="101" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="749" y="85.5" fill="#77e6c3" font-size="19" font-weight="600">Worker</text>
+    <text x="749" y="110.5" font-size="16">Claims the job</text>
+    <text x="749" y="133.5" font-size="16">Records progress</text>
+    <path d="M239 103H326" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <path d="M554 103H639" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-start="url(#tip)" marker-end="url(#tip)"/>
+    <text x="281" y="90" font-size="15">API</text>
+    <text x="596" y="90" font-size="15">claim</text>
+    <path d="M440 157V195" fill="none" stroke="#91adca" stroke-width="2" stroke-linejoin="round" marker-end="url(#tip)"/>
+    <rect x="24" y="199" width="832" height="78" rx="11" fill="#102b29" stroke="#346e60" stroke-width="1.4"/>
+    <text x="440" y="232" fill="#77e6c3" font-size="19" font-weight="600">The job ID stays the same</text>
+    <text x="440" y="257" font-size="16">On takeover, a worker claims the same job under a new lease epoch.</text>
+  </g>
+</svg>
