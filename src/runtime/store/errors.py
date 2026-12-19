@@ -5,14 +5,27 @@ The server's text for a refused row holds the start of each of its values,
 a job's spec or a step's payload among them, and `hide_parameters` covers
 only what the client bound. A traceback prints that text for the error and
 for every cause and context chained to it.
+
+A database error is one of DATABASE_ERRORS, or an error raised from one.
+Every other SQLAlchemyError is a misuse of the library: a bug, logged with
+its traceback. So is an error raised while a database error was handled;
+its traceback is logged with the database error cut out and named instead.
 """
 
 import logging
+import traceback
 from collections.abc import Iterator
 from typing import Any
 
-from asyncpg import PostgresError
-from sqlalchemy.exc import IntegrityError, SQLAlchemyError
+from asyncpg import PostgresError, PostgresWarning
+from sqlalchemy.exc import (
+    DisconnectionError,
+    IntegrityError,
+    PendingRollbackError,
+    SQLAlchemyError,
+    StatementError,
+)
+from sqlalchemy.exc import TimeoutError as PoolTimeout
 
 # The SQLSTATE classes of a statement refused for what it is or holds: sent
 # again, it is refused again (ADR 0055). 21 cardinality, 22 data, 23 a
@@ -23,6 +36,27 @@ REFUSED_CLASSES = frozenset({"21", "22", "23", "42", "44", "54", "P0"})
 # In those classes, but it passes: a prepared statement's name already in use,
 # which a pooler in transaction mode causes now and then.
 PASSING_STATES = frozenset({"42P05"})
+
+DATABASE_ERRORS = (
+    # DBAPIError and its subclasses, and a value that could not be bound:
+    # the text holds the statement, bound values and the server's text.
+    StatementError,
+    # The pool had no connection free in time.
+    PoolTimeout,
+    # The pool found a connection dropped. InvalidatePoolError too.
+    DisconnectionError,
+    # Its text repeats the error that rolled the transaction back.
+    PendingRollbackError,
+    # The server's error as the driver raised it, without SQLAlchemy.
+    PostgresError,
+    # A server error of SQLSTATE class 01 or 02, which asyncpg builds apart
+    # from PostgresError and SQLAlchemy passes on as it is.
+    PostgresWarning,
+)
+
+# The lines Python prints between two errors of a chain.
+_CAUSE = "\nThe above exception was the direct cause of the following exception:\n\n"
+_CONTEXT = "\nDuring handling of the above exception, another exception occurred:\n\n"
 
 
 def _driver(error: BaseException) -> BaseException:
@@ -76,8 +110,8 @@ def named(error: BaseException) -> str:
     return name
 
 
-def _chained(error: BaseException) -> Iterator[BaseException]:
-    """The error, and every cause, context and member of a group a traceback can print."""
+def _chained(error: BaseException, *, context: bool) -> Iterator[BaseException]:
+    """The error, its causes and the members of a group, and with `context` its contexts."""
     seen: set[int] = set()
     left = [error]
     while left:
@@ -86,15 +120,30 @@ def _chained(error: BaseException) -> Iterator[BaseException]:
             continue
         seen.add(id(link))
         yield link
-        left.extend(e for e in (link.__cause__, link.__context__) if e is not None)
+        if link.__cause__ is not None:
+            left.append(link.__cause__)
+        if context and link.__context__ is not None:
+            left.append(link.__context__)
         if isinstance(link, BaseExceptionGroup):
             left.extend(link.exceptions)
 
 
 def database_error(error: BaseException) -> BaseException | None:
-    """The first database error in `error` or chained to it, or None."""
+    """The first database error in `error`, its causes or its group's members, or None.
+
+    Not its context: an error raised while a database error was handled is
+    not a database error.
+    """
     return next(
-        (link for link in _chained(error) if isinstance(link, SQLAlchemyError | PostgresError)),
+        (link for link in _chained(error, context=False) if isinstance(link, DATABASE_ERRORS)),
+        None,
+    )
+
+
+def chained_database_error(error: BaseException) -> BaseException | None:
+    """The first database error anywhere a traceback of `error` can print, or None."""
+    return next(
+        (link for link in _chained(error, context=True) if isinstance(link, DATABASE_ERRORS)),
         None,
     )
 
@@ -107,13 +156,41 @@ def described(error: BaseException) -> str:
     return f"{named(error)}, from {named(behind)}"
 
 
+def _cut_traceback(error: BaseException, seen: set[int]) -> list[str]:
+    """What Python prints for `error` and its chain, up to a database error, which is named.
+
+    A group's members are printed without their own chains.
+    """
+    seen.add(id(error))
+    lines: list[str] = []
+    cause, context = error.__cause__, error.__context__
+    before, joint = None, ""
+    if cause is not None:
+        before, joint = cause, _CAUSE
+    elif context is not None and not error.__suppress_context__:
+        before, joint = context, _CONTEXT
+    if before is not None and id(before) not in seen:
+        if database_error(before) is None:
+            lines += _cut_traceback(before, seen)
+        else:
+            lines.append(f"{described(before)} (a database error: its text is not logged)\n")
+        lines.append(joint)
+    shown = traceback.TracebackException(type(error), error, error.__traceback__, compact=True)
+    lines += shown.format(chain=False)
+    return lines
+
+
 def log_failure(log: logging.Logger, message: str, error: BaseException, **extra: Any) -> None:
     """Log `message` at ERROR with the traceback of `error`.
 
-    With a database error in it, the record names the errors in `error`
-    instead and has no traceback.
+    A database error has no traceback: the record names the errors in it
+    instead. An error with a database error elsewhere in its chain keeps
+    its own traceback, with the database error cut out and named.
     """
-    if database_error(error) is None:
-        log.error(message, exc_info=error, extra=extra)
-    else:
+    if database_error(error) is not None:
         log.error(message, extra={**extra, "error": described(error)})
+    elif chained_database_error(error) is not None:
+        shown = "".join(_cut_traceback(error, set())).rstrip("\n")
+        log.error(message, extra={**extra, "exception": shown})
+    else:
+        log.error(message, exc_info=error, extra=extra)

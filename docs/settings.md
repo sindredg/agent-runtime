@@ -24,7 +24,7 @@ flowchart LR
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | required | `postgresql://` URL without `sslmode`, also read by `api` and `migrate`. Names the [app role](database-roles.md) for `api` and `worker`. |
-| `ANTHROPIC_BASE_URL` | the Claude API | Which provider to call. The stack sets the fake provider. |
+| `ANTHROPIC_BASE_URL` | the Claude API | Which provider to call: http or https, no login, query or fragment. The stack sets the fake provider. |
 | `ANTHROPIC_API_KEY` | required | The provider key, never in a `claude_code` container. The fake accepts any value. |
 | `MODEL` | required | Model for jobs that name none. With the fake provider, a scenario name. |
 | `MAX_TOKENS` | 16000 | The most `max_tokens` a model call asks for |

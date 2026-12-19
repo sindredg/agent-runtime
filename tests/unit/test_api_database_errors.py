@@ -14,7 +14,7 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, InvalidRequestError
 from starlette.types import Receive, Scope, Send
 
 from runtime.api import app as api_app
@@ -147,7 +147,53 @@ def test_a_database_error_in_an_open_event_stream_ends_it_and_is_named(
     assert "event: end" not in response.text
 
 
-def test_an_error_that_is_not_a_database_error_passes_on_unchanged() -> None:
-    strict = TestClient(served(Engine(RuntimeError(MARKER))), base_url="http://127.0.0.1:8000")
-    with pytest.raises(RuntimeError, match=MARKER):
+def test_an_error_raised_from_a_database_error_is_answered_as_one(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    error = RuntimeError(MARKER)
+    error.__cause__ = refused()
+
+    response = client(Engine(error)).get(f"/jobs/{JOB}")
+
+    assert written(caplog)["error"] == f"RuntimeError, from {NAMED}"
+    assert response.content == DATABASE_ERROR_BODY
+
+
+@pytest.mark.parametrize("kind", [RuntimeError, InvalidRequestError])
+def test_an_error_that_is_not_a_database_error_passes_on_unchanged(
+    kind: type[Exception],
+) -> None:
+    """A misuse of SQLAlchemy, such as an InvalidRequestError, is a bug like any other."""
+    strict = TestClient(served(Engine(kind(MARKER))), base_url="http://127.0.0.1:8000")
+    with pytest.raises(kind, match=MARKER):
         strict.get(f"/jobs/{JOB}")
+
+
+def raised_while_handling() -> KeyError:
+    """A bug: a KeyError raised in the handler of a database error."""
+    try:
+        try:
+            raise refused()
+        except IntegrityError:
+            raise KeyError("job")  # noqa: B904 - the context is the case tested
+    except KeyError as raised:
+        return raised
+    raise AssertionError("not raised")
+
+
+def test_a_bug_while_handling_a_database_error_keeps_its_traceback_and_not_the_servers_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The answer is the plain 500: the request failed on a bug, not on the database."""
+    response = client(Engine(raised_while_handling())).get(f"/jobs/{JOB}")
+
+    formatter = JsonFormatter()
+    for record in caplog.records:
+        assert MARKER not in formatter.format(record), record.getMessage()
+    (record,) = [r for r in caplog.records if r.getMessage() == "a request failed"]
+    entry = json.loads(formatter.format(record))
+    assert "in raised_while_handling" in entry["exception"]
+    assert entry["exception"].endswith("KeyError: 'job'")
+    assert (entry["method"], entry["path"]) == ("GET", f"/jobs/{JOB}")
+    assert response.status_code == 500
+    assert response.content == b"Internal Server Error"

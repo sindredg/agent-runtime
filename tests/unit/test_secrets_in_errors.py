@@ -7,15 +7,19 @@ text does not carry it.
 import asyncio
 import contextlib
 import io
+import logging
 import socketserver
 import struct
 import threading
 from collections.abc import AsyncIterator, Iterator
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from asyncpg import InvalidPasswordError, PostgresError
+from asyncpg.exceptions import InterfaceError, InternalClientError, ProtocolError
 
+from runtime import verify as verify_module
 from runtime.cli import build_parser, main
 from runtime.config import ApiConfig, ConfigError, ProviderConfig, WorkerConfig
 from runtime.store import migrate, roles
@@ -92,6 +96,18 @@ def test_a_database_url_that_does_not_parse_is_not_repeated(password: str) -> No
     assert refused.value.__suppress_context__ is True
 
 
+@pytest.mark.parametrize("key", ["port", "prepared_statement_cache_size"])
+def test_a_query_value_the_engine_cannot_read_is_not_repeated(key: str) -> None:
+    """The password `x@127.0.0.1:9?<key>=<marker>` was not URL-encoded: its tail is the value."""
+    url = f"postgresql://runtime:x@127.0.0.1:9?{key}={SECRET}@127.0.0.1:9/runtime"
+    with pytest.raises(DatabaseUrlError) as refused:
+        create_engine(url)
+    assert "query value" in str(refused.value)
+    assert SECRET not in str(refused.value)
+    assert refused.value.__cause__ is None
+    assert refused.value.__suppress_context__ is True
+
+
 def test_a_query_key_the_driver_refuses_ends_the_start_check(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -152,10 +168,11 @@ def test_a_refused_argument_is_not_repeated(
     assert SECRET not in err
 
 
-def test_another_type_error_in_the_start_check_is_tried_again(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+@pytest.mark.parametrize("kind", [TypeError, ValueError])
+def test_an_error_of_the_start_checks_queries_is_tried_again_and_named(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, kind: type[Exception]
 ) -> None:
-    """Only the driver's refusal of a query key ends the check; other faults keep their text."""
+    """Only the driver's refusal of the URL, before it connects, ends the check."""
     stop = asyncio.Event()
 
     class Engine:
@@ -165,12 +182,75 @@ def test_another_type_error_in_the_start_check_is_tried_again(
 
     async def broken(conn: Any) -> None:
         stop.set()
-        raise TypeError("a fault in the check itself")
+        raise kind(f"unexpected keyword argument {SECRET}")
 
     monkeypatch.setattr(roles, "check_app_role", broken)
     started = asyncio.run(wait_for_app_role(Engine(), stop, retry_seconds=0.01))  # type: ignore[arg-type]
     assert started is False
-    assert "a fault in the check itself" in caplog.text
+    (record,) = [r for r in caplog.records if "trying again" in r.getMessage()]
+    assert record.__dict__["error"] == kind.__name__
+    assert record.exc_info is None
+    assert SECRET not in caplog.text
+
+
+def test_a_query_value_the_driver_refuses_ends_the_start_check(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The password `x@127.0.0.1:9?command_timeout=<marker>` was not URL-encoded."""
+    url = f"postgresql://runtime:x@127.0.0.1:9?command_timeout={SECRET}@127.0.0.1:9/runtime"
+    engine = create_engine(url)
+
+    async def check() -> Any:
+        # Without the fix the check tries again forever: the bound makes that a failure.
+        return await asyncio.wait_for(
+            wait_for_app_role(engine, asyncio.Event(), retry_seconds=0.01), 5
+        )
+
+    with pytest.raises(DatabaseUrlError) as refused:
+        asyncio.run(check())
+    assert "query value" in str(refused.value)
+    assert SECRET not in str(refused.value)
+    assert refused.value.__suppress_context__ is True
+    assert SECRET not in caplog.text
+
+
+class StopAt(logging.Handler):
+    """Sets `stop` at the first record it is handed."""
+
+    def __init__(self, stop: asyncio.Event) -> None:
+        super().__init__()
+        self.stop = stop
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.stop.set()
+
+
+def test_the_start_check_names_a_refused_login_without_the_servers_text(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The server's refusal names the user, here the marker, and is tried again."""
+    stop = asyncio.Event()
+    stopper = StopAt(stop)
+    logging.getLogger(roles.__name__).addHandler(stopper)
+    try:
+        with refusing_server("28P01") as (port, users):
+            engine = create_engine(f"postgresql://{SECRET}:x@127.0.0.1:{port}/runtime")
+
+            async def check() -> bool:
+                try:
+                    return await asyncio.wait_for(wait_for_app_role(engine, stop, 0.01), 5)
+                finally:
+                    await engine.dispose()
+
+            started = asyncio.run(check())
+    finally:
+        logging.getLogger(roles.__name__).removeHandler(stopper)
+    assert started is False
+    assert users == [SECRET]
+    (record,) = [r for r in caplog.records if "trying again" in r.getMessage()]
+    assert record.exc_info is None
+    assert record.__dict__["error"].endswith("SQLSTATE 28P01")
+    assert SECRET not in caplog.text
 
 
 @pytest.mark.parametrize("quote", ["'", '"'])
@@ -346,5 +426,127 @@ def test_the_provider_config_leaves_the_base_url_out_of_its_repr() -> None:
     base_url = f"https://user:{SECRET}@provider.example"
     provider = ProviderConfig(api_key="k", base_url=base_url, model="m", max_tokens=1)
     assert SECRET not in repr(provider)
-    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": base_url})
+    path = f"https://provider.example/{SECRET}"
+    worker = WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": path})
     assert SECRET not in repr(worker)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        # A password that was not URL-encoded: httpx reads its tail as the port.
+        f"http://user:{SECRET}/x@provider:8000",
+        f"http://provider:{SECRET}",
+        f"http://provider:8000/?key={SECRET}",
+        f"ftp://provider/{SECRET}",
+    ],
+    ids=["login", "port not a number", "query", "not http"],
+)
+def test_a_refused_provider_url_is_not_repeated(value: str) -> None:
+    with pytest.raises(ConfigError) as refused:
+        WorkerConfig.from_env({**WORKER_ENV, "ANTHROPIC_BASE_URL": value})
+    assert str(refused.value).startswith("ANTHROPIC_BASE_URL ")
+    assert SECRET not in str(refused.value)
+    assert refused.value.__cause__ is None
+
+
+# What `runtime verify` prints of what an open connection answers
+
+VERIFIED_JOB = "01a1d655-88bd-7468-afc4-5ca3a1947906"
+
+
+class AnsweringConnection:
+    """Stands for a database that let the login through: the log query answers
+    `rows`, then fails with `error` while they are read, as a server or the
+    driver can."""
+
+    def __init__(self, rows: list[Any], error: Exception | None) -> None:
+        self.rows, self.error = rows, error
+
+    async def execute(self, *_: Any) -> None:
+        return None
+
+    async def stream(self, *_: Any) -> AsyncIterator[Any]:
+        return self._read()
+
+    async def _read(self) -> AsyncIterator[Any]:
+        for row in self.rows:
+            yield row
+        if self.error is not None:
+            raise self.error
+
+    async def rollback(self) -> None:
+        return None
+
+    async def close(self) -> None:
+        return None
+
+
+def verify_against(
+    monkeypatch: pytest.MonkeyPatch, rows: list[Any], error: Exception | None = None
+) -> tuple[int, str, str]:
+    """The exit status, the output and the errors of `runtime verify <job>`."""
+    answering = AnsweringConnection(rows, error)
+
+    async def connect(engine: Any) -> AnsweringConnection:
+        return answering
+
+    monkeypatch.setattr(verify_module, "_connect", connect)
+    out, err = io.StringIO(), io.StringIO()
+    url = "postgresql://runtime:x@127.0.0.1:9/runtime"
+    status = main(["verify", "--database-url", url, VERIFIED_JOB], out=out, err=err)
+    return status, out.getvalue(), err.getvalue()
+
+
+def head_row(head_seq: Any) -> SimpleNamespace:
+    """The log query's one row for a job without steps."""
+    return SimpleNamespace(head_seq=head_seq, head_hash=None, seq=None)
+
+
+@pytest.mark.parametrize(
+    "head_seq",
+    [f"{SECRET}{CONTROL}{'A' * 5000}", 1.5, None, True],
+    ids=["text", "float", "null", "bool"],
+)
+def test_verify_prints_no_part_of_a_head_that_is_not_a_step_number(
+    monkeypatch: pytest.MonkeyPatch, head_seq: Any
+) -> None:
+    status, out, err = verify_against(monkeypatch, [head_row(head_seq)])
+
+    assert status == 1
+    assert out == (
+        f"{VERIFIED_JOB}: head: head is not a step number\n1 jobs checked, 1 with a mismatch\n"
+    )
+    assert err == ""
+
+
+def test_verify_still_names_a_head_that_is_another_step(monkeypatch: pytest.MonkeyPatch) -> None:
+    status, out, _ = verify_against(monkeypatch, [head_row(3)])
+
+    assert status == 1
+    assert out.startswith(f"{VERIFIED_JOB}: head: head is step 3, the log ends at 0\n")
+
+
+DRIVER_ERRORS = {
+    "interface": (InterfaceError(f"{SECRET}{CONTROL}"), "InterfaceError: its text is not shown"),
+    "internal": (InternalClientError(f"{SECRET}{CONTROL}"), "InternalClientError: its text"),
+    "protocol": (ProtocolError(f"{SECRET}{CONTROL}"), "ProtocolError: its text is not shown"),
+    "server": (
+        PostgresError.new({"S": "ERROR", "C": "57014", "M": f"{SECRET}{CONTROL}"}),
+        "QueryCanceledError (57014)",
+    ),
+}
+
+
+@pytest.mark.parametrize(("error", "shown"), DRIVER_ERRORS.values(), ids=DRIVER_ERRORS.keys())
+def test_verify_ends_a_driver_error_while_reading_the_log_in_one_line(
+    monkeypatch: pytest.MonkeyPatch, error: Exception, shown: str
+) -> None:
+    """Read from a streamed query, asyncpg's own errors come without SQLAlchemy's wrapper."""
+    status, out, err = verify_against(monkeypatch, [], error)
+
+    assert status == 2
+    assert out == ""
+    assert err.startswith(f"runtime: cannot check the database: {shown}")
+    assert err.count("\n") == 1
+    assert SECRET not in err

@@ -215,8 +215,10 @@ class ProviderConfig:
     """Which provider to call and how.
 
     ANTHROPIC_BASE_URL picks the provider: unset means the Claude API, and
-    the compose stack points it at the fake provider. MODEL is the model for
-    jobs that do not name one. No model id is written in the code.
+    the compose stack points it at the fake provider. It is checked as
+    `http_url` checks a URL, so a login in it is refused and not repeated.
+    MODEL is the model for jobs that do not name one. No model id is
+    written in the code.
     """
 
     # Left out of repr(), as TrackerConfig.token is. The base URL can hold
@@ -231,7 +233,7 @@ class ProviderConfig:
         env = os.environ if env is None else env
         return cls(
             api_key=_required(env, "ANTHROPIC_API_KEY"),
-            base_url=env.get("ANTHROPIC_BASE_URL") or None,
+            base_url=http_url(env, "ANTHROPIC_BASE_URL"),
             model=_required(env, "MODEL"),
             max_tokens=_positive_int(env, "MAX_TOKENS", 16_000),
         )
