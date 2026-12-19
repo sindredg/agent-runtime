@@ -37,6 +37,11 @@ Three ways to lose control, with the default 30 s lease renewed every 10 s:
 | Provider | The fake provider | The fake provider |
 | Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 | The same machine |
 
+Both commits are on [PR 552](https://github.com/sindredg/agent-runtime/pull/552).
+The worker code they ran is the code merged: after `a4e047c`, nothing under
+`src/` changed, and outside `docs/` only the backup and restore of
+[PR 545](https://github.com/sindredg/agent-runtime/pull/545) and the cut test's cancel did.
+
 Commands: `make chaos-cut` and `make claude-code-cut`. The 1-minute load
 average was below 2 at each cut, except in 6 tests of the first set: 3.1 to
 9.6, and 23 and 27 in `claude_code` round 1.
