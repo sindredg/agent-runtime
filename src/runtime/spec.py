@@ -4,10 +4,11 @@ from pathlib import PurePosixPath
 from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, field_validator, model_validator
+from pydantic_core import PydanticCustomError
 
 from runtime.scope import MAX_TARGETS, Target
 from runtime.tools.paths import check_relative
-from runtime.unknown_keys import refuse_unknown_keys
+from runtime.unknown_keys import refuse_unknown_keys, shown
 
 # The spec is one database row. Files that seed the workspace are part of it,
 # so they are bounded. The limit counts paths and contents (ADR 0032).
@@ -89,6 +90,25 @@ class JobSpec(BaseModel):
         if skills is not None and len(set(skills)) != len(skills):
             raise ValueError("skills name a skill more than once")
         return skills
+
+    @field_validator("files", mode="before")
+    @classmethod
+    def _each_content_is_text(cls, files: Any) -> Any:
+        """Refuse a content that is not a string, naming its path cut.
+
+        Left to the type, the error's location holds the whole path, and the
+        API copies it before its 422 can cut it: one path can be most of a
+        72 MiB body. Here the location is `files` and the path is cut.
+        """
+        if isinstance(files, dict):
+            for path, content in files.items():
+                if not isinstance(content, str):
+                    # No context: the text is not a template.
+                    raise PydanticCustomError(
+                        "string_type",
+                        f"Input should be a valid string: the content of {shown(path)}",
+                    )
+        return files
 
     @field_validator("files")
     @classmethod

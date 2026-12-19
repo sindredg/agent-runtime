@@ -16,7 +16,8 @@ NAMED_KEYS = 3
 SHOWN_KEY = 100
 
 
-def _shown(key: object) -> str:
+def shown(key: object) -> str:
+    """`key` quoted, cut to SHOWN_KEY characters."""
     text = str(key)
     if len(text) <= SHOWN_KEY:
         return repr(text)
@@ -36,7 +37,7 @@ def refuse_unknown_keys(model: type[BaseModel], data: Any) -> Any:
     if not named:
         return data
     more = sum(1 for _ in unknown)
-    names = ", ".join(_shown(key) for key in named)
+    names = ", ".join(shown(key) for key in named)
     rest = f" and {more:,} more" if more else ""
     # No context: the text is not a template, so a key that holds `{...}` stays as it is.
     raise PydanticCustomError("extra_forbidden", f"Extra inputs are not permitted: {names}{rest}")

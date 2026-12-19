@@ -5,6 +5,9 @@ unknown keys are one error, so the errors are bounded by the fields. The 422
 lists at most MAX_ERRORS of them with their total, and cuts each text.
 """
 
+import subprocess
+import sys
+import textwrap
 import types
 from typing import Annotated, Any, Union, get_args, get_origin
 
@@ -139,17 +142,61 @@ def test_an_unknown_key_of_a_megabyte_is_named_cut() -> None:
     assert size < SMALL
 
 
-def test_a_files_key_of_a_megabyte_is_cut_in_the_location() -> None:
+def test_a_files_content_that_is_not_text_names_its_path_cut() -> None:
+    """The location stops at `files`: the path is in the message, cut."""
     key = "k" * 2**20
 
     answer, size = post("/jobs", {"prompt": "go", "files": {key: 1}})
 
-    [error] = answer["detail"]
-    shown = error["loc"][2]
-    assert error["loc"][:2] == ["body", "files"]
-    assert len(shown) == MAX_ERROR_TEXT
-    assert shown.replace(CUT, "") == "k" * (MAX_ERROR_TEXT - len(CUT))
+    assert answer["detail"] == [
+        {
+            "loc": ["body", "files"],
+            "msg": f"Input should be a valid string: the content of {'k' * SHOWN_KEY!r} [cut]",
+            "type": "string_type",
+        }
+    ]
     assert size < SMALL
+
+
+# One 422 through the app in a fresh process. Prints the peak RSS in KiB
+# (`ru_maxrss` on Linux): it sees the memory pydantic-core and FastAPI hold,
+# which tracemalloc does not.
+PEAK = textwrap.dedent(
+    """
+    import resource, sys
+    from fastapi.testclient import TestClient
+    from runtime.api.app import create_app
+    from runtime.config import ApiConfig
+
+    prefix = b'{"prompt": "go", "files": {"' if sys.argv[1] == "files" else b'{"prompt": "go", "'
+    body = prefix + b"k" * (70 * 1024 * 1024) + (b'": 1}}' if sys.argv[1] == "files" else b'": 1}')
+    config = ApiConfig(
+        database_url="postgresql+asyncpg://unused/unused",
+        default_token_budget=1000,
+        default_timeout_seconds=60,
+        host="127.0.0.1",
+        port=8000,
+        allowed_hosts=("127.0.0.1",),
+    )
+    client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
+    response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
+    assert response.status_code == 422, response.status_code
+    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    """
+)
+
+
+def peak_kib(body: str) -> int:
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", PEAK, body], capture_output=True, text=True, check=True
+    )
+    return int(done.stdout)
+
+
+def test_a_files_key_of_70_mib_peaks_no_higher_than_an_unknown_key() -> None:
+    """Neither error holds a copy of the key. Before, the files one held one more: 70 MiB."""
+    margin = 8 * 1024
+    assert peak_kib("files") <= peak_kib("unknown") + margin
 
 
 # A path at its longest in bytes, in names of at most 255 bytes, and a host at
