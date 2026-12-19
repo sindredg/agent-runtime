@@ -2424,6 +2424,20 @@ async def measured_at_once(*args: Any) -> None:
     """The workspace walk, done at once: the bound under test is the skills check's."""
 
 
+class TimeoutsRecorded:
+    """`asyncio` as the skills module sees it, with the delay of each timeout recorded."""
+
+    def __init__(self, delays: list[float | None]) -> None:
+        self.delays = delays
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(asyncio, name)
+
+    def timeout(self, delay: float | None) -> asyncio.Timeout:
+        self.delays.append(delay)
+        return asyncio.timeout(delay)
+
+
 def test_a_check_of_the_skills_that_takes_too_long_drops_the_job(
     tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2431,15 +2445,19 @@ def test_a_check_of_the_skills_that_takes_too_long_drops_the_job(
 
     seen: list[float] = []
     told: list[bool] = []
+    bounds: list[float | None] = []
     monkeypatch.setattr(skills, "skill_hashes", blocks_until_stopped(seen, told))
+    monkeypatch.setattr(skills, "asyncio", TimeoutsRecorded(bounds))
     monkeypatch.setattr(claude_code, "over_limits", measured_at_once)
     run = with_skills(tmp_path, events, "hello", config=limits(measure_within=0.2))
 
     with pytest.raises(Dropped, match="the job's skills could not be read"):
         run.go({"prompt": "x", "skills": ["hello"]})
 
-    # Told to stop: the check gave up at its bound, before the walk's own 5 s.
-    assert told == [True]
+    # The check was bounded by `measure_within` and no other bound, and it gave up
+    # there: the walk was told to stop before its own 5 s.
+    assert bounds == [0.2]
+    assert len(seen) == 1 and told == [True]
     assert events == ["list"]
 
 
