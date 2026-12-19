@@ -66,7 +66,9 @@ The weekly pin check reads the base image only: a newer CLI goes unnoticed
 | `--strict-mcp-config` | No MCP server from a settings file, such as a seeded `.mcp.json` |
 | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` | No telemetry or error reports. Without it, failed reports filled the home (not tested). |
 | `DISABLE_AUTOUPDATER=1` | No update of its own binary |
-| `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` and three more | Calls go to the worker's [model proxy](model-proxy.md#the-containers-settings) with the claim's token |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Calls go to the worker's [model proxy](model-proxy.md#the-containers-settings) with the claim's token |
+| `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | Raised to 30 min, the CLI's highest: the proxy holds the events until the whole answer is read |
+| `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` | The job's model, for the agent's side calls |
 
 The worker sets them for any `CLAUDE_CODE_IMAGE`. The variables are
 defaults: a settings file's `env`, which the agent can write, can replace
