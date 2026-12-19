@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="580" viewBox="0 0 960 580" role="img" aria-labelledby="title desc"><title id="title">Which process calls the Claude API?</title>
-  <desc id="desc">For agent jobs the worker uses Anthropic's Python SDK. For claude_code jobs Claude Code calls the worker's model proxy with a claim token. The proxy sends the upstream request with the real API key. Both use the fake provider by default.</desc>
+  <desc id="desc">For agent jobs the worker uses Anthropic's Python SDK. For claude_code jobs Claude Code calls the worker's model proxy with a claim token. The proxy sends the upstream request with the real API key. Both can use the fake provider. The default stack runs only agent jobs.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="580" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="580" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
