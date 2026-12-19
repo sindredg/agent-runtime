@@ -244,7 +244,7 @@ kills-claude:
 
 # Fill the Docker volume SKILLS_VOLUME with the skill folders of SKILLS_DIR
 # (docs/skills.md), replacing what it held. Run it with no claude_code job
-# running. A first container only looks: the volume is emptied when it is
+# running. A first container only looks: the load goes on when the volume is
 # empty, holds the marker an earlier load wrote, or holds nothing but skill
 # folders with a SKILL.md (a load from before the marker). Anything else,
 # such as another service's volume, is refused. Then one container of the
