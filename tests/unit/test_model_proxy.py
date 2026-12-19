@@ -3358,8 +3358,16 @@ def test_a_held_answer_gets_pings_until_its_step_is_committed() -> None:
         claim.proxy.ping_seconds = 0.05
         commit = asyncio.Event()
         claim.writer.hold[StepKind.MODEL_RESPONSE] = commit
-        asyncio.get_running_loop().call_later(0.3, commit.set)
-        return claim, await ask(claim, raw(a_body()))
+        sent: list[dict[str, Any]] = []
+        asking = asyncio.ensure_future(ask(claim, raw(a_body()), sent=sent))
+        # Committed at the third ping. Counted ticks, not time, end a wait for pings
+        # that never come: each tick is one more ping interval on the same clock.
+        for _ in range(100):
+            if sum(message.get("body") == PING for message in sent) >= 3:
+                break
+            await asyncio.sleep(0.05)
+        commit.set()
+        return claim, await asking
 
     _, answered = in_loop(scenario)
     pings = [piece for piece in answered.pieces if piece == PING]
