@@ -45,9 +45,9 @@ def test_a_kill_during_a_sandboxed_call_removes_the_container_and_waits(chaos: C
         time.sleep(0.05)
     victim = chaos.holder(job_id)
     assert victim is not None
-    docker("docker", "kill", victim)
+    chaos.kill(victim)
     killed = containers(job_id)
-    docker("docker", "start", victim)
+    chaos.start(victim)
 
     job = chaos.wait_for(
         job_id, lambda j: j["status"] == "needs_approval", timeout=120, what="needs_approval"

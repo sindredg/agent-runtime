@@ -80,9 +80,9 @@ def test_jobs_survive_a_kill_at_a_random_time(
         if victim is None:
             note += " (no holder: before the claim or after the end)"
         else:
-            docker("docker", "kill", victim)
+            chaos.kill(victim)
             killed_mid_job += 1
-            docker("docker", "start", victim)
+            chaos.start(victim)
         run = chaos.finish(job_id, note=note)
         chaos.start_stopped_workers()
         takeovers += run.job["takeovers"]
@@ -205,7 +205,7 @@ def test_a_call_nobody_can_vouch_for_waits_for_approval_and_then_runs_again(chao
         while not chaos.read(job_id).issues:
             assert time.monotonic() < deadline, "the tool never created the issue"
             time.sleep(0.02)
-        docker("docker", "pause", tracker)
+        chaos.pause(tracker)
         frozen = True
         # A final status too: a job whose first worker lost its lease before the
         # failpoint never waits. The check of the failpoint below says why.
@@ -215,14 +215,14 @@ def test_a_call_nobody_can_vouch_for_waits_for_approval_and_then_runs_again(chao
             timeout=60,
             what="needs_approval",
         )
-        docker("docker", "unpause", tracker)
+        chaos.unpause(tracker)
         frozen = False
         asked = [s for s in chaos.steps(job_id) if s["kind"] == "approval_requested"]
         run = chaos.finish(job_id, note="approved rerun")
         logs = chaos.worker_logs(started)
     finally:
         if frozen:
-            docker("docker", "unpause", tracker, check=False)
+            chaos.unpause(tracker, check=False)
         chaos.workers_up()
     print(f"\n{run.summary()}")
 

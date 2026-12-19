@@ -103,8 +103,7 @@ The other failure switches are in [Testing](testing.md#failure-switches).
 ## Not covered
 
 The suite does not time a halt. A summary call is halted like any model
-call ([Halt](halt.md)). The gap for a lost lease or database is in
-[OWASP APTS](apts.md#halt-and-approval).
+call, and ends the same way when the lease is lost ([Halt](halt.md#a-lost-lease)).
 
 ## Runs that have to fail
 

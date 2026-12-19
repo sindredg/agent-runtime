@@ -1031,6 +1031,52 @@ def test_a_deadline_already_past_creates_no_container(tmp_path: Path, events: li
     assert "create" not in events
 
 
+def test_a_claude_code_claim_s_lease_counts_from_the_claim_s_send(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str]
+) -> None:
+    """The claim was sent a lease ago: the job's lease is over before anything starts.
+
+    Counted from when the claim came back instead, the worker's deadline would
+    be later than the database's, and the container would outlive the lease (ADR 0057).
+    """
+    from runtime.worker import claude_code, held_job
+
+    runner = ClaudeCode(
+        FakeDocker(events),  # type: ignore[arg-type]
+        CONFIG,
+        volume="workspaces",
+        user="10001:10001",
+        path=PATH,
+        proxy=ModelProxy(PROVIDER),
+    )
+    left: list[float] = []
+
+    async def idle(*args: Any, **named: Any) -> None:
+        await asyncio.Event().wait()
+
+    async def run_held(
+        engine: Any, job: Job, lease: Lease, stop: Any, halt: Halt, body: Any, **named: Any
+    ) -> JobStatus:
+        left.append(lease.remaining())
+        lease.check()
+        return JobStatus.SUCCEEDED
+
+    monkeypatch.setattr(held_job, "keep_renewing", idle)
+    monkeypatch.setattr(held_job, "watch_cancel", idle)
+    monkeypatch.setattr(claude_code, "run_held", run_held)
+    settings = AgentSettings(default_model="m", max_tokens=1, workspace_root=tmp_path)
+    sent_at = time.monotonic() - settings.lease.total_seconds()
+
+    status = asyncio.run(
+        run_claude_code_job(None, runner, job(), settings, claimed_at=sent_at)  # type: ignore[arg-type]
+    )
+
+    assert left == [0.0]
+    # The worker dropped the job: nothing was written, no container made.
+    assert status is None
+    assert "create" not in events
+
+
 def test_a_job_halted_at_its_claim_loses_older_containers_before_its_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, events: list[str]
 ) -> None:

@@ -25,7 +25,7 @@ from typing import Any
 import pytest
 
 from runtime.logs import text_safe
-from stack_helpers import FINAL, FIRED, docker
+from stack_helpers import FINAL, FIRED
 
 from .conftest import (
     FAILPOINT_LEASE,
@@ -59,8 +59,8 @@ def kill_holder(chaos: Chaos, job_id: str) -> bool:
     victim = chaos.holder(job_id)
     if victim is None:
         return False
-    docker("docker", "kill", victim)
-    docker("docker", "start", victim)
+    chaos.kill(victim)
+    chaos.start(victim)
     return True
 
 

@@ -50,5 +50,5 @@ Entries `long-trigger-off`, `long-replay-skips-summary`, `long-summary-cut`,
   not here, and the suite's sizes are the fake's estimate, not a tokenizer.
 - The fake's window is 3,400 tokens, so a job of 47 requests crosses it three
   times. A window of a real model's size is not run here.
-- No halt is timed. The gap for a lost lease or database is in
-  [OWASP APTS](../apts.md#halt-and-approval).
+- No halt is timed here. A lost lease or database is timed in
+  [Database cut](database-cut.md).

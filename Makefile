@@ -1,6 +1,7 @@
 .PHONY: all up up-claude down clean logs test integration escape chaos lab kills kills-claude
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
+.PHONY: chaos-cut claude-code-cut
 .PHONY: backup restore
 
 # The group that owns the Docker socket. The worker joins it to start a
@@ -153,12 +154,27 @@ escape:
 # Kills, pauses and crashes workers on purpose and checks what is left.
 # Starts the stack with three workers and a short lease first. CHAOS_RUNS
 # sets the number of runs with a random kill time (default 20), CHAOS_SEED the times.
+# The tests that cut the database (marker `cut`) are left to `make chaos-cut`.
 # `make up` afterwards brings the normal stack back.
 chaos:
 	mkdir -p .chaos
 	chmod 777 .chaos
 	docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --build --wait
-	uv run --frozen pytest -v -s tests/chaos
+	uv run --frozen pytest -v -s -m "not cut" tests/chaos
+
+# The chaos tests that cut the stack's database for 90 s, or pause a worker
+# past its lease, during a model call and a sandboxed command
+# (tests/chaos/test_cut.py). The workers get the default lease and a
+# sandbox timeout above the cut. CUT_TESTS picks tests by name (pytest -k).
+# Each run stops every job on the stack for the cut. `make up` afterwards
+# brings the normal stack back.
+CUT_SELECT = $(if $(CUT_TESTS),-k '$(CUT_TESTS)')
+
+chaos-cut:
+	mkdir -p .chaos
+	chmod 777 .chaos
+	docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --build --wait
+	uv run --frozen pytest -v -s -m cut tests/chaos $(CUT_SELECT)
 
 # G12's timed run: 50 questions on the stack of `make up`, no kill, each
 # first delivery within 5 s of its park. Records in .notify-timing/.
@@ -263,7 +279,14 @@ claude-code-check: up
 # CLAUDE_CODE_KILLS_POINT_RUNS, CLAUDE_CODE_KILLS_STALE_RUNS and
 # CLAUDE_CODE_KILLS_SEED (tests/claude_code_kills/settings.py).
 claude-code-kills:
-	uv run --frozen pytest -v -s tests/claude_code_kills
+	uv run --frozen pytest -v -s -m "not cut" tests/claude_code_kills
+
+# The same job with the stack's database cut for 90 s, paused and stopped
+# (tests/claude_code_kills/test_cut.py), on two workers with the default
+# lease. Needs the stack from `make up`. Each run stops every job on the
+# stack for the cut.
+claude-code-cut:
+	uv run --frozen pytest -v -s -m cut tests/claude_code_kills
 
 # The same job on the Claude API: `make claude-code-check-claude
 # CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5` (or claude-sonnet-5-5). It costs

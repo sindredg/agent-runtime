@@ -77,6 +77,9 @@ These are recorded runs at [specific commits](docs/results/README.md). Throughpu
 Most fake-provider results come from [one host at `e2e5e97`](docs/results/README.md#the-run).
 The notification report includes additional runs. The `claude_code` reports
 cover [CI and local runs at `d024d0f`](docs/results/README.md#the-claude_code-rows).
+
+The lost database or lease row is from local runs of
+[PR 552](https://github.com/sindredg/agent-runtime/pull/552); the last ran the merged worker code.
 See also [tests with safeguards disabled](docs/results/switched-off.md).
 
 | Mechanism | Recorded evidence | Real model |
@@ -97,6 +100,7 @@ See also [tests with safeguards disabled](docs/results/switched-off.md).
 | Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/forge-tools.md#limits) | None |
 | Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
 | Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
+| Lost database or lease | [The worker started nothing new after 5 s and ended its work within 60 s](docs/results/database-cut.md): 16 of 18 runs, then 3 of 3 of the failed case and 6 of 6 after a fix | None |
 | Throughput as workers increase | Not measured | None |
 
 ### On the Claude API

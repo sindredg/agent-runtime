@@ -64,6 +64,9 @@ One `UPDATE` in `store/jobs.py` ([ADR 0002](adr/0002-postgres-as-the-job-queue.m
 - It checks that deadline before it touches the workspace, before each
   `model_request` and `tool_intent` step, and again right before each model
   call, tool run and tool check.
+- At the deadline it also ends the work in flight. A renewal that fails
+  moves nothing, and no renewal is sent past the deadline
+  ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
 
 ## Fencing
 
@@ -84,9 +87,6 @@ flowchart TD
 - Reasons and the options that were tried:
   [ADR 0004](adr/0004-fence-writes-with-the-lease-epoch-and-a-row-lock.md).
 
-Fencing protects the database, not the outside world. See
-[Known limits](limits.md#durability).
-
 ## Dropping a job
 
 On `LeaseLost`, or when the database cannot be reached, the worker drops the
@@ -95,12 +95,12 @@ status and the workspace alone.
 
 | In flight when the lease is lost | What happens to it |
 |---|---|
-| A model call | Cancelled as soon as a heartbeat is refused. It may still be billed. |
+| A model call | Cancelled when a heartbeat is refused, or at the worker's deadline. It may still be billed. |
 | A sandboxed command | Killed, and its containers removed |
 | A tool in the worker process | Runs on in its thread. Its result is dropped. |
 
-A model call is not cancelled for the worker's own deadline alone: its answer
-is still stored if nobody took the job. The job stays as it is until another
+Past the deadline an answer is given up even if nobody took the job: the
+next claim calls the model again. The job stays as it is until another
 worker takes it over.
 
 ## Failure
