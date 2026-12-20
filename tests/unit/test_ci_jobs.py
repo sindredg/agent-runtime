@@ -89,6 +89,47 @@ def step_run(job: list[str], name: str) -> str:
     return "\n".join(body).strip() + "\n"
 
 
+@pytest.mark.parametrize(("succeeds_on", "attempts", "status"), [(1, 1, 0), (3, 3, 0), (4, 3, 17)])
+def test_lab_pulls_gitea_before_the_demo(
+    tmp_path: Path, succeeds_on: int, attempts: int, status: int
+) -> None:
+    import yaml  # type: ignore[import-untyped]  # Installed with yamllint.
+
+    steps = yaml.safe_load(CI.read_text())["jobs"]["lab"]["steps"]
+    names = [step.get("name") for step in steps]
+    at = names.index("Pull the Gitea image")
+    assert names[at - 1 : at + 2] == ["Docker socket group", "Pull the Gitea image", "Lab demo"]
+    assert set(steps[at]) == set(steps[at + 1]) == {"name", "run"}
+    docker = tmp_path / "docker"
+    docker.write_text(
+        '#!/bin/sh\necho "$*" >> calls\n'
+        'read -r attempt < count\nattempt=$((attempt + 1))\necho "$attempt" > count\n'
+        '[ "$attempt" -eq "$SUCCEEDS_ON" ] || exit 17\n'
+    )
+    docker.chmod(0o755)
+    openssl = tmp_path / "openssl"
+    openssl.write_text("#!/bin/sh\necho synthetic\n")
+    openssl.chmod(0o755)
+    (tmp_path / "count").write_text("0\n")
+    result = subprocess.run(  # noqa: S603 - run the workflow step with only stand-ins on PATH
+        ["/bin/bash", "-e", "-c", steps[at]["run"]],
+        cwd=tmp_path,
+        env={"PATH": str(tmp_path), "SUCCEEDS_ON": str(succeeds_on)},
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=False,
+    )
+    assert result.returncode == status, result.stdout
+    command = "compose -f docker-compose.yml -f compose/docker-compose.lab.yml pull gitea"
+    assert (tmp_path / "calls").read_text().splitlines() == [command] * attempts
+    assert result.stdout.splitlines() == [
+        "::stop-commands::synthetic",
+        *(f"Gitea pull attempt {i} of 3" for i in range(1, attempts + 1)),
+        *(["::synthetic::"] if status == 0 else []),
+    ]
+
+
 @pytest.mark.parametrize(
     ("paths", "expected"),
     [

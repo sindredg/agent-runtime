@@ -423,6 +423,24 @@ jobs:
       # call compose directly read it from here.
       - name: Docker socket group
         run: echo "DOCKER_GID=$(stat -c %g /var/run/docker.sock)" >> "$GITHUB_ENV"
+      - name: Pull the Gitea image
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          for attempt in 1 2 3; do
+            echo "Gitea pull attempt $attempt of 3"
+            if docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml \
+              pull gitea; then
+              break
+            else
+              status=$?
+            fi
+            if [ "$attempt" -eq 3 ]; then
+              exit "$status"
+            fi
+          done
+          echo "::$token::"
       # Sets Gitea up in a container, stops a worker in the middle of a
       # create_issue call to it, and counts the issues in Gitea.
       - name: Lab demo
