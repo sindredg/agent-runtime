@@ -80,8 +80,8 @@ pull request that changes more than `docs/` and on each push to `main`, with
 ## Runs with a mechanism switched off
 
 Each switch is a change to the source, built into the stack its tests use for one run, then restored.
-The two chaos switches with a random-kill test ran 20 kills.
-The latest run of the whole list is on [Switched-off runs](switched-off.md).
+At `f712da4`, both random-kill checks used 20 runs each.
+[Switched-off runs](switched-off.md) lists outcomes by revision.
 
 The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran
