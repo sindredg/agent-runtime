@@ -8,8 +8,10 @@ import asyncio
 import contextlib
 import json
 import tracemalloc
+from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from starlette.types import Message
@@ -377,3 +379,155 @@ def test_a_body_in_small_pieces_is_held_once() -> None:
     finally:
         tracemalloc.stop()
     assert held[0] - start < 1.25 * size
+
+
+def test_aggregate_budget_survives_until_handler_returns() -> None:
+    async def exercise() -> None:
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(scope: Any, receive: Any, send: Any) -> None:
+            body = (await receive())["body"]
+            if body == b"abc":
+                entered.set()
+                await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        app = BodyLimit(handler, limit=4, budget=4)
+
+        async def request(*chunks: bytes) -> int:
+            messages = iter(enumerate(chunks))
+
+            async def receive() -> Message:
+                index, chunk = next(messages)
+                return {"type": "http.request", "body": chunk, "more_body": index + 1 < len(chunks)}
+
+            sent: list[Message] = []
+
+            async def send(message: Message) -> None:
+                sent.append(message)
+
+            await app({"type": "http", "headers": []}, receive, send)
+            return int(sent[0]["status"])
+
+        first = asyncio.create_task(request(b"abc"))
+        await entered.wait()
+        assert await request(b"x") == 200
+        assert await request(b"x", b"y") == 503
+        assert await request(b"") == 200
+        release.set()
+        assert await first == 200
+        assert await request(b"x") == 200
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+@pytest.mark.parametrize("exit_path", ["disconnect", "timeout", "cancel", "handler", "overflow"])
+def test_aggregate_budget_returns_after_early_exit(exit_path: str) -> None:
+    async def exercise() -> None:
+        started = asyncio.Event()
+        sent = []
+        waiting = asyncio.Event()
+
+        async def receive() -> Message:
+            started.set()
+            if exit_path in {"timeout", "cancel"}:
+                await waiting.wait()
+            if exit_path == "disconnect":
+                return {"type": "http.disconnect"}
+            return {"type": "http.request", "body": b"xxx" if exit_path == "overflow" else b"x"}
+
+        async def handler(scope: Any, receive: Any, send: Any) -> None:
+            raise ValueError("handler failed")
+
+        async def send(message: Message) -> None:
+            sent.append(message)
+
+        seconds = 0 if exit_path == "timeout" else 30
+        app = BodyLimit(handler, limit=2, budget=2, seconds=seconds)
+        scope = {"type": "http", "headers": [(b"content-length", b"2")]}
+        task = asyncio.create_task(app(scope, receive, send))
+        await started.wait()
+        if exit_path == "cancel":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif exit_path == "handler":
+            with pytest.raises(ValueError, match="handler failed"):
+                await task
+        else:
+            await task
+        assert app.remaining == 2
+        if exit_path in {"timeout", "overflow"}:
+            assert sent[0]["status"] == {"timeout": 408, "overflow": 413}[exit_path]
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+def test_declared_capacity_reserved_before_receiving() -> None:
+    async def exercise() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        app = BodyLimit(Inner(), limit=4, budget=4)
+        statuses = []
+
+        async def incoming() -> Message:
+            started.set()
+            await release.wait()
+            return {"type": "http.request", "body": b"abcd"}
+
+        async def unread() -> Message:
+            pytest.fail("a declared body past the remaining budget must be refused unread")
+
+        async def send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                statuses.append(message)
+
+        def scope(size: bytes) -> Any:
+            return {"type": "http", "headers": [(b"content-length", size)]}
+
+        first = asyncio.create_task(app(scope(b"4"), incoming, send))
+        await started.wait()
+        await app(scope(b"1"), unread, send)
+        assert statuses[0]["status"] == 503
+        assert (b"connection", b"close") in statuses[0]["headers"]
+        release.set()
+        await first
+        assert statuses[1]["status"] == 200
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+def test_bodyless_health_check_at_the_default_body_budget() -> None:
+    async def exercise() -> None:
+        app = create_app(CONFIG)
+        transport = httpx2.ASGITransport(app=app)
+
+        async def upload(entered: asyncio.Event) -> AsyncIterator[bytes]:
+            entered.set()
+            await asyncio.Event().wait()
+            yield b""
+
+        async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            # Reserving the full budget twice also checks recovery after cancellation.
+            for _ in range(2):
+                entered = asyncio.Event()
+
+                held = asyncio.create_task(
+                    client.post(
+                        "/jobs",
+                        headers={"Content-Length": str(72 * 1024 * 1024)},
+                        content=upload(entered),
+                    )
+                )
+                try:
+                    await entered.wait()
+                    assert (await client.get("/healthz")).status_code == 200
+                    extra = await client.post("/jobs", content=b"x")
+                    assert (extra.status_code, extra.headers.get("connection")) == (503, "close")
+                finally:
+                    held.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await held
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))

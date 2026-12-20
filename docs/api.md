@@ -95,6 +95,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
+| 503 | The request would exceed the shared 72 MiB body budget. The connection closes. |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
@@ -111,6 +112,10 @@ steps. It takes the list's parameters and loads again every 5 s.
   error, and a text over 1000 characters keeps its start and end.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
+
+The API closes connections past `MAX_CONNECTIONS` (128). Its event loop closes unfinished
+headers after `HEADER_SECONDS` (10 s) from accept or, on reuse, from the first byte
+once the prior request finishes. Body capacity stays held through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
 
 ## The event stream
 
@@ -140,7 +145,6 @@ sequenceDiagram
   is sent as a step and is not a new stop.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given.
-- The API polls the database for new steps. Nothing is pushed.
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
   next gets 429. Each poll takes one of the API's 15 database connections (5
   kept, 10 on demand). The limit can be at most 10, so 5 stay for the other routes.
