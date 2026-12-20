@@ -236,7 +236,8 @@ def _preview(text: str) -> str:
 
 def _detail(kind: str, payload: dict[str, Any]) -> str:
     if kind == "model_request":
-        return f"model={_preview(str(payload['model']))} messages={payload['messages']}"
+        messages = _preview(str(payload["messages"]))
+        return f"model={_preview(str(payload['model']))} messages={messages}"
     if kind in ("model_response", "summary"):
         usage = payload["usage"]
         text = " ".join(b["text"] for b in payload["content"] if b.get("type") == "text")
@@ -291,7 +292,8 @@ def format_step(step: dict[str, Any]) -> str:
         detail = _detail(kind, payload)
     except LookupError, TypeError, AttributeError:
         detail = _preview(json.dumps(_without_explanation(payload)))
-    return f"{step['seq']:>4}  {kind:<14}  {detail}".rstrip()
+    seq = _preview(str(step["seq"]))
+    return f"{seq:>4}  {_preview(str(kind)):<14}  {detail}".rstrip()
 
 
 def _check(response: httpx2.Response) -> httpx2.Response:
@@ -444,7 +446,7 @@ def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: Te
     the stream did not show one, it is read from the job's steps.
     """
     job = _job(client, job_id)
-    line = f"{status}  tokens_used={job['tokens_used']}"
+    line = f"{_preview(status)}  tokens_used={_preview(str(job['tokens_used']))}"
     if job["error"]:
         line += f"  error={_preview(job['error'])}"
     print(line, file=out)

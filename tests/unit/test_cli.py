@@ -1226,3 +1226,28 @@ def test_a_claude_code_job_without_a_result_says_so(steps: list[dict[str, Any]])
     api.steps = steps
     code, out, err = run("answer", JOB_ID, api=api)
     assert (code, out, err) == (2, "", "runtime: the job's log has no result of the coding agent\n")
+
+
+@pytest.mark.parametrize("field", ["seq", "kind", "messages", "status", "tokens_used"])
+def test_follow_fields_are_printed_as_short_single_lines(field: str) -> None:
+    value = "a\x07" + "b" * cli.PREVIEW
+    expected = "a?" + "b" * (cli.PREVIEW - 5) + "..."
+    final = job("succeeded")
+    event = step(1, "model_request", {"model": "m", "messages": 1})
+    end = "succeeded"
+    if field == "status":
+        end = value
+    elif field == "tokens_used":
+        final[field] = value
+    elif field == "messages":
+        event["payload"][field] = value
+    else:
+        event[field] = value
+    if field in ("status", "tokens_used"):
+        api = StubApi(final=final, end=end)
+        code, out, err = run("logs", JOB_ID, "--follow", api=api)
+        assert (code, err) == (int(field == "status"), "")
+    else:
+        out = format_step(event)
+    assert expected in out
+    assert value not in out
