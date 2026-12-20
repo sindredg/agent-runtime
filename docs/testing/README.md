@@ -52,6 +52,14 @@ flowchart LR
 - A workflow step that runs tests or the stack, or prints service logs or results, stops workflow
   commands while it runs. Printers of stored text also escape command markers.
 
+## Worker kill tests in CI
+
+[![Random kills and the other worker tests run on separate fake stacks. Both must pass.](../diagrams/ci-kills.svg)](../diagrams/ci-kills.svg)
+
+For `claude_code` jobs, one runner measures the kill window and runs all random kills.
+The other runs the failpoint and paused-worker tests. Each uploads its own failure logs.
+Locally, `make claude-code-kills` runs both groups together.
+
 ## Records a test trusts
 
 A test that checks what happened outside a job does not read the job's own step log. It reads:
