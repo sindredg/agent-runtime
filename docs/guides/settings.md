@@ -23,7 +23,7 @@ flowchart LR
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_URL` | required | `postgresql://` URL without `sslmode`, also read by `api` and `migrate`. Names the [app role](../runtime/database-roles.md) for `api` and `worker`. |
+| `DATABASE_URL` | required | `postgresql://` URL without `sslmode`, also read by `api` and `migrate`. Names the [app role](../components/database-roles.md) for `api` and `worker`. |
 | `ANTHROPIC_BASE_URL` | the Claude API | Which provider to call: http or https, no login, query or fragment. The stack sets the fake provider. |
 | `ANTHROPIC_API_KEY` | required | The provider key, never in a `claude_code` container. The fake accepts any value. |
 | `MODEL` | required | Model for jobs that name none. With the fake provider, a scenario name. |
@@ -108,7 +108,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 - Measured needs: [the limits](../claude-code/claude-code-image.md#the-limits). The workspace limits are the sandbox's, raised: [its size](../claude-code/claude-code-workspace.md#its-size).
 - The worker finds its own container by its hostname: give it no hostname that names another container.
 - A worker whose kinds include `claude_code` does not start on a database below migration 0014.
-  Neither it nor the API starts below 0013 ([the start check](../runtime/database-roles.md#the-start-check)).
+  Neither it nor the API starts below 0013 ([the start check](../components/database-roles.md#the-start-check)).
 
 ## API, CLI and the fakes
 
@@ -118,7 +118,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | `DEFAULT_TIMEOUT_SECONDS` | api | 3600 | For a submission without `timeout_seconds`. At most a week, as a submission's. |
 | `API_HOST`, `API_PORT` | api | `127.0.0.1`, `8000` | Where the API listens |
 | `API_ALLOWED_HOSTS` | api | `localhost,127.0.0.1` | The names a request may use in `Host`. No ports, no wildcards, no IPv6. |
-| `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](../runtime/api.md#the-event-stream) open at once, at most 10. The next gets 429; a larger value, or `WEB_CONCURRENCY` above 1, stops the API. |
+| `API_MAX_EVENT_STREAMS` | api | 10 | [Event streams](../components/api.md#the-event-stream) open at once, at most 10. The next gets 429; a larger value, or `WEB_CONCURRENCY` above 1, stops the API. |
 | `APP_DATABASE_PASSWORD` | migrate | required; the stack sets `runtime-app-dev` | Sets the login of `runtime_app`, the role of the API and the worker. In the stack's URLs too, so URL-safe characters only. |
 | `RUNTIME_API_URL` | CLI | `http://127.0.0.1:8000` | Where the CLI finds the API |
 | `RUNTIME_DATABASE_URL` | `runtime verify` | the stack's `runtime_app` on `127.0.0.1:5432` | The database whose step log it checks. The app role is enough. |
@@ -141,7 +141,7 @@ there the issue path holds `write:repository` too. `tests/lab` reads `LAB_GITEA_
 | `SWITCHED_OFF_PROVIDER` | `fake` | `claude` lets an entry of the Claude API start. Every job then costs money. |
 | `SWITCHED_OFF_MODEL` | the entry's | The model of a run on the Claude API. One the entry names, or the run does not start. |
 
-Read by the [kill runs](../testing/kill-runs.md) and the [switched-off runs](../testing/testing.md#must-fail-runs),
+Read by the [kill runs](../testing/kill-runs.md) and the [switched-off runs](../testing/README.md#must-fail-runs),
 not by a service. The switches for failure tests are on [their own page](../testing/failure-switches.md).
 
 - A switched-off run on the kills stack sets the `KILLS_*` ones from its entry; on the Claude API it also passes on the key, and the seed to the long-job entry.

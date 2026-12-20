@@ -103,12 +103,12 @@ The other switches are on [Failure switches](failure-switches.md).
 ## Not covered
 
 The suite does not time a halt. A summary call is halted like any model
-call, and ends the same way when the lease is lost ([Halt](../runtime/halt.md#a-lost-lease)).
+call, and ends the same way when the lease is lost ([Halt](../components/halt.md#a-lost-lease)).
 
 ## Runs that have to fail
 
 Five entries of `scripts/switched_off.py` each switch one mechanism of this suite off on
-the long stack ([Testing](testing.md#must-fail-runs)). Each has a recorded
+the long stack ([Testing](README.md#must-fail-runs)). Each has a recorded
 run from `main` ([switched-off runs](../results/switched-off.md#the-entries)).
 
 | Entry | Switched off | The test has to fail on |

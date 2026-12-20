@@ -35,7 +35,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 - A spec with `scope`, `system`, `needs_approval`, a `model` that starts with
   `-`, or a file under `.home` or `.runtime` fails before step 1. The API
   refuses such a spec too.
-- The fields of both steps are in [Jobs and steps](../runtime/data-model.md#step-kinds).
+- The fields of both steps are in [Jobs and steps](../components/data-model.md#step-kinds).
 
 ## The command
 
@@ -128,7 +128,7 @@ goes into a step cut to 1000 characters.
 
 Docker unreachable, a timeout or a 5xx drops the job: no `container_ended` and no
 outcome is written, and the lease runs out. The next claim is a takeover, and the sixth
-takeover fails the job with the [takeover limit](../runtime/durability.md#takeover-limit). Older
+takeover fails the job with the [takeover limit](../components/durability.md#takeover-limit). Older
 containers that cannot be removed drop the job the same way.
 
 ## Limits

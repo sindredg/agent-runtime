@@ -1,7 +1,7 @@
 # Failure switches
 
 These exist for the failure suites and the runtime tools' failover test, and do nothing unless switched on.
-The suites are on [Testing](testing.md).
+The suites are on [Testing](README.md).
 
 ## How a kill run works
 
@@ -20,7 +20,7 @@ sequenceDiagram
 ```
 
 What happened outside a job is read from records other than the job's step
-log. See [Testing](testing.md#records-a-test-trusts).
+log. See [Testing](README.md#records-a-test-trusts).
 
 ## The switches
 

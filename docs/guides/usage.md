@@ -1,6 +1,6 @@
 # Running jobs
 
-The CLI sends your job file to the [runtime API](../runtime/api.md) and prints the
+The CLI sends your job file to the [runtime API](../components/api.md) and prints the
 job ID. Add `--follow` to read saved steps as the job runs.
 Start the stack with the [quickstart](../../README.md#quickstart).
 
@@ -36,7 +36,7 @@ flowchart LR
 | `runtime approve <job id> <question>` | Lets the call a question asks about run once |
 | `runtime deny <job id> <question>` | Refuses that call. The model gets an error result and the job goes on. |
 | `runtime cancel <job id>` | Cancels the job |
-| `runtime verify <job id>... \| --all` | Checks the [hash chain](../runtime/step-log-chain.md) of the jobs' steps. Reads the database, not the API. |
+| `runtime verify <job id>... \| --all` | Checks the [hash chain](../components/step-log-chain.md) of the jobs' steps. Reads the database, not the API. |
 
 Run them as `uv run runtime ...`. `RUNTIME_API_URL` says where the API is,
 `RUNTIME_DATABASE_URL` where `verify` finds the database.
@@ -85,7 +85,7 @@ To refuse it:        uv run runtime deny 01a1dc46-ae79-75d6-9dd9-070e7dc3e400 7
 - A job nobody answers is failed at its deadline.
 - `runtime list --status needs_approval` shows the jobs that wait, one page
   at a time, with their question. So does
-  <http://127.0.0.1:8000/?status=needs_approval>, the [status page](../runtime/api.md#status-page).
+  <http://127.0.0.1:8000/?status=needs_approval>, the [status page](../components/api.md#status-page).
 - With `NOTIFY_URL` set, the question is also posted there
   ([Approval](approval.md#ask-answer-run)).
 
@@ -96,7 +96,7 @@ listed here is refused.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `agent`, the default, or `claude_code`. See [API](../runtime/api.md#refusals). |
+| `kind` | `agent`, the default, or `claude_code`. See [API](../components/api.md#refusals). |
 | `prompt` | The first user message. Not empty. |
 | `system` | System prompt. Not empty if given. |
 | `model` | Model id, by default the worker's `MODEL`. With the fake provider it names a scenario. |
@@ -114,7 +114,7 @@ listed here is refused.
 - `needs_approval` adds to the tools whose own definition asks. See
   [Approval](approval.md#which-calls-are-asked-about).
 - `token_budget` and the deadline are enforced as described in
-  [Cancel, deadline and budget](../runtime/halt.md).
+  [Cancel, deadline and budget](../components/halt.md).
 
 ## Tools
 

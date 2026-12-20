@@ -1,8 +1,8 @@
 # Documentation
 
-[Run a job](guides/usage.md) · [API](runtime/api.md) · [Results](results/README.md)
+[Run a job](guides/usage.md) · [API](components/api.md) · [Results](results/README.md)
 
-![Job components](diagrams/job-components.svg)
+![The CLI sends a job to the API. Postgres stores it, and a worker calls the model and runs tools in the sandbox.](diagrams/job-components.svg)
 
 [Architecture](architecture.md) · [Known limits](limits.md) · [Architecture decisions](adr/README.md)
 
@@ -15,19 +15,19 @@
 - [The Claude API](guides/claude-api.md)
 - [Lab demo](guides/lab-demo.md)
 
-## Runtime
+## Components
 
-- [API](runtime/api.md)
-- [Job statuses](runtime/job-statuses.md)
-- [Agent loop](runtime/agent-loop.md)
-- [Jobs and steps](runtime/data-model.md)
-- [Database roles](runtime/database-roles.md)
-- [Durability](runtime/durability.md)
-- [Backoff](runtime/backoff.md)
-- [Cancel, deadline and budget](runtime/halt.md)
-- [Model provider](runtime/model-provider.md)
-- [The step log's hash chain](runtime/step-log-chain.md)
-- [Job workspace](runtime/workspace.md)
+- [API](components/api.md)
+- [Job statuses](components/job-statuses.md)
+- [Agent loop](components/agent-loop.md)
+- [Jobs and steps](components/data-model.md)
+- [Database roles](components/database-roles.md)
+- [Durability](components/durability.md)
+- [Backoff](components/backoff.md)
+- [Cancel, deadline and budget](components/halt.md)
+- [Model provider](components/model-provider.md)
+- [The step log's hash chain](components/step-log-chain.md)
+- [Job workspace](components/workspace.md)
 
 ## Tools
 
@@ -48,7 +48,7 @@
 
 ## Testing
 
-- [Testing](testing/testing.md)
+- [Testing](testing/README.md)
 - [The contract test](testing/contract-test.md)
 - [Failure switches](testing/failure-switches.md)
 - [Kill runs](testing/kill-runs.md)

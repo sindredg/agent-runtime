@@ -3,7 +3,7 @@
 The evidence for the durability guarantees and the step log, from the run at
 `e2e5e97`. Its conditions are on the [Results](README.md) page. Outcomes with
 a mechanism off are from `1f57ee4`, unless a line names another commit. The
-mechanisms are in [Durability](../runtime/durability.md) and [Hash chain](../runtime/step-log-chain.md).
+mechanisms are in [Durability](../components/durability.md) and [Hash chain](../components/step-log-chain.md).
 
 ```mermaid
 pie showData title 200 kill runs, by what the kill hit
@@ -109,7 +109,7 @@ the cap instead, and names the assertion it must fail on.
 
 ## The step log cannot be changed without detection
 
-Tested, with [stated limits](../runtime/step-log-chain.md#what-it-does-not-catch). Integration suite:
+Tested, with [stated limits](../components/step-log-chain.md#what-it-does-not-catch). Integration suite:
 `test_step_log_chain.py`, `test_verify_command.py`, `test_roles.py`.
 
 - The app role is refused UPDATE, DELETE and TRUNCATE on steps, and

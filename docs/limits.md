@@ -42,7 +42,7 @@ workspace for the cleanup of final jobs.
   outside the job. The cap is a constant. Postgres out of reach across two renewals
   in a row, as little as one heartbeat, costs each running job one takeover and the
   call or command in flight ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
-- Workers share no limit on provider calls ([Backoff](runtime/backoff.md#limits)).
+- Workers share no limit on provider calls ([Backoff](components/backoff.md#limits)).
 - The runtime calls Claude models only, through one provider client. The step
   log stores Anthropic's message shapes, so a second provider needs a new step format.
 - A response cut off at `max_tokens`, or a refusal, fails the job. It is not continued.
@@ -79,9 +79,9 @@ What a tool container can reach or leave: [Tools and sandbox](tools/tool-executi
 
 ## Halt and budget
 
-- `token_budget` is not a hard bound ([Token budget](runtime/halt.md#token-budget)). A job can be
+- `token_budget` is not a hard bound ([Token budget](components/halt.md#token-budget)). A job can be
   taken over 5 times, and can make up to 37 failed calls to a provider that errors
-  ([Backoff](runtime/backoff.md#the-caps)). A [restore](guides/backup.md#limits) forgets the tokens
+  ([Backoff](components/backoff.md#the-caps)). A [restore](guides/backup.md#limits) forgets the tokens
   spent and the cancels made after its backup.
 - A response whose step was refused is not counted when the count itself is refused,
   when the failure is refused too, when its usage cannot be read, or in a
@@ -91,7 +91,7 @@ What a tool container can reach or leave: [Tools and sandbox](tools/tool-executi
   cache reads or other names a provider reports. The runtime asks for no cache.
 - A worker with more tools than the one before it relies on the 1024
   allowance to cover the difference in tool definitions.
-- The [repeat stop](runtime/halt.md#a-job-that-repeats-itself) misses some loops, and
+- The [repeat stop](components/halt.md#a-job-that-repeats-itself) misses some loops, and
   stops a poll that sees the same answer 5 times ([ADR 0031](adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md#consequences)).
 - A halt waits for container removals and the fenced write that ends the job.
   A slow Docker daemon can push a cancel or a deadline past 5 s.
@@ -115,12 +115,12 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
 - Postgres is published on `127.0.0.1` with default passwords for both roles. A
   local process can write jobs and steps directly, past the fence and the gate.
   The owner can rewrite the log, and the start check trusts the database's
-  administrator ([what the roles do not protect](runtime/database-roles.md#what-this-does-not-protect)).
+  administrator ([what the roles do not protect](components/database-roles.md#what-this-does-not-protect)).
 - Anyone who reaches the API can list every job, also on the status page, with its
   error and open question's reason, both text a target can write. A listed id gives
   the job's spec and every step.
-- One client can hold every [event stream](runtime/api.md#the-event-stream) place by not reading.
-  The [HTTP limits](runtime/api.md#refusals) also count connections and body bytes per
+- One client can hold every [event stream](components/api.md#the-event-stream) place by not reading.
+  The [HTTP limits](components/api.md#refusals) also count connections and body bytes per
   process. Parsed values use additional memory. The API starts one process.
 
 ## Images

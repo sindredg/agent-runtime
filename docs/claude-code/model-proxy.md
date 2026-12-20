@@ -1,7 +1,7 @@
 # The model proxy
 
-The proxy runs inside the [worker](../runtime/durability.md). For `claude_code` jobs it checks each
-request, reserves tokens and uses the worker's key to call the [model provider](../runtime/model-provider.md).
+The proxy runs inside the [worker](../components/durability.md). For `claude_code` jobs it checks each
+request, reserves tokens and uses the worker's key to call the [model provider](../components/model-provider.md).
 The container gets a temporary claim token. See [model_proxy.py](../../src/runtime/worker/model_proxy.py)
 and [ADR 0048](../adr/0048-serve-a-claude-code-jobs-model-calls-from-its-worker.md).
 

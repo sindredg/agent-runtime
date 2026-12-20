@@ -38,7 +38,7 @@ flowchart LR
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
-  migrates the test databases ([Database roles](../runtime/database-roles.md)).
+  migrates the test databases ([Database roles](../components/database-roles.md)).
 - They stop before the first test unless every worker is on the fake provider ([The Claude API](../guides/claude-api.md)).
   The kill runs stop unless every worker is on the provider they were started for.
 - The chaos stack, and the switches that end a worker or slow a fake on purpose: [Failure switches](failure-switches.md).
@@ -100,7 +100,7 @@ The names come from `main`'s list, and no job of that start holds a secret.
 - A request over the scenario's `context_window` gets 400 before any turn is picked.
 - A turn's `cache_read_tokens` and `cache_creation_tokens` (default 0) are reported and taken off `input_tokens`. A request whose turn has more than its input estimate gets 400.
 - `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
-  ([Backoff](../runtime/backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
+  ([Backoff](../components/backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
 - The fake tracker stores up to 100,000 issues in memory and never merges
   two. `FAKE_TRACKER_FIRST_ISSUE` sets its first number ([Settings](../guides/settings.md#api-cli-and-the-fakes)).
 

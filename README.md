@@ -12,21 +12,21 @@ and the shared workspace keeps the files.
 
 | Component | Role |
 |---|---|
-| [Job](docs/runtime/job-statuses.md) | A task with a prompt, optional files, a token budget and a deadline. |
+| [Job](docs/components/job-statuses.md) | A task with a prompt, optional files, a token budget and a deadline. |
 | [CLI](docs/guides/usage.md) | Submits jobs, follows progress and sends approval decisions to the API. |
-| [Runtime API](docs/runtime/api.md) | Queues jobs in Postgres, streams events and handles approvals and cancellations. |
-| [Postgres](docs/runtime/data-model.md) | Stores the queue, job status, leases and step log. |
-| [Worker](docs/runtime/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
-| [Agent loop](docs/runtime/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
-| [Model provider](docs/runtime/model-provider.md) | Answers model requests from the worker, using scripted replies by default. |
+| [Runtime API](docs/components/api.md) | Queues jobs in Postgres, streams events and handles approvals and cancellations. |
+| [Postgres](docs/components/data-model.md) | Stores the queue, job status, leases and step log. |
+| [Worker](docs/components/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
+| [Agent loop](docs/components/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
+| [Model provider](docs/components/model-provider.md) | Answers model requests from the worker, using scripted replies by default. |
 | [Model proxy](docs/claude-code/model-proxy.md) | Runs in the worker and forwards Claude Code requests with the worker's credentials. |
 | [Tools and sandbox](docs/tools/tool-execution.md) | Determine which actions run in the worker and which run in Docker. |
-| [Workspace](docs/runtime/workspace.md) | Preserves files and any saved Claude Code session between claims. |
+| [Workspace](docs/components/workspace.md) | Preserves files and any saved Claude Code session between claims. |
 
 The job kind determines who runs the loop. The default `agent` uses Python
 in the worker. [`claude_code`](docs/claude-code/claude-code-jobs.md) runs Claude Code
 in a container.
-In both cases the **worker** [contacts the model provider](docs/runtime/model-provider.md).
+In both cases the **worker** [contacts the model provider](docs/components/model-provider.md).
 
 ## Quickstart
 
@@ -42,7 +42,7 @@ uv run runtime submit examples/hello.json --follow
 
 The [example](examples/hello.json) reads `hello.txt`. Look for
 `Hello from the workspace.` in the tool result and `succeeded` at the end.
-[Walk through the six recorded steps](docs/runtime/agent-loop.md#follow-the-quickstart).
+[Walk through the six recorded steps](docs/components/agent-loop.md#follow-the-quickstart).
 Run `make down` to stop the stack and keep the data.
 
 **Keep the API on localhost.** It [has no authentication](docs/limits.md#api).
@@ -90,7 +90,7 @@ Runs by commit · [Most suites at `e2e5e97`](docs/results/README.md#the-run) · 
 | Tool output | [100 MB truncated to 64 KiB](docs/results/controls.md#bad-tool-output) | None |
 | Repeated tool calls | [Stopped at the fifth identical result](docs/results/controls.md#a-job-that-repeats-itself) | None |
 | Rate limiting | [One job waited out 60 seconds of HTTP 429 responses](docs/results/controls.md#a-busy-provider-slows-a-job) without a shared rate limit across workers. | None |
-| Step log integrity | [484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/runtime/step-log-chain.md#what-it-does-not-catch) | None |
+| Step log integrity | [484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/components/step-log-chain.md#what-it-does-not-catch) | None |
 | Context summaries | [Same requests after 12 planned kills](docs/results/long-job.md) | [Sonnet passed the control, Haiku missed two violations](docs/results/long-job-real-model.md) |
 | Approval notifications | [Every question arrived in three tests of 20 jobs each](docs/results/notify.md) | None |
 | Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | None |
@@ -117,7 +117,7 @@ every run produced duplicates in five of five jobs, on the fake provider and on 
 |---|---|
 | `make up-claude` | Start the stack with the worker using the paid Claude API |
 | `make logs` | Follow service logs |
-| `make test` | Run unit tests ([Testing](docs/testing/testing.md)) |
+| `make test` | Run unit tests ([Testing](docs/testing/README.md)) |
 | `make backup` | Back up Postgres to `backups/` ([Backup and restore](docs/guides/backup.md)) |
 | `make restore BACKUP=<file>` | Restore a backup into an empty database |
 | `make clean` | Delete the stack's volumes, including the lab's Gitea data |

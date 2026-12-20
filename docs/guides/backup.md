@@ -113,7 +113,7 @@ Restore, then `make up`. These steps were run once by hand; no test runs them ye
 ## A restore or a rolled-back log
 
 The chain cannot tell them apart: in a restored database every log ends
-earlier, and every head matches it ([what the chain does not catch](../runtime/step-log-chain.md#what-it-does-not-catch)).
+earlier, and every head matches it ([what the chain does not catch](../components/step-log-chain.md#what-it-does-not-catch)).
 The backup's time is in the file's name, outside the database: a restore has
 no step from after it. Nothing checks this, and a renamed file loses it.
 
@@ -141,7 +141,7 @@ no step from after it. Nothing checks this, and a renamed file loses it.
   waits for a lock stays in the container until it gets it, then ends. Checked by hand, not by a test.
 - The session check is one moment. A session that connects after it is not seen.
 - A `runtime_app` that exists keeps its attributes: the restore checks its
-  name only ([what the roles do not protect](../runtime/database-roles.md#what-this-does-not-protect)).
+  name only ([what the roles do not protect](../components/database-roles.md#what-this-does-not-protect)).
 - A `runtime_app` created by a restore that then fails stays, without a login.
 
 ## Tests

@@ -8,14 +8,14 @@
 
 | Component | Code | What it does |
 |---|---|---|
-| `api` | `src/runtime/api/` | Accepts jobs, serves jobs, steps and a read-only [status page](runtime/api.md#status-page), takes cancels and approval answers. Holds no state. |
+| `api` | `src/runtime/api/` | Accepts jobs, serves jobs, steps and a read-only [status page](components/api.md#status-page), takes cancels and approval answers. Holds no state. |
 | `worker` | `src/runtime/worker/` | Runs one job at a time under a lease; any worker can continue any job. Posts parked jobs' questions to `NOTIFY_URL`. |
 | `postgres` | `migrations/`, `src/runtime/store/` | Jobs, the step log and the queue. Runs under an init process. |
-| `migrate` | `migrations/`, `src/runtime/store/migrate.py` | Runs the migrations as the owner, sets the login of the [app role](runtime/database-roles.md), and exits. `api` and `worker` start after it. |
+| `migrate` | `migrations/`, `src/runtime/store/migrate.py` | Runs the migrations as the owner, sets the login of the [app role](components/database-roles.md), and exits. `api` and `worker` start after it. |
 | `fake-provider` | `services/fake_provider/` | Answers `POST /v1/messages` from scenario files and logs each request. |
 | `fake-tracker`, `fake-forge` | `services/fake_tracker/`, `services/fake_forge/` | A stand-in issue tracker, and a stand-in for Gitea's files and pull request API. Each records its operation ids. |
 | `fake-receiver` | `services/fake_receiver/` | A stand-in for the operator's receiver of questions. Logs each POST; can answer an error or hang. |
-| Host check | `packages/allowed_hosts/` | Shared by `api` and the fakes: a request must name the service in `Host` ([API](runtime/api.md)). |
+| Host check | `packages/allowed_hosts/` | Shared by `api` and the fakes: a request must name the service in `Host` ([API](components/api.md)). |
 | Access review generator | `packages/access_review/` | Builds a synthetic access-review job from a seed, with its two answer keys and a hash commitment ([Access review generator](testing/access-review.md)). |
 | `gitea` | `docker-compose.lab.yml` | A real issue tracker and forge for the [lab demo](guides/lab-demo.md). Not in `make up`. |
 | Provider client | `src/runtime/provider/` | The worker's one way to call a model: the official SDK behind a `Provider` interface. |
@@ -60,7 +60,7 @@ sequenceDiagram
 
 The loop ends when the model ends its turn, when a call needs a person, when
 the provider is busy or failed, when the worker is told to stop, when the job
-is halted, or when it [repeats one call](runtime/halt.md#a-job-that-repeats-itself)
+is halted, or when it [repeats one call](components/halt.md#a-job-that-repeats-itself)
 with the same result five times.
 
 With `SUMMARY_TRIGGER` set, a response at the trigger is followed by a summary
@@ -77,7 +77,7 @@ Rules of one turn:
   and a response with more fails the job ([ADR 0037](adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)).
 - A failed tool call is an error result for the model, and the job goes on.
 - A 429, a 529 or, up to a cap, an error that may pass makes
-  the job wait in `waiting` ([Backoff](runtime/backoff.md)). Any other failed model
+  the job wait in `waiting` ([Backoff](components/backoff.md)). Any other failed model
   call fails the job with an `error` step.
 
 ## Where a job's state lives
@@ -115,13 +115,13 @@ Only a tool call with an intent and no result needs more: see
 | Page | Covers |
 |---|---|
 | [Running jobs](guides/usage.md) | The examples, job files, the CLI |
-| [API](runtime/api.md) | Routes and the event stream |
-| [Job statuses](runtime/job-statuses.md) | The statuses a job moves through |
-| [Jobs and steps](runtime/data-model.md) | Who moves a job, tables, step kinds |
-| [Database roles](runtime/database-roles.md) | The owner, the app role, and the start check |
-| [Hash chain](runtime/step-log-chain.md) | How the step log is chained, and what a change runs into |
+| [API](components/api.md) | Routes and the event stream |
+| [Job statuses](components/job-statuses.md) | The statuses a job moves through |
+| [Jobs and steps](components/data-model.md) | Who moves a job, tables, step kinds |
+| [Database roles](components/database-roles.md) | The owner, the app role, and the start check |
+| [Hash chain](components/step-log-chain.md) | How the step log is chained, and what a change runs into |
 | [Backup and restore](guides/backup.md) | `make backup` and `make restore`: what a backup holds, a restore into an empty database, the limits |
-| [Durability](runtime/durability.md) | Claim, lease, fencing, takeover, graceful stop |
+| [Durability](components/durability.md) | Claim, lease, fencing, takeover, graceful stop |
 | [Interrupted tool calls](tools/interrupted-calls.md) | When a call runs again, and when a person is asked |
 | [Sandbox](tools/sandbox.md) | The container of a tool call and its time bounds |
 | [claude_code jobs](claude-code/claude-code-jobs.md) | A coding agent's container per claim, its network, its ends and its cleanup |
@@ -131,12 +131,12 @@ Only a tool call with an intent and no result needs more: see
 | [Skills](claude-code/skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
 | [Runtime tools](claude-code/runtime-tools.md) | A `claude_code` job's outside changes: the CLI, the route, the key, the same call after a takeover. [Forge tools](claude-code/forge-tools.md): push and pull request. |
 | [Scope](tools/scope.md) | What a tool can reach on the network |
-| [Cancel, deadline and budget](runtime/halt.md) | How a job is stopped and kept inside its limits |
-| [Backoff](runtime/backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
+| [Cancel, deadline and budget](components/halt.md) | How a job is stopped and kept inside its limits |
+| [Backoff](components/backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
 | [Approval](guides/approval.md) | Asking a person before a tool call runs |
 | [Settings](guides/settings.md) | Environment variables |
 | [The Claude API](guides/claude-api.md) | The stack and the runs on a real model |
-| [Testing](testing/testing.md) | Suites, failure switches, commands |
+| [Testing](testing/README.md) | Suites, failure switches, commands |
 | [The contract test](testing/contract-test.md) | The fake provider against the Claude API, both ways |
 | [Long job](testing/long-job.md) | One job longer than the context window, compared request by request with an uninterrupted run |
 | [Kill runs](testing/kill-runs.md) | Killed workers judged without a reference run, on the fake provider or a real model |
