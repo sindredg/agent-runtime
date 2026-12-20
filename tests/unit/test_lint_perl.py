@@ -44,3 +44,17 @@ def test_an_error_or_a_warning_fails_and_names_the_file(tmp_path: Path, text: st
     assert ran.returncode == 1
     assert str(bad) in ran.stderr
     assert str(good) not in ran.stderr
+
+
+def test_missing_perl_reports_once_and_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    monkeypatch.setenv("PATH", str(empty))
+    first, second = tmp_path / "first.pl", tmp_path / "second.pl"
+    for path in (first, second):
+        path.write_text("use strict;\n")
+    ran = lint(first, second)
+    assert ran.returncode != 0
+    assert ran.stderr.splitlines() == ["perl was not found on PATH"]
