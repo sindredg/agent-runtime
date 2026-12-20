@@ -14,6 +14,7 @@ import importlib.util
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -208,7 +209,7 @@ def test_the_stack_jobs_are_gated_and_skip_only_on_an_explicit_false() -> None:
     found = jobs()
     gated = {name for name, lines in found.items() if all(line in lines for line in GATE)}
     assert gated == GATED
-    assert set(found) == GATED | ALWAYS
+    assert set(found) == GATED | ALWAYS | {"integration-result"}
     # The jobs that always run have no condition and wait for no job.
     for name in ALWAYS:
         assert not any(line.startswith(("    needs:", "    if:")) for line in found[name]), name
@@ -226,6 +227,67 @@ def test_the_required_checks_keep_their_names() -> None:
         if line.startswith("    name: ")
     }
     assert names >= REQUIRED
+
+
+def test_the_integration_runners_cover_each_test_once(tmp_path: Path) -> None:
+    job = jobs()["integration"]
+    assert job[job.index("    strategy:") : job.index("    env:")] == [
+        "    strategy:",
+        "      fail-fast: false",
+        "      matrix:",
+        "        part: [limits-and-forge, remaining]",
+    ]
+    assert "          PART: ${{ matrix.part }}" in job
+    measured = job.index("      - name: The coding agent's measured limits")
+    assert job[measured + 1] == "        if: always() && matrix.part == 'remaining'"
+    assert not any("continue-on-error" in line for line in job)
+
+    # Give the workflow's own command a small suite, including a new test file.
+    suite = tmp_path / "tests/integration"
+    suite.mkdir(parents=True)
+    separate = ["test_claude_code_limits.py", "test_forge_tools.py"]
+    others = ["test_claude_code_image.py", "test_new.py"]
+    for name in separate + others:
+        (suite / name).write_text("def test_case(): pass\n")
+    script = step_run(job, "Integration tests")
+    for part, files in [("limits-and-forge", separate), ("remaining", others)]:
+        # Collect with the same pytest arguments, without syncing an environment.
+        collect = """
+uv() {
+    test "$1 $2 $3 $4" = "run --frozen pytest -v"
+    shift 4
+    "$PYTHON" -I -m pytest -q --collect-only "$@"
+}
+"""
+        done = subprocess.run(  # noqa: S603 - the workflow's own step on synthetic tests
+            ["bash", "-e", "-c", collect + script],  # noqa: S607
+            cwd=tmp_path,
+            env={"PATH": "/usr/bin:/bin", "PART": part, "PYTHON": sys.executable},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert done.returncode == 0, done.stdout
+        nodes = [line for line in done.stdout.splitlines() if line.startswith("tests/")]
+        assert sorted(nodes) == [f"tests/integration/{name}::test_case" for name in files]
+
+
+@pytest.mark.parametrize("result", ["success", "failure", "skipped", "cancelled", ""])
+def test_integration_requires_both_runners_unless_only_docs_changed(result: str) -> None:
+    job = jobs()["integration-result"]
+    assert "    name: Integration tests" in job
+    assert "    needs: [changes, integration]" in job
+    assert "    if: ${{ always() && needs.changes.outputs.code != 'false' }}" in job
+    assert "          RESULT: ${{ needs.integration.result }}" in job
+    assert not any(line.startswith("        if:") for line in job)
+    assert not any("continue-on-error" in line for line in job)
+    done = subprocess.run(  # noqa: S603 - the workflow's result check
+        ["bash", "-e", "-c", step_run(job, "Check both runners")],  # noqa: S607
+        env={"PATH": "/usr/bin:/bin", "RESULT": result},
+        capture_output=True,
+        timeout=10,
+    )
+    assert (done.returncode == 0) is (result == "success")
 
 
 def test_the_pin_check_runs_every_week_and_by_hand_never_on_a_change() -> None:
