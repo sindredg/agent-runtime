@@ -219,12 +219,30 @@ def test_peak_readings_are_paired_by_request() -> None:
         pair_peaks("1\n2\n5\n", "3\n4\n")
 
 
-def test_peak_inputs_match_size_and_key_offset() -> None:
-    key = b"sample"
-    files = api_peaks.request_body("files", key)
-    unknown = api_peaks.request_body("unknown", key)
-    assert json.loads(files) == {"prompt": "go", "files": {"sample": 1}}
-    assert json.loads(unknown) == {"prompt": "go", "sample": 1}
+def test_peak_inputs_match_size_and_key_offset(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = FastAPI()
+    uploads: list[list[bytes]] = []
+
+    @recorder.post("/jobs")
+    async def record(request: Request) -> None:
+        parts = [part async for part in request.stream() if part]
+        assert int(request.headers["content-length"]) == sum(map(len, parts))
+        uploads.append(parts)
+
+    assert api_peaks.KEY_BLOCKS * api_peaks.BLOCK_BYTES == 70 * 1024 * 1024
+    monkeypatch.setattr(api_peaks, "KEY_BLOCKS", 2)
+    for case in ("files", "unknown"):
+        asyncio.run(api_peaks.post(recorder, case))
+
+    for parts in uploads:
+        assert len(parts) == 4
+        assert parts[1] is parts[2]
+        assert parts[1] == b"k" * (64 * 1024)
+
+    key = b"k" * (2 * 64 * 1024)
+    files, unknown = (b"".join(parts) for parts in uploads)
+    assert json.loads(files) == {"prompt": "go", "files": {key.decode(): 1}}
+    assert json.loads(unknown) == {"prompt": "go", key.decode(): 1}
     assert len(files) == len(unknown)
     assert files.index(key) == unknown.index(key)
 

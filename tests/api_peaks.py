@@ -4,13 +4,17 @@ import asyncio
 import os
 import runpy
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from fastapi.testclient import TestClient
+    import httpx2
+    from fastapi import FastAPI
 
 STATUS = Path("/proc/self/status")
+BLOCK_BYTES = 64 * 1024
+KEY_BLOCKS = 70 * 1024 * 1024 // BLOCK_BYTES
 
 
 def peak_kib() -> int:
@@ -22,16 +26,37 @@ def peak_kib() -> int:
     return int(amount)
 
 
-def request_body(case: str, key: bytes) -> bytes:
+async def post(app: FastAPI, case: str) -> httpx2.Response:
+    import httpx2
+
     assert case in {"files", "unknown"}
     # Match lengths and key offsets with whitespace outside the JSON tokens.
     field = b'"files": {'
     opening = field if case == "files" else b" " * len(field)
     closing = b"}" if case == "files" else b" "
-    return b"".join((b'{"prompt": "go", ', opening, b'"', key, b'": 1', closing, b"}"))
+    prefix = b'{"prompt": "go", ' + opening + b'"'
+    suffix = b'": 1' + closing + b"}"
+    block = b"k" * BLOCK_BYTES
+
+    async def content() -> AsyncIterator[bytes]:
+        # The sender shares the API process. Never build a second full request here.
+        yield prefix
+        for _ in range(KEY_BLOCKS):
+            yield block
+        yield suffix
+
+    size = len(prefix) + KEY_BLOCKS * len(block) + len(suffix)
+    async with httpx2.AsyncClient(
+        transport=httpx2.ASGITransport(app=app), base_url="http://127.0.0.1:8000"
+    ) as client:
+        return await client.post(
+            "/jobs",
+            content=content(),
+            headers={"content-type": "application/json", "content-length": str(size)},
+        )
 
 
-def request(client: TestClient, case: str) -> None:
+def request(app: FastAPI, case: str) -> None:
     from unittest.mock import patch
 
     spawn = asyncio.create_subprocess_exec
@@ -43,9 +68,8 @@ def request(client: TestClient, case: str) -> None:
         kwargs["stderr"] = None
         return await spawn(python, isolated, no_bytecode, __file__, module, model, **kwargs)
 
-    body = request_body(case, b"k" * (70 * 1024 * 1024))
     with patch.object(asyncio, "create_subprocess_exec", measured):
-        response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
+        response = asyncio.run(post(app, case))
     assert response.status_code == 422, response.status_code
     (error,) = response.json()["detail"]
     assert error["loc"] == (["body", "files"] if case == "files" else ["body"])
@@ -53,8 +77,6 @@ def request(client: TestClient, case: str) -> None:
 
 
 def measure_pair() -> None:
-    from fastapi.testclient import TestClient
-
     from runtime.api.app import create_app
     from runtime.config import ApiConfig
 
@@ -66,13 +88,13 @@ def measure_pair() -> None:
         port=8000,
         allowed_hosts=("127.0.0.1",),
     )
-    client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
-    # This isolated launcher is single-threaded. Fork before starting the
-    # client so both requests inherit the same imports and no previous peak.
+    app = create_app(config)
+    # Fork from the same single-threaded app before starting either client.
+    # Neither API inherits a previous request or its peak.
     for case in ("files", "unknown"):
         pid = os.fork()
         if pid == 0:
-            request(client, case)
+            request(app, case)
             print(peak_kib())
             sys.exit(0)
         _, status = os.waitpid(pid, 0)
