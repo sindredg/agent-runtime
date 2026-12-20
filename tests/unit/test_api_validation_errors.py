@@ -21,8 +21,9 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 from pydantic.types import FailFast
 
-from runtime.api.app import CUT, MAX_ERROR_TEXT, MAX_ERRORS, create_app
+from runtime.api.app import create_app
 from runtime.api.models import Answer, JobSubmission, ValidationAnswer
+from runtime.api.parse_body import CUT, MAX_ERROR_TEXT, MAX_ERRORS
 from runtime.config import ApiConfig
 from runtime.scope import Target
 from runtime.unknown_keys import NAMED_KEYS, SHOWN_KEY
@@ -216,22 +217,56 @@ PEAK = textwrap.dedent(
     client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
     response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
     assert response.status_code == 422, response.status_code
-    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+          resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
     """
 )
 
 
-def peak_kib(body: str) -> int:
+def peak_kib(body: str) -> list[int]:
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", PEAK, body], capture_output=True, text=True, check=True
+        [sys.executable, "-I", "-c", PEAK, body], capture_output=True, text=True, check=True
     )
-    return int(done.stdout)
+    return [int(value) for value in done.stdout.split()]
+
+
+def check_peaks(files: list[int], unknown: list[int]) -> None:
+    """Compare the API and its reaped parser independently, in KiB."""
+    assert len(files) == len(unknown) == 2
+    for file_peak, unknown_peak in zip(files, unknown, strict=True):
+        assert file_peak > 0 and unknown_peak > 0
+        assert file_peak <= unknown_peak + 8 * 1024
 
 
 def test_a_files_key_of_70_mib_peaks_no_higher_than_an_unknown_key() -> None:
     """Neither error holds a copy of the key. Before, the files one held one more: 70 MiB."""
-    margin = 8 * 1024
-    assert peak_kib("files") <= peak_kib("unknown") + margin
+    check_peaks(peak_kib("files"), peak_kib("unknown"))
+
+
+def test_peak_comparison_accepts_the_exact_margin() -> None:
+    check_peaks([8193, 8194], [1, 2])
+
+
+@pytest.mark.parametrize(
+    ("files", "unknown"),
+    [
+        ([1], [1]),
+        ([1, 1, 1], [1, 1, 1]),
+        ([1, 1], [1]),
+        ([0, 1], [1, 1]),
+        ([1, 0], [1, 1]),
+        ([1, 1], [0, 1]),
+        ([1, 1], [1, 0]),
+        ([8194, 1], [1, 1]),
+        ([1, 8194], [1, 1]),
+    ],
+)
+def test_peak_comparison_rejects_missing_peaks_and_either_process_over_margin(
+    files: list[int],
+    unknown: list[int],
+) -> None:
+    with pytest.raises(AssertionError):
+        check_peaks(files, unknown)
 
 
 # A path at its longest in bytes, in names of at most 255 bytes, and a host at
