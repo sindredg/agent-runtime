@@ -195,6 +195,39 @@ def test_waiting_jobs_past_their_deadline_are_failed_and_no_others(database_url:
     assert statuses == {"parked": S.FAILED, "on_time": S.NEEDS_APPROVAL, "running": S.RUNNING}
 
 
+@pytest.mark.parametrize("claim", [False, True], ids=["approval", "claim"])
+def test_deadline_error_is_timed_after_the_check_in_an_older_transaction(
+    database_url: str, claim: bool
+) -> None:
+    async def body(engine: AsyncEngine) -> None:
+        async with engine.begin() as conn:
+            job = await new(conn)
+            if not claim:
+                await put(conn, job, status=S.NEEDS_APPROVAL.value)
+        async with engine.begin() as conn:
+            start = (await conn.execute(text("SELECT now()"))).scalar_one()
+            assert await fail_overdue(conn) == []
+            # Move the deadline inside this transaction without racing a timer.
+            deadline = await database_now(conn)
+            await put(conn, job, deadline=deadline)
+            before = await database_now(conn)
+            assert start < deadline <= before
+            ended: list[Job] = []
+            if claim:
+                assert await claim_job(conn, worker_id="w1", failed=ended) is None
+            else:
+                ended = await fail_overdue(conn)
+            after = await database_now(conn)
+            assert [(j.id, j.status, j.error) for j in ended] == [
+                (job.id, S.FAILED, DEADLINE_ERROR)
+            ]
+            (step,) = await read_steps(conn, job.id)
+            assert step.kind is StepKind.ERROR
+            assert before <= step.created_at <= after
+
+    with_engine(database_url, body)
+
+
 def test_one_pass_fails_at_most_a_batch_and_the_next_takes_the_rest(database_url: str) -> None:
     async def body(engine: AsyncEngine) -> tuple[int, int, int]:
         async with engine.begin() as conn:

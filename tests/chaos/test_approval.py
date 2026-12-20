@@ -265,7 +265,7 @@ def test_a_gated_job_nobody_answers_is_failed_at_its_deadline(chaos: Chaos) -> N
     failed_at = [at(s["created_at"]) for s in gated.steps if s["kind"] == "error"]
     assert len(failed_at) == 1
     late = (failed_at[0] - deadline).total_seconds()
-    print(f"\n{gated.summary()} failed {late:.2f} s after the deadline")
+    print(f"\n{gated.summary()} failed {late:.6f} s after the deadline")
     record(
         "G10 nobody answers",
         {
@@ -275,7 +275,7 @@ def test_a_gated_job_nobody_answers_is_failed_at_its_deadline(chaos: Chaos) -> N
             "lease_seconds": SHORT_LEASE,
             "timeout_seconds": timeout,
             "kills_sent_to_the_holder": int(killed),
-            "seconds_after_the_deadline": round(late, 3),
+            "seconds_after_the_deadline": late,
             "issues": sum(len(runs) for runs in gated.runs.values()),
         },
     )

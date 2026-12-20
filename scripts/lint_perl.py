@@ -29,7 +29,11 @@ def check(name: str) -> str | None:
 def main(arguments: list[str]) -> int:
     failed = False
     for name in arguments:
-        problem = check(name)
+        try:
+            problem = check(name)
+        except FileNotFoundError:
+            print("perl was not found on PATH", file=sys.stderr)
+            return 1
         if problem is not None:
             print(f"{name}: {problem}", file=sys.stderr)
             failed = True
