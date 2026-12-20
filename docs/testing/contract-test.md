@@ -64,11 +64,11 @@ Status: configured, not tested. No run with a key has included it.
   must a response with more than one `tool_use` block. A new entry fails the
   test until it is modelled in the fake or added here with a reason.
 
-Each run writes both raw exchanges and the API-only list to
-`.contract/<time>/`, which git ignores. The Results step of the Manual runs
-workflow prints `api-only.txt` only. The raw exchanges stay on the runner and
-are discarded with it. A failed assert names its check. Short tracebacks show the
-failing line and omit frame arguments. Exception messages still print verbatim.
+Reports go to the git-ignored `.contract/<time>/`. The Results step prints
+only `api-only.txt`. Both raw exchanges are discarded with the runner.
+
+Failed asserts name their checks. Short tracebacks show the failing line
+and omit frame arguments. Exception messages still print verbatim.
 
 Workflow tests pin the scripts from the contract invocation to job end. They
 check direct references to the suite across workflows. Commands hidden inside
