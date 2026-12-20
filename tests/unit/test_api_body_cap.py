@@ -386,16 +386,19 @@ def test_aggregate_budget_survives_until_handler_returns() -> None:
 
         async def handler(scope: Any, receive: Any, send: Any) -> None:
             body = (await receive())["body"]
-            if body == b"abcd":
+            if body == b"abc":
                 entered.set()
                 await release.wait()
             await send({"type": "http.response.start", "status": 200, "headers": []})
 
         app = BodyLimit(handler, limit=4, budget=4)
 
-        async def request(body: bytes) -> int:
+        async def request(*chunks: bytes) -> int:
+            messages = iter(enumerate(chunks))
+
             async def receive() -> Message:
-                return {"type": "http.request", "body": body}
+                index, chunk = next(messages)
+                return {"type": "http.request", "body": chunk, "more_body": index + 1 < len(chunks)}
 
             sent: list[Message] = []
 
@@ -405,15 +408,16 @@ def test_aggregate_budget_survives_until_handler_returns() -> None:
             await app({"type": "http", "headers": []}, receive, send)
             return int(sent[0]["status"])
 
-        first = asyncio.create_task(request(b"abcd"))
+        first = asyncio.create_task(request(b"abc"))
         await entered.wait()
-        assert await request(b"x") == 503
+        assert await request(b"x") == 200
+        assert await request(b"x", b"y") == 503
         assert await request(b"") == 200
         release.set()
         assert await first == 200
         assert await request(b"x") == 200
 
-    asyncio.run(exercise())
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
 
 
 @pytest.mark.parametrize("exit_path", ["disconnect", "timeout", "cancel", "handler", "overflow"])
@@ -455,7 +459,7 @@ def test_aggregate_budget_returns_after_early_exit(exit_path: str) -> None:
         if exit_path in {"timeout", "overflow"}:
             assert sent[0]["status"] == {"timeout": 408, "overflow": 413}[exit_path]
 
-    asyncio.run(exercise())
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
 
 
 def test_declared_capacity_reserved_before_receiving() -> None:
@@ -489,4 +493,4 @@ def test_declared_capacity_reserved_before_receiving() -> None:
         await first
         assert statuses[1]["status"] == 200
 
-    asyncio.run(exercise())
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))

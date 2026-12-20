@@ -32,6 +32,8 @@ def test_entry_point_installs_protocol(monkeypatch: pytest.MonkeyPatch) -> None:
     entry.main()
     assert settings["http"] is APIConnection
     assert settings["ws"] == "none"
+    assert connections.MAX_CONNECTIONS == 128
+    assert connections.HEADER_SECONDS == 10
 
 
 def test_uvicorn_admission_and_deadlines(monkeypatch: pytest.MonkeyPatch) -> None:
