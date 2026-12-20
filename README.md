@@ -8,7 +8,12 @@ and the shared workspace keeps the files.
 
 ## How it works
 
-![After the CLI submits a job through the API, a worker claims it from Postgres and uses the workspace and model provider to run the Python agent loop or Claude Code.](docs/diagrams/runtime-overview.svg)
+![The CLI submits a job through the API. A worker claims it from Postgres, starts Docker containers and calls the model provider directly or through its proxy.](docs/diagrams/runtime-overview.svg)
+
+The default stack uses a local fake provider. The [Claude API](docs/guides/claude-api.md)
+is the only live provider. The worker uses the SDK for its default Python loop (`agent`)
+and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`).
+[Full-size diagram](docs/diagrams/runtime-overview.svg)
 
 | Component | Role |
 |---|---|
@@ -19,19 +24,14 @@ and the shared workspace keeps the files.
 | [Worker](docs/components/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
 | [Agent loop](docs/components/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
 | [Model provider](docs/components/model-provider.md) | Answers model requests from the worker, using scripted replies by default. |
-| [Model proxy](docs/claude-code/model-proxy.md) | Runs in the worker and forwards Claude Code requests with the worker's credentials. |
+| [Model proxy](docs/claude-code/model-proxy.md) | Runs in the worker and forwards coding agent requests with the worker's credentials. |
 | [Tools and sandbox](docs/tools/tool-execution.md) | Determine which actions run in the worker and which run in Docker. |
-| [Workspace](docs/components/workspace.md) | Preserves files and any saved Claude Code session between claims. |
-
-The job kind determines who runs the loop. The default `agent` uses Python
-in the worker. [`claude_code`](docs/claude-code/claude-code-jobs.md) runs Claude Code
-in a container.
-In both cases the **worker** [contacts the model provider](docs/components/model-provider.md).
+| [Workspace](docs/components/workspace.md) | Preserves files and any saved agent session between claims. |
 
 ## Quickstart
 
 Requires Linux with GNU `stat`, Docker with Compose, Make and [uv](https://docs.astral.sh/uv/).
-The default stack uses a local fake model provider and needs no API key.
+No API key is needed for the default stack.
 
 ```sh
 git clone https://github.com/sindredg/agent-runtime.git

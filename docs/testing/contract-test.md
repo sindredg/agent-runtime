@@ -13,7 +13,7 @@ The same run on a local machine:
 
 ```sh
 make up
-ANTHROPIC_API_KEY=<key> CONTRACT_MODEL=<model id> uv run pytest tests/contract
+ANTHROPIC_API_KEY=<key> CONTRACT_MODEL=<id> uv run --frozen pytest -v --tb=short tests/contract
 ```
 
 It sends nine small requests to the API, one of which is refused on purpose.
@@ -64,10 +64,15 @@ Status: configured, not tested. No run with a key has included it.
   must a response with more than one `tool_use` block. A new entry fails the
   test until it is modelled in the fake or added here with a reason.
 
-Each run writes both raw exchanges and the API-only list to
-`.contract/<time>/`, which git ignores. The Results step of the Manual runs
-workflow prints `api-only.txt` only. The raw exchanges stay on the runner and
-are not kept. A failed assert names its check, never a value from the API's answer.
+Reports go to the git-ignored `.contract/<time>/`. The Results step prints
+only `api-only.txt`. Both raw exchanges are discarded with the runner.
+
+Failed asserts name their checks. Short tracebacks show the failing line
+and omit frame arguments. Exception messages still print verbatim.
+
+Workflow tests pin the scripts from the contract invocation to job end. They
+check direct references to the suite across workflows. Commands hidden inside
+other scripts are outside that inventory.
 
 That each comparison finds a difference is shown on made-up responses in
 `tests/unit/test_contract_comparison.py`. Unit tests also check that the

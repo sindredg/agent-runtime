@@ -47,10 +47,27 @@ flowchart LR
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
 - `CLAUDE_CODE_KILLS_RUNS`, `_POINT_RUNS`, `_STALE_RUNS` and `_SEED` set those of `make claude-code-kills` (20, 2, 3).
   A failed build or run keeps its workers' and the fakes' logs in `.claude-code-kills/`; CI uploads them.
-- CI runs every suite above on the fake provider but the contract test, the timed run, the keyed check and the `cut` tests;
-  a docs-only pull request into main runs lint and unit tests only. The integration job sets `kernel.core_pattern=core`: a sandbox test needs a core dump flagged.
-- A workflow step that runs tests or the stack, or prints service logs or results, stops workflow
-  commands while it runs. Printers of stored text also escape command markers.
+
+## Continuous integration
+
+[![Two runners with separate fake stacks report to the required Integration tests check.](../diagrams/ci-integration.svg)](../diagrams/ci-integration.svg)
+
+One runner takes `test_claude_code_limits.py` and `test_forge_tools.py`. The other runs
+the integration suite with those two files excluded. Both set `kernel.core_pattern=core`
+so the sandbox test can detect a core dump. Locally, `make integration` runs the whole suite.
+
+CI uses the fake provider and skips the contract test, timed run, keyed check and `cut` tests.
+Pull requests into main that change only `docs/` run lint and unit tests only.
+Steps that run tests or the stack, or print logs or results, stop workflow commands.
+Printers of stored text also escape command markers.
+
+## Worker kill tests in CI
+
+[![Random kills and the other worker tests run on separate fake stacks. Both must pass.](../diagrams/ci-kills.svg)](../diagrams/ci-kills.svg)
+
+For `claude_code` jobs, one runner measures the kill window and runs all random kills.
+The other runs the failpoint and paused-worker tests. Each uploads its own failure logs.
+Locally, `make claude-code-kills` runs both groups together.
 
 ## Records a test trusts
 

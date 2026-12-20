@@ -76,8 +76,6 @@ PAUSE_SECONDS = LEASE_SECONDS + IN_FLIGHT_WITHIN + 10
 # Seconds the woken worker gets to show what it does.
 AFTER_WAKING = 15.0
 KEPT = CHAOS_DIR / "cut"
-# Seconds the API gets to take the cancel once the database is back.
-CANCEL_WITHIN = 30.0
 
 
 @dataclass(frozen=True)
@@ -143,21 +141,13 @@ def keep(name: str, run: dict[str, Any], texts: dict[str, str]) -> Path:
     return directory
 
 
-def cancel_and_wait(chaos: Chaos, job_id: str) -> tuple[dict[str, Any], int]:
-    """Cancel the job and wait for its final status. Returns the job and how many times
-    the API answered the cancel with a server error first: after the database
-    restarts, its first request fails on a connection of the old database."""
-    errors = 0
-    deadline = time.monotonic() + CANCEL_WITHIN
-    while (response := chaos.api.post(f"/jobs/{job_id}/cancel")).status_code >= 500:
-        errors += 1
-        assert time.monotonic() < deadline, f"the API refused the cancel {errors} times"
-        time.sleep(1)
-    response.raise_for_status()
+def cancel_and_wait(chaos: Chaos, job_id: str) -> dict[str, Any]:
+    """Require the first cancel to succeed, then wait for the job to end."""
+    chaos.api.post(f"/jobs/{job_id}/cancel").raise_for_status()
     job = chaos.wait_for(
         job_id, lambda job: job["status"] in FINAL, timeout=120, what="a final status"
     )
-    return job, errors
+    return job
 
 
 def model_call_end(
@@ -196,7 +186,7 @@ def test_a_cut_database_stops_new_actions_and_in_flight_work(
         assert cut.answering_at is not None
         assert cut.restore_sent is not None
 
-        final, api_errors = cancel_and_wait(chaos, job_id)
+        final = cancel_and_wait(chaos, job_id)
         events = watched.events()
     status, verified = verify(DEFAULT_DATABASE_URL, job_id)
     requests = (
@@ -234,7 +224,6 @@ def test_a_cut_database_stops_new_actions_and_in_flight_work(
         "status": final["status"],
         "takeovers": final["takeovers"],
         "verify_status": status,
-        "api_errors_before_the_cancel": api_errors,
         **cut.record(),
         **measured.record(),
         "problems": problems,
@@ -276,7 +265,7 @@ def test_a_worker_paused_past_its_lease_starts_nothing_and_its_command_ends(
             woke = now()
             chaos.unpause(holder)
         time.sleep(AFTER_WAKING)
-        final, api_errors = cancel_and_wait(chaos, job_id)
+        final = cancel_and_wait(chaos, job_id)
         events = watched.events()
     status, verified = verify(DEFAULT_DATABASE_URL, job_id)
     requests = (
@@ -310,7 +299,6 @@ def test_a_worker_paused_past_its_lease_starts_nothing_and_its_command_ends(
         "status": final["status"],
         "takeovers": final["takeovers"],
         "verify_status": status,
-        "api_errors_before_the_cancel": api_errors,
         "takeover_at": taken.isoformat(),
         "unpaused_at": woke.isoformat(),
         "in_flight_ended_after_takeover_seconds": took,

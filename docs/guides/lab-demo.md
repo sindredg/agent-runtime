@@ -12,10 +12,10 @@ over. Afterwards Gitea holds the issue exactly once.
 make lab
 ```
 
-It needs Docker and pulls Gitea 28.4.0 on the first run. The cases take
-about a minute. At the end Gitea stops, its data kept, and the stack is back
-to what `make up` starts. A setup that fails stops Gitea too. `make clean`
-deletes Gitea's data.
+The first run pulls Gitea 28.4.0 with Docker. The cases take about a minute.
+Teardown stops Gitea and restores the default stack. After failed setup it
+stops Gitea and restores the stack only if it finds a running lab worker.
+`make clean` deletes Gitea's data.
 
 To read the issues, start Gitea again, and stop it when done:
 
@@ -54,7 +54,8 @@ A third case runs the [forge tools](../claude-code/forge-tools.md) in a lab work
 each sent twice, then each check. It passes when all of these hold:
 
 - Gitea holds the run's branch with the pushed files, an empty one among
-  them, and nothing of `.home`, and one pull request of it into `main`.
+  them, and nothing of `.home`. The bot opens one pull request into a fresh
+  base made from `main`, so older runs never count toward the lookup limit.
 - The second push gets the tool's text for Gitea's 422 and the second pull
   request the one for its 409. The branch's head and `main` do not move.
 - Each check answers its call's result; for a call that never ran, not done.
