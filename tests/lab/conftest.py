@@ -11,6 +11,7 @@ runtime's tracker code, and from the workers' own logs.
 import base64
 import os
 import secrets
+import subprocess
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -246,8 +247,16 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
 
 def lab_workers_running() -> bool:
     workers = docker(*COMPOSE, "ps", "--status", "running", "--quiet", "worker").split()
-    # The default worker leaves TRACKER_KIND unset.
-    return any(
-        docker("docker", "exec", worker, "sh", "-c", 'echo "${TRACKER_KIND-}"').strip() == "gitea"
-        for worker in workers
-    )
+    # A worker can disappear after ps. Another may still need replacing.
+    failure: Exception | None = None
+    for worker in workers:
+        try:
+            kind = docker("docker", "exec", worker, "sh", "-c", 'echo "${TRACKER_KIND-}"')
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            failure = failure or error
+            continue
+        if kind.strip() == "gitea":
+            return True
+    if failure is not None:
+        raise failure
+    return False

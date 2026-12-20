@@ -44,7 +44,7 @@ case "$*" in
   *"ps --status running --quiet worker") echo "$RUNNING_WORKERS"; exit 0 ;;
   "exec default "*) exit 0 ;;
   "exec stale "*) echo gitea; exit 0 ;;
-  "exec disappeared "*) exit 1 ;;
+  "exec disappeared "*) echo "worker vanished" >&2; exit 1 ;;
 esac
 [ -n "$DOCKER_FAILS" ] || exit 0
 case "$*" in
@@ -99,7 +99,10 @@ def lab_session(tmp_path: Path, tests: str, fails: str, workers: str = "") -> tu
     return finished.stdout + finished.stderr, ran
 
 
-@pytest.mark.parametrize("workers", ["", "default", "default stale", "disappeared"])
+@pytest.mark.parametrize(
+    "workers",
+    ["", "default", "default stale", "disappeared", "disappeared default", "disappeared stale"],
+)
 def test_a_failed_setup_restores_only_for_a_running_lab_worker(
     tmp_path: Path, workers: str
 ) -> None:
@@ -107,6 +110,8 @@ def test_a_failed_setup_restores_only_for_a_running_lab_worker(
     assert "1 error" in output, output
     assert "the command failed" in output
     assert ran.count(DEFAULT_STACK) == int("stale" in workers)
+    if "disappeared" in workers and "stale" not in workers:
+        assert "worker vanished" in output
     assert ran == [
         f"{LAB} up --detach --wait gitea",
         f"{LAB} exec -T gitea gitea admin user list",
