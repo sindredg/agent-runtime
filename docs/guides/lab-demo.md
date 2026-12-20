@@ -14,8 +14,8 @@ make lab
 
 It needs Docker and pulls Gitea 28.4.0 on the first run. The cases take
 about a minute. At the end Gitea stops, its data kept, and the stack is back
-to what `make up` starts. A setup that fails stops Gitea too. `make clean`
-deletes Gitea's data.
+to what `make up` starts. A failed setup stops Gitea and replaces any
+running lab workers with the default stack. `make clean` deletes Gitea's data.
 
 To read the issues, start Gitea again, and stop it when done:
 
