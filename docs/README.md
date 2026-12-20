@@ -6,6 +6,24 @@
 
 [Architecture](architecture.md) · [Known limits](limits.md) · [Architecture decisions](adr/README.md)
 
+## What a successful job tells you
+
+For a [skill-based job](claude-code/skills.md), the agent decides how to do the
+work. The [runtime](adr/0046-an-execution-layer-for-skill-based-agents-not-an-agent-framework.md)
+records steps, handles worker takeover and enforces limits.
+
+A job can succeed even if the app it built fails a requirement.
+[`runtime verify`](components/step-log-chain.md) checks the step log's
+hash chain. It does not test the delivered app.
+
+## Planned work
+
+| Area | Goal |
+|---|---|
+| Operator access | Authenticate callers, restrict actions and record who approved them. Keep the [current API](components/api.md#request-checks) local. |
+| Independent checks | Test the delivered revision against criteria the builder cannot edit. Report the verdict separately from job status. |
+| Local scaling | Share provider limits across workers, make submission safe to retry and measure queue delays under load. |
+
 ## Guides
 
 - [Running jobs](guides/usage.md)
