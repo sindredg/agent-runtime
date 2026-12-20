@@ -1,6 +1,6 @@
 """Back up a database of the stack's Postgres, or restore a backup into an empty database.
 
-`make backup` and `make restore BACKUP=<file>` run it (docs/backup.md). The
+`make backup` and `make restore BACKUP=<file>` run it (docs/guides/backup.md). The
 database is DATABASE, `runtime` when unset. Every command runs in the
 `postgres` container through `docker compose exec -T`, as the owner over the
 container's socket: no password or URL in an argument, and no file in the

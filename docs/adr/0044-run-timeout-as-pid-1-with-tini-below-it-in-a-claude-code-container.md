@@ -1,7 +1,7 @@
 # 0044: Run timeout as PID 1 with tini below it in a claude_code container
 
 Status: accepted, 2026-12-05. Built with
-[the coding agent's image](../claude-code-image.md). It changes three lines,
+[the coding agent's image](../claude-code/claude-code-image.md). It changes three lines,
 and each record keeps its text:
 
 - [0042](0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences):

@@ -91,11 +91,11 @@ def step_run(job: list[str], name: str) -> str:
 @pytest.mark.parametrize(
     ("paths", "expected"),
     [
-        (["docs/testing.md"], False),
-        (["docs/testing.md", "docs/diagrams/a.svg", "docs/adr/0001-x.md"], False),
+        (["docs/testing/testing.md"], False),
+        (["docs/testing/testing.md", "docs/diagrams/a.svg", "docs/adr/0001-x.md"], False),
         ([], True),
         (["README.md"], True),
-        (["docs/testing.md", "src/runtime/cli.py"], True),
+        (["docs/testing/testing.md", "src/runtime/cli.py"], True),
         # A file moved into docs/ is listed by both paths with --no-renames.
         (["docs/x.py", "scripts/x.py"], True),
         # git quotes a name with an unusual character.

@@ -3,7 +3,7 @@
 The evidence that a worker cut off from Postgres, or paused past its lease,
 starts nothing new and ends what it has in flight. How the lease's deadline
 ends the work is in [ADR 0057](../adr/0057-end-work-in-flight-at-the-lease-deadline.md)
-and [Halt](../halt.md#a-lost-lease).
+and [Halt](../runtime/halt.md#a-lost-lease).
 
 ![Every renewal fails: at the deadline, 30 s after the last renewal that succeeded, the wait on the lease returns and the model call or command ends, inside the 60 s line. One renewal fails and the next succeeds: the deadline moves, and nothing ends.](../diagrams/lease-deadline.svg)
 

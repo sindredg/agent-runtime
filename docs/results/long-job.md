@@ -2,7 +2,7 @@
 
 The evidence that a job goes on past the model's context window through
 summary steps, and that a takeover sends the same requests. How it works is
-on [Long job](../long-job.md). Every run here is on the fake provider. The
+on [Long job](../testing/long-job.md). Every run here is on the fake provider. The
 graded jobs on a real model have [their own page](long-job-real-model.md).
 
 ![One job runs past its context window with nobody interrupting it and is the reference. A job whose worker is stopped or killed is taken over and must send the same requests. A job whose summary answer is bad, or whose next window opens at the trigger, must end failed; after a bad answer no tool runs.](../diagrams/long-job-runs.svg)
@@ -20,7 +20,7 @@ graded jobs on a real model have [their own page](long-job-real-model.md).
 
 ## Each run
 
-Every run passed its clauses ([what a job is checked on](../long-job.md#what-a-job-is-checked-on)).
+Every run passed its clauses ([what a job is checked on](../testing/long-job.md#what-a-job-is-checked-on)).
 
 | Run | Jobs | Result |
 |---|---|---|

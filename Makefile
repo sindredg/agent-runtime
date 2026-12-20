@@ -121,14 +121,14 @@ clean:
 
 # Back up the database DATABASE (default runtime) of the running postgres
 # service into BACKUP_DIR (default backups/), through its container
-# (docs/backup.md). The file holds every job's spec and steps: keep it as
+# (docs/guides/backup.md). The file holds every job's spec and steps: keep it as
 # safe as the database.
 backup:
 	uv run --frozen python scripts/backup.py backup
 
 # Restore the backup BACKUP into the database DATABASE (default runtime) of
 # the running postgres service. Refuses a database that is not empty or has
-# another session (docs/backup.md#restore), and then changes nothing.
+# another session (docs/guides/backup.md#restore), and then changes nothing.
 # Starts, stops and drops nothing.
 restore:
 	uv run --frozen python scripts/backup.py restore
@@ -243,7 +243,7 @@ kills-claude:
 	KILLS_PROVIDER=claude uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)
 
 # Fill the Docker volume SKILLS_VOLUME with the skill folders of SKILLS_DIR
-# (docs/skills.md), replacing what it held. Run it with no claude_code job
+# (docs/claude-code/skills.md), replacing what it held. Run it with no claude_code job
 # running. A first container only looks: the load goes on when the volume is
 # empty, holds the marker an earlier load wrote, or holds nothing but skill
 # folders with a SKILL.md (a load from before the marker). Anything else,
@@ -286,8 +286,8 @@ SKILLS_LOAD_LOOK = cd "$$1" 2>/dev/null && [ -r . ] || { echo unreadable; exit 0
   elif [ -n "$$s" ]; then echo skills; else echo empty; fi
 # What the look found: the load goes on, or stops with the reason.
 SKILLS_LOOK_PASSES = case "$$found" in marked|empty|skills) ;; \
-  unreadable) echo "The volume $(SKILLS_VOLUME) cannot be read by the look: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; \
-  *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/skills.md)" >&2; exit 1;; esac
+  unreadable) echo "The volume $(SKILLS_VOLUME) cannot be read by the look: not emptied. Name the skills volume, or empty this one by hand (docs/claude-code/skills.md)" >&2; exit 1;; \
+  *) echo "The volume $(SKILLS_VOLUME) holds more than skill folders, and no $(SKILLS_MARKER) from an earlier load: not emptied. Name the skills volume, or empty this one by hand (docs/claude-code/skills.md)" >&2; exit 1;; esac
 skills-load:
 	$(if $(call SKILLS_UNSAFE,$(value SKILLS_VOLUME)$(value SKILLS_DIR)),$(error SKILLS_VOLUME and SKILLS_DIR take no comma or quote or $$ or backtick))
 	@case '$(SKILLS_VOLUME)' in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_.-]*) echo "Name the volume: make skills-load SKILLS_VOLUME=<name>, of letters, digits, _ . and -" >&2; exit 1;; esac

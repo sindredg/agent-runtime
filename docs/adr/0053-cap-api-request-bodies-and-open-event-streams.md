@@ -38,4 +38,4 @@ fields were limited ([0032](0032-seed-files-up-to-8-mib.md) bounds `files`).
   slower client gets 408.
 - One client can hold every stream place. Parsing a body under the cap still
   costs many times its size in memory.
-- Details: [API](../api.md#refusals), [the event stream](../api.md#the-event-stream).
+- Details: [API](../runtime/api.md#refusals), [the event stream](../runtime/api.md#the-event-stream).

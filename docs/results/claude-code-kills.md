@@ -2,7 +2,7 @@
 
 The evidence that a `claude_code` job survives its worker stopping, and that
 a stale container cannot act once another worker took the job over. How the
-job, its session and its cleanup work is in [`claude_code` jobs](../claude-code-jobs.md).
+job, its session and its cleanup work is in [`claude_code` jobs](../claude-code/claude-code-jobs.md).
 
 ## The runs
 
@@ -48,7 +48,7 @@ same files again and pass check 3.
 3 runs, 3 passed: every stale call got 401, every control call 200.
 
 `KEEP_OLDER_CONTAINERS=1` keeps container A running after the takeover
-([Failure switches](../failure-switches.md)). The worker that holds the job is
+([Failure switches](../testing/failure-switches.md)). The worker that holds the job is
 paused while its container is in the stale step, for three leases, then
 unpaused while the job still runs.
 

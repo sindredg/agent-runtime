@@ -1,7 +1,7 @@
 # Results: kill runs
 
 The recorded kill runs, on the fake provider and on the Claude API. How a
-run works and what each job is judged by: [Kill runs](../kill-runs.md).
+run works and what each job is judged by: [Kill runs](../testing/kill-runs.md).
 
 ```mermaid
 flowchart LR
@@ -53,7 +53,7 @@ tests have no Sonnet run.
 ### Thinking blocks sent back after a takeover
 
 The runs at `88e652a` count `thinking` blocks
-([Kill runs](../kill-runs.md#recorded-not-judged)). The fake provider
+([Kill runs](../testing/kill-runs.md#recorded-not-judged)). The fake provider
 returns none. On `claude-fable-5-2`:
 
 | Test | Jobs with a block | Sent one back after a takeover |
@@ -69,7 +69,7 @@ takeover came before the first block, or no answer held one.
 
 ### With the stored signature changed
 
-The switched-off run `thinking-signature-changed` ([how it is judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)):
+The switched-off run `thinking-signature-changed` ([how it is judged](../testing/kill-runs.md#a-switched-off-run-on-the-claude-api)):
 on every claim, replay changed the first character of each stored signature. 5 jobs of
 the `after_tool_ran` test on `claude-fable-5-2`, at `5a5bfa6`, GitHub Actions, run
 [44901355863](https://github.com/sindredg/agent-runtime/actions/runs/44901355863). PASS.
@@ -96,7 +96,7 @@ deleted afterwards), the last from `main` as a list entry. Each run has to end r
 | Claude API, `claude-haiku-5-5`, from `main` at `cc20e88` | Red, judged PASS. 5 of 5 stops left two issues for one call. | [46527850393](https://github.com/sindredg/agent-runtime/actions/runs/46527850393) |
 
 The list holds this edit now, as `intent-write-off-kills` on the fake
-provider and `intent-write-off-kills-claude` on Haiku ([how they are judged](../kill-runs.md#a-switched-off-run-on-the-claude-api)).
+provider and `intent-write-off-kills-claude` on Haiku ([how they are judged](../testing/kill-runs.md#a-switched-off-run-on-the-claude-api)).
 The fake entry [ran from `main`](switched-off.md#the-entries) at `f712da4`,
 and the Haiku entry at `cc20e88` (the last row).
 

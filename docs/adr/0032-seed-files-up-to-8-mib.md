@@ -32,10 +32,10 @@ millions of directories before the watcher first looks.
 ## Consequences
 
 - A job row can hold about 8 MiB of spec, and `GET /jobs/{id}` returns it whole.
-- The body of `POST /jobs` is still not capped ([API](../api.md#refusals)).
+- The body of `POST /jobs` is still not capped ([API](../runtime/api.md#refusals)).
 - A seed takes at most a tenth of the watcher's default limits of 1024 MiB,
   100,000 entries and 256 levels
-  ([Sandbox](../sandbox.md#workspace-size)). A test measures one at the caps.
+  ([Sandbox](../tools/sandbox.md#workspace-size)). A test measures one at the caps.
 - The validator checks counts and sizes before it walks paths, so its work
   is bounded.
 - Text at more than 4 bytes per token may still fall short of 1.2M tokens.

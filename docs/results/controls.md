@@ -109,7 +109,7 @@ With the mechanism off, at `e2e5e97`, each of the three failed its tests: a
 ## A job that repeats itself
 
 Tested in the integration suite of the run at `e2e5e97`: 4 of 4 tests of
-`test_repeat_stop.py` passed, 1 run each, one worker at a time. The stop is described in [Halt](../halt.md#a-job-that-repeats-itself)
+`test_repeat_stop.py` passed, 1 run each, one worker at a time. The stop is described in [Halt](../runtime/halt.md#a-job-that-repeats-itself)
 and [ADR 0031](../adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md).
 
 ![Each tool result with the same call and result as the one before adds one to a count. Before the next model call, a count of five fails the job and the call is not sent.](../diagrams/repeat-stop.svg)

@@ -3,7 +3,7 @@
 # agent's real image, on the stack's networks. The test gives it a project
 # name, a database and a workspace volume of its own: it claims only that
 # test's jobs, and no stack worker sweeps its workspaces as unknown. It
-# mounts the test's skills volume read-only (docs/skills.md). Its
+# mounts the test's skills volume read-only (docs/claude-code/skills.md). Its
 # model calls go to the stack's fake provider with a made-up key, set here
 # and not inherited, so no file on top of the stack's can change them.
 name: agent-runtime-claude-code-worker

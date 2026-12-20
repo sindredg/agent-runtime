@@ -235,11 +235,11 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
                 show(f"\nLab worker logs:\n{lab.worker_logs(started)}")
         finally:
             try:
-                # Gitea stops, with its data kept for a restart (docs/lab-demo.md).
+                # Gitea stops, with its data kept for a restart (docs/guides/lab-demo.md).
                 docker(*COMPOSE, "stop", "gitea")
             finally:
                 if ready:
                     # The stack of `make up`: one worker, on the fake tracker. A
                     # setup that failed started Gitea only, so nothing is replaced.
                     docker("docker", "compose", "up", "--detach", "--wait", "--no-build")
-        print("\nGitea is stopped. docs/lab-demo.md says how to start it again.", flush=True)
+        print("\nGitea is stopped. docs/guides/lab-demo.md says how to start it again.", flush=True)

@@ -113,7 +113,7 @@ def test_a_repeat_ends_before_the_cli_gives_up() -> None:
         assert tool.ends_within is not None
         worst[tool.name] = tool.ends_within + CHECK_WITHIN + within + CHECK_WITHIN
     assert all(seconds < limit for seconds in worst.values()), (worst, limit)
-    # The numbers docs/forge-tools.md states.
+    # The numbers docs/claude-code/forge-tools.md states.
     assert (worst, limit) == ({"push": 92.0, "open_pull_request": 52.0}, 110)
     # The walk is inside the push's own bound.
     assert WALK_WITHIN < PUSH_WITHIN

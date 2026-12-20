@@ -2,7 +2,7 @@
 
 Started by hand, never in CI: it calls the Claude API (nine small requests,
 one of them refused on purpose) and needs a key. A recorded run starts from
-the Manual runs workflow (docs/contract-test.md). On a local machine:
+the Manual runs workflow (docs/testing/contract-test.md). On a local machine:
 
     make up
     ANTHROPIC_API_KEY=... CONTRACT_MODEL=<model id> uv run pytest tests/contract
@@ -47,7 +47,7 @@ CLAUDE_URL = "https://api.anthropic.com"
 REPORTS = Path(__file__).resolve().parents[2] / ".contract"
 
 # What the API may return and the fake does not, as `api_only` names it.
-# Why each is not modelled: docs/contract-test.md, "What the fake does not model".
+# Why each is not modelled: docs/testing/contract-test.md, "What the fake does not model".
 # Only entries an API run has shown are listed.
 NOT_MODELLED = frozenset(
     {
