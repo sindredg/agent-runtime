@@ -2448,20 +2448,20 @@ def _node(case: ET.Element) -> str:
 
 
 def _failing_lines(message: str, traceback: str) -> str:
-    """The failure's message and the statements that failed, nothing else.
+    """Keep only the failing statement of the final exception.
 
-    pytest's traceback shows the test's source up to the failing line, so the
-    named assertion can appear in it as context while another one failed.
-    pytest marks each failing statement with '>' at the start of its line.
+    A helper can fail inside an assertion, or a cleanup assertion can fail
+    while handling a different error. Pytest marks earlier frames with '>'
+    too, but the failure message describes only the last exception.
     """
-    marked = [line for line in traceback.splitlines() if line.startswith(">")]
-    # An exception inside an assertion marks that statement too. Only
-    # assertion failures and an expected exception that did not occur count.
-    if message.startswith("Failed: DID NOT RAISE "):
-        return "\n".join([message, *marked])
-    if message != "AssertionError" and not message.startswith(("AssertionError: ", "assert ")):
+    if message != "AssertionError" and not message.startswith(
+        ("AssertionError: ", "assert ", "Failed: DID NOT RAISE ")
+    ):
         return ""
-    return "\n".join([message, *marked])
+    for line in reversed(traceback.splitlines()):
+        if line.startswith(">"):
+            return f"{message}\n{line}"
+    return message
 
 
 def judge(entry: SwitchedOff, found: dict[str, tuple[str, str]]) -> list[str]:

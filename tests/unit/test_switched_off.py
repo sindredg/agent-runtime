@@ -118,7 +118,7 @@ def test_only_a_failure_on_the_named_assertion_counts(
     assert [line.split(":")[0] for line in lines] == [verdict]
 
 
-@pytest.mark.parametrize("style", ["long", "short"])
+@pytest.mark.parametrize("style", ["long", "short", "auto"])
 def test_only_an_assertion_failure_counts_in_pytest_xml(tmp_path: Path, style: str) -> None:
     source = """import pytest
 
@@ -130,6 +130,17 @@ def test_error():
     def broken():
         raise ValueError("total <= BUDGET")
     assert broken(), "total <= BUDGET"
+
+def test_cleanup():
+    try:
+        assert int("bad") == 2
+    finally:
+        assert False, "cleanup"
+
+def test_caller():
+    def inner():
+        assert 1 == 2
+    assert inner()
 
 def test_missing():
     with pytest.raises(ValueError):
@@ -158,14 +169,23 @@ def test_missing():
     )
     assert result.returncode == 1
     found = switched_off.outcomes(report)
-    assert [status for status, _ in found.values()] == ["failed"] * 3
+    assert [status for status, _ in found.values()] == ["failed"] * 5
     assert "assert 2 <= 1" in found["test_sample.py::test_assertion"][1]
     assert "total <= BUDGET" not in found["test_sample.py::test_error"][1]
+    earlier = replace(
+        ENTRY,
+        expect=(
+            switched_off.Expect("test_sample.py::test_cleanup", 'assert int("bad") == 2'),
+            switched_off.Expect("test_sample.py::test_caller", "assert inner()"),
+        ),
+    )
+    assert all(line.startswith("WRONG") for line in switched_off.judge(earlier, found))
+    assert "cleanup" in found["test_sample.py::test_cleanup"][1]
     missing = switched_off.Expect("test_sample.py::test_missing", "pytest.raises(ValueError)")
     entry = replace(ENTRY, expect=(missing,))
     [line] = switched_off.judge(entry, found)
     # The short traceback omits the marker for the statement that failed.
-    assert line.startswith("ok" if style == "long" else "WRONG")
+    assert line.startswith("WRONG" if style == "short" else "ok")
     wrong = {missing.node: ("failed", "AssertionError\n> with pytest.raises(ValueError):")}
     assert switched_off.judge(entry, wrong)[0].startswith("WRONG")
 
