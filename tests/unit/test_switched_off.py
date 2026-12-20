@@ -120,22 +120,27 @@ def test_only_a_failure_on_the_named_assertion_counts(
 
 @pytest.mark.parametrize("style", ["long", "short", "auto"])
 def test_only_an_assertion_failure_counts_in_pytest_xml(tmp_path: Path, style: str) -> None:
-    source = """import pytest
+    source = """import traceback
+import pytest
 
 def test_assertion():
     total, BUDGET = 2, 1
     assert total <= BUDGET
 
 def test_error():
-    def broken():
-        raise ValueError("total <= BUDGET")
-    assert broken(), "total <= BUDGET"
+    assert int("total <= BUDGET") == 2
 
 def test_cleanup():
     try:
         assert int("bad") == 2
     finally:
         assert False, "cleanup"
+
+def test_quoted():
+    try:
+        assert int("oops") == 3
+    except ValueError:
+        assert False, traceback.format_exc()
 
 def test_caller():
     def inner():
@@ -169,9 +174,10 @@ def test_missing():
     )
     assert result.returncode == 1
     found = switched_off.outcomes(report)
-    assert [status for status, _ in found.values()] == ["failed"] * 5
-    assert "assert 2 <= 1" in found["test_sample.py::test_assertion"][1]
-    assert "total <= BUDGET" not in found["test_sample.py::test_error"][1]
+    assert [status for status, _ in found.values()] == ["failed"] * 6
+    assert "assert 2 <= 1" in found["test_sample.py::test_assertion"][1].message
+    error = switched_off.Expect("test_sample.py::test_error", 'assert int("total <= BUDGET") == 2')
+    assert switched_off.judge(replace(ENTRY, expect=(error,)), found)[0].startswith("WRONG")
     earlier = replace(
         ENTRY,
         expect=(
@@ -180,13 +186,20 @@ def test_missing():
         ),
     )
     assert all(line.startswith("WRONG") for line in switched_off.judge(earlier, found))
-    assert "cleanup" in found["test_sample.py::test_cleanup"][1]
+    clause = switched_off.Expect("test_sample.py::test_cleanup", "cleanup", by_message=True)
+    assert switched_off.judge(replace(ENTRY, expect=(clause,)), found)[0].startswith("ok")
+    source_line = switched_off.Expect("test_sample.py::test_assertion", "total <= BUDGET")
+    [real] = switched_off.judge(replace(ENTRY, expect=(source_line,)), found)
+    assert real.startswith("WRONG" if style == "short" else "ok")
+    quoted = switched_off.Expect("test_sample.py::test_quoted", 'assert int("oops") == 3')
+    assert switched_off.judge(replace(ENTRY, expect=(quoted,)), found)[0].startswith("WRONG")
     missing = switched_off.Expect("test_sample.py::test_missing", "pytest.raises(ValueError)")
     entry = replace(ENTRY, expect=(missing,))
     [line] = switched_off.judge(entry, found)
     # The short traceback omits the marker for the statement that failed.
     assert line.startswith("WRONG" if style == "short" else "ok")
-    wrong = {missing.node: ("failed", "AssertionError\n> with pytest.raises(ValueError):")}
+    other = switched_off.Failure("AssertionError", "with pytest.raises(ValueError):")
+    wrong = {missing.node: ("failed", other)}
     assert switched_off.judge(entry, wrong)[0].startswith("WRONG")
 
 

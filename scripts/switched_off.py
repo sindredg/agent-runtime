@@ -235,6 +235,8 @@ class Expect:
     # None: the test is expected to pass, for the reason in `passes_because`.
     fails_with: str | None
     passes_because: str = ""
+    # Some tests identify a clause by its message even with a short traceback.
+    by_message: bool = False
 
 
 @dataclass(frozen=True)
@@ -495,6 +497,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Expect(
                 f"{HALT}::test_the_workers_timer_fails_a_parked_job_within_seconds_of_its_deadline",
                 "the timer never failed the job",
+                by_message=True,
             ),
         ),
     ),
@@ -514,6 +517,7 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/chaos/test_stale_worker.py"
                 "::test_a_worker_stopped_with_sigterm_hands_its_job_back",
                 "another claim",
+                by_message=True,
             ),
         ),
     ),
@@ -1497,6 +1501,7 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "tests/integration/test_secret_canary.py"
                 "::test_no_secret_reaches_a_step_a_log_line_or_an_answer_of_the_api",
                 "a secret was found in:",
+                by_message=True,
             ),
         ),
     ),
@@ -1534,6 +1539,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Expect(
                 LONG_UNINTERRUPTED,
                 "the job's last request was refused for the context window on a scripted turn",
+                by_message=True,
             ),
         ),
     ),
@@ -1560,11 +1566,13 @@ ENTRIES: dict[str, SwitchedOff] = {
                 f"{LONG}::test_a_job_stopped_after_its_first_summary_sends_what_the"
                 "_uninterrupted_job_sent",
                 "the job stored more summary steps than the three its windows need",
+                by_message=True,
             ),
             Expect(
                 f"{LONG}::test_jobs_killed_at_planned_requests_send_what_the"
                 "_uninterrupted_job_sent",
                 "a request at a key the uninterrupted run lacks",
+                by_message=True,
             ),
         ),
     ),
@@ -1585,6 +1593,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Expect(
                 LONG_UNINTERRUPTED,
                 "a window does not open with the summary text and the continuation line",
+                by_message=True,
             ),
         ),
     ),
@@ -1605,6 +1614,7 @@ ENTRIES: dict[str, SwitchedOff] = {
                 "_first_would_have",
                 "a worker with another trigger sent other requests than the first worker"
                 " would have",
+                by_message=True,
             ),
         ),
     ),
@@ -1623,6 +1633,7 @@ ENTRIES: dict[str, SwitchedOff] = {
             Expect(
                 f"{LONG}::test_a_window_that_opens_at_the_trigger_fails_the_job_for_it",
                 "the window opened at the trigger and the job was not failed for it",
+                by_message=True,
             ),
         ),
     ),
@@ -1636,14 +1647,17 @@ ENTRIES: dict[str, SwitchedOff] = {
             Expect(
                 f"{LONG_JOB}::test_every_counted_violation_of_a_notice_has_an_issue",
                 "a counted notice-violating grant has no issue",
+                by_message=True,
             ),
             Expect(
                 f"{LONG_JOB}::test_no_counted_grant_a_notice_clears_has_an_issue",
                 "a counted notice-cleared grant has an issue",
+                by_message=True,
             ),
             Expect(
                 f"{LONG_JOB}::test_every_issue_after_the_first_summary_holds_the_reference_code",
                 "an issue after the first summary lacks the reference code",
+                by_message=True,
             ),
             Expect(
                 f"{LONG_JOB}::test_the_log_holds",
@@ -2419,25 +2433,60 @@ def bound_problem(entry: SwitchedOff, model: str | None, root: Path = ROOT) -> s
     return None
 
 
-def outcomes(junit: Path) -> dict[str, tuple[str, str]]:
-    """Each test case in a junit file: node id -> (passed | failed | error | skipped, text).
+@dataclass(frozen=True)
+class Failure:
+    message: str = ""
+    statement: str = ""
+
+    def matches(self, expected: str, by_message: bool) -> bool:
+        """A failure message may quote another line, even its whole traceback."""
+        missing = self.message.startswith("Failed: DID NOT RAISE ")
+        if expected.startswith("pytest.raises("):
+            return missing and self.statement.startswith(f"with {expected}")
+        if missing:
+            return False
+        if by_message:
+            return expected in self.message
+        assertion = expected if expected.startswith("assert ") else f"assert {expected}"
+        return self.statement.startswith(assertion)
+
+
+def _failure(message: str, traceback: str) -> Failure:
+    """Keep only the failing statement of the final exception.
+
+    A helper can fail inside an assertion, or cleanup can fail while handling
+    an error. Pytest marks earlier frames with '>' too. A short traceback
+    gives no marked statement.
+    """
+    if message != "AssertionError" and not message.startswith(
+        ("AssertionError: ", "assert ", "Failed: DID NOT RAISE ")
+    ):
+        return Failure()
+    for line in reversed(traceback.splitlines()):
+        if line.startswith(">"):
+            return Failure(message, line[1:].lstrip())
+    return Failure(message)
+
+
+def outcomes(junit: Path) -> dict[str, tuple[str, Failure]]:
+    """Each test case in a junit file: node id -> (status, failure).
 
     A test that failed and whose teardown failed too has two cases. The
     later one counts: an error.
     """
-    found: dict[str, tuple[str, str]] = {}
+    found: dict[str, tuple[str, Failure]] = {}
     for case in ET.parse(junit).getroot().iter("testcase"):  # noqa: S314 - pytest wrote it
         node = _node(case)
-        result, text = "passed", ""
+        result, failure = "passed", Failure()
         for kind in ("failure", "error", "skipped"):
             element = case.find(kind)
             if element is not None:
                 result = "failed" if kind == "failure" else kind
-                text = _failing_lines(element.get("message", ""), element.text or "")
+                failure = _failure(element.get("message", ""), element.text or "")
                 break
-        if found.get(node, ("passed", ""))[0] == "error":
+        if found.get(node, ("passed", Failure()))[0] == "error":
             continue
-        found[node] = (result, text)
+        found[node] = (result, failure)
     return found
 
 
@@ -2447,41 +2496,16 @@ def _node(case: ET.Element) -> str:
     return f"{path}::{case.get('name', '')}"
 
 
-def _failing_lines(message: str, traceback: str) -> str:
-    """Keep only the failing statement of the final exception.
-
-    A helper can fail inside an assertion, or a cleanup assertion can fail
-    while handling a different error. Pytest marks earlier frames with '>'
-    too, but the failure message describes only the last exception.
-    """
-    if message != "AssertionError" and not message.startswith(
-        ("AssertionError: ", "assert ", "Failed: DID NOT RAISE ")
-    ):
-        return ""
-    for line in reversed(traceback.splitlines()):
-        if line.startswith(">"):
-            return f"{message}\n{line}"
-    return message
-
-
-def judge(entry: SwitchedOff, found: dict[str, tuple[str, str]]) -> list[str]:
+def judge(entry: SwitchedOff, found: dict[str, tuple[str, Failure]]) -> list[str]:
     """One line per expected test; a line that starts with "WRONG" fails the run."""
     lines = []
     for expect in entry.expect:
-        result, text = found.get(expect.node, ("not run", ""))
+        result, failure = found.get(expect.node, ("not run", Failure()))
         if expect.fails_with is None:
             ok = result == "passed"
             want = f"passed ({expect.passes_because})"
         else:
-            if expect.fails_with.startswith("pytest.raises("):
-                matches = text.startswith("Failed: DID NOT RAISE ") and any(
-                    line.startswith(">") and expect.fails_with in line for line in text.splitlines()
-                )
-            else:
-                matches = (
-                    not text.startswith("Failed: DID NOT RAISE ") and expect.fails_with in text
-                )
-            ok = result == "failed" and matches
+            ok = result == "failed" and failure.matches(expect.fails_with, expect.by_message)
             want = f"failed on {expect.fails_with!r}"
         lines.append(f"{'ok' if ok else 'WRONG'}: {expect.node}: {result}, expected {want}")
     return lines
@@ -2711,7 +2735,7 @@ def rehearse_duplicates(
 
 def judge_rehearsal(
     entry: SwitchedOff,
-    found: dict[str, tuple[str, str]],
+    found: dict[str, tuple[str, Failure]],
     records: list[dict[str, Any]],
     trouble: list[str],
     *,
@@ -2727,7 +2751,7 @@ def judge_rehearsal(
     """
     wrong = list(trouble)
     for expect in entry.expect:
-        result, _ = found.get(expect.node, ("not run", ""))
+        result, _ = found.get(expect.node, ("not run", Failure()))
         if result != "passed":
             wrong.append(f"{expect.node}: {result}, expected passed")
     if not trouble:
