@@ -122,7 +122,7 @@ first, and is not a result.
 
 ## The stack
 
-`docker-compose.kills.yml` goes on top of the normal stack.
+`compose/docker-compose.kills.yml` goes on top of the normal stack.
 
 | Setting | Value |
 |---|---|

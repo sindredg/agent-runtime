@@ -1,9 +1,9 @@
 """The long-job harness: a generated access review, run as jobs on the long stack.
 
-The stack is the compose stack with docker-compose.long.yml on top. `make
+The stack is the compose stack with compose/docker-compose.long.yml on top. `make
 long-job` starts it and runs these tests on the fake provider, which plays
 the scripted reviewer of `rules.scripted_reviewer` over the job of the
-committed public seed. `make long-job-claude` adds docker-compose.claude.yml
+committed public seed. `make long-job-claude` adds compose/docker-compose.claude.yml
 and runs them on the Claude API, with the model of LONG_JOB_MODEL and the
 seed of LONG_JOB_SEED. Only that run reads either, and it writes no scenario.
 
@@ -50,9 +50,9 @@ from runtime.provider.messages import CLAUDE_API_URL
 from . import counting, grader, rules
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-COMPOSE = ("docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.long.yml")
+COMPOSE = ("docker", "compose", "-f", "docker-compose.yml", "-f", "compose/docker-compose.long.yml")
 # On top of it for a run on the Claude API: the workers get the key there.
-CLAUDE_OVERLAY = ("-f", "docker-compose.claude.yml")
+CLAUDE_OVERLAY = ("-f", "compose/docker-compose.claude.yml")
 # The provider URL every worker must have, by the run's provider.
 URLS = {"fake": "http://fake-provider:8000", rules.CLAUDE: CLAUDE_API_URL}
 # The workers and the lease of the long stack, in seconds: the default.

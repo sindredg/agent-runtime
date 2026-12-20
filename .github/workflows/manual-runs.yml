@@ -462,7 +462,7 @@ jobs:
       - name: Commit
         run: git rev-parse HEAD
       # The key is given to this step only. The runner never reads it; the
-      # workers get it through docker-compose.claude.yml.
+      # workers get it through compose/docker-compose.claude.yml.
       - name: Kill runs on the Claude API
         if: inputs.suite == 'kills' || inputs.suite == 'kills-after-tool-ran'
         env:
@@ -555,7 +555,8 @@ jobs:
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          docker compose -f docker-compose.yml -f docker-compose.kills.yml logs --no-color worker
+          docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml \
+            logs --no-color worker
           echo "::$token::"
       - name: Stop the stack
         if: always()
@@ -647,7 +648,7 @@ jobs:
       - name: Commit
         run: git rev-parse HEAD
       # The key and the seed are given to this step only. The workers get the
-      # key through docker-compose.claude.yml; in mode graded the harness
+      # key through compose/docker-compose.claude.yml; in mode graded the harness
       # reads it too, after the job, for the count of the job's text.
       - name: Long job on the Claude API
         if: inputs.long_job != 'must-fail'

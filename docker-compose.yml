@@ -115,7 +115,7 @@ services:
     environment:
       DATABASE_URL: *app-database-url
       # Always the fake provider, whatever .env or the shell holds.
-      # docker-compose.claude.yml (`make up-claude`, `make kills-claude`) is
+      # compose/docker-compose.claude.yml (`make up-claude`, `make kills-claude`) is
       # the only way to the Claude API. The integration and chaos suites
       # check for this URL.
       ANTHROPIC_BASE_URL: http://fake-provider:8000
