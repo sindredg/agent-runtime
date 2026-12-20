@@ -446,7 +446,7 @@ def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: Te
     the stream did not show one, it is read from the job's steps.
     """
     job = _job(client, job_id)
-    line = f"{_preview(status)}  tokens_used={_preview(str(job['tokens_used']))}"
+    line = f"{_preview(str(status))}  tokens_used={_preview(str(job['tokens_used']))}"
     if job["error"]:
         line += f"  error={_preview(job['error'])}"
     print(line, file=out)

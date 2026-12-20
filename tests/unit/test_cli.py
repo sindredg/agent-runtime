@@ -1251,3 +1251,27 @@ def test_follow_fields_are_printed_as_short_single_lines(field: str) -> None:
         out = format_step(event)
     assert expected in out
     assert value not in out
+
+
+def test_follow_displays_a_numeric_end_status() -> None:
+    api = StubApi()
+    api.end = json.loads("12")
+    code, out, err = run("logs", JOB_ID, "--follow", api=api)
+    assert (code, err) == (1, "")
+    assert out.splitlines()[-1] == "12  tokens_used=19"
+
+
+def test_waiting_status_without_a_question_prints_only_job_fields() -> None:
+    api = StubApi(final=job("needs_approval"))
+    code, out, err = run("status", JOB_ID, api=api)
+    assert (code, err) == (0, "")
+    assert "needs_approval" in out
+    assert "question" not in out
+
+
+def test_waiting_status_json_reads_only_the_job() -> None:
+    api = StubApi(final=job("needs_approval"))
+    code, out, err = run("status", JOB_ID, "--json", api=api)
+    assert (code, err) == (0, "")
+    assert json.loads(out) == api.final
+    assert [request.url.path for request in api.requests] == [f"/jobs/{JOB_ID}"]
