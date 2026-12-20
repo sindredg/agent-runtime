@@ -54,7 +54,8 @@ A third case runs the [forge tools](../claude-code/forge-tools.md) in a lab work
 each sent twice, then each check. It passes when all of these hold:
 
 - Gitea holds the run's branch with the pushed files, an empty one among
-  them, and nothing of `.home`, and one pull request of it into `main`.
+  them, and nothing of `.home`. The bot opens one pull request into a fresh
+  base made from `main`, so older runs never count toward the lookup limit.
 - The second push gets the tool's text for Gitea's 422 and the second pull
   request the one for its 409. The branch's head and `main` do not move.
 - Each check answers its call's result; for a call that never ran, not done.

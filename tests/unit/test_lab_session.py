@@ -7,11 +7,15 @@ in a pytest process of its own, without the stack: a stand-in for docker
 records each command and fails the ones the case names.
 """
 
+import importlib
+import json
 import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
+import httpx2
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -124,3 +128,51 @@ def test_a_worker_log_that_cannot_be_read_still_stops_gitea(tmp_path: Path) -> N
     output, ran = lab_session(tmp_path, SET_UP_WORKS + FAILS, fails="ps --all --quiet worker")
     assert "1 failed, 1 error" in output, output
     assert ran == [f"{LAB} ps --all --quiet worker", f"{LAB} stop gitea", DEFAULT_STACK]
+
+
+def test_failed_forge_runs_clean_up_only_their_own_base_and_head(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    forge = importlib.import_module("lab.test_forge_tools")
+    calls: list[tuple[str, str]] = []
+    bases: list[str] = []
+    repo = f"/repos/{forge.ADMIN}/{forge.REPO}"
+
+    def gitea(request: httpx2.Request) -> httpx2.Response:
+        calls.append((request.method, request.url.path.removeprefix(repo)))
+        if request.method == "POST":
+            data = json.loads(request.content)
+            assert data["old_branch_name"] == "main"
+            base = data["new_branch_name"]
+            assert base != "main" and "/" not in base and base not in bases, "expected a fresh base"
+            bases.append(base)
+        if request.method == "GET":
+            return httpx2.Response(200, json={"number": 1})
+        if request.method == "PATCH":
+            assert json.loads(request.content) == {"state": "closed"}
+        return httpx2.Response(204)
+
+    def docker(*args: str) -> str:
+        if args == (*forge.COMPOSE, "ps", "--quiet", "worker"):
+            return "worker"
+        assert args[:6] == ("docker", "exec", "worker", "python", "-c", forge.SCRIPT)
+        assert args[7] == bases[-1]
+        raise RuntimeError("worker interrupted")
+
+    monkeypatch.setattr(forge, "docker", docker)
+    runs = iter(["first", "second"])
+    monkeypatch.setattr(forge.secrets, "token_hex", lambda size: next(runs))
+    case = forge.test_the_forge_tools_push_and_open_one_pull_request_in_gitea_and_find_them_again
+    with httpx2.Client(base_url="http://gitea.test", transport=httpx2.MockTransport(gitea)) as api:
+        lab = SimpleNamespace(gitea=api, main_head=lambda: "commit", workers_up=lambda: None)
+        for run in ("first", "second"):
+            with pytest.raises(RuntimeError, match="worker interrupted"):
+                case(lab)
+            assert calls == [
+                ("POST", "/branches"),
+                ("GET", f"/pulls/{bases[-1]}/lab/{run}"),
+                ("PATCH", "/pulls/1"),
+                ("DELETE", f"/branches/lab/{run}"),
+                ("DELETE", f"/branches/{bases[-1]}"),
+            ]
+            calls.clear()
