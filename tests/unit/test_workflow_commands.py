@@ -14,6 +14,7 @@ import logging
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -387,7 +388,7 @@ PRINTS = re.compile(
 )
 # The steps with a `run` that print nothing from the stack or the tests:
 # lint of the repository's own files, setup, checks of inputs, and stops.
-# Each name maps to the scripts it may run, each line as `steps_of` reads it.
+# Each name maps to its parsed scripts. A final empty string pins the trailing LF.
 # A changed script is no longer quiet: it is wrapped, or reviewed into this
 # list again. The pin is by name, so a quiet script moved to a job that holds
 # a secret stays quiet. It covers a step's `run` text only: the reader does
@@ -422,6 +423,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict',
             'tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint',
             '"$RUNNER_TEMP/actionlint" -color',
+            "",
         ),
     ),
     "hadolint": (
@@ -438,6 +440,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 " images/guard/Dockerfile \\"
             ),
             "  images/claude-code/Dockerfile tests/claude_stub/Dockerfile",
+            "",
         ),
     ),
     "checkmake": (
@@ -450,6 +453,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'echo "$CHECKMAKE_SHA256  $RUNNER_TEMP/checkmake" | sha256sum --check --strict',
             'chmod +x "$RUNNER_TEMP/checkmake"',
             '"$RUNNER_TEMP/checkmake" Makefile',
+            "",
         ),
     ),
     "Measurement directory": (
@@ -467,6 +471,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "else",
             '  echo "code=true" >> "$GITHUB_OUTPUT"',
             "fi",
+            "",
         ),
     ),
     "Validate the compose files": (
@@ -493,6 +498,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
             "  -f tests/integration/compose.claude-code-worker.yml \\",
             "  -f tests/claude_code_keyed/compose.claude.yml config --quiet",
+            "",
         ),
     ),
     "Call the API from the host": (
@@ -508,6 +514,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "docker exec \"$worker\" printenv TRACKER_URL | grep -qx 'http://fake-tracker:8000'",
             'docker exec "$worker" printenv NOTIFY_URL \\',
             "  | grep -qx 'http://fake-receiver:8000/notifications'",
+            "",
         ),
     ),
     "Stop the stack": (("make clean",),),
@@ -518,16 +525,17 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 ' pick provider claude." >&2'
             ),
             "exit 1",
+            "",
         ),
     ),
     "Refuse a switched-off run off main": (
-        ('echo "A switched-off run starts from main only." >&2', "exit 1"),
+        ('echo "A switched-off run starts from main only." >&2', "exit 1", ""),
     ),
     "Refuse a long-job run off main": (
-        ('echo "A long-job run on the Claude API starts from main only." >&2', "exit 1"),
+        ('echo "A long-job run on the Claude API starts from main only." >&2', "exit 1", ""),
     ),
     "Refuse a claude-code run off main": (
-        ('echo "A claude-code run on the Claude API starts from main only." >&2', "exit 1"),
+        ('echo "A claude-code run on the Claude API starts from main only." >&2', "exit 1", ""),
     ),
     "Check the model of the claude-code suite": (
         (
@@ -535,18 +543,21 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "  claude-haiku-5-5|claude-sonnet-5-5) ;;",
             '  *) echo "Not a model of the claude-code check." >&2; exit 1;;',
             "esac",
+            "",
         ),
     ),
     "Check the model name": (
         (
             'case "$MODEL" in claude-?*) ;; *) echo "Not a model id." >&2; exit 1;; esac',
             'case "$MODEL" in *[!a-z0-9.-]*) echo "Not a model id." >&2; exit 1;; esac',
+            "",
         ),
         (
             'case "$MODEL" in',
             "  claude-haiku-5-5|claude-sonnet-5-5) ;;",
             '  *) echo "Not a model of the harness." >&2; exit 1;;',
             "esac",
+            "",
         ),
     ),
     "Check the numbers": (
@@ -554,6 +565,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'for value in "$LONG_JOB_TOKEN_BUDGET" "$LONG_JOB_JOBS"; do',
             '  case "$value" in *[!0-9]*) echo "Not digits." >&2; exit 1;; esac',
             "done",
+            "",
         ),
     ),
     "Check the entry against the provider": (
@@ -565,6 +577,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 "uv run --frozen python scripts/switched_off.py dispatch"
                 ' "$SWITCHED_OFF" claude "$MODEL"'
             ),
+            "",
         ),
         (
             (
@@ -572,12 +585,14 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
                 " long-notices-dropped claude \\"
             ),
             '  "$MODEL" long-job',
+            "",
         ),
     ),
     "Names": (
         (
             "names=$(uv run --frozen python scripts/switched_off.py names fake)",
             'echo "names=$names" >> "$GITHUB_OUTPUT"',
+            "",
         ),
     ),
     "Commit": (("git rev-parse HEAD",),),
@@ -609,106 +624,61 @@ class Step:
     given: dict[str, str] = field(default_factory=dict)
 
 
-def indent(line: str) -> int:
-    return len(line) - len(line.lstrip(" "))
-
-
-def scalar(text: str) -> str:
-    """A plain value without a trailing comment or its quotes."""
-    text = re.sub(r"\s+#.*$", "", text).strip()
-    quoted = len(text) > 1 and text[0] == text[-1] and text[0] in "'\""
-    return text[1:-1] if quoted else text
-
-
 def steps_of(text: str) -> list[Step]:
-    """Every step of every job, read line by line at whatever indentation the file uses."""
-    lines = text.splitlines()
-    found: list[Step] = []
+    """Read each step and account for every run and uses key in the YAML tree."""
+    import yaml  # type: ignore[import-untyped]  # Installed with yamllint.
 
-    def nested(start: int, above: int) -> tuple[list[str], int]:
-        """The lines from `start` that are blank or deeper than `above`, and where they end."""
-        end = start
-        while end < len(lines) and (not lines[end].strip() or indent(lines[end]) > above):
-            end += 1
-        return lines[start:end], end
+    counts: Counter[str] = Counter()
 
-    def key(step: Step, text: str, at: int, start: int) -> int:
-        name, _, rest = text.partition(":")
-        rest = rest.strip()
-        inner, end = nested(start, at)
-        if name == "name":
-            step.name = scalar(rest)
-        elif name == "uses":
-            step.uses = scalar(rest)
-        elif name == "run" and rest[:1] in ("|", ">") and rest:
-            body = [line for line in inner if line.strip()]
-            cut = min((indent(line) for line in body), default=0)
-            step.run = [line[cut:] for line in body]
-        elif name == "run":
-            # A plain or quoted value may go on over the next, deeper lines.
-            step.run = [rest, *(line.strip() for line in inner if line.strip())]
-        elif name == "with":
-            for line in inner:
-                if line.strip() and not line.strip().startswith("#"):
-                    given, _, value = line.strip().partition(":")
-                    step.given[given.strip()] = scalar(value)
-        return end
+    def read(node: Any) -> Any:
+        if isinstance(node, yaml.ScalarNode):
+            return node.value
+        if isinstance(node, yaml.SequenceNode):
+            return [read(item) for item in node.value]
+        assert isinstance(node, yaml.MappingNode), "expected a mapping"
+        mapping: dict[str, Any] = {}
+        for key, value in node.value:
+            assert isinstance(key, yaml.ScalarNode), "expected a scalar key"
+            name = key.value
+            assert name != "<<", "unsupported YAML merge"
+            assert name not in mapping, f"duplicate YAML key {name!r}"
+            counts[name] += 1
+            mapping[name] = read(value)
+        return mapping
 
-    job, job_at, steps_at, dash_at = "", -1, -1, -1
-    in_jobs, i = False, 0
-    while i < len(lines):
-        line = lines[i]
-        text, at = line.strip(), indent(line)
-        if not text or text.startswith("#"):
-            i += 1
-        elif at == 0:
-            in_jobs, job_at, steps_at, dash_at = scalar(text) == "jobs:", -1, -1, -1
-            i += 1
-        elif not in_jobs:
-            i += 1
-        elif at <= job_at or job_at < 0:
-            job_at, job, steps_at, dash_at = at, text.split(":", 1)[0], -1, -1
-            i += 1
-        elif text.startswith("- ") and 0 <= steps_at <= at and dash_at in (-1, at):
-            dash_at, step = at, Step(job)
-            found.append(step)
-            first = text[2:].lstrip(" ")
-            key_at = at + len(text) - len(first)
-            i = key(step, first, key_at, i + 1)
-            while i < len(lines):
-                if not lines[i].strip() or lines[i].strip().startswith("#"):
-                    i += 1
-                elif lines[i].strip() and indent(lines[i]) == key_at:
-                    i = key(step, lines[i].strip(), key_at, i + 1)
-                else:
-                    break
-        elif text.startswith("steps:"):
-            steps_at, dash_at = at, -1
-            i += 1
-        else:
-            if at <= steps_at:
-                steps_at, dash_at = -1, -1
-            i = nested(i + 1, at)[1]
+    unsupported = (yaml.AliasToken, yaml.AnchorToken, yaml.TagToken)
+    assert not any(isinstance(token, unsupported) for token in yaml.scan(text)), (
+        "unsupported YAML alias, anchor or tag"
+    )
+    workflow = read(yaml.compose(text, Loader=yaml.BaseLoader))
+    assert isinstance(workflow, dict)
+    jobs = workflow.get("jobs")
+    assert isinstance(jobs, dict) and jobs, "expected workflow jobs"
+    found = []
+    for job, definition in jobs.items():
+        assert isinstance(definition, dict)
+        steps = definition.get("steps")
+        assert isinstance(steps, list) and steps, f"expected steps for {job!r}"
+        for item in steps:
+            assert isinstance(item, dict) and (("run" in item) != ("uses" in item)), (
+                "expected one run or uses per step"
+            )
+            name, uses, run = item.get("name", ""), item.get("uses", ""), item.get("run")
+            assert isinstance(name, str) and isinstance(uses, str)
+            if "run" in item:
+                assert isinstance(run, str) and run.strip(), "expected a shell script"
+            else:
+                assert uses.strip(), "expected an action"
+            given = item.get("with", {})
+            assert isinstance(given, dict) and all(isinstance(v, str) for v in given.values())
+            found.append(Step(job, name, uses, None if run is None else run.split("\n"), given))
+    assert sum(step.run is not None for step in found) == counts["run"], "unaccounted run key"
+    assert sum(bool(step.uses) for step in found) == counts["uses"], "unaccounted uses key"
     return found
 
 
-# A `run` or `uses` key, as a plain search sees it, whatever the reader makes of the file.
-KEYS = re.compile(r"""^\s*(?:-\s+)?["']?(run|uses)["']?\s*:""", re.MULTILINE)
-
-
 def every_step() -> list[tuple[str, Step]]:
-    found = []
-    for path in WORKFLOWS:
-        text = path.read_text()
-        steps = steps_of(text)
-        # The reader missed no step: it found as many as a plain search does.
-        assert steps, f"{path.name}: no step was read"
-        # A step in flow style, `- {run: ...}`, is not read: write it as a block.
-        assert not re.search(r"^\s*-\s*\{", text, re.MULTILINE), f"{path.name}: a flow-style item"
-        counted = [found.group(1) for found in KEYS.finditer(text)]
-        assert sum(step.run is not None for step in steps) == counted.count("run"), path.name
-        assert sum(bool(step.uses) for step in steps) == counted.count("uses"), path.name
-        found += [(path.name, step) for step in steps]
+    found = [(path.name, step) for path in WORKFLOWS for step in steps_of(path.read_text())]
     assert len(found) > 100, "the workflows were not read"
     return found
 
@@ -725,7 +695,7 @@ def unwrapped(steps: list[tuple[str, Step]]) -> list[tuple[str, str, str]]:
         else:
             ok = (
                 step.run[:3] == STOP
-                and step.run[-1] == RESUME
+                and (step.run[-2:] == [RESUME, ""] or step.run[-1:] == [RESUME])
                 and sum("token" in line for line in step.run) == 3
             )
         if not ok:
@@ -950,6 +920,109 @@ def test_a_quiet_step_that_calls_make_otherwise_is_no_longer_quiet(line: str) ->
     assert unpinned_targets([("manual-runs.yml", changed)], makefile) != []
 
 
+# Pin each script from the contract invocation to the end of the job. An action
+# or an extra step here could also read the reports in the workspace.
+CONTRACT_JOB = ("manual-runs.yml", "claude")
+CONTRACT_SUFFIX = [
+    Step(
+        "claude",
+        "Contract test",
+        run=[
+            *STOP,
+            "make up",
+            'CONTRACT_MODEL="$MODEL" uv run --frozen pytest -v --tb=short tests/contract',
+            RESUME,
+            "",
+        ],
+    ),
+    Step(
+        "claude",
+        "Results",
+        run=[
+            *STOP,
+            "cat .kills/*/results.jsonl 2>/dev/null || true",
+            "for file in .contract/*/api-only.txt; do",
+            '  if [ -f "$file" ]; then echo "== $file"; cat "$file"; fi',
+            "done",
+            RESUME,
+            "",
+        ],
+    ),
+    Step(
+        "claude",
+        "Service logs",
+        run=[
+            *STOP,
+            "docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml \\",
+            "  logs --no-color worker",
+            RESUME,
+            "",
+        ],
+    ),
+    Step("claude", "Stop the stack", run=["make clean"]),
+]
+
+
+def contract_steps_pinned(steps: list[tuple[str, Step]]) -> bool:
+    # Inventory direct suite and module references across all workflows.
+    mentions = [
+        (file, step.job, step.name)
+        for file, step in steps
+        for line in step.run or []
+        if "tests/contract" in line or "test_messages_contract" in line
+    ]
+    job = [step for file, step in steps if (file, step.job) == CONTRACT_JOB]
+    starts = [i for i, step in enumerate(job) if step.name == "Contract test"]
+    return (
+        mentions == [(*CONTRACT_JOB, "Contract test")]
+        and len(starts) == 1
+        and job[starts[0] :] == CONTRACT_SUFFIX
+    )
+
+
+def test_every_step_from_the_contract_invocation_to_job_end_is_pinned() -> None:
+    assert contract_steps_pinned(every_step())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [": .con*/*/sample.json", ': "${file%/*}/sample.json"', "find . -name sample.json -false"],
+    ids=["glob", "expansion", "find"],
+)
+def test_an_extra_command_in_wrapped_results_is_refused(line: str) -> None:
+    steps = every_step()
+    results = next(s for f, s in steps if (f, s.job, s.name) == (*CONTRACT_JOB, "Results"))
+    assert results.run is not None
+    results.run.insert(-2, line)
+    assert unwrapped(steps) == []
+    assert not contract_steps_pinned(steps)
+
+
+@pytest.mark.parametrize(
+    "change", ["action", "shell", "delete", "reorder", "duplicate", "other-job"]
+)
+def test_changes_to_the_contract_step_inventory_are_refused(change: str) -> None:
+    steps = every_step()
+    start = next(
+        i
+        for i, (f, s) in enumerate(steps)
+        if (f, s.job, s.name) == (*CONTRACT_JOB, "Contract test")
+    )
+    file, contract = steps[start]
+    if change == "action":
+        steps.insert(start + 1, (file, Step("claude", uses="actions/checkout@sample")))
+    elif change == "shell":
+        steps.insert(start + 4, (file, Step("claude", run=[*STOP, "true", RESUME, ""])))
+    elif change == "delete":
+        del steps[start + 1]
+    elif change == "reorder":
+        steps[start + 1], steps[start + 2] = steps[start + 2], steps[start + 1]
+    else:
+        job = "claude" if change == "duplicate" else "sample"
+        steps.insert(start, (file, Step(job, "Earlier", run=contract.run)))
+    assert not contract_steps_pinned(steps)
+
+
 def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
     """The raw exchanges hold the API's whole answers. A step prints the API-only list only."""
     paths = [
@@ -995,9 +1068,9 @@ def test_the_reader_takes_any_indentation() -> None:
     assert [(s.job, s.name, s.uses, s.run, s.given) for s in steps] == [
         ("build", "", "astral-sh/setup-uv@abc", None, {"version": "1"}),
         ("build", "Worker logs", "", ["docker logs worker-1"], {}),
-        ("build", "Quiet", "", ["exec 2>&1", "echo done"], {}),
+        ("build", "Quiet", "", ["exec 2>&1", "", "echo done", ""], {}),
         ("other", "", "", ["make up"], {}),
-        ("other", "Stop the stack", "", ["make clean &&", "make chaos"], {}),
+        ("other", "Stop the stack", "", ["make clean && make chaos"], {}),
     ]
     assert unwrapped([("x.yaml", step) for step in steps]) == [
         ("x.yaml", "build", "Worker logs"),
@@ -1005,6 +1078,77 @@ def test_the_reader_takes_any_indentation() -> None:
         ("x.yaml", "other", ""),
         ("x.yaml", "other", "Stop the stack"),
     ]
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        "steps:\n      - name: Commit\n        ? run\n        : echo sample",
+        """steps:\n      - name: Commit\n        'run': "echo sample"  # note""",
+        "steps: [{name: Commit, run: echo sample}]",
+        "steps:\n      - name: Commit\n        run: >-\n          echo\n          sample",
+    ],
+)
+def test_yaml_step_forms_reach_the_script_guard(form: str) -> None:
+    (step,) = steps_of(f"jobs:\n  build:\n    {form}\n")
+    assert step.run == ["echo sample"]
+    assert unwrapped([("sample.yml", step)]) == [("sample.yml", "build", "Commit")]
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        "!!str run: x",
+        "<<: {run: x}",
+        "run: &script x",
+        "run: *script",
+        "run: x, 'run': y",
+        "uses: x, run: y",
+        "run: []",
+        "run: ''",
+        "uses: ''",
+        "name: x",
+    ],
+)
+def test_ambiguous_or_unreadable_step_is_refused(step: str) -> None:
+    with pytest.raises(AssertionError):
+        steps_of(f"jobs: {{build: {{steps: [{{{step}}}]}}}}")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jobs: []",
+        "jobs: {build: {steps: []}}",
+        "jobs: {build: {}, build: {steps: [{run: x}]}}",
+        "jobs: {build: {steps: [{run: x}], extra: {'run': y}}}",
+        "jobs: {build: {steps: [{run: x}], extra: {'uses': y}}}",
+    ],
+)
+def test_missing_or_unaccounted_steps_are_refused(text: str) -> None:
+    with pytest.raises(AssertionError):
+        steps_of(text)
+
+
+@pytest.mark.parametrize(
+    ("style", "body", "quiet"),
+    [
+        ("|", "one\n          two", True),
+        (">", "one\n          two", False),
+        ("|", "one\n\n          two", False),
+        ("|-", "one\n          two", False),
+    ],
+)
+def test_quiet_script_pin_preserves_folding_and_blank_lines(
+    monkeypatch: pytest.MonkeyPatch, style: str, body: str, quiet: bool
+) -> None:
+    monkeypatch.setitem(QUIET, "Sample", (("one", "two", ""),))
+    text = (
+        "jobs:\n  build:\n    steps:\n      - name: Sample\n"
+        f"        run: {style}\n          {body}\n"
+    )
+    (step,) = steps_of(text)
+    assert (unwrapped([("sample.yml", step)]) == []) is quiet
 
 
 def test_the_workflows_use_only_actions_whose_problem_matchers_are_known() -> None:
