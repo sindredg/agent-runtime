@@ -209,6 +209,11 @@ jobs:
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
+    # Keep a separate result for each part, including on a partial rerun.
+    # Empty outputs leave the other runner's value in place.
+    outputs:
+      limits: ${{ matrix.part == 'limits-and-forge' && job.status || '' }}
+      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -308,11 +313,15 @@ jobs:
       - name: Check both runners
         env:
           RESULT: ${{ needs.integration.result }}
+          LIMITS: ${{ needs.integration.outputs.limits }}
+          REMAINING: ${{ needs.integration.outputs.remaining }}
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           test "$RESULT" = success
+          test "$LIMITS" = success
+          test "$REMAINING" = success
           echo "::$token::"
 
   escape:

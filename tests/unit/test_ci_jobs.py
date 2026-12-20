@@ -272,18 +272,31 @@ uv() {
         assert sorted(nodes) == [f"tests/integration/{name}::test_case" for name in files]
 
 
+@pytest.mark.parametrize("field", ["RESULT", "LIMITS", "REMAINING"])
 @pytest.mark.parametrize("result", ["success", "failure", "skipped", "cancelled", ""])
-def test_integration_requires_both_runners_unless_only_docs_changed(result: str) -> None:
-    job = jobs()["integration-result"]
+def test_integration_requires_both_runners_unless_only_docs_changed(
+    field: str, result: str
+) -> None:
+    found = jobs()
+    runners = found["integration"]
+    assert "    outputs:" in runners
+    assert "      limits: ${{ matrix.part == 'limits-and-forge' && job.status || '' }}" in runners
+    assert "      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}" in runners
+    job = found["integration-result"]
     assert "    name: Integration tests" in job
     assert "    needs: [changes, integration]" in job
     assert "    if: ${{ always() && needs.changes.outputs.code != 'false' }}" in job
     assert "          RESULT: ${{ needs.integration.result }}" in job
+    assert "          LIMITS: ${{ needs.integration.outputs.limits }}" in job
+    assert "          REMAINING: ${{ needs.integration.outputs.remaining }}" in job
     assert not any(line.startswith("        if:") for line in job)
     assert not any("continue-on-error" in line for line in job)
+    # Reject even a successful matrix result if a partial rerun leaves a runner missing.
+    statuses = {"RESULT": "success", "LIMITS": "success", "REMAINING": "success"}
+    statuses[field] = result
     done = subprocess.run(  # noqa: S603 - the workflow's result check
         ["bash", "-e", "-c", step_run(job, "Check both runners")],  # noqa: S607
-        env={"PATH": "/usr/bin:/bin", "RESULT": result},
+        env={"PATH": "/usr/bin:/bin", **statuses},
         capture_output=True,
         timeout=10,
     )
