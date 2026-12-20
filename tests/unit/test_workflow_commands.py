@@ -810,6 +810,7 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
         (file, step.job, step.name) for file, step in steps if step.run and step.run[:3] == STOP
     }
     assert ("ci.yml", "integration", "Integration tests") in wrapped
+    assert ("ci.yml", "integration-result", "Check both runners") in wrapped
     assert ("manual-runs.yml", "claude", "Contract test") in wrapped
     # It prints the run's refusals, so it is wrapped like any step that prints.
     assert ("manual-runs.yml", "long-job", "Check the run") in wrapped
@@ -823,7 +824,7 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("manual-runs.yml", "claude", "Build the coding agent's image") in wrapped
     assert ("manual-runs.yml", "claude", "Check of a claude_code job on the Claude API") in wrapped
     assert ("ci.yml", "claude-code-kills", "Kill runs") in wrapped
-    assert len(wrapped) == 52
+    assert len(wrapped) == 53
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
