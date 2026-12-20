@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from collections.abc import Callable
 
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -26,6 +27,10 @@ class _TooLarge(Exception):
     """The body went past the limit."""
 
 
+class _Busy(Exception):
+    """The process has reserved its body capacity."""
+
+
 class BodyLimit:
     """Reads a request's body before the application does, and refuses it past `limit` bytes.
 
@@ -36,9 +41,15 @@ class BodyLimit:
     """
 
     def __init__(
-        self, app: ASGIApp, limit: int = MAX_BODY_BYTES, seconds: float | None = None
+        self,
+        app: ASGIApp,
+        limit: int = MAX_BODY_BYTES,
+        seconds: float | None = None,
+        *,
+        budget: int = MAX_BODY_BYTES,
     ) -> None:
         self.app = app
+        self.remaining = budget
         self.limit = limit
         self.seconds = BODY_READ_SECONDS if seconds is None else seconds
 
@@ -53,31 +64,51 @@ class BodyLimit:
         if declared is not None and declared.isdigit() and _over(declared, self.limit):
             await _answer(send, 413, f"the request body is over {self.limit} bytes")
             return
+        reserved = 0
+
+        def reserve(total: int) -> None:
+            nonlocal reserved
+            extra = total - reserved
+            if extra <= 0:
+                return
+            if extra > self.remaining:
+                raise _Busy
+            self.remaining -= extra
+            reserved = total
+
         try:
-            async with asyncio.timeout(self.seconds):
-                body = await self._read(receive)
-        except _TooLarge:
-            await _answer(send, 413, f"the request body is over {self.limit} bytes")
-            return
-        except TimeoutError:
-            await _answer(send, 408, f"the request body was not in within {self.seconds:g} s")
-            return
-        if body is None:
-            # The client left before its body was in.
-            return
-        whole: Message | None = {"type": "http.request", "body": body}
-        del body
+            try:
+                if declared is not None and declared.isdigit():
+                    reserve(int(declared.lstrip(b"0") or b"0"))
+                async with asyncio.timeout(self.seconds):
+                    body = await self._read(receive, reserve)
+            except _Busy:
+                await _answer(send, 503, "the API request body budget is full")
+                return
+            except _TooLarge:
+                await _answer(send, 413, f"the request body is over {self.limit} bytes")
+                return
+            except TimeoutError:
+                await _answer(send, 408, f"the request body was not in within {self.seconds:g} s")
+                return
+            if body is None:
+                # The client left before its body was in.
+                return
+            whole: Message | None = {"type": "http.request", "body": body}
+            del body
 
-        async def replay() -> Message:
-            nonlocal whole
-            if whole is not None:
-                message, whole = whole, None
-                return message
-            return await receive()
+            async def replay() -> Message:
+                nonlocal whole
+                if whole is not None:
+                    message, whole = whole, None
+                    return message
+                return await receive()
 
-        await self.app(scope, replay, send)
+            await self.app(scope, replay, send)
+        finally:
+            self.remaining += reserved
 
-    async def _read(self, receive: Receive) -> bytes | None:
+    async def _read(self, receive: Receive, reserve: Callable[[int], None]) -> bytes | None:
         """The whole body, or None if the client left first.
 
         The pieces go into one buffer as they come and are not kept.
@@ -90,6 +121,7 @@ class BodyLimit:
             chunk: bytes = message.get("body", b"")
             if len(body) + len(chunk) > self.limit:
                 raise _TooLarge
+            reserve(len(body) + len(chunk))
             body += chunk
             if not message.get("more_body", False):
                 return bytes(body)

@@ -120,7 +120,8 @@ What the gate and its questions do not cover: [Approval](approval.md#limits).
   error and open question's reason, both text a target can write. A listed id gives
   the job's spec and every step.
 - One client can hold every [event stream](api.md#the-event-stream) place by not reading.
-  The count is per process; the API refuses to start more than one.
+  The [HTTP limits](api.md#refusals) also count connections and body bytes per
+  process. Parsed values use additional memory. The API starts one process.
 
 ## Images
 
