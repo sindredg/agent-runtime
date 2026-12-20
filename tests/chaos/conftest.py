@@ -1,6 +1,6 @@
 """The chaos tests' view of the stack: workers to kill, and three records to read.
 
-The stack is the compose stack with docker-compose.chaos.yml on top: three
+The stack is the compose stack with compose/docker-compose.chaos.yml on top: three
 workers, a short lease, failpoints and the crash tool. `make chaos` starts it
 and runs these tests.
 
@@ -37,7 +37,14 @@ from chaos_record import Act, Failure
 from runtime.logs import json_safe, text_safe
 from stack_helpers import FINAL, REPO_ROOT, commit, docker
 
-COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.chaos.yml"]
+COMPOSE = [
+    "docker",
+    "compose",
+    "-f",
+    "docker-compose.yml",
+    "-f",
+    "compose/docker-compose.chaos.yml",
+]
 CHAOS_DIR = REPO_ROOT / ".chaos"
 WORKERS = 3
 # The lease of the chaos stack and of the default stack, in seconds.

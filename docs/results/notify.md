@@ -103,4 +103,4 @@ was local, during the build, and is not recorded here. Its entry is
 - The receiver is a fake on the same host. A real receiver over a network,
   with TLS, was not tested.
 - The accepted limits of a notification are in
-  [Approval](../approval.md#limits).
+  [Approval](../guides/approval.md#limits).

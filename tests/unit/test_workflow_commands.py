@@ -473,13 +473,20 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
         (
             "docker compose config --quiet",
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
-            "  -f docker-compose.yml -f docker-compose.claude.yml config --quiet",
-            "docker compose -f docker-compose.yml -f docker-compose.lab.yml config --quiet",
-            "docker compose -f docker-compose.yml -f docker-compose.kills.yml config --quiet",
-            "docker compose -f docker-compose.yml -f docker-compose.long.yml config --quiet",
+            "  -f docker-compose.yml -f compose/docker-compose.claude.yml config --quiet",
+            "docker compose -f docker-compose.yml"
+            " -f compose/docker-compose.chaos.yml config --quiet",
+            "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml config --quiet",
+            "docker compose -f docker-compose.yml"
+            " -f compose/docker-compose.kills.yml config --quiet",
+            "docker compose -f docker-compose.yml"
+            " -f compose/docker-compose.long.yml config --quiet",
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
-            "  -f docker-compose.yml -f docker-compose.kills.yml \\",
-            "  -f docker-compose.claude.yml config --quiet",
+            "  -f docker-compose.yml -f compose/docker-compose.kills.yml \\",
+            "  -f compose/docker-compose.claude.yml config --quiet",
+            "CLAUDE_API_KEY=not-a-real-key docker compose \\",
+            "  -f docker-compose.yml -f compose/docker-compose.long.yml \\",
+            "  -f compose/docker-compose.claude.yml config --quiet",
             "export CLAUDE_CODE_WORKER_DATABASE=check CLAUDE_CODE_WORKER_VOLUME=check",
             "export CLAUDE_CODE_TEST_IMAGE=check CLAUDE_CODE_SKILLS_VOLUME=check",
             "docker compose -f tests/integration/compose.claude-code-worker.yml config --quiet",
@@ -493,7 +500,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "Gitea is stopped after the demo": (
         (
-            "running=$(docker compose -f docker-compose.yml -f docker-compose.lab.yml \\",
+            "running=$(docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml \\",
             "  ps --status running --quiet gitea)",
             'test -z "$running"',
             "worker=$(docker compose ps --quiet worker)",
@@ -583,7 +590,8 @@ QUIET_TARGETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "clean": (
         (),
         (
-            "docker compose -f docker-compose.yml -f docker-compose.lab.yml"
+            "docker compose -f docker-compose.yml"
+            " -f compose/docker-compose.lab.yml"
             " down --volumes --remove-orphans",
         ),
     ),
@@ -861,7 +869,7 @@ def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
 
 CLEAN = (
     "clean:\n"
-    "\tdocker compose -f docker-compose.yml -f docker-compose.lab.yml"
+    "\tdocker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
     " down --volumes --remove-orphans\n"
 )
 

@@ -864,7 +864,7 @@ UNLISTED = {
     "PYTEST_ADDOPTS": "-k nothing",
     "RUNTIME_API_URL": "http://127.0.0.1:9",
     "FAKE_TRACKER_URL": "http://127.0.0.1:9",
-    "COMPOSE_FILE": "docker-compose.yml:docker-compose.claude.yml",
+    "COMPOSE_FILE": "docker-compose.yml:compose/docker-compose.claude.yml",
     "CLAUDE_MODEL": "claude-opus-5-5",
     "POSTGRES_PASSWORD": "not-the-volumes-password",
     "ANTHROPIC_BASE_URL": "http://127.0.0.1:9",
@@ -1879,33 +1879,38 @@ def test_an_edit_of_a_migration_is_made_like_one_of_the_source() -> None:
         (
             "chaos",
             "fake",
-            [["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.chaos.yml",
+            [["docker", "compose", "-f", "docker-compose.yml",
+              "-f", "compose/docker-compose.chaos.yml",
               "up", "--build", "--wait"]],
         ),
         (
             "kills",
             "fake",
-            [["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.kills.yml",
+            [["docker", "compose", "-f", "docker-compose.yml",
+              "-f", "compose/docker-compose.kills.yml",
               "up", "--build", "--wait"]],
         ),
         (
             "kills",
             "claude",
-            [["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.kills.yml",
-              "-f", "docker-compose.claude.yml", "up", "--build", "--wait"]],
+            [["docker", "compose", "-f", "docker-compose.yml",
+              "-f", "compose/docker-compose.kills.yml",
+              "-f", "compose/docker-compose.claude.yml", "up", "--build", "--wait"]],
         ),
         # As `make long-job-claude`: the long stack with the Claude overlay.
         (
             "long",
             "claude",
-            [["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.long.yml",
-              "-f", "docker-compose.claude.yml", "up", "--build", "--wait"]],
+            [["docker", "compose", "-f", "docker-compose.yml",
+              "-f", "compose/docker-compose.long.yml",
+              "-f", "compose/docker-compose.claude.yml", "up", "--build", "--wait"]],
         ),
         # As `make lab`: the lab's tests start the stack from these images.
         (
             "lab",
             "fake",
-            [["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.lab.yml",
+            [["docker", "compose", "-f", "docker-compose.yml",
+              "-f", "compose/docker-compose.lab.yml",
               "build"]],
         ),
     ],
@@ -2863,7 +2868,7 @@ def test_a_rehearsal_starts_the_kill_runs_on_the_fake_provider_and_passes_on_no_
     assert commands[2][:5] == PYTEST
     # It ends as a run does: the stack down and the image removed.
     assert commands[3:] == ENDED
-    assert not [args for args in commands if "docker-compose.claude.yml" in args]
+    assert not [args for args in commands if "compose/docker-compose.claude.yml" in args]
     for _, env in calls:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()
     assert [env["KILLS_PROVIDER"] for _, env in calls[1:]] == ["fake"] * 4
@@ -2927,7 +2932,7 @@ def test_a_run_by_duplicates_runs_the_kill_runs_on_the_fake_provider_and_reads_i
     assert f"ok: {switched_off.AFTER_TOOL_RAN}: failed" in out
     assert f"\n{verdict}: {name}\n" in out
     commands = [args for args, _ in calls]
-    assert commands[1][-4:] == ["docker-compose.kills.yml", "up", "--build", "--wait"]
+    assert commands[1][-4:] == ["compose/docker-compose.kills.yml", "up", "--build", "--wait"]
     assert commands[-2:] == ENDED
     for _, env in calls:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY"} & env.keys()

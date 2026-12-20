@@ -1,6 +1,6 @@
 """The long-job suite's view of the stack: the job, its records, and workers to stop.
 
-The stack is the compose stack with docker-compose.long.yml on top, on the
+The stack is the compose stack with compose/docker-compose.long.yml on top, on the
 fake provider. `make long` starts it and runs these tests. The session ends
 before the first test unless every worker calls the fake provider with the
 default lease, and unless no job of an earlier session is still unfinished.
@@ -38,7 +38,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 PACKAGED = (
     REPO_ROOT / "services" / "fake_provider" / "src" / "fake_provider" / "scenarios"
 ) / f"{rules.MODEL}.json"
-COMPOSE = ("docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.long.yml")
+COMPOSE = ("docker", "compose", "-f", "docker-compose.yml", "-f", "compose/docker-compose.long.yml")
 FAKE_PROVIDER = "http://fake-provider:8000"
 # The tracker's first number when the suite names none: the stack file's default.
 FIRST_ISSUE = "100000"

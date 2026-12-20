@@ -356,7 +356,10 @@ def test_make_long_job_claude_starts_the_long_and_claude_stack_then_the_harness(
     ]
     # No prerequisite: nothing starts before the check.
     assert recipe.split("\n", 1)[0].strip() == ""
-    assert "-f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait" in recipe
+    assert (
+        "-f compose/docker-compose.long.yml -f compose/docker-compose.claude.yml"
+        " up --build --wait" in recipe
+    )
     assert "pytest -v --tb=short --show-capture=no tests/long_job" in recipe
     # The recipe sets neither, and the stack starts without the seed.
     assert "LONG_JOB_SEED=" not in recipe and "LONG_JOB_TOKEN_BUDGET" not in recipe

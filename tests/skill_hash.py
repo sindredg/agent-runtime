@@ -1,4 +1,4 @@
-"""A skill folder's hash, computed apart from the worker's walk (docs/skills.md).
+"""A skill folder's hash, computed apart from the worker's walk (docs/claude-code/skills.md).
 
 By path, with `pathlib`: the tests' own trees hold no link. The pytest
 setting `pythonpath` puts `tests/` on the path.

@@ -23,14 +23,14 @@ import stack_helpers
 from runtime.logs import text_safe
 from stack_helpers import FINAL, docker
 
-COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "docker-compose.lab.yml"]
+COMPOSE = ["docker", "compose", "-f", "docker-compose.yml", "-f", "compose/docker-compose.lab.yml"]
 GITEA_URL = f"http://127.0.0.1:{os.environ.get('LAB_GITEA_PORT', '3000')}"
 API_URL = os.environ.get("RUNTIME_API_URL", "http://127.0.0.1:8000")
 DATABASE_URL = os.environ.get(
     "RUNTIME_DATABASE_URL", "postgresql://runtime_app:runtime-app-dev@127.0.0.1:5432/runtime"
 )
 # The repository owner, who also reads the issues back, and the user the
-# worker's token belongs to. The names match docker-compose.lab.yml.
+# worker's token belongs to. The names match compose/docker-compose.lab.yml.
 ADMIN, BOT, REPO = "lab-admin", "lab-bot", "shop"
 # New on each run unless the operator sets one. Not printed by a passing
 # run; the repository is public, so its issues can be read without it. A
@@ -235,11 +235,11 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
                 show(f"\nLab worker logs:\n{lab.worker_logs(started)}")
         finally:
             try:
-                # Gitea stops, with its data kept for a restart (docs/lab-demo.md).
+                # Gitea stops, with its data kept for a restart (docs/guides/lab-demo.md).
                 docker(*COMPOSE, "stop", "gitea")
             finally:
                 if ready:
                     # The stack of `make up`: one worker, on the fake tracker. A
                     # setup that failed started Gitea only, so nothing is replaced.
                     docker("docker", "compose", "up", "--detach", "--wait", "--no-build")
-        print("\nGitea is stopped. docs/lab-demo.md says how to start it again.", flush=True)
+        print("\nGitea is stopped. docs/guides/lab-demo.md says how to start it again.", flush=True)

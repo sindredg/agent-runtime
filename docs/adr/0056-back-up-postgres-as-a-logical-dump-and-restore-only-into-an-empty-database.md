@@ -59,4 +59,4 @@ the database, so a dump does not hold `runtime_app`.
 - All three options need the same Postgres major version: a step's hash is
   over the text Postgres prints for `jsonb`.
 - The backup holds Postgres only, not the workspaces or skills.
-  [Backup and restore](../backup.md) states the limits.
+  [Backup and restore](../guides/backup.md) states the limits.
