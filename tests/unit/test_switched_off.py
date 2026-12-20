@@ -23,6 +23,7 @@ import sys
 import textwrap
 import threading
 import time
+import xml.etree.ElementTree as ET
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from datetime import UTC, datetime
@@ -2959,8 +2960,97 @@ def test_an_edit_outside_the_code_and_its_migrations_is_refused(
     assert f"outside: {problem}" in switched_off.check()
 
 
+@pytest.mark.parametrize(
+    ("name", "stack", "path", "before", "after"),
+    [
+        (
+            "worker-call-start-off",
+            "none",
+            "src/runtime/tools/sandboxed.py",
+            "        began = time.monotonic() if call.started is None else call.started\n",
+            "        began = time.monotonic()  # switched off\n",
+        ),
+        (
+            "resume-off-two-calls",
+            "chaos",
+            "src/runtime/worker/agent.py",
+            "    state = replay(spec.prompt, steps)\n",
+            "    state = replay(spec.prompt, [])  # switched off\n",
+        ),
+    ],
+)
+def test_worker_start_and_two_call_controls_change_one_line(
+    name: str, stack: str, path: str, before: str, after: str
+) -> None:
+    entry = switched_off.ENTRIES[name]
+    assert (entry.provider, entry.stack) == ("fake", stack)
+    source = (ROOT / path).read_text()
+    assert source.count(before) == 1
+    assert switched_off.edited_files(entry.edits) == {path: source.replace(before, after)}
+
+
+@pytest.mark.parametrize(
+    ("name", "path", "assertions"),
+    [
+        (
+            "worker-call-start-off",
+            "tests/unit/test_sandboxed_call_start.py",
+            [
+                (
+                    "test_a_slow_write_of_the_intent_leaves_no_container_past_the_takeovers_wait",
+                    "assert all(latest_end(settings, start) <= waited_until"
+                    " for start in docker.starts)",
+                ),
+            ],
+        ),
+        (
+            "resume-off-two-calls",
+            "tests/chaos/test_two_calls.py",
+            [
+                (
+                    "test_jobs_with_two_calls_in_one_response_survive_a_kill_at_a_random_time",
+                    "assert not failures",
+                ),
+                (
+                    "test_a_job_with_two_calls_in_one_response_survives_its_worker_stopping_at_the_"
+                    "failpoint[create_issue-after_tool_result]",
+                    "assert problems(run.steps, [FIRST, STOPS[tool, failpoint]]) == []",
+                ),
+            ],
+        ),
+    ],
+)
+def test_worker_start_and_two_call_controls_require_the_named_assertions(
+    tmp_path: Path, name: str, path: str, assertions: list[tuple[str, str]]
+) -> None:
+    entry = switched_off.ENTRIES[name]
+    assert entry.expect == tuple(
+        switched_off.Expect(f"{path}::{test}", statement) for test, statement in assertions
+    )
+    report = tmp_path / "result.xml"
+    for outcome in ("named", "other", "context", "error"):
+        suite = ET.Element("testsuite")
+        for test, statement in assertions:
+            case = ET.SubElement(
+                suite, "testcase", classname=path[:-3].replace("/", "."), name=test
+            )
+            if outcome == "error":
+                ET.SubElement(case, "error", message="fixture failed")
+            else:
+                failure = ET.SubElement(case, "failure", message="AssertionError: assert False")
+                failure.text = {
+                    "named": f">   {statement}",
+                    "other": ">   assert healthy",
+                    "context": f"    {statement}\n>   assert healthy",
+                }[outcome]
+        ET.ElementTree(suite).write(report)
+        lines = switched_off.judge(entry, switched_off.outcomes(report))
+        verdict = "ok" if outcome == "named" else "WRONG"
+        assert [line.partition(":")[0] for line in lines] == [verdict] * len(assertions)
+
+
 def test_every_entry_edits_the_code_or_its_migrations_only() -> None:
-    assert len(switched_off.ENTRIES) == 66
+    assert len(switched_off.ENTRIES) == 68
     for entry in switched_off.ENTRIES.values():
         assert switched_off.edit_path_problems(entry) == []
     paths = {edit.path for e in switched_off.ENTRIES.values() for edit in e.edits}

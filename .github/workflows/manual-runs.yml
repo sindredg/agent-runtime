@@ -91,6 +91,7 @@ on:
           - workspace-entry-cap-off
           - workspace-walk-deadline-off
           - workspace-run-bound-off
+          - worker-call-start-off
           - workspace-timeout-off
           - workspace-stop-signal-off
           - workspace-walk-stop-off
@@ -116,6 +117,7 @@ on:
           - guard-drop-uncounted
           - one-call-off
           - replay-reruns-the-response
+          - resume-off-two-calls
       provider:
         description: fake costs nothing; claude waits for a reviewer and costs money
         type: choice
