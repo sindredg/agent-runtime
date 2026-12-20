@@ -34,6 +34,7 @@ def create_engine(
     application_name: str | None = None,
     *,
     hide_parameters: bool = False,
+    pool_pre_ping: bool = False,
     pool_size: int | None = None,
     max_overflow: int | None = None,
 ) -> AsyncEngine:
@@ -60,7 +61,11 @@ def create_engine(
     url = sqlalchemy_url(database_url)
     try:
         return create_async_engine(
-            url, connect_args=connect_args, hide_parameters=hide_parameters, **pool
+            url,
+            connect_args=connect_args,
+            hide_parameters=hide_parameters,
+            pool_pre_ping=pool_pre_ping,
+            **pool,
         )
     except ValueError, ArgumentError:
         # SQLAlchemy's text repeats the value, which can be the tail of a

@@ -38,7 +38,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection
 from sqlalchemy.sql.elements import ColumnElement, Label
 from sqlalchemy.sql.selectable import CTE
 
-from runtime.store.errors import named, refused_for_good
+from runtime.store.errors import DATABASE_ERRORS, named, refused_for_good, sqlstate
 from runtime.store.kinds import DEFAULT_KINDS, JobKind
 from runtime.store.payload import check_json
 from runtime.store.schema import job_columns, jobs, steps
@@ -90,6 +90,10 @@ class Job:
     # Last, with a default, so a job built in a test may leave it out. A
     # job read from the database always has the column's value.
     kind: JobKind = JobKind.AGENT
+
+
+class CancelRefused(Exception):
+    """The database permanently refused the step for an immediate cancel."""
 
 
 class InvalidTransition(Exception):
@@ -295,15 +299,18 @@ async def _append_next_step(
     the same transaction. Until that transaction ends no worker can write a step for
     the job, so the next `seq` cannot be taken in between.
     """
-    await conn.execute(
-        insert(steps).values(
-            job_id=job.id,
-            seq=next_seq(job.id),
-            kind=kind,
-            payload=payload,
-            lease_epoch=job.lease_epoch,
-        )
+    statement = insert(steps).values(
+        job_id=job.id,
+        seq=next_seq(job.id),
+        kind=kind,
+        payload=payload,
+        lease_epoch=job.lease_epoch,
     )
+    # The transaction can start before the deadline and check it afterwards.
+    # The default now() would date the error before the deadline in that case.
+    if kind is StepKind.ERROR and job.error == DEADLINE_ERROR:
+        statement = statement.values(created_at=func.clock_timestamp())
+    await conn.execute(statement)
 
 
 async def _record_end(conn: AsyncConnection, job: Job, previous: str) -> None:
@@ -637,12 +644,18 @@ async def cancel_job(conn: AsyncConnection, job_id: UUID) -> tuple[Job, bool]:
         job = job_from_row(row)
         if job.status is JobStatus.CANCELLED:
             # In the caller's transaction, under the row lock of the UPDATE.
-            await _append_next_step(
-                conn,
-                job,
-                StepKind.STATUS_CHANGED,
-                status_change(row.previous_status, job, StatusCause.CANCEL_REQUESTED),
-            )
+            try:
+                await _append_next_step(
+                    conn,
+                    job,
+                    StepKind.STATUS_CHANGED,
+                    status_change(row.previous_status, job, StatusCause.CANCEL_REQUESTED),
+                )
+            except DATABASE_ERRORS as error:
+                state = sqlstate(error)
+                if state is None or not refused_for_good(error):
+                    raise
+                raise CancelRefused(state) from None
         return job, job.status is JobStatus.CANCELLED
     found = await get_job(conn, job_id)
     if found is None:
