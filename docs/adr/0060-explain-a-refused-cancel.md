@@ -2,7 +2,9 @@
 
 Status: accepted, 2026-12-20.
 
-[![Postgres refuses a cancellation step. The API rolls back the job update before answering 409.](../diagrams/cancel-refused.svg)](../diagrams/cancel-refused.svg)
+![Postgres refuses a cancellation step. The API rolls back the job update before answering 409.](../diagrams/cancel-refused.svg)
+
+[Full-size diagram](../diagrams/cancel-refused.svg)
 
 ## Context
 
