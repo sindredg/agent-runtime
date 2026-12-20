@@ -195,14 +195,38 @@ def test_a_long_part_of_a_location_is_cut() -> None:
     assert len(response.body) < SMALL
 
 
-def peak_kib(body: str) -> list[int]:
+def peak_pair_kib() -> tuple[list[int], list[int]]:
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", api_peaks.__file__, body],
+        [sys.executable, "-I", api_peaks.__file__],
         capture_output=True,
         text=True,
         check=True,
     )
-    return [int(done.stdout), int(done.stderr)]
+    return pair_peaks(done.stdout, done.stderr)
+
+
+def pair_peaks(api: str, parser: str) -> tuple[list[int], list[int]]:
+    files_api, unknown_api = map(int, api.splitlines())
+    files_parser, unknown_parser = map(int, parser.splitlines())
+    return [files_api, files_parser], [unknown_api, unknown_parser]
+
+
+def test_peak_readings_are_paired_by_request() -> None:
+    assert pair_peaks("1\n2\n", "3\n4\n") == ([1, 3], [2, 4])
+    with pytest.raises(ValueError):
+        pair_peaks("1\n2\n", "3\n")
+    with pytest.raises(ValueError):
+        pair_peaks("1\n2\n5\n", "3\n4\n")
+
+
+def test_peak_inputs_match_size_and_key_offset() -> None:
+    key = b"sample"
+    files = api_peaks.request_body("files", key)
+    unknown = api_peaks.request_body("unknown", key)
+    assert json.loads(files) == {"prompt": "go", "files": {"sample": 1}}
+    assert json.loads(unknown) == {"prompt": "go", "sample": 1}
+    assert len(files) == len(unknown)
+    assert files.index(key) == unknown.index(key)
 
 
 def test_peak_reads_the_current_process_image(
@@ -224,7 +248,7 @@ def check_peaks(files: list[int], unknown: list[int]) -> None:
 
 def test_a_files_key_of_70_mib_peaks_no_higher_than_an_unknown_key() -> None:
     """Neither error holds a copy of the key. Before, the files one held one more: 70 MiB."""
-    check_peaks(peak_kib("files"), peak_kib("unknown"))
+    check_peaks(*peak_pair_kib())
 
 
 def test_peak_comparison_accepts_the_exact_margin() -> None:

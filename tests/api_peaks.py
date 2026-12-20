@@ -1,10 +1,14 @@
-"""Measure one HTTP 422 in a new API process and its real JSON parser on Linux."""
+"""Measure two HTTP 422s on Linux. Each has a fresh API process and its own parser."""
 
 import asyncio
+import os
 import runpy
 import sys
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from fastapi.testclient import TestClient
 
 STATUS = Path("/proc/self/status")
 
@@ -18,13 +22,17 @@ def peak_kib() -> int:
     return int(amount)
 
 
-def request(case: str) -> None:
+def request_body(case: str, key: bytes) -> bytes:
+    assert case in {"files", "unknown"}
+    # Match lengths and key offsets with whitespace outside the JSON tokens.
+    field = b'"files": {'
+    opening = field if case == "files" else b" " * len(field)
+    closing = b"}" if case == "files" else b" "
+    return b"".join((b'{"prompt": "go", ', opening, b'"', key, b'": 1', closing, b"}"))
+
+
+def request(client: TestClient, case: str) -> None:
     from unittest.mock import patch
-
-    from fastapi.testclient import TestClient
-
-    from runtime.api.app import create_app
-    from runtime.config import ApiConfig
 
     spawn = asyncio.create_subprocess_exec
 
@@ -35,9 +43,21 @@ def request(case: str) -> None:
         kwargs["stderr"] = None
         return await spawn(python, isolated, no_bytecode, __file__, module, model, **kwargs)
 
-    assert case in {"files", "unknown"}
-    prefix = b'{"prompt": "go", "files": {"' if case == "files" else b'{"prompt": "go", "'
-    body = prefix + b"k" * (70 * 1024 * 1024) + (b'": 1}}' if case == "files" else b'": 1}')
+    body = request_body(case, b"k" * (70 * 1024 * 1024))
+    with patch.object(asyncio, "create_subprocess_exec", measured):
+        response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
+    assert response.status_code == 422, response.status_code
+    (error,) = response.json()["detail"]
+    assert error["loc"] == (["body", "files"] if case == "files" else ["body"])
+    assert error["type"] == ("string_type" if case == "files" else "extra_forbidden")
+
+
+def measure_pair() -> None:
+    from fastapi.testclient import TestClient
+
+    from runtime.api.app import create_app
+    from runtime.config import ApiConfig
+
     config = ApiConfig(
         database_url="postgresql+asyncpg://unused/unused",
         default_token_budget=1000,
@@ -47,18 +67,22 @@ def request(case: str) -> None:
         allowed_hosts=("127.0.0.1",),
     )
     client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
-    with patch.object(asyncio, "create_subprocess_exec", measured):
-        response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
-    assert response.status_code == 422, response.status_code
-    (error,) = response.json()["detail"]
-    assert error["loc"] == (["body", "files"] if case == "files" else ["body"])
-    assert error["type"] == ("string_type" if case == "files" else "extra_forbidden")
+    # This isolated launcher is single-threaded. Fork before starting the
+    # client so both requests inherit the same imports and no previous peak.
+    for case in ("files", "unknown"):
+        pid = os.fork()
+        if pid == 0:
+            request(client, case)
+            print(peak_kib())
+            sys.exit(0)
+        _, status = os.waitpid(pid, 0)
+        assert os.waitstatus_to_exitcode(status) == 0, case
 
 
 if __name__ == "__main__":
-    if sys.argv[1] == "runtime.api.parse_body":
+    if sys.argv[1:]:
+        assert sys.argv[1] == "runtime.api.parse_body"
         runpy.run_module(sys.argv.pop(1), run_name="__main__")
         print(peak_kib(), file=sys.stderr)
     else:
-        request(sys.argv[1])
-        print(peak_kib())
+        measure_pair()
