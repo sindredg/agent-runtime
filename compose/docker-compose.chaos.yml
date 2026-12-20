@@ -1,6 +1,6 @@
 # Changes to the stack for the chaos tests. Used on top of docker-compose.yml:
 #
-#   docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --wait
+#   docker compose -f docker-compose.yml -f compose/docker-compose.chaos.yml up --wait
 #
 # `make chaos` does that and runs the tests. Never use this file for
 # anything but failure tests: its workers end their own process on request.

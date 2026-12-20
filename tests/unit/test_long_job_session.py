@@ -946,7 +946,12 @@ def test_a_keyed_session_runs_its_own_seed_writes_no_scenario_and_keeps_no_answe
     # The job is the seed's own, not the committed seed's.
     assert body["files"] == review.files
     assert set(answers) - set(committed)
-    assert docker.calls[0][:9] == (*harness.COMPOSE, "-f", "docker-compose.claude.yml", "up")
+    assert docker.calls[0][:9] == (
+        *harness.COMPOSE,
+        "-f",
+        "compose/docker-compose.claude.yml",
+        "up",
+    )
     assert {key: compose.get(key) for key in SETTINGS} == {
         "LONG_SCENARIO_DIR": "",
         "SUMMARY_TRIGGER": "32000",

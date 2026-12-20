@@ -8,18 +8,18 @@ and only the [kill runs](../testing/kill-runs.md), the
 ```mermaid
 flowchart LR
     U[make up] --> F[worker on the fake provider]
-    C[make up-claude] -->|adds docker-compose.claude.yml| A[worker on the Claude API]
+    C[make up-claude] -->|adds compose/docker-compose.claude.yml| A[worker on the Claude API]
     K[CLAUDE_API_KEY, CLAUDE_MODEL in .env] --> C
     F --> T[make integration, make chaos]
     A -->|refused before the first test| T
-    KC[make kills-claude KILLS_MODEL=...] -->|adds docker-compose.claude.yml| KA[kill runs on the Claude API]
+    KC[make kills-claude KILLS_MODEL=...] -->|adds compose/docker-compose.claude.yml| KA[kill runs on the Claude API]
     K --> KC
     G[claude-api environment secret,<br/>Manual runs workflow] --> KC & LJ & CC
-    LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds docker-compose.claude.yml| LA[long-job harness on the Claude API]
+    LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds compose/docker-compose.claude.yml| LA[long-job harness on the Claude API]
     CC[make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=...] -->|adds tests/claude_code_keyed/compose.claude.yml| CA[one claude_code job on the Claude API]
 ```
 
-- The stack reads `CLAUDE_API_KEY` through `docker-compose.claude.yml` only, so it can stay in `.env`.
+- The stack reads `CLAUDE_API_KEY` through `compose/docker-compose.claude.yml` only, so it can stay in `.env`.
   The long-job harness in mode `graded` also counts tokens with it, so that run needs it in the environment.
 - Recorded runs get the key, and the long-job harness its private `LONG_JOB_SEED`, from the
   `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer

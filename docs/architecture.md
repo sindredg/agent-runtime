@@ -17,7 +17,7 @@
 | `fake-receiver` | `services/fake_receiver/` | A stand-in for the operator's receiver of questions. Logs each POST; can answer an error or hang. |
 | Host check | `packages/allowed_hosts/` | Shared by `api` and the fakes: a request must name the service in `Host` ([API](components/api.md)). |
 | Access review generator | `packages/access_review/` | Builds a synthetic access-review job from a seed, with its two answer keys and a hash commitment ([Access review generator](testing/access-review.md)). |
-| `gitea` | `docker-compose.lab.yml` | A real issue tracker and forge for the [lab demo](guides/lab-demo.md). Not in `make up`. |
+| `gitea` | `compose/docker-compose.lab.yml` | A real issue tracker and forge for the [lab demo](guides/lab-demo.md). Not in `make up`. |
 | Provider client | `src/runtime/provider/` | The worker's one way to call a model: the official SDK behind a `Provider` interface. |
 | Tools | `src/runtime/tools/`, `packages/forge_tools/` | `run_shell` and `list_dir` run in a container per call; `read_file` and `create_issue` in the worker. `push` and `open_pull_request` are [forge tools](claude-code/forge-tools.md). |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
