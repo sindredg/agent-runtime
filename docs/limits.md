@@ -120,7 +120,8 @@ What the gate and its questions do not cover: [Approval](approval.md#limits).
   error and open question's reason, both text a target can write. A listed id gives
   the job's spec and every step.
 - One client can hold every [event stream](api.md#the-event-stream) place by not reading.
-  The count is per process; the API refuses to start more than one.
+  The [HTTP limits](api.md#refusals) also count connections and body bytes per
+  process. Parsed values use additional memory. The API starts one process.
 
 ## Images
 
@@ -130,6 +131,3 @@ What the gate and its questions do not cover: [Approval](approval.md#limits).
   fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
 - CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
   past its pin (the pin is moved by hand); a new tag is not reported.
-
-The [API request limits](api.md#refusals) cover connections, header time and
-body capacity per process.

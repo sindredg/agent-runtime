@@ -92,10 +92,10 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 408 | A request body not in whole within 30 s |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB, before it is parsed ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)) |
-| 503 | The request would exceed the shared 72 MiB body budget. The connection closes. |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
+| 503 | The request would exceed the shared 72 MiB body budget. The connection closes. |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
@@ -113,9 +113,9 @@ steps. It takes the list's parameters and loads again every 5 s.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 
-Each process admits 128 connections. Headers have 10 s from accept or, on reuse,
-from their first byte once the prior request finishes. Body capacity stays held
-through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
+Per process, `MAX_CONNECTIONS` is 128. The event loop enforces `HEADER_SECONDS`
+(10 s) from accept or, on reuse, from the first byte once the prior request
+finishes. Body capacity stays held through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
 
 ## The event stream
 
