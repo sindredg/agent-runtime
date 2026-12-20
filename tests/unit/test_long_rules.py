@@ -1749,7 +1749,8 @@ def test_the_named_lines_are_in_the_message_a_real_failure_leaves_in_its_junit_f
     sys.modules["switched_off"] = switched_off
     spec.loader.exec_module(switched_off)
     found = {
-        node.rsplit("[", 1)[1]: text for node, (_, text) in switched_off.outcomes(junit).items()
+        node.rsplit("[", 1)[1]: failure.message
+        for node, (_, failure) in switched_off.outcomes(junit).items()
     }
 
     assert set(found) == {"ordered]", "as_they_came]"}
