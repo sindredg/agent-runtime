@@ -205,10 +205,19 @@ jobs:
         run: make clean
 
   integration:
-    name: Integration tests
+    name: Integration (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
+    # Keep a separate result for each part, including on a partial rerun.
+    # Empty outputs leave the other runner's value in place.
+    outputs:
+      limits: ${{ matrix.part == 'limits-and-forge' && job.status || '' }}
+      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [limits-and-forge, remaining]
     env:
       # The coding agent's image that the tests of its real command line run.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
@@ -253,15 +262,24 @@ jobs:
       - name: Measurement directory
         run: echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"
       - name: Integration tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          uv run --frozen pytest -v tests/integration
+          limits=tests/integration/test_claude_code_limits.py
+          forge=tests/integration/test_forge_tools.py
+          case "$PART" in
+            limits-and-forge) set -- "$limits" "$forge" ;;
+            remaining) set -- tests/integration --ignore="$limits" --ignore="$forge" ;;
+            *) exit 1 ;;
+          esac
+          uv run --frozen pytest -v "$@"
           echo "::$token::"
       # Printed also after a failure: a quarter run that fails raises a default.
       - name: The coding agent's measured limits
-        if: always()
+        if: always() && matrix.part == 'remaining'
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -284,6 +302,27 @@ jobs:
       - name: Stop the stack
         if: always()
         run: make clean
+
+  # Keep the required check independent of the matrix's display names.
+  integration-result:
+    name: Integration tests
+    needs: [changes, integration]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check both runners
+        env:
+          RESULT: ${{ needs.integration.result }}
+          LIMITS: ${{ needs.integration.outputs.limits }}
+          REMAINING: ${{ needs.integration.outputs.remaining }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          test "$RESULT" = success
+          test "$LIMITS" = success
+          test "$REMAINING" = success
+          echo "::$token::"
 
   escape:
     name: Escape tests
@@ -488,11 +527,18 @@ jobs:
         run: make clean
 
   claude-code-kills:
-    name: Kill runs of claude_code jobs (fake provider)
+    name: Kill runs of claude_code jobs (fake provider, ${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
     timeout-minutes: 50
+    outputs:
+      random: ${{ matrix.part == 'random' && job.status || '' }}
+      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [random, remaining]
     env:
       # The coding agent's image that the workers run.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
@@ -528,14 +574,21 @@ jobs:
           echo "::stop-commands::$token"
           docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
           echo "::$token::"
-      # Builds killed at random times and at each failpoint, then a worker
-      # paused past its lease. Always the fake provider: no secret is given
-      # to this workflow. Each build prints one JSON line with its result.
+      # Keep calibration and every random kill together. The other runner
+      # takes the failpoints and paused workers.
       - name: Kill runs
+        env:
+          PART: ${{ matrix.part }}
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
+          random=test_a_build_killed_at_a_random_time_ends_with_its_workspace
+          case "$PART" in
+            random) export PYTEST_ADDOPTS="-k $random" ;;
+            remaining) export PYTEST_ADDOPTS="-k 'not $random'" ;;
+            *) exit 1 ;;
+          esac
           make claude-code-kills
           echo "::$token::"
       # Also on a timeout, which ends the job cancelled.
@@ -553,7 +606,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: claude-code-kills-logs
+          name: claude-code-kills-logs-${{ matrix.part }}
           path: .claude-code-kills/
           # The directory's name starts with a dot.
           include-hidden-files: true
@@ -561,6 +614,26 @@ jobs:
       - name: Stop the stack
         if: always()
         run: make clean
+
+  claude-code-kills-result:
+    name: Kill runs of claude_code jobs (fake provider)
+    needs: [changes, claude-code-kills]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check both kill runners
+        env:
+          RESULT: ${{ needs.claude-code-kills.result }}
+          RANDOM_KILLS: ${{ needs.claude-code-kills.outputs.random }}
+          REMAINING: ${{ needs.claude-code-kills.outputs.remaining }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          test "$RESULT" = success
+          test "$RANDOM_KILLS" = success
+          test "$REMAINING" = success
+          echo "::$token::"
 
   long:
     name: Long job (fake provider, ${{ matrix.part }})

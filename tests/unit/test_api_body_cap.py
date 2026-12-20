@@ -21,6 +21,7 @@ from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES, BodyLimit
 from runtime.api.bounds import MAX_TIMEOUT_SECONDS
 from runtime.api.models import JobSubmission
+from runtime.api.parse_body import encode
 from runtime.config import ApiConfig
 from runtime.scope import MAX_PORTS, MAX_TARGETS, Target
 from runtime.spec import (
@@ -112,6 +113,7 @@ def test_the_largest_valid_body_is_just_under_the_cap() -> None:
     assert submission.scope is not None
     assert set(submission.scope[0].ports or ()) == set(range(65535, 65535 - MAX_PORTS, -1))
     # Every field is given: a new one fails here until the body has it.
+    assert len(encode(["model", submission.model_dump()])) <= MAX_BODY_BYTES
     parsed = json.loads(body)
     assert set(parsed) == set(JobSubmission.model_fields)
     assert set(parsed["scope"][0]) == set(Target.model_fields)

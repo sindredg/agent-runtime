@@ -37,9 +37,12 @@ from runtime.api.models import (
     StepView,
     ValidationAnswer,
 )
+from runtime.api.parse_body import MAX_ERRORS, clipped
+from runtime.api.parse_route import ParseRoute
 from runtime.config import API_POOL_OVERFLOW, API_POOL_SIZE, ApiConfig, allowed_hosts
 from runtime.store.engine import create_engine
 from runtime.store.jobs import (
+    CancelRefused,
     InvalidTransition,
     JobNotFound,
     OtherQuestion,
@@ -64,26 +67,6 @@ KEEP_ALIVE_SECONDS = 15.0
 # Jobs in one page of the list: the most, and the number when none is asked for.
 MAX_JOBS = 200
 DEFAULT_JOBS = 50
-# A 422 lists at most this many errors, and their total beside them.
-MAX_ERRORS = 20
-# Characters a 422 shows of a message, or of one part of an error's location.
-# Every message the models write fits on its own. A longer one quotes text the
-# client sent, such as a path.
-MAX_ERROR_TEXT = 1000
-CUT = " [cut] "
-
-
-def _cut(text: str) -> str:
-    """`text`, or its start and end around CUT.
-
-    A message that quotes client text gives its reason first or last, so the
-    reason is kept.
-    """
-    if len(text) <= MAX_ERROR_TEXT:
-        return text
-    head = (MAX_ERROR_TEXT - len(CUT)) // 2
-    tail = MAX_ERROR_TEXT - len(CUT) - head
-    return text[:head] + CUT + text[-tail:]
 
 
 class EventStream(StreamingResponse):
@@ -129,6 +112,7 @@ def create_app(
         app.state.engine = create_engine(
             app.state.config.database_url,
             application_name="runtime-api",
+            pool_pre_ping=True,
             pool_size=API_POOL_SIZE,
             max_overflow=API_POOL_OVERFLOW,
         )
@@ -156,6 +140,8 @@ def create_app(
     )
     # A middleware added later runs first: the host check, the body size, then
     # database errors.
+    app.router.route_class = ParseRoute
+    app.state.parse_slot = asyncio.Lock()
     app.add_middleware(DatabaseErrors)
     app.add_middleware(BodyLimit)
     app.add_middleware(
@@ -211,17 +197,17 @@ def create_app(
         model adds later.
         """
         errors = error.errors()
-        detail = [
-            {
-                "loc": [_cut(part) if isinstance(part, str) else part for part in item["loc"]],
-                "msg": _cut(item["msg"]),
-                "type": item["type"],
-            }
-            for item in errors[:MAX_ERRORS]
-        ]
+        total = len(errors)
+        if isinstance(error.body, ValidationAnswer):
+            # FastAPI has combined path errors with the marker's own model errors.
+            params = [item for item in errors if item["loc"][:1] != ("body",)]
+            detail = clipped(params) + [item.model_dump() for item in error.body.detail]
+            total = len(params) + error.body.errors
+        else:
+            detail = clipped(errors)
         return Response(
             # json.dumps escapes everything outside ASCII, so this always encodes.
-            content=json.dumps({"detail": detail, "errors": len(errors)}, default=str),
+            content=json.dumps({"detail": detail[:MAX_ERRORS], "errors": total}, default=str),
             status_code=422,
             media_type="application/json",
         )
@@ -311,13 +297,21 @@ def create_app(
         A job that no worker holds is `cancelled` at once: 200. A `running`
         job has its cancel requested: 202, and its worker stops it within a
         few seconds, killing a running sandboxed command. A job that is
-        already final is refused with 409.
+        already cancelled answers 200. Other final jobs and permanently refused
+        cancellation steps answer 409.
         """
         async with engine().begin() as conn:
+            # Check even deferred triggers at the statement they guard. At
+            # commit a refusal of the job update and of the step look alike.
+            await conn.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
             try:
                 job, done = await cancel_job(conn, job_id)
             except JobNotFound:
                 raise HTTPException(status_code=404, detail="job not found") from None
+            except CancelRefused as error:
+                raise HTTPException(
+                    status_code=409, detail=f"database refused the cancel (SQLSTATE {error})"
+                ) from None
             except InvalidTransition:
                 found = await get_job(conn, job_id)
                 status = found.status.value if found is not None else "gone"

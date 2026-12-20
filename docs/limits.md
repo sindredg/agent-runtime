@@ -96,7 +96,7 @@ What a tool container can reach or leave: [Tools and sandbox](tools/tool-executi
 - A halt waits for container removals and the fenced write that ends the job.
   A slow Docker daemon can push a cancel or a deadline past 5 s.
 - A cancel answered 202 can still end `succeeded` or `failed` as the job ends.
-  One whose step the database refuses answers 500 ([issue 528](https://github.com/sindredg/agent-runtime/issues/528)).
+  See [cancel responses](components/halt.md#what-the-cancel-route-answers) for immediate refusals.
 - The deadline timer reads the database clock once, then counts on the
   monotonic clock. A wall clock step while it waits moves the stop by as much.
 - The 5 s a stop leaves around a sandboxed call is a margin, not a bound. A
@@ -121,7 +121,8 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   the job's spec and every step.
 - One client can hold every [event stream](components/api.md#the-event-stream) place by not reading.
   The [HTTP limits](components/api.md#refusals) also count connections and body bytes per
-  process. Parsed values use additional memory. The API starts one process.
+  API instance. The parser runs in a separate process for large JSON bodies.
+  The byte budget excludes parsed values and temporary copies.
 
 ## Images
 

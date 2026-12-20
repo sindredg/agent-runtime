@@ -173,6 +173,7 @@ def test_the_api_sets_its_pool_where_it_makes_its_engine(monkeypatch: pytest.Mon
     with TestClient(create_app(CONFIG)):
         pass
     assert [(m["pool_size"], m["max_overflow"]) for m in made] == [(5, 10)]
+    assert [m["pool_pre_ping"] for m in made] == [True]
     assert (API_POOL_SIZE, API_POOL_OVERFLOW) == (5, 10)
 
 
@@ -185,6 +186,7 @@ def test_the_engine_takes_the_pool_it_is_given(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(store_engine, "create_async_engine", create_async_engine)
     store_engine.create_engine("postgresql://unused/unused", pool_size=2, max_overflow=3)
+    assert [o["pool_pre_ping"] for o in given] == [False]
     assert [(o.get("pool_size"), o.get("max_overflow")) for o in given] == [(2, 3)]
 
 

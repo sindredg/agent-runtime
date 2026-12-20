@@ -14,6 +14,7 @@ import importlib.util
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from types import ModuleType
 
@@ -249,7 +250,7 @@ def test_the_stack_jobs_are_gated_and_skip_only_on_an_explicit_false() -> None:
     found = jobs()
     gated = {name for name, lines in found.items() if all(line in lines for line in GATE)}
     assert gated == GATED
-    assert set(found) == GATED | ALWAYS
+    assert set(found) == GATED | ALWAYS | {"integration-result", "claude-code-kills-result"}
     # The jobs that always run have no condition and wait for no job.
     for name in ALWAYS:
         assert not any(line.startswith(("    needs:", "    if:")) for line in found[name]), name
@@ -267,6 +268,162 @@ def test_the_required_checks_keep_their_names() -> None:
         if line.startswith("    name: ")
     }
     assert names >= REQUIRED
+
+
+def test_the_integration_runners_cover_each_test_once(tmp_path: Path) -> None:
+    job = jobs()["integration"]
+    assert job[job.index("    strategy:") : job.index("    env:")] == [
+        "    strategy:",
+        "      fail-fast: false",
+        "      matrix:",
+        "        part: [limits-and-forge, remaining]",
+    ]
+    assert "          PART: ${{ matrix.part }}" in job
+    measured = job.index("      - name: The coding agent's measured limits")
+    assert job[measured + 1] == "        if: always() && matrix.part == 'remaining'"
+    assert not any("continue-on-error" in line for line in job)
+
+    # Give the workflow's own command a small suite, including a new test file.
+    suite = tmp_path / "tests/integration"
+    suite.mkdir(parents=True)
+    separate = ["test_claude_code_limits.py", "test_forge_tools.py"]
+    others = ["test_claude_code_image.py", "test_new.py"]
+    for name in separate + others:
+        (suite / name).write_text("def test_case(): pass\n")
+    script = step_run(job, "Integration tests")
+    for part, files in [("limits-and-forge", separate), ("remaining", others)]:
+        # Collect with the same pytest arguments, without syncing an environment.
+        collect = """
+uv() {
+    test "$1 $2 $3 $4" = "run --frozen pytest -v"
+    shift 4
+    "$PYTHON" -I -m pytest -q --collect-only "$@"
+}
+"""
+        done = subprocess.run(  # noqa: S603 - the workflow's own step on synthetic tests
+            ["bash", "-e", "-c", collect + script],  # noqa: S607
+            cwd=tmp_path,
+            env={"PATH": "/usr/bin:/bin", "PART": part, "PYTHON": sys.executable},
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert done.returncode == 0, done.stdout
+        nodes = [line for line in done.stdout.splitlines() if line.startswith("tests/")]
+        assert sorted(nodes) == [f"tests/integration/{name}::test_case" for name in files]
+
+
+@pytest.mark.parametrize("field", ["RESULT", "LIMITS", "REMAINING"])
+@pytest.mark.parametrize("result", ["success", "failure", "skipped", "cancelled", ""])
+def test_integration_requires_both_runners_unless_only_docs_changed(
+    field: str, result: str
+) -> None:
+    found = jobs()
+    runners = found["integration"]
+    assert "    outputs:" in runners
+    assert "      limits: ${{ matrix.part == 'limits-and-forge' && job.status || '' }}" in runners
+    assert "      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}" in runners
+    job = found["integration-result"]
+    assert "    name: Integration tests" in job
+    assert "    needs: [changes, integration]" in job
+    assert "    if: ${{ always() && needs.changes.outputs.code != 'false' }}" in job
+    assert "          RESULT: ${{ needs.integration.result }}" in job
+    assert "          LIMITS: ${{ needs.integration.outputs.limits }}" in job
+    assert "          REMAINING: ${{ needs.integration.outputs.remaining }}" in job
+    assert not any(line.startswith("        if:") for line in job)
+    assert not any("continue-on-error" in line for line in job)
+    # Reject even a successful matrix result if a partial rerun leaves a runner missing.
+    statuses = {"RESULT": "success", "LIMITS": "success", "REMAINING": "success"}
+    statuses[field] = result
+    done = subprocess.run(  # noqa: S603 - the workflow's result check
+        ["bash", "-e", "-c", step_run(job, "Check both runners")],  # noqa: S607
+        env={"PATH": "/usr/bin:/bin", **statuses},
+        capture_output=True,
+        timeout=10,
+    )
+    assert (done.returncode == 0) is (result == "success")
+
+
+def test_the_kill_runners_split_the_cases_and_keep_their_own_logs(tmp_path: Path) -> None:
+    job = jobs()["claude-code-kills"]
+    assert job[job.index("    strategy:") : job.index("    env:")] == [
+        "    strategy:",
+        "      fail-fast: false",
+        "      matrix:",
+        "        part: [random, remaining]",
+    ]
+    assert "          PART: ${{ matrix.part }}" in job
+    assert "          name: claude-code-kills-logs-${{ matrix.part }}" in job
+    for name in ["Service logs", "Logs of the failed runs"]:
+        assert job[job.index(f"      - name: {name}") + 1] == "        if: failure() || cancelled()"
+    stop = job.index("      - name: Stop the stack")
+    assert job[stop + 1 : stop + 3] == ["        if: always()", "        run: make clean"]
+    assert "    timeout-minutes: 50" in job
+    assert not any("continue-on-error" in line for line in job)
+    # Keep the actual make target and pytest flags, with only synthetic tests to collect.
+    shutil.copyfile(ROOT / "Makefile", tmp_path / "Makefile")
+    (tmp_path / "pytest.ini").write_text("[pytest]\nmarkers = cut: database cut\n")
+    suite = tmp_path / "tests/claude_code_kills"
+    suite.mkdir(parents=True)
+    random = "test_a_build_killed_at_a_random_time_ends_with_its_workspace"
+    assert f"def {random}(" in (ROOT / "tests/claude_code_kills/test_kills.py").read_text()
+    (suite / "test_kills.py").write_text(
+        f"import pytest\ndef {random}(): pass\ndef test_point(): pass\n"
+        "@pytest.mark.cut\ndef test_cut(): pass\n"
+    )
+    (suite / "test_new.py").write_text("def test_new(): pass\n")
+    uv = tmp_path / "uv"
+    uv.write_text(
+        '#!/bin/sh\nset -e\ntest "$1 $2 $3 $4 $5" = "run --frozen pytest -v -s"\n'
+        'shift 5\nexec "$PYTHON" -I -m pytest -q --collect-only "$@"\n'
+    )
+    uv.chmod(0o700)
+    for part, names in [("random", [random]), ("remaining", ["test_new", "test_point"])]:
+        done = subprocess.run(  # noqa: S603 - collect the workflow's selection in isolation
+            ["bash", "-e", "-c", step_run(job, "Kill runs")],  # noqa: S607
+            cwd=tmp_path,
+            env={
+                "PATH": f"{tmp_path}:/usr/bin:/bin",
+                "PART": part,
+                "PYTHON": sys.executable,
+                "DOCKER_GID": "0",
+            },
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        assert done.returncode == 0, done.stdout
+        nodes = [
+            line.split("::")[-1] for line in done.stdout.splitlines() if line.startswith("tests/")
+        ]
+        assert sorted(nodes) == names
+
+
+@pytest.mark.parametrize("field", ["RESULT", "RANDOM_KILLS", "REMAINING"])
+@pytest.mark.parametrize("result", ["success", "failure", "skipped", "cancelled", ""])
+def test_kill_runs_require_both_runners(field: str, result: str) -> None:
+    found = jobs()
+    runners = found["claude-code-kills"]
+    assert "    outputs:" in runners
+    assert "      random: ${{ matrix.part == 'random' && job.status || '' }}" in runners
+    assert "      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}" in runners
+    job = found["claude-code-kills-result"]
+    assert "    name: Kill runs of claude_code jobs (fake provider)" in job
+    assert "    needs: [changes, claude-code-kills]" in job
+    assert "    if: ${{ always() && needs.changes.outputs.code != 'false' }}" in job
+    assert "          RESULT: ${{ needs.claude-code-kills.result }}" in job
+    assert "          RANDOM_KILLS: ${{ needs.claude-code-kills.outputs.random }}" in job
+    assert "          REMAINING: ${{ needs.claude-code-kills.outputs.remaining }}" in job
+    assert not any(line.startswith("        if:") or "continue-on-error" in line for line in job)
+    statuses = {"RESULT": "success", "RANDOM_KILLS": "success", "REMAINING": "success"}
+    statuses[field] = result
+    done = subprocess.run(  # noqa: S603 - the workflow's result check
+        ["bash", "-e", "-c", step_run(job, "Check both kill runners")],  # noqa: S607
+        env={"PATH": "/usr/bin:/bin", **statuses},
+        capture_output=True,
+        timeout=10,
+    )
+    assert (done.returncode == 0) is (result == "success")
 
 
 def test_the_pin_check_runs_every_week_and_by_hand_never_on_a_change() -> None:

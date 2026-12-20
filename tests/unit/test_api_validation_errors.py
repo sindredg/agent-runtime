@@ -9,8 +9,8 @@ import asyncio
 import json
 import subprocess
 import sys
-import textwrap
 import types
+from pathlib import Path
 from typing import Annotated, Any, Union, get_args, get_origin
 
 import pytest
@@ -21,8 +21,10 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 from pydantic.types import FailFast
 
-from runtime.api.app import CUT, MAX_ERROR_TEXT, MAX_ERRORS, create_app
+import api_peaks
+from runtime.api.app import create_app
 from runtime.api.models import Answer, JobSubmission, ValidationAnswer
+from runtime.api.parse_body import CUT, MAX_ERROR_TEXT, MAX_ERRORS
 from runtime.config import ApiConfig
 from runtime.scope import Target
 from runtime.unknown_keys import NAMED_KEYS, SHOWN_KEY
@@ -193,45 +195,104 @@ def test_a_long_part_of_a_location_is_cut() -> None:
     assert len(response.body) < SMALL
 
 
-# One 422 through the app in a fresh process. Prints the peak RSS in KiB
-# (`ru_maxrss` on Linux): it sees the memory pydantic-core and FastAPI hold,
-# which tracemalloc does not.
-PEAK = textwrap.dedent(
-    """
-    import resource, sys
-    from fastapi.testclient import TestClient
-    from runtime.api.app import create_app
-    from runtime.config import ApiConfig
-
-    prefix = b'{"prompt": "go", "files": {"' if sys.argv[1] == "files" else b'{"prompt": "go", "'
-    body = prefix + b"k" * (70 * 1024 * 1024) + (b'": 1}}' if sys.argv[1] == "files" else b'": 1}')
-    config = ApiConfig(
-        database_url="postgresql+asyncpg://unused/unused",
-        default_token_budget=1000,
-        default_timeout_seconds=60,
-        host="127.0.0.1",
-        port=8000,
-        allowed_hosts=("127.0.0.1",),
-    )
-    client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
-    response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
-    assert response.status_code == 422, response.status_code
-    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
-    """
-)
-
-
-def peak_kib(body: str) -> int:
+def peak_pair_kib() -> tuple[list[int], list[int]]:
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", PEAK, body], capture_output=True, text=True, check=True
+        [sys.executable, "-I", api_peaks.__file__],
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    return int(done.stdout)
+    return pair_peaks(done.stdout, done.stderr)
+
+
+def pair_peaks(api: str, parser: str) -> tuple[list[int], list[int]]:
+    files_api, unknown_api = map(int, api.splitlines())
+    files_parser, unknown_parser = map(int, parser.splitlines())
+    return [files_api, files_parser], [unknown_api, unknown_parser]
+
+
+def test_peak_readings_are_paired_by_request() -> None:
+    assert pair_peaks("1\n2\n", "3\n4\n") == ([1, 3], [2, 4])
+    with pytest.raises(ValueError):
+        pair_peaks("1\n2\n", "3\n")
+    with pytest.raises(ValueError):
+        pair_peaks("1\n2\n5\n", "3\n4\n")
+
+
+def test_peak_inputs_match_size_and_key_offset(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = FastAPI()
+    uploads: list[list[bytes]] = []
+
+    @recorder.post("/jobs")
+    async def record(request: Request) -> None:
+        parts = [part async for part in request.stream() if part]
+        assert int(request.headers["content-length"]) == sum(map(len, parts))
+        uploads.append(parts)
+
+    assert api_peaks.KEY_BLOCKS * api_peaks.BLOCK_BYTES == 70 * 1024 * 1024
+    monkeypatch.setattr(api_peaks, "KEY_BLOCKS", 2)
+    for case in ("files", "unknown"):
+        asyncio.run(api_peaks.post(recorder, case))
+
+    for parts in uploads:
+        assert len(parts) == 4
+        assert parts[1] is parts[2]
+        assert parts[1] == b"k" * (64 * 1024)
+
+    key = b"k" * (2 * 64 * 1024)
+    files, unknown = (b"".join(parts) for parts in uploads)
+    assert json.loads(files) == {"prompt": "go", "files": {key.decode(): 1}}
+    assert json.loads(unknown) == {"prompt": "go", key.decode(): 1}
+    assert len(files) == len(unknown)
+    assert files.index(key) == unknown.index(key)
+
+
+def test_peak_reads_the_current_process_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = tmp_path / "status"
+    status.write_text("VmPeak: 40000 kB\nVmHWM: 1234 kB\nVmRSS: 900 kB\n")
+    monkeypatch.setattr(api_peaks, "STATUS", status)
+    assert api_peaks.peak_kib() == 1234
+
+
+def check_peaks(files: list[int], unknown: list[int]) -> None:
+    """Compare the API and its reaped parser independently, in KiB."""
+    assert len(files) == len(unknown) == 2
+    for file_peak, unknown_peak in zip(files, unknown, strict=True):
+        assert file_peak > 0 and unknown_peak > 0
+        assert file_peak <= unknown_peak + 8 * 1024
 
 
 def test_a_files_key_of_70_mib_peaks_no_higher_than_an_unknown_key() -> None:
     """Neither error holds a copy of the key. Before, the files one held one more: 70 MiB."""
-    margin = 8 * 1024
-    assert peak_kib("files") <= peak_kib("unknown") + margin
+    check_peaks(*peak_pair_kib())
+
+
+def test_peak_comparison_accepts_the_exact_margin() -> None:
+    check_peaks([8193, 8194], [1, 2])
+
+
+@pytest.mark.parametrize(
+    ("files", "unknown"),
+    [
+        ([1], [1]),
+        ([1, 1, 1], [1, 1, 1]),
+        ([1, 1], [1]),
+        ([0, 1], [1, 1]),
+        ([1, 0], [1, 1]),
+        ([1, 1], [0, 1]),
+        ([1, 1], [1, 0]),
+        ([8194, 1], [1, 1]),
+        ([1, 8194], [1, 1]),
+    ],
+)
+def test_peak_comparison_rejects_missing_peaks_and_either_process_over_margin(
+    files: list[int],
+    unknown: list[int],
+) -> None:
+    with pytest.raises(AssertionError):
+        check_peaks(files, unknown)
 
 
 # A path at its longest in bytes, in names of at most 255 bytes, and a host at
