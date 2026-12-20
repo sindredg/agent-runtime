@@ -164,13 +164,17 @@ jobs:
         run: |
           docker compose config --quiet
           CLAUDE_API_KEY=not-a-real-key docker compose \
-            -f docker-compose.yml -f docker-compose.claude.yml config --quiet
-          docker compose -f docker-compose.yml -f docker-compose.lab.yml config --quiet
-          docker compose -f docker-compose.yml -f docker-compose.kills.yml config --quiet
-          docker compose -f docker-compose.yml -f docker-compose.long.yml config --quiet
+            -f docker-compose.yml -f compose/docker-compose.claude.yml config --quiet
+          docker compose -f docker-compose.yml -f compose/docker-compose.chaos.yml config --quiet
+          docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml config --quiet
+          docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml config --quiet
+          docker compose -f docker-compose.yml -f compose/docker-compose.long.yml config --quiet
           CLAUDE_API_KEY=not-a-real-key docker compose \
-            -f docker-compose.yml -f docker-compose.kills.yml \
-            -f docker-compose.claude.yml config --quiet
+            -f docker-compose.yml -f compose/docker-compose.kills.yml \
+            -f compose/docker-compose.claude.yml config --quiet
+          CLAUDE_API_KEY=not-a-real-key docker compose \
+            -f docker-compose.yml -f compose/docker-compose.long.yml \
+            -f compose/docker-compose.claude.yml config --quiet
           export CLAUDE_CODE_WORKER_DATABASE=check CLAUDE_CODE_WORKER_VOLUME=check
           export CLAUDE_CODE_TEST_IMAGE=check CLAUDE_CODE_SKILLS_VOLUME=check
           docker compose -f tests/integration/compose.claude-code-worker.yml config --quiet
@@ -393,7 +397,7 @@ jobs:
       # tracker. Nothing of the lab may stay running.
       - name: Gitea is stopped after the demo
         run: |
-          running=$(docker compose -f docker-compose.yml -f docker-compose.lab.yml \
+          running=$(docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml \
             ps --status running --quiet gitea)
           test -z "$running"
           worker=$(docker compose ps --quiet worker)
@@ -407,7 +411,7 @@ jobs:
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          docker compose -f docker-compose.yml -f docker-compose.lab.yml logs --no-color
+          docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml logs --no-color
           echo "::$token::"
       - name: Stop the stack
         if: always()
@@ -459,7 +463,7 @@ jobs:
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          docker compose -f docker-compose.yml -f docker-compose.kills.yml logs --no-color
+          docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml logs --no-color
           echo "::$token::"
       - name: Stop the stack
         if: always()
@@ -615,7 +619,7 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           cat .long/*/logs/*.log 2>/dev/null || echo "No saved worker logs."
-          docker compose -f docker-compose.yml -f docker-compose.long.yml logs --no-color
+          docker compose -f docker-compose.yml -f compose/docker-compose.long.yml logs --no-color
           echo "::$token::"
       - name: Stop the stack
         if: always()
@@ -664,7 +668,7 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           cat .long-job/*/logs/*.log 2>/dev/null || echo "No saved worker logs."
-          docker compose -f docker-compose.yml -f docker-compose.long.yml logs --no-color
+          docker compose -f docker-compose.yml -f compose/docker-compose.long.yml logs --no-color
           echo "::$token::"
       - name: Stop the stack
         if: always()

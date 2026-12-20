@@ -54,7 +54,7 @@ up:
 # The last line prints the provider and model the worker got, not the key.
 up-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
-	docker compose -f docker-compose.yml -f docker-compose.claude.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.claude.yml up --build --wait
 	docker compose exec -T worker printenv ANTHROPIC_BASE_URL MODEL
 
 # The stack for a job longer than the context window: two workers, no
@@ -63,7 +63,7 @@ up-claude:
 # from the shell; unset, no job summarises. Starts the stack and runs
 # nothing. `make up` puts the normal stack back.
 long-up:
-	docker compose -f docker-compose.yml -f docker-compose.long.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.long.yml up --build --wait
 
 # The long-job suite on that stack: one job longer than the context window,
 # run with nobody interrupting it and again with workers stopped and killed,
@@ -90,7 +90,7 @@ long-job: long-up
 	LONG_JOB_PROVIDER=fake LONG_JOB_MODE=must-fail LONG_JOB_PHASE=control \
 		uv run --frozen pytest -v --tb=short tests/long_job
 
-# The harness on the Claude API: the long stack with docker-compose.claude.yml
+# The harness on the Claude API: the long stack with compose/docker-compose.claude.yml
 # on top, the model named here, the seed of LONG_JOB_SEED and the mode of
 # LONG_JOB_MODE, counts or graded: `make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5`.
 # Both modes run that model only. Mode must-fail runs only as the list's
@@ -108,7 +108,7 @@ long-job-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY LONG_JOB_PROVIDER=claude uv run --frozen python scripts/long_job_keyed.py check
 	@case "$$LONG_JOB_MODEL" in claude-haiku-5-5) ;; *) echo "Name the model: make long-job-claude LONG_JOB_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
 	@case "$$LONG_JOB_MODE" in must-fail) echo "Mode must-fail runs as the list's entry: make switched-off SWITCHED_OFF=long-notices-dropped" >&2; exit 1;; esac
-	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished && env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f docker-compose.long.yml -f docker-compose.claude.yml up --build --wait
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished && env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f compose/docker-compose.long.yml -f compose/docker-compose.claude.yml up --build --wait
 	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short --show-capture=no tests/long_job
 
 # Stop the services and keep the database volume.
@@ -117,7 +117,7 @@ down:
 
 # Stop the services and delete the database volume, and the lab's Gitea data.
 clean:
-	docker compose -f docker-compose.yml -f docker-compose.lab.yml down --volumes --remove-orphans
+	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans
 
 # Back up the database DATABASE (default runtime) of the running postgres
 # service into BACKUP_DIR (default backups/), through its container
@@ -159,7 +159,7 @@ escape:
 chaos:
 	mkdir -p .chaos
 	chmod 777 .chaos
-	docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.chaos.yml up --build --wait
 	uv run --frozen pytest -v -s -m "not cut" tests/chaos
 
 # The chaos tests that cut the stack's database for 90 s, or pause a worker
@@ -173,7 +173,7 @@ CUT_SELECT = $(if $(CUT_TESTS),-k '$(CUT_TESTS)')
 chaos-cut:
 	mkdir -p .chaos
 	chmod 777 .chaos
-	docker compose -f docker-compose.yml -f docker-compose.chaos.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.chaos.yml up --build --wait
 	uv run --frozen pytest -v -s -m cut tests/chaos $(CUT_SELECT)
 
 # G12's timed run: 50 questions on the stack of `make up`, no kill, each
@@ -210,7 +210,7 @@ switched-off-rehearsal:
 # repository), then runs the three cases. Fake provider.
 # At the end Gitea stops, its data kept, and the normal stack is back.
 lab:
-	docker compose -f docker-compose.yml -f docker-compose.lab.yml build
+	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml build
 	uv run --frozen pytest -v -s tests/lab
 
 # Kill runs that are judged without a reference run: workers killed at
@@ -222,7 +222,7 @@ lab:
 KILLS_SELECT = $(if $(KILLS_TESTS),-k '$(KILLS_TESTS)')
 
 kills:
-	docker compose -f docker-compose.yml -f docker-compose.kills.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml up --build --wait
 	uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)
 
 # The same runs with the workers on the Claude API. Every job costs money:
@@ -239,7 +239,7 @@ kills-claude:
 	@case "$$KILLS_MODEL" in claude-?*) ;; *) echo "Name the model: make kills-claude KILLS_MODEL=claude-haiku-5-5" >&2; exit 1;; esac
 	@case "$$KILLS_MODEL" in *[!a-z0-9.-]*) echo "Not a model id: lower-case letters, digits, dots and hyphens only" >&2; exit 1;; esac
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
-	docker compose -f docker-compose.yml -f docker-compose.kills.yml -f docker-compose.claude.yml up --build --wait
+	docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml -f compose/docker-compose.claude.yml up --build --wait
 	KILLS_PROVIDER=claude uv run --frozen pytest -x -v -s tests/kills $(KILLS_SELECT)
 
 # Fill the Docker volume SKILLS_VOLUME with the skill folders of SKILLS_DIR

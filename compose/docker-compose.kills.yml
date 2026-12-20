@@ -1,10 +1,10 @@
 # Changes to the stack for the kill runs (tests/kills). Used on top of
 # docker-compose.yml, with the fake provider:
 #
-#   docker compose -f docker-compose.yml -f docker-compose.kills.yml up --wait
+#   docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml up --wait
 #
 # `make kills` does that and runs the tests. `make kills-claude` adds
-# docker-compose.claude.yml, which is still the only file that names the
+# compose/docker-compose.claude.yml, which is still the only file that names the
 # Claude API. `make up` afterwards brings the normal stack back.
 #
 # Not the chaos stack: that one offers the crash_worker tool, and a model

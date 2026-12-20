@@ -900,7 +900,7 @@ def test_a_phase_starts_its_stack_and_runs_the_tests_with_short_tracebacks(
     # The stack gets the key, for the Claude overlay, and never the seed.
     assert "LONG_JOB_SEED" not in stack_env
     assert stack_env["CLAUDE_API_KEY"] == NOT_A_KEY
-    assert "docker-compose.claude.yml" in stack
+    assert "compose/docker-compose.claude.yml" in stack
     assert tests[:5] == ["uv", "run", "--frozen", "--no-env-file", "pytest"]
     assert tests[5:8] == ["-v", "--tb=short", "--show-capture=no"]
     assert "-s" not in tests

@@ -2,7 +2,7 @@
 # container, and a worker that stops itself in the middle of the call. Used
 # on top of docker-compose.yml:
 #
-#   docker compose -f docker-compose.yml -f docker-compose.lab.yml up --wait
+#   docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml up --wait
 #
 # `make lab` builds it and runs tests/lab, which sets Gitea up first: the
 # workers need the token it makes. The workers stay on the fake provider.

@@ -43,7 +43,7 @@ log. See [Testing](testing.md#records-a-test-trusts).
 
 ## The chaos stack
 
-`docker-compose.chaos.yml` sets up the chaos stack:
+`compose/docker-compose.chaos.yml` sets up the chaos stack:
 
 | Setting | Value |
 |---|---|
