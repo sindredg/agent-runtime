@@ -70,6 +70,10 @@ workflow prints `api-only.txt` only. The raw exchanges stay on the runner and
 are discarded with it. A failed assert names its check. Short tracebacks show the
 failing line and omit frame arguments. Exception messages still print verbatim.
 
+Workflow tests pin the scripts from the contract invocation to job end. They
+check direct references to the suite across workflows. Commands hidden inside
+other scripts are outside that inventory.
+
 That each comparison finds a difference is shown on made-up responses in
 `tests/unit/test_contract_comparison.py`. Unit tests also check that the
 list below and `NOT_MODELLED` hold the same entries, and run the contract

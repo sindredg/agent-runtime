@@ -918,6 +918,109 @@ def test_a_quiet_step_that_calls_make_otherwise_is_no_longer_quiet(line: str) ->
     assert unpinned_targets([("manual-runs.yml", changed)], makefile) != []
 
 
+# Pin each script from the contract invocation to the end of the job. An action
+# or an extra step here could also read the reports in the workspace.
+CONTRACT_JOB = ("manual-runs.yml", "claude")
+CONTRACT_SUFFIX = [
+    Step(
+        "claude",
+        "Contract test",
+        run=[
+            *STOP,
+            "make up",
+            'CONTRACT_MODEL="$MODEL" uv run --frozen pytest -v --tb=short tests/contract',
+            RESUME,
+            "",
+        ],
+    ),
+    Step(
+        "claude",
+        "Results",
+        run=[
+            *STOP,
+            "cat .kills/*/results.jsonl 2>/dev/null || true",
+            "for file in .contract/*/api-only.txt; do",
+            '  if [ -f "$file" ]; then echo "== $file"; cat "$file"; fi',
+            "done",
+            RESUME,
+            "",
+        ],
+    ),
+    Step(
+        "claude",
+        "Service logs",
+        run=[
+            *STOP,
+            "docker compose -f docker-compose.yml -f compose/docker-compose.kills.yml \\",
+            "  logs --no-color worker",
+            RESUME,
+            "",
+        ],
+    ),
+    Step("claude", "Stop the stack", run=["make clean"]),
+]
+
+
+def contract_steps_pinned(steps: list[tuple[str, Step]]) -> bool:
+    # Inventory direct suite and module references across all workflows.
+    mentions = [
+        (file, step.job, step.name)
+        for file, step in steps
+        for line in step.run or []
+        if "tests/contract" in line or "test_messages_contract" in line
+    ]
+    job = [step for file, step in steps if (file, step.job) == CONTRACT_JOB]
+    starts = [i for i, step in enumerate(job) if step.name == "Contract test"]
+    return (
+        mentions == [(*CONTRACT_JOB, "Contract test")]
+        and len(starts) == 1
+        and job[starts[0] :] == CONTRACT_SUFFIX
+    )
+
+
+def test_every_step_from_the_contract_invocation_to_job_end_is_pinned() -> None:
+    assert contract_steps_pinned(every_step())
+
+
+@pytest.mark.parametrize(
+    "line",
+    [": .con*/*/sample.json", ': "${file%/*}/sample.json"', "find . -name sample.json -false"],
+    ids=["glob", "expansion", "find"],
+)
+def test_an_extra_command_in_wrapped_results_is_refused(line: str) -> None:
+    steps = every_step()
+    results = next(s for f, s in steps if (f, s.job, s.name) == (*CONTRACT_JOB, "Results"))
+    assert results.run is not None
+    results.run.insert(-2, line)
+    assert unwrapped(steps) == []
+    assert not contract_steps_pinned(steps)
+
+
+@pytest.mark.parametrize(
+    "change", ["action", "shell", "delete", "reorder", "duplicate", "other-job"]
+)
+def test_changes_to_the_contract_step_inventory_are_refused(change: str) -> None:
+    steps = every_step()
+    start = next(
+        i
+        for i, (f, s) in enumerate(steps)
+        if (f, s.job, s.name) == (*CONTRACT_JOB, "Contract test")
+    )
+    file, contract = steps[start]
+    if change == "action":
+        steps.insert(start + 1, (file, Step("claude", uses="actions/checkout@sample")))
+    elif change == "shell":
+        steps.insert(start + 4, (file, Step("claude", run=[*STOP, "true", RESUME, ""])))
+    elif change == "delete":
+        del steps[start + 1]
+    elif change == "reorder":
+        steps[start + 1], steps[start + 2] = steps[start + 2], steps[start + 1]
+    else:
+        job = "claude" if change == "duplicate" else "sample"
+        steps.insert(start, (file, Step(job, "Earlier", run=contract.run)))
+    assert not contract_steps_pinned(steps)
+
+
 def test_no_workflow_step_prints_a_raw_exchange_of_the_contract_test() -> None:
     """The raw exchanges hold the API's whole answers. A step prints the API-only list only."""
     paths = [
