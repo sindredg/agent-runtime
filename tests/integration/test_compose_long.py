@@ -15,8 +15,8 @@ import pytest
 from .conftest import REPO_ROOT
 
 BASE = ["docker-compose.yml"]
-LONG = [*BASE, "docker-compose.long.yml"]
-LONG_CLAUDE = [*LONG, "docker-compose.claude.yml"]
+LONG = [*BASE, "compose/docker-compose.long.yml"]
+LONG_CLAUDE = [*LONG, "compose/docker-compose.claude.yml"]
 SOCKET = "/var/run/docker.sock"
 
 

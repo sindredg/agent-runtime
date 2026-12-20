@@ -25,7 +25,7 @@ before forwarding the answer events to Claude Code.
 | Stack | Worker sends requests to | Credentials |
 |---|---|---|
 | [`make up`](../docker-compose.yml) | `http://fake-provider:8000/v1/messages` | Local test key. The provider returns scripted responses. |
-| [`make up-claude`](../docker-compose.claude.yml) | `https://api.anthropic.com/v1/messages` | The worker uses `CLAUDE_API_KEY`. Calls incur charges. |
+| [`make up-claude`](../compose/docker-compose.claude.yml) | `https://api.anthropic.com/v1/messages` | The worker uses `CLAUDE_API_KEY`. Calls incur charges. |
 
 These commands configure the worker's provider. Claude Code also requires a
 [worker configured for that job kind](claude-code-jobs.md#a-worker-that-runs-them).

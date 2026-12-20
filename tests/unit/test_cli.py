@@ -870,7 +870,12 @@ def test_status_of_a_job_that_waits_names_its_question() -> None:
     api.steps = [*STEPS, ASKED]
     code, out, _ = run("status", JOB_ID, api=api)
     assert code == 0
-    assert out.splitlines()[-1] == "question:     5 (run_shell)"
+    assert out.splitlines()[-4:] == [
+        "  question: 5",
+        "  tool:     run_shell",
+        f"  input:    {json.dumps(ASKED['payload']['input'])}",
+        f"  reason:   {ASKED['payload']['reason']}",
+    ]
 
 
 def test_a_tool_name_or_model_with_control_codes_is_not_printed_raw() -> None:
@@ -1221,3 +1226,52 @@ def test_a_claude_code_job_without_a_result_says_so(steps: list[dict[str, Any]])
     api.steps = steps
     code, out, err = run("answer", JOB_ID, api=api)
     assert (code, out, err) == (2, "", "runtime: the job's log has no result of the coding agent\n")
+
+
+@pytest.mark.parametrize("field", ["seq", "kind", "messages", "status", "tokens_used"])
+def test_follow_fields_are_printed_as_short_single_lines(field: str) -> None:
+    value = "a\x07" + "b" * cli.PREVIEW
+    expected = "a?" + "b" * (cli.PREVIEW - 5) + "..."
+    final = job("succeeded")
+    event = step(1, "model_request", {"model": "m", "messages": 1})
+    end = "succeeded"
+    if field == "status":
+        end = value
+    elif field == "tokens_used":
+        final[field] = value
+    elif field == "messages":
+        event["payload"][field] = value
+    else:
+        event[field] = value
+    if field in ("status", "tokens_used"):
+        api = StubApi(final=final, end=end)
+        code, out, err = run("logs", JOB_ID, "--follow", api=api)
+        assert (code, err) == (int(field == "status"), "")
+    else:
+        out = format_step(event)
+    assert expected in out
+    assert value not in out
+
+
+def test_follow_displays_a_numeric_end_status() -> None:
+    api = StubApi()
+    api.end = json.loads("12")
+    code, out, err = run("logs", JOB_ID, "--follow", api=api)
+    assert (code, err) == (1, "")
+    assert out.splitlines()[-1] == "12  tokens_used=19"
+
+
+def test_waiting_status_without_a_question_prints_only_job_fields() -> None:
+    api = StubApi(final=job("needs_approval"))
+    code, out, err = run("status", JOB_ID, api=api)
+    assert (code, err) == (0, "")
+    assert "needs_approval" in out
+    assert "question" not in out
+
+
+def test_waiting_status_json_reads_only_the_job() -> None:
+    api = StubApi(final=job("needs_approval"))
+    code, out, err = run("status", JOB_ID, "--json", api=api)
+    assert (code, err) == (0, "")
+    assert json.loads(out) == api.final
+    assert [request.url.path for request in api.requests] == [f"/jobs/{JOB_ID}"]

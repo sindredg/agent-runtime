@@ -72,6 +72,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0056](0056-back-up-postgres-as-a-logical-dump-and-restore-only-into-an-empty-database.md) | Back up Postgres as a logical dump through its container, and restore it only into an empty database with no other session | [Yes](../backup.md), tested on the stack's Postgres and on a server without the app role |
 | [0057](0057-end-work-in-flight-at-the-lease-deadline.md) | End a job's model call or command at the lease's deadline on the worker's clock, not only when the database refuses a renewal | [Yes](../results/database-cut.md): the worker ended work in flight 26 to 54 s after a cut. 16 of 18 runs passed, then 3 of 3 of the case that failed and 6 of 6 after a fix. |
 | [0058](0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md) | Name the model proxy's fixed refusal texts as a fourth place the runtime writes into a conversation. Adds to one line of 0046. | [Yes](../model-proxy.md#refusals): the texts are constants, asserted by unit tests. |
+| [0059](0059-bound-api-connections-and-body-reservations.md) | Bound admitted API connections, header time and body reservations. Extends 0053. | See [API refusals](../api.md#refusals). |
 
 There is no record 0024: it was withdrawn before anything was built.
 

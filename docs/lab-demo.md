@@ -20,11 +20,11 @@ deletes Gitea's data.
 To read the issues, start Gitea again, and stop it when done:
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.lab.yml up --detach --wait gitea
+docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml up --detach --wait gitea
 ```
 
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.lab.yml stop gitea
+docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml stop gitea
 ```
 
 The repository is public: `http://127.0.0.1:3000/lab-admin/shop/issues`

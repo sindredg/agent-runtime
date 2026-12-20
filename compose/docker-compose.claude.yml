@@ -1,6 +1,6 @@
 # Puts the workers on the Claude API. Used on top of docker-compose.yml:
 #
-#   docker compose -f docker-compose.yml -f docker-compose.claude.yml up --wait
+#   docker compose -f docker-compose.yml -f compose/docker-compose.claude.yml up --wait
 #
 # `make up-claude` does that. Every job then costs money, so the test suites
 # do not run against this stack: they stop before the first test. The

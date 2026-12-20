@@ -1,7 +1,7 @@
 """The kill runs' view of the stack: workers to kill, and the records to judge a job by.
 
-The stack is the compose stack with docker-compose.kills.yml on top, and
-docker-compose.claude.yml too for a run on the Claude API. `make kills` and
+The stack is the compose stack with compose/docker-compose.kills.yml on top, and
+compose/docker-compose.claude.yml too for a run on the Claude API. `make kills` and
 `make kills-claude` start it and run these tests.
 
 KILLS_PROVIDER names the provider, `fake` or `claude`. The session ends
@@ -41,7 +41,7 @@ from .rules import (
 
 EXAMPLE = json.loads((REPO_ROOT / "examples" / "ci-triage.json").read_text())
 WORKERS = 3
-# The lease of docker-compose.kills.yml, in seconds.
+# The lease of compose/docker-compose.kills.yml, in seconds.
 LEASE = 6.0
 # Seconds a job may take to reach a final status, kill and takeover included.
 JOB_TIMEOUT = {"fake": 90.0, "claude": 300.0}
@@ -65,9 +65,9 @@ class Stack:
         self.settings = chosen
         self.directory = directory
         self.compose = ["docker", "compose", "-f", "docker-compose.yml",
-                        "-f", "docker-compose.kills.yml"]  # fmt: skip
+                        "-f", "compose/docker-compose.kills.yml"]  # fmt: skip
         if chosen.provider == "claude":
-            self.compose += ["-f", "docker-compose.claude.yml"]
+            self.compose += ["-f", "compose/docker-compose.claude.yml"]
         self.api = httpx2.Client(
             base_url=os.environ.get("RUNTIME_API_URL", "http://127.0.0.1:8000"), timeout=10
         )

@@ -1928,23 +1928,23 @@ def stack_commands(stack: str, provider: str) -> list[list[str]]:
         case "long":
             if provider == "claude":
                 # As `make long-job-claude`: the Claude overlay reads the key.
-                compose = ["-f", "docker-compose.yml", "-f", "docker-compose.long.yml"]
-                compose += ["-f", "docker-compose.claude.yml"]
+                compose = ["-f", "docker-compose.yml", "-f", "compose/docker-compose.long.yml"]
+                compose += ["-f", "compose/docker-compose.claude.yml"]
                 return [["docker", "compose", *compose, "up", "--build", "--wait"]]
             return [["make", "long-up"]]
         case "chaos":
-            compose = ["-f", "docker-compose.yml", "-f", "docker-compose.chaos.yml"]
+            compose = ["-f", "docker-compose.yml", "-f", "compose/docker-compose.chaos.yml"]
             return [["docker", "compose", *compose, "up", "--build", "--wait"]]
         case "kills":
-            compose = ["-f", "docker-compose.yml", "-f", "docker-compose.kills.yml"]
+            compose = ["-f", "docker-compose.yml", "-f", "compose/docker-compose.kills.yml"]
             if provider == "claude":
                 # The one file that names the Claude API. It reads the key.
-                compose += ["-f", "docker-compose.claude.yml"]
+                compose += ["-f", "compose/docker-compose.claude.yml"]
             return [["docker", "compose", *compose, "up", "--build", "--wait"]]
         case "lab":
             # As `make lab`: the lab's tests start the stack with Gitea from
             # these images, and put the stack of `make up` back at the end.
-            compose = ["-f", "docker-compose.yml", "-f", "docker-compose.lab.yml"]
+            compose = ["-f", "docker-compose.yml", "-f", "compose/docker-compose.lab.yml"]
             return [["docker", "compose", *compose, "build"]]
     raise ValueError(f"no stack {stack!r}")
 

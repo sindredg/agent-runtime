@@ -40,7 +40,7 @@ case "$*" in
 esac
 """
 
-LAB = "compose -f docker-compose.yml -f docker-compose.lab.yml"
+LAB = "compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
 DEFAULT_STACK = "compose up --detach --wait --no-build"
 
 

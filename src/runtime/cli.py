@@ -236,7 +236,8 @@ def _preview(text: str) -> str:
 
 def _detail(kind: str, payload: dict[str, Any]) -> str:
     if kind == "model_request":
-        return f"model={_preview(str(payload['model']))} messages={payload['messages']}"
+        messages = _preview(str(payload["messages"]))
+        return f"model={_preview(str(payload['model']))} messages={messages}"
     if kind in ("model_response", "summary"):
         usage = payload["usage"]
         text = " ".join(b["text"] for b in payload["content"] if b.get("type") == "text")
@@ -291,7 +292,8 @@ def format_step(step: dict[str, Any]) -> str:
         detail = _detail(kind, payload)
     except LookupError, TypeError, AttributeError:
         detail = _preview(json.dumps(_without_explanation(payload)))
-    return f"{step['seq']:>4}  {kind:<14}  {detail}".rstrip()
+    seq = _preview(str(step["seq"]))
+    return f"{seq:>4}  {_preview(str(kind)):<14}  {detail}".rstrip()
 
 
 def _check(response: httpx2.Response) -> httpx2.Response:
@@ -425,6 +427,18 @@ def _how_to_run() -> str:
     return "uv run runtime" if os.environ.get("UV") else "runtime"
 
 
+def _print_question(asked: dict[str, Any], out: TextIO) -> int:
+    payload, number = asked["payload"], int(asked["seq"])
+    # In full: this is what the person decides about. The input is
+    # printed exactly, as JSON: that is one line of ASCII, with
+    # everything a terminal would act on escaped.
+    print(f"  question: {number}", file=out)
+    print(f"  tool:     {one_line(str(payload.get('name')))}", file=out)
+    print(f"  input:    {json.dumps(payload.get('input'))}", file=out)
+    print(f"  reason:   {one_line(str(payload.get('reason')))}", file=out)
+    return number
+
+
 def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: TextIO) -> int:
     """Print the line for the status the job stopped at and turn it into an exit code.
 
@@ -432,7 +446,7 @@ def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: Te
     the stream did not show one, it is read from the job's steps.
     """
     job = _job(client, job_id)
-    line = f"{status}  tokens_used={job['tokens_used']}"
+    line = f"{_preview(str(status))}  tokens_used={_preview(str(job['tokens_used']))}"
     if job["error"]:
         line += f"  error={_preview(job['error'])}"
     print(line, file=out)
@@ -444,14 +458,7 @@ def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: Te
             again = f"run `{_how_to_run()} status` again"
             print(f"Its question is not in the log yet: {again}.", file=out)
             return EXIT_NEEDS_APPROVAL
-        payload, number = asked["payload"], int(asked["seq"])
-        # In full: this is what the person decides about. The input is
-        # printed exactly, as JSON: that is one line of ASCII, with
-        # everything a terminal would act on escaped.
-        print(f"  question: {number}", file=out)
-        print(f"  tool:     {one_line(str(payload.get('name')))}", file=out)
-        print(f"  input:    {json.dumps(payload.get('input'))}", file=out)
-        print(f"  reason:   {one_line(str(payload.get('reason')))}", file=out)
+        number = _print_question(asked, out)
         command = _how_to_run()
         print(f"To let the call run: {command} approve {one_line(job_id)} {number}", file=out)
         print(f"To refuse it:        {command} deny {one_line(job_id)} {number}", file=out)
@@ -506,8 +513,7 @@ def _status(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int
     if job["status"] == "needs_approval":
         asked = _open_question(client, args.job_id)
         if asked is not None:
-            name = one_line(str(asked["payload"].get("name")))
-            print(f"{'question:':<14}{int(asked['seq'])} ({name})", file=out)
+            _print_question(asked, out)
     return 0
 
 
