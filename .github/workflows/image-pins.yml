@@ -1,7 +1,5 @@
-# Every week, compares each image digest pinned in the Dockerfiles and
-# compose files with the digest its tag points to now (scripts/image_pins.py).
-# It fails when a tag has moved past its pin: a rebuilt image, often with
-# fixed packages, is waiting, and the pin moves by hand. Nothing is scanned.
+# Every week, compare pinned image digests with their tags and the packaged
+# CLI version with the npm stable tag. Move a changed pin by hand.
 #
 # Never on a push or a pull request: a moved tag is not a fault of the
 # change, and must not block it. tests/unit/test_ci_jobs.py checks that.
