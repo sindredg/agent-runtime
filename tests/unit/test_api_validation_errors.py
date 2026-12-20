@@ -9,8 +9,8 @@ import asyncio
 import json
 import subprocess
 import sys
-import textwrap
 import types
+from pathlib import Path
 from typing import Annotated, Any, Union, get_args, get_origin
 
 import pytest
@@ -21,6 +21,7 @@ from fastapi.testclient import TestClient
 from pydantic import BaseModel, ValidationError
 from pydantic.types import FailFast
 
+import api_peaks
 from runtime.api.app import create_app
 from runtime.api.models import Answer, JobSubmission, ValidationAnswer
 from runtime.api.parse_body import CUT, MAX_ERROR_TEXT, MAX_ERRORS
@@ -194,40 +195,23 @@ def test_a_long_part_of_a_location_is_cut() -> None:
     assert len(response.body) < SMALL
 
 
-# One 422 through the app in a fresh process. Prints the peak RSS in KiB
-# (`ru_maxrss` on Linux): it sees the memory pydantic-core and FastAPI hold,
-# which tracemalloc does not.
-PEAK = textwrap.dedent(
-    """
-    import resource, sys
-    from fastapi.testclient import TestClient
-    from runtime.api.app import create_app
-    from runtime.config import ApiConfig
-
-    prefix = b'{"prompt": "go", "files": {"' if sys.argv[1] == "files" else b'{"prompt": "go", "'
-    body = prefix + b"k" * (70 * 1024 * 1024) + (b'": 1}}' if sys.argv[1] == "files" else b'": 1}')
-    config = ApiConfig(
-        database_url="postgresql+asyncpg://unused/unused",
-        default_token_budget=1000,
-        default_timeout_seconds=60,
-        host="127.0.0.1",
-        port=8000,
-        allowed_hosts=("127.0.0.1",),
-    )
-    client = TestClient(create_app(config), base_url="http://127.0.0.1:8000")
-    response = client.post("/jobs", content=body, headers={"content-type": "application/json"})
-    assert response.status_code == 422, response.status_code
-    print(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-          resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss)
-    """
-)
-
-
 def peak_kib(body: str) -> list[int]:
     done = subprocess.run(  # noqa: S603
-        [sys.executable, "-I", "-c", PEAK, body], capture_output=True, text=True, check=True
+        [sys.executable, "-I", api_peaks.__file__, body],
+        capture_output=True,
+        text=True,
+        check=True,
     )
-    return [int(value) for value in done.stdout.split()]
+    return [int(done.stdout), int(done.stderr)]
+
+
+def test_peak_reads_the_current_process_image(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    status = tmp_path / "status"
+    status.write_text("VmPeak: 40000 kB\nVmHWM: 1234 kB\nVmRSS: 900 kB\n")
+    monkeypatch.setattr(api_peaks, "STATUS", status)
+    assert api_peaks.peak_kib() == 1234
 
 
 def check_peaks(files: list[int], unknown: list[int]) -> None:
