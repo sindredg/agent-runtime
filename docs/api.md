@@ -1,7 +1,6 @@
 # API
 
 The [API](../src/runtime/api/app.py) queues jobs and streams saved events.
-[Workers](durability.md) claim jobs from Postgres and [call the model](model-provider.md).
 
 ![A client submits a job to the API. A worker claims it from Postgres and records steps. The API streams those steps to the client.](diagrams/component-api.svg)
 
