@@ -377,3 +377,116 @@ def test_a_body_in_small_pieces_is_held_once() -> None:
     finally:
         tracemalloc.stop()
     assert held[0] - start < 1.25 * size
+
+
+def test_aggregate_budget_survives_until_handler_returns() -> None:
+    async def exercise() -> None:
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def handler(scope: Any, receive: Any, send: Any) -> None:
+            body = (await receive())["body"]
+            if body == b"abcd":
+                entered.set()
+                await release.wait()
+            await send({"type": "http.response.start", "status": 200, "headers": []})
+
+        app = BodyLimit(handler, limit=4, budget=4)
+
+        async def request(body: bytes) -> int:
+            async def receive() -> Message:
+                return {"type": "http.request", "body": body}
+
+            sent: list[Message] = []
+
+            async def send(message: Message) -> None:
+                sent.append(message)
+
+            await app({"type": "http", "headers": []}, receive, send)
+            return int(sent[0]["status"])
+
+        first = asyncio.create_task(request(b"abcd"))
+        await entered.wait()
+        assert await request(b"x") == 503
+        assert await request(b"") == 200
+        release.set()
+        assert await first == 200
+        assert await request(b"x") == 200
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("exit_path", ["disconnect", "timeout", "cancel", "handler", "overflow"])
+def test_aggregate_budget_returns_after_early_exit(exit_path: str) -> None:
+    async def exercise() -> None:
+        started = asyncio.Event()
+        sent = []
+        waiting = asyncio.Event()
+
+        async def receive() -> Message:
+            started.set()
+            if exit_path in {"timeout", "cancel"}:
+                await waiting.wait()
+            if exit_path == "disconnect":
+                return {"type": "http.disconnect"}
+            return {"type": "http.request", "body": b"xxx" if exit_path == "overflow" else b"x"}
+
+        async def handler(scope: Any, receive: Any, send: Any) -> None:
+            raise ValueError("handler failed")
+
+        async def send(message: Message) -> None:
+            sent.append(message)
+
+        seconds = 0 if exit_path == "timeout" else 30
+        app = BodyLimit(handler, limit=2, budget=2, seconds=seconds)
+        scope = {"type": "http", "headers": [(b"content-length", b"2")]}
+        task = asyncio.create_task(app(scope, receive, send))
+        await started.wait()
+        if exit_path == "cancel":
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        elif exit_path == "handler":
+            with pytest.raises(ValueError, match="handler failed"):
+                await task
+        else:
+            await task
+        assert app.remaining == 2
+        if exit_path in {"timeout", "overflow"}:
+            assert sent[0]["status"] == {"timeout": 408, "overflow": 413}[exit_path]
+
+    asyncio.run(exercise())
+
+
+def test_declared_capacity_reserved_before_receiving() -> None:
+    async def exercise() -> None:
+        started = asyncio.Event()
+        release = asyncio.Event()
+        app = BodyLimit(Inner(), limit=4, budget=4)
+        statuses = []
+
+        async def incoming() -> Message:
+            started.set()
+            await release.wait()
+            return {"type": "http.request", "body": b"abcd"}
+
+        async def unread() -> Message:
+            pytest.fail("a declared body past the remaining budget must be refused unread")
+
+        async def send(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                statuses.append(message)
+
+        def scope(size: bytes) -> Any:
+            return {"type": "http", "headers": [(b"content-length", size)]}
+
+        first = asyncio.create_task(app(scope(b"4"), incoming, send))
+        await started.wait()
+        await app(scope(b"1"), unread, send)
+        assert statuses[0]["status"] == 503
+        assert (b"connection", b"close") in statuses[0]["headers"]
+        release.set()
+        await first
+        assert statuses[1]["status"] == 200
+
+    asyncio.run(exercise())

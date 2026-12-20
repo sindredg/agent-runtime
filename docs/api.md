@@ -92,6 +92,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 408 | A request body not in whole within 30 s |
 | 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
 | 413 | A request body over 72 MiB, before it is parsed ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)) |
+| 503 | The request would exceed the shared 72 MiB body budget. The connection closes. |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
@@ -111,6 +112,10 @@ steps. It takes the list's parameters and loads again every 5 s.
   error, and a text over 1000 characters keeps its start and end.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
+
+Each process admits 128 connections. Headers have 10 s from accept or, on reuse,
+from their first byte once the prior request finishes. Body capacity stays held
+through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
 
 ## The event stream
 
@@ -140,7 +145,6 @@ sequenceDiagram
   is sent as a step and is not a new stop.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given.
-- The API polls the database for new steps. Nothing is pushed.
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
   next gets 429. Each poll takes one of the API's 15 database connections (5
   kept, 10 on demand). The limit can be at most 10, so 5 stay for the other routes.

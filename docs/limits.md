@@ -130,3 +130,6 @@ What the gate and its questions do not cover: [Approval](approval.md#limits).
   fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
 - CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
   past its pin (the pin is moved by hand); a new tag is not reported.
+
+The [API request limits](api.md#refusals) cover connections, header time and
+body capacity per process.
