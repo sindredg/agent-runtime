@@ -20,14 +20,10 @@ flowchart LR
     C -->|no| OK[the route]
 ```
 
-- A page that points its own name at 127.0.0.1 (DNS rebinding) sends that
-  name in `Host`, and is refused.
-- A form sent from another site's page, also one on another port of
-  localhost, carries that site in `Origin`. Reads are left to the browser:
-  the API sends no CORS header.
-- The API's own origin is the scheme the request came in on and its `Host`.
-  An `Origin` is compared whole: another scheme, a path, or a value that is
-  not an origin is refused.
+- A DNS rebinding page sends its own name in `Host`. The API refuses it.
+- Cross-site forms send the other site's `Origin`. A write requires an exact
+  match with the request scheme and host, including port, when `Origin` is present.
+  Reads rely on the browser. The API sends no CORS header.
 - Behind a proxy that ends TLS, the request comes in as http, and every
   change a browser sends gets 403. Add `FORWARDED_ALLOW_IPS` (uvicorn) to
   the `api` service's environment, set to the address the API sees the
@@ -59,18 +55,15 @@ CDN, and a script at the API's origin passes the Origin check.
 
 ## Listing jobs
 
-- The order is by id. Ids are UUIDv7, made by the database, so newer jobs
-  have larger ids. `created_at` can differ from that order by the length of
-  a transaction.
+- Jobs sort by database-generated UUIDv7. Transaction duration can make
+  this order differ from `created_at`.
 - `before=<id>` returns the jobs older than that id. The last id of a page
   asks for the next one. A page shorter than `limit` is the last.
-- An item has no spec and no lease; `GET /jobs/{id}` has them. A job in
-  `needs_approval` has `question`: its number, tool and reason. The call's
-  `input` field is left out; a reason can still quote it.
-- A job inserted while a client pages can be missed: its id is made when the
-  insert runs, and it is visible only once its transaction commits.
-- Anyone who reaches the API can list every job. See
-  [Limits](../limits.md#api).
+- The list omits the spec and lease. See `GET /jobs/{id}` for both.
+- For `needs_approval`, the list includes the question number, tool and reason.
+  The reason may quote input.
+- An insert committed after its page was read can be missed on later pages.
+- Anyone with [API access](../limits.md#api) can list all jobs.
 
 ## Status page
 
@@ -95,7 +88,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
 | 500 | A database, driver or pool error: fixed text, logged by type and SQLSTATE. Any other error, an unreachable database too: the plain 500, no server text. |
-| 503 | The request would exceed the shared 72 MiB body budget. The connection closes. |
+| 503 | The request would exceed the shared 72 MiB budget or the parser failed. A capacity refusal closes the connection. |
 
 - `kind` is `agent` (the default) or `claude_code`. A `claude_code` job takes
   no `system`, `needs_approval` or `scope`, no `model` that starts with `-`,
@@ -116,6 +109,15 @@ steps. It takes the list's parameters and loads again every 5 s.
 The API closes connections past `MAX_CONNECTIONS` (128). Its event loop closes unfinished
 headers after `HEADER_SECONDS` (10 s) from accept or, on reuse, from the first byte
 once the prior request finishes. Body capacity stays held through handler exit. See [ADR 0059](../adr/0059-bound-api-connections-and-body-reservations.md).
+
+For JSON submissions and approval answers of 256 KiB or more, one
+[parser process](../adr/0061-isolate-large-json-requests.md) runs at a time.
+A health check can finish during parsing. Storing a large job can still delay requests.
+
+One Linux sample at `a8f78f3` added 52 bytes of resident memory per input byte
+for a 3 MiB array of empty objects and 23 for a 4 MiB file, including parser startup.
+Shape matters. An [earlier measurement](https://github.com/sindredg/agent-runtime/issues/465)
+suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and can be exceeded.
 
 ## The event stream
 
@@ -138,11 +140,9 @@ sequenceDiagram
     A-->>C: event end, with the final status
 ```
 
-- Status and steps are read in one statement. When the status is final,
-  every step has been seen.
-- A job that stops in `needs_approval` is not over. The stream says so once
-  each time the job stops there, and stays open. A `notification_sent` step
-  is sent as a step and is not a new stop.
+- One statement reads status and steps. A final status covers all steps.
+- Each stop in `needs_approval` sends one status event and keeps the stream open.
+  `notification_sent` sends only a step event.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given.
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the

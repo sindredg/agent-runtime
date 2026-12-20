@@ -121,7 +121,8 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   the job's spec and every step.
 - One client can hold every [event stream](components/api.md#the-event-stream) place by not reading.
   The [HTTP limits](components/api.md#refusals) also count connections and body bytes per
-  process. Parsed values use additional memory. The API starts one process.
+  API instance. The parser runs in a separate process for large JSON bodies.
+  The byte budget excludes parsed values and temporary copies.
 
 ## Images
 
