@@ -12,7 +12,7 @@ result, with its fixed texts for a denied or failed call, the summary of
 kind `agent`, and the line that resumes a `claude_code` session. It says no
 more are added.
 
-The [model proxy](../model-proxy.md), built after it, answers a call it
+The [model proxy](../claude-code/model-proxy.md), built after it, answers a call it
 refuses with a fixed text the coding agent reads. The texts name the token
 budget, the deadline, a cancel or the claim's end. They are the kind of text
 a failed tool call gets, and no record names them.
@@ -36,5 +36,5 @@ the call's own body set, if printable and at most 256 characters.
 
 - A new refusal text of the proxy stays fixed, or quotes only the call's own
   body, cut short. No message of the provider's but one that starts `prompt is too long`
-  ([model proxy](../model-proxy.md#refusals)).
+  ([model proxy](../claude-code/model-proxy.md#refusals)).
 - 0046's "no more are added" holds for every other place.

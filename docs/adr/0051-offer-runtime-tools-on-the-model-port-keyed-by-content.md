@@ -51,4 +51,4 @@ interrupted Bash call comes back as an error. The model has to send it again.
   environment, and every installed one is offered: there is no allowlist.
   A tool reads a path the job writes, checks its own input, and its bound
   and check are its own claims.
-- Details and limits: [Runtime tools](../runtime-tools.md).
+- Details and limits: [Runtime tools](../claude-code/runtime-tools.md).

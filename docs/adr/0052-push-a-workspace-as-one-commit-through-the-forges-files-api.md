@@ -41,4 +41,4 @@ container reaches only its worker's port ([0049](0049-give-a-claude-code-contain
   - a CI that reads its pipeline from the pushed commit, under any name;
   - webhooks and push mirrors; and an unprotected base, which the tool alone keeps.
 - Workflow directories at the top are refused as defence in depth, not as that boundary.
-- Details and limits: [Forge tools](../forge-tools.md).
+- Details and limits: [Forge tools](../claude-code/forge-tools.md).
