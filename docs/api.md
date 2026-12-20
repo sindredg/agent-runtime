@@ -113,9 +113,9 @@ steps. It takes the list's parameters and loads again every 5 s.
 - A client that sends a large body without `Expect: 100-continue` may see the
   connection closed instead of the 413.
 
-Per process, `MAX_CONNECTIONS` is 128. The event loop enforces `HEADER_SECONDS`
-(10 s) from accept or, on reuse, from the first byte once the prior request
-finishes. Body capacity stays held through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
+The API closes connections past `MAX_CONNECTIONS` (128). Its event loop closes unfinished
+headers after `HEADER_SECONDS` (10 s) from accept or, on reuse, from the first byte
+once the prior request finishes. Body capacity stays held through handler exit. See [ADR 0059](adr/0059-bound-api-connections-and-body-reservations.md).
 
 ## The event stream
 

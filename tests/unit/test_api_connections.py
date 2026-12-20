@@ -118,8 +118,18 @@ def test_admitted_socket_serves_at_capacity(monkeypatch: pytest.MonkeyPatch) -> 
         config.load()
         state = ServerState()
         loop = asyncio.get_running_loop()
-        server = await loop.create_server(lambda: APIConnection(config, state, {}), "127.0.0.1", 0)
-        async with server, asyncio.timeout(3):
+        header_received = asyncio.Event()
+
+        class ObservedConnection(APIConnection):
+            def data_received(self, data: bytes) -> None:
+                super().data_received(data)
+                if self.cycle is None and data:
+                    header_received.set()
+
+        server = await loop.create_server(
+            lambda: ObservedConnection(config, state, {}), "127.0.0.1", 0
+        )
+        async with server, asyncio.timeout(5):
             port = server.sockets[0].getsockname()[1]
             reader, writer = await asyncio.open_connection("127.0.0.1", port)
             rejected, excess = await asyncio.open_connection("127.0.0.1", port)
@@ -133,9 +143,12 @@ def test_admitted_socket_serves_at_capacity(monkeypatch: pytest.MonkeyPatch) -> 
                 writer.close()
                 await asyncio.gather(excess.wait_closed(), writer.wait_closed())
 
-            monkeypatch.setattr(connections, "HEADER_SECONDS", 0.05)
+            monkeypatch.setattr(connections, "HEADER_SECONDS", 0.25)
             idle, pending = await asyncio.open_connection("127.0.0.1", port)
             try:
+                pending.write(b"GET / HTTP/1.1\r\nHost: localhost")
+                await pending.drain()
+                await header_received.wait()
                 assert len(state.connections) == 1
                 assert await idle.read() == b""
             finally:
