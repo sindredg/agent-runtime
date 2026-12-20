@@ -2,8 +2,7 @@
 
 `scripts/image_pins.py` compares each digest pinned in a Dockerfile or
 compose file with the digest its tag points to now. No test here reaches a
-registry: the lookup is replaced, or `docker` is a stand-in on PATH or
-missing from it.
+registry. Stand-ins on PATH answer all registry lookups.
 """
 
 import importlib.util
@@ -225,6 +224,12 @@ def stand_in_docker(directory: Path, answers: dict[str, str]) -> dict[str, str]:
     return {"PATH": f"{directory}:/usr/bin:/bin"}
 
 
+def stand_in_curl(directory: Path, stable: str) -> None:
+    script = directory / "curl"
+    script.write_text("#!/bin/sh\necho " + shlex.quote(json.dumps({"stable": stable})) + "\n")
+    script.chmod(0o755)
+
+
 def run_script(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
     return subprocess.run(  # noqa: S603 - the repository's own script
         ["python3", "-I", str(ROOT / "scripts" / "image_pins.py")],  # noqa: S607
@@ -241,8 +246,16 @@ def test_the_script_passes_only_when_every_tag_is_read_and_at_its_pin(
 ) -> None:
     found = pins.read_pins(pins.pin_files())
     answers = {pin.follows: pin.digest for pin in found}
+    pinned = pins.packaged_version(ROOT / pins.CLI_IMAGE)
+    stand_in_curl(tmp_path, pinned)
     same = run_script(stand_in_docker(tmp_path, answers))
-    assert (same.returncode, same.stdout.splitlines()[-1]) == (0, "5 pins: 0 moved, 0 not read")
+    assert (same.returncode, same.stdout.splitlines()[-2]) == (0, "5 pins: 0 moved, 0 not read")
+
+    stand_in_curl(tmp_path, "98.76.54")
+    cli_moved = run_script(stand_in_docker(tmp_path, answers))
+    assert cli_moved.returncode == 1
+    assert f"MOVED    @anthropic-ai/claude-code {pinned}, stable is 98.76.54" in cli_moved.stdout
+    stand_in_curl(tmp_path, pinned)
 
     postgres = next(pin for pin in found if pin.name == "postgres")
     answers[postgres.follows] = NEW
@@ -253,11 +266,13 @@ def test_the_script_passes_only_when_every_tag_is_read_and_at_its_pin(
         f" ({', '.join(found[postgres])})"
     ]
 
+    stand_in_curl(tmp_path, "98.76.54")
     del answers[postgres.follows]
     unread = run_script(stand_in_docker(tmp_path, answers))
     assert unread.returncode == 2
     assert f"NOT READ {postgres.name}:{postgres.tag}" in unread.stdout
     assert f"no such tag: {postgres.follows}" in unread.stdout
+    assert "stable is 98.76.54" in unread.stdout
 
 
 def test_without_docker_every_pin_is_not_read_and_the_total_still_prints(
@@ -268,9 +283,114 @@ def test_without_docker_every_pin_is_not_read_and_the_total_still_prints(
         assert path is not None
         (tmp_path / program).symlink_to(path)
     found = pins.read_pins(pins.pin_files())
+    stand_in_curl(tmp_path, pins.packaged_version(ROOT / pins.CLI_IMAGE))
     done = run_script({"PATH": str(tmp_path)})
     lines = done.stdout.splitlines()
     assert done.returncode == 2
     assert len([line for line in lines if line.startswith("NOT READ")]) == len(found) == 5
     assert "docker did not start" in lines[0]
-    assert lines[-1] == "5 pins: 0 moved, 5 not read"
+    assert lines[-2] == "5 pins: 0 moved, 5 not read"
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [],
+        [("arm64", "2.3.4")],
+        [("x64", "2.3.4"), ("x64", "2.3.4")],
+        [("x64", "2.3.4"), ("arm64", "2.3.4"), ("arm64", "2.3.4")],
+        [("x64", "2.3.4"), ("arm64", "2.3.5")],
+    ],
+)
+def test_both_platforms_must_pin_the_same_version_once(
+    pins: ModuleType, tmp_path: Path, entries: list[tuple[str, str]]
+) -> None:
+    path = tmp_path / "Dockerfile"
+    path.write_text(
+        "".join(
+            f"ADD https://registry.npmjs.org/@anthropic-ai/claude-code-linux-{arch}/"
+            f"-/claude-code-linux-{arch}-{version}.tgz /cli.tgz\n"
+            for arch, version in entries
+        )
+    )
+    with pytest.raises(LookupError, match="x64 and arm64"):
+        pins.packaged_version(path)
+
+
+def test_npm_lookup_uses_a_time_and_size_limit(
+    pins: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = b'{"stable":"1.2.3","latest":"3.2.1"}'.ljust(16384)
+
+    def run(args: list[str], *, timeout: int, **kwargs: Any) -> SimpleNamespace:
+        assert args == [
+            "curl",
+            "--disable",
+            "--silent",
+            "--fail",
+            "--max-time",
+            "120",
+            "--max-filesize",
+            "16384",
+            "https://registry.npmjs.org/-/package/@anthropic-ai/claude-code/dist-tags",
+        ]
+        assert timeout == 120
+        return SimpleNamespace(stdout=body, returncode=0)
+
+    monkeypatch.setattr(pins.subprocess, "run", run)
+    assert pins.stable_version() == "1.2.3"
+    body += b" "
+    with pytest.raises(LookupError, match="could not read"):
+        pins.stable_version()
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        SimpleNamespace(stdout=b'{"stable":"1.2.3"}', returncode=22),
+        SimpleNamespace(stdout=b"private-body", returncode=0),
+        SimpleNamespace(stdout=b'{"latest":"1.2.3"}', returncode=0),
+        SimpleNamespace(stdout=b'{"stable":"private-body"}', returncode=0),
+        SimpleNamespace(stdout=b'{"stable":"1.2.3-rc..1"}', returncode=0),
+        SimpleNamespace(stdout=b'{"stable":"1.2.3+os+1"}', returncode=0),
+        subprocess.TimeoutExpired(["curl"], 120),
+        FileNotFoundError("curl"),
+    ],
+)
+def test_an_unreadable_npm_tag_fails_without_printing_the_response(
+    pins: ModuleType,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    answer: SimpleNamespace | Exception,
+) -> None:
+    def run(*args: Any, **kwargs: Any) -> SimpleNamespace:
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(pins.subprocess, "run", run)
+    assert pins.compare_cli() == 2
+    out = capsys.readouterr().out
+    assert "NOT READ @anthropic-ai/claude-code" in out
+    assert "private-body" not in out
+
+
+@pytest.mark.parametrize(("digests", "cli"), [({}, 1), ({"postgres": "moved"}, 2)])
+def test_unread_status_takes_precedence(
+    pins: ModuleType, monkeypatch: pytest.MonkeyPatch, digests: dict[str, str], cli: int
+) -> None:
+    found = {pins.Pin("postgres", "18", OLD): ["compose.yml:1"]} if digests else {}
+    monkeypatch.setattr(pins, "read_pins", lambda files: found)
+    compare = pins.compare
+    monkeypatch.setattr(pins, "compare", lambda found: compare(found, lambda reference: NEW))
+    monkeypatch.setattr(pins, "compare_cli", lambda: cli)
+    assert pins.main() == 2
+
+
+def test_npm_version_can_include_prerelease_and_build_identifiers(
+    pins: ModuleType, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    version = "2.3.4-release-candidate.1+linux.2"
+    result = SimpleNamespace(stdout=json.dumps({"stable": version}).encode(), returncode=0)
+    monkeypatch.setattr(pins.subprocess, "run", lambda *args, **kwargs: result)
+    assert pins.stable_version() == version

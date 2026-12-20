@@ -35,8 +35,7 @@ To move the command line, change the version in both URLs and both sha256
 sums, each in its `ADD` and in the check before unpacking. Each sum is of
 the `.tgz` file whose npm `integrity` (sha512) matched.
 
-The weekly pin check reads the base image only: a newer CLI goes unnoticed
-([issue 390](https://github.com/sindredg/agent-runtime/issues/390)).
+The [weekly check](../limits.md) compares both platform versions with the npm stable tag.
 
 ## The processes
 

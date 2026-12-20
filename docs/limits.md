@@ -130,5 +130,5 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   Debian-based images, Go's standard library in Postgres's `gosu`, with no TLS
   or network code, `libxml2` in the [lab's](guides/lab-demo.md) Gitea), and findings no release
   fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
-- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
-  past its pin (the pin is moved by hand); a new tag is not reported.
+- The [weekly check](../.github/workflows/image-pins.yml) reports moved image tags and changes
+  to the packaged CLI's npm stable tag. Pins move by hand. CI performs no image scan.
