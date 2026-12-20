@@ -20,19 +20,20 @@ from uuid import UUID, uuid4
 import httpx2
 import pytest
 import uvicorn
+from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from runtime.api import app as api_app
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES
 from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
-from runtime.store import held
+from runtime.store import held, jobs
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
 from runtime.store.status import JobStatus
 from runtime.store.steps import StepKind, append_step, read_progress, read_steps
 
-from .conftest import ask
+from .conftest import as_owner, ask
 
 
 @dataclass
@@ -1238,3 +1239,64 @@ def test_cancel_of_an_unknown_job_is_404_and_of_a_bad_id_422(database_url: str) 
 
     assert unknown.status_code == 404
     assert bad.status_code == 422
+
+
+def test_cancel_refused_step_rolls_back(
+    database_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(api: Api) -> httpx2.Response:
+        job = await api.new_job()
+        await api.finish(job, JobStatus.QUEUED)
+        async with api.engine.begin() as conn:
+            before = await get_job(conn, job.id)
+            steps = await read_steps(conn, job.id)
+        owner = create_engine(as_owner(database_url))
+        async with owner.begin() as conn:
+            await conn.exec_driver_sql(
+                "ALTER TABLE steps ADD CONSTRAINT private_cancel_marker "
+                "CHECK (payload->>'cause' IS DISTINCT FROM 'cancel_requested') NOT VALID"
+            )
+        await owner.dispose()
+        response = await api.client.post(f"/jobs/{job.id}/cancel")
+        async with api.engine.connect() as conn:
+            assert await get_job(conn, job.id) == before
+            assert await read_steps(conn, job.id) == steps
+        return response
+
+    response = api_test(database_url, body)
+    assert response.status_code == 409
+    assert response.json() == {"detail": "cancel refused (SQLSTATE 23514)"}
+    assert "private_cancel_marker" not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("state", "error_type"),
+    [
+        (None, IntegrityError),
+        ("private-marker", IntegrityError),
+        ("42P05", DBAPIError),
+        ("40001", DBAPIError),
+    ],
+)
+def test_cancel_keeps_unknown_and_transient_errors(
+    database_url: str,
+    monkeypatch: pytest.MonkeyPatch,
+    state: str | None,
+    error_type: type[DBAPIError],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    class DriverError(Exception):
+        sqlstate = state
+
+    async def refuse(*args: Any, **kwargs: Any) -> None:
+        raise error_type("INSERT", None, DriverError("private-marker"))
+
+    async def body(api: Api) -> httpx2.Response:
+        job = await api.new_job()
+        await api.finish(job, JobStatus.QUEUED)
+        monkeypatch.setattr(jobs, "_append_next_step", refuse)
+        return await api.client.post(f"/jobs/{job.id}/cancel")
+
+    response = api_test(database_url, body)
+    assert response.status_code == 500
+    assert "private-marker" not in response.text + caplog.text

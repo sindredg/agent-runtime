@@ -73,7 +73,7 @@ from the loss ([results](results/database-cut.md)).
 |---|---|
 | 200, the job `cancelled` | No worker held it, or it was cancelled already |
 | 202, the job still `running` | Its worker will stop it within seconds |
-| 409 | The job succeeded or failed |
+| 409 | The job succeeded or failed, or the database [refused the cancel step](adr/0060-explain-a-refused-cancel.md) |
 | 404 | No such job |
 
 A cancel writes a `status_changed` step with the status before it, whoever

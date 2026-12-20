@@ -90,7 +90,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 408 | A request body not in whole within 30 s |
-| 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
+| 409 | An answer the job does not wait on, or a cancel refused by the job state or a permanent database constraint |
 | 413 | A request body over 72 MiB, before it is parsed ([ADR 0053](adr/0053-cap-api-request-bodies-and-open-event-streams.md)) |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |

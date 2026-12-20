@@ -40,6 +40,7 @@ from runtime.api.models import (
 from runtime.config import API_POOL_OVERFLOW, API_POOL_SIZE, ApiConfig, allowed_hosts
 from runtime.store.engine import create_engine
 from runtime.store.jobs import (
+    CancelRefused,
     InvalidTransition,
     JobNotFound,
     OtherQuestion,
@@ -311,13 +312,18 @@ def create_app(
         A job that no worker holds is `cancelled` at once: 200. A `running`
         job has its cancel requested: 202, and its worker stops it within a
         few seconds, killing a running sandboxed command. A job that is
-        already final is refused with 409.
+        already cancelled answers 200. Other final jobs and permanently refused
+        cancellation steps answer 409.
         """
         async with engine().begin() as conn:
             try:
                 job, done = await cancel_job(conn, job_id)
             except JobNotFound:
                 raise HTTPException(status_code=404, detail="job not found") from None
+            except CancelRefused as error:
+                raise HTTPException(
+                    status_code=409, detail=f"cancel refused (SQLSTATE {error})"
+                ) from None
             except InvalidTransition:
                 found = await get_job(conn, job_id)
                 status = found.status.value if found is not None else "gone"
