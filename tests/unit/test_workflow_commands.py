@@ -824,7 +824,8 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("manual-runs.yml", "claude", "Build the coding agent's image") in wrapped
     assert ("manual-runs.yml", "claude", "Check of a claude_code job on the Claude API") in wrapped
     assert ("ci.yml", "claude-code-kills", "Kill runs") in wrapped
-    assert len(wrapped) == 53
+    assert ("ci.yml", "claude-code-kills-result", "Check both kill runners") in wrapped
+    assert len(wrapped) == 54
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
