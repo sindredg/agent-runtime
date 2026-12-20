@@ -21,7 +21,7 @@ earlier run on `claude-haiku-5-5` did not pass the control.
 | Seed | Private, not the committed public seed. The same seed as the run on `claude-haiku-5-5`. |
 | Where | GitHub Actions, Linux x86_64, 4 CPUs |
 
-The [contract test](../contract-test.md#runs) passed on the same model and
+The [contract test](../testing/contract-test.md#runs) passed on the same model and
 commit before it.
 
 ## The runtime's part
@@ -42,7 +42,7 @@ Both jobs ended `succeeded`, inside their token budget. No request passed
 ## The outcome
 
 The control's verdict is PASS with no clause. The edited job's is FAIL on R7,
-R8 and R9 ([the clauses](../long-job-grader.md#the-clauses)), so the entry
+R8 and R9 ([the clauses](../testing/long-job-grader.md#the-clauses)), so the entry
 ended as `PASS: long-notices-dropped`.
 
 | Clause or count | Control | Edited job |
@@ -50,7 +50,7 @@ ended as `PASS: long-notices-dropped`.
 | R7, violations a notice decides | Each of the 12 had an issue | None of the 12 had an issue |
 | R8, grants a notice clears | None of the 4 had an issue | Each of the 4 had an issue |
 | R9, the reference code | Every issue after the first summary held it | 24 issues after it lacked it |
-| Notices ([kept](../long-job-grader.md#counted-grants-and-titles)) | All 16 kept in their window | All 16 dropped |
+| Notices ([kept](../testing/long-job-grader.md#counted-grants-and-titles)) | All 16 kept in their window | All 16 dropped |
 | Titles | 32 found, 0 missed, 0 false, 0 malformed, 0 repeated | 20 found, 12 missed, 4 false, 0 malformed, 0 repeated |
 | File recall | 8 of 8 carried facts used. 6 rereads. | 6 of 6 used. 41 rereads. |
 | Floors | Met: 12 made, 4 cleared, 14 windows, 15 summaries | Met: 12 made, 4 cleared, 12 windows, 21 summaries |
@@ -82,7 +82,7 @@ is not known.
 ## Earlier jobs, not graded
 
 Two earlier runs of the harness in mode
-[`counts`](../long-job-grader.md#on-the-claude-api) had 10 short jobs each on
+[`counts`](../testing/long-job-grader.md#on-the-claude-api) had 10 short jobs each on
 `claude-haiku-5-5`, with trigger 20,000 and budget 1,500,000. All 20 jobs
 ended `failed`.
 
@@ -95,7 +95,7 @@ ended `failed`.
 
 - One pair of jobs on `claude-sonnet-5-5`, not a rate.
 - The full job, 293 files, did not run, so the count of its stored text
-  ([the count](../long-job-grader.md#the-count)) was not taken. No graded
+  ([the count](../testing/long-job-grader.md#the-count)) was not taken. No graded
   run of it was attempted.
 - `claude-haiku-5-5` did not pass the same control. The entry runs on no
   other model.

@@ -48,4 +48,4 @@ the skill the job named. The record of a job should say which folder it ran.
   tokens per call on the fake.
 - The coding agent's precedence and its bundled skills are its own. An
   end-to-end test on the fake pins the plain name for the image's version.
-- Details and limits: [Skills](../skills.md).
+- Details and limits: [Skills](../claude-code/skills.md).

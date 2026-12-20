@@ -2,7 +2,7 @@
 
 The evidence that a tool reaches only its job's scope, and nothing else of
 the host. The conditions of the runs are on the [Results](README.md) page.
-The mechanisms are in [Sandbox](../sandbox.md) and [Scope](../scope.md).
+The mechanisms are in [Sandbox](../tools/sandbox.md) and [Scope](../tools/scope.md).
 
 Tested. `make escape`, 23 of 23 tests, in the run at `e2e5e97`, unless a
 line names another commit. Docker 29.1.3, `kernel.yama.ptrace_scope` 1,
@@ -70,7 +70,7 @@ Which attempts have a failing run:
 
 ## Workspace size
 
-Tested, as a soft limit ([Sandbox](../sandbox.md#workspace-size)).
+Tested, as a soft limit ([Sandbox](../tools/sandbox.md#workspace-size)).
 Integration suite, `test_sandbox.py`:
 
 - With an 8 MiB limit and a 0.2 s interval, a command that writes on was

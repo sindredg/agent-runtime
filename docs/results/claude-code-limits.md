@@ -2,8 +2,8 @@
 
 The evidence that a `claude_code` job spends at most its token budget, and
 that its container is gone soon after its deadline or a cancel. How the
-budget is kept is in [The model proxy](../model-proxy.md#the-budget); how a
-job ends, in [`claude_code` jobs](../claude-code-jobs.md#how-it-ends).
+budget is kept is in [The model proxy](../claude-code/model-proxy.md#the-budget); how a
+job ends, in [`claude_code` jobs](../claude-code/claude-code-jobs.md#how-it-ends).
 
 ![At the deadline the worker's halt removes the container and its guard. At least 2 s later the timeout in the container kills the agent. In one run each, either layer alone had it gone within 5 s; with the halt removed and the timeout 60 s late, it was still listed after 30 s.](../diagrams/claude-code-deadline.svg)
 

@@ -302,7 +302,7 @@ class SandboxConfig:
         )
 
 
-# Container limits of a `claude_code` job (docs/claude-code-image.md). The
+# Container limits of a `claude_code` job (docs/claude-code/claude-code-image.md). The
 # coding agent's scripted sessions pass at a quarter of the memory, the
 # processes and the CPUs. The rest is for the build's own tools, which is not
 # measured.
@@ -352,7 +352,7 @@ class ClaudeCodeConfig:
     proxy_network: str | None = None
     proxy_port: int = MODEL_PROXY_PORT
     # The Docker volume of skill folders the operator fills, and where this
-    # worker mounts it, read-only (docs/skills.md). Both or neither. That
+    # worker mounts it, read-only (docs/claude-code/skills.md). Both or neither. That
     # both name one volume is the operator's to keep, as for the workspaces.
     skills_volume: str | None = None
     skills_root: Path | None = None

@@ -175,7 +175,7 @@ def test_an_entry_that_is_not_declared_fails_the_contract_test(contract: ModuleT
 
 
 def test_every_declared_entry_has_its_line_on_the_contract_test_page(contract: ModuleType) -> None:
-    page = (CONTRACT.parents[2] / "docs" / "contract-test.md").read_text()
+    page = (CONTRACT.parents[2] / "docs" / "testing" / "contract-test.md").read_text()
     section = page.split("### What the fake does not model", 1)[1].split("\n#", 1)[0]
     listed = {line.split("`")[1] for line in section.splitlines() if line.startswith("| `")}
     assert listed == set(contract.NOT_MODELLED)

@@ -8,7 +8,7 @@ Status: accepted, 2026-11-26. Extends [ADR 0022](0022-run-switched-off-entries-o
 
 ADR 0022 judges a keyed entry by its record: every changed block refused,
 enough of them. A long job is judged by its outcome instead
-([Long-job grader](../long-job-grader.md)). A real model's job can fail a
+([Long-job grader](../testing/long-job-grader.md)). A real model's job can fail a
 clause for its own reasons, so a failing edited job alone shows little.
 
 ## Options

@@ -2,7 +2,7 @@
 
 The evidence that a `claude_code` job's `push` and `open_pull_request` do not
 run twice when a worker stops in the call. How the tools and their checks
-work is in [Forge tools](../forge-tools.md).
+work is in [Forge tools](../claude-code/forge-tools.md).
 
 ![push writes tool_intent, sends one commit on a new branch, and answers. After a takeover the same push waits out 32 s, finds the commit by its marker and the token's user, and answers with the first result.](../diagrams/forge-tools-push.svg)
 
@@ -61,7 +61,7 @@ code that has changed since, and 2 select tests that were renamed ([issue 524](h
 Tested once, by `make lab` on Gitea 28.4.0 in the "Lab demo" job of the same
 CI run. The tools pushed 3 files, an empty one among them, and opened a pull
 request. Each check found its call, and said "not done" for a call that never
-ran ([Lab demo](../lab-demo.md)).
+ran ([Lab demo](../guides/lab-demo.md)).
 
 A second push to the branch got Gitea's 422 and a second pull request its 409.
 The branch's head and `main` stayed, with one pull request. With `new_branch`

@@ -49,7 +49,7 @@ flowchart LR
 | Random kills and failpoints with two calls in one answer, added after this run | 2 s; 6 s for the failpoints | `ci-triage-two-calls`: `read_file` and `create_issue` in one answer, 0.5 s late |
 | Pause, stop | The default 30 s, renewed every 10 s | `ci-triage-stall`: two answers 10 s late |
 
-How a kill run works, and the stack's switches: [Failure switches](../failure-switches.md).
+How a kill run works, and the stack's switches: [Failure switches](../testing/failure-switches.md).
 
 ## The suites
 
@@ -99,7 +99,7 @@ Runs at other commits:
 
 ## What these results do not show
 
-- Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../contract-test.md) and the
+- Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../testing/contract-test.md) and the
   real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
 - 12 lease renewals timed out in 11 s of the chaos run's receiver-down test,
   which had 10 takeovers ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)). Of 53
