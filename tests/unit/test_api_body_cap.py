@@ -8,8 +8,10 @@ import asyncio
 import contextlib
 import json
 import tracemalloc
+from collections.abc import AsyncIterator
 from typing import Any
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from starlette.types import Message
@@ -492,5 +494,40 @@ def test_declared_capacity_reserved_before_receiving() -> None:
         release.set()
         await first
         assert statuses[1]["status"] == 200
+
+    asyncio.run(asyncio.wait_for(exercise(), timeout=5))
+
+
+def test_bodyless_health_check_at_the_default_body_budget() -> None:
+    async def exercise() -> None:
+        app = create_app(CONFIG)
+        transport = httpx2.ASGITransport(app=app)
+
+        async def upload(entered: asyncio.Event) -> AsyncIterator[bytes]:
+            entered.set()
+            await asyncio.Event().wait()
+            yield b""
+
+        async with httpx2.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+            # Reserving the full budget twice also checks recovery after cancellation.
+            for _ in range(2):
+                entered = asyncio.Event()
+
+                held = asyncio.create_task(
+                    client.post(
+                        "/jobs",
+                        headers={"Content-Length": str(72 * 1024 * 1024)},
+                        content=upload(entered),
+                    )
+                )
+                try:
+                    await entered.wait()
+                    assert (await client.get("/healthz")).status_code == 200
+                    extra = await client.post("/jobs", content=b"x")
+                    assert (extra.status_code, extra.headers.get("connection")) == (503, "close")
+                finally:
+                    held.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await held
 
     asyncio.run(asyncio.wait_for(exercise(), timeout=5))
