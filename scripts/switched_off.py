@@ -3020,6 +3020,15 @@ PASSED_ON = (
 PASSED_ON_PREFIX = "UV_"
 
 
+def inherited_environment(env: Mapping[str, str]) -> dict[str, str]:
+    """Keep the allowed caller settings, including HOME and PATH."""
+    return {
+        name: value
+        for name, value in env.items()
+        if name in PASSED_ON or name.startswith(PASSED_ON_PREFIX)
+    }
+
+
 def child_environment(
     entry: SwitchedOff,
     provider: str,
@@ -3034,9 +3043,8 @@ def child_environment(
     reach them. The entry alone names the provider, the model and the
     number of jobs. The key is passed on only to a run on the Claude API.
     `model` is the model the run was started with, one of the entry's: the
-    entry's own when none is given. The script's own git commands, and the
-    long-job entry's diff, get the inherited environment without the keys
-    and the seed instead.
+    entry's own when none is given. Git gets only the inherited subset. HOME and PATH
+    still select config files and executables.
 
     A run on the long stack gets each of its settings as the empty string,
     and the failpoint too. A value in `.env` cannot replace a variable that
@@ -3048,11 +3056,7 @@ def child_environment(
     the seed, LONG_JOB_SEED, and neither on the fake provider.
     """
     model = model or entry.model
-    kept = {
-        name: value
-        for name, value in env.items()
-        if name in PASSED_ON or name.startswith(PASSED_ON_PREFIX)
-    }
+    kept = inherited_environment(env)
     if provider == "claude" and "CLAUDE_API_KEY" in env:
         kept["CLAUDE_API_KEY"] = env["CLAUDE_API_KEY"]
     if entry.stack == "kills":
@@ -3105,9 +3109,13 @@ def _git(*args: str) -> str:
         capture_output=True,
         text=True,
         check=True,
-        env=without_keys(os.environ),
+        env=inherited_environment(os.environ),
     )
     return done.stdout
+
+
+def _git_diff(paths: list[str]) -> None:
+    _sh("git", "--no-pager", "diff", "--", *paths, env=inherited_environment(os.environ))
 
 
 # The base compose file alone. Every file of the stack names the same project.
@@ -3534,7 +3542,7 @@ def run_verdicts(
             if verdict == "PASS":
                 for path, text in texts.items():
                     (ROOT / path).write_text(text)
-                _sh("git", "--no-pager", "diff", "--", *texts, env=without_keys(os.environ))
+                _git_diff(list(texts))
                 phases["edited"] = run_phase(entry, provider, "edited", model)
                 verdict, reasons = judge_verdicts(
                     entry, phases, head=head, provider=provider, rules=rules, model=model

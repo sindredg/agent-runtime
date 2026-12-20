@@ -858,6 +858,44 @@ def test_the_scripts_own_git_commands_never_get_the_key() -> None:
     }
 
 
+@pytest.mark.parametrize("diff", [False, True], ids=["status", "diff"])
+def test_git_receives_only_listed_variables(monkeypatch: pytest.MonkeyPatch, diff: bool) -> None:
+    kept = {"HOME": "/home/example", "PATH": "/bin", "UV_CACHE_DIR": "/tmp/cache"}
+    caller = dict.fromkeys(
+        (
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_CONFIG_COUNT",
+            "GIT_EXTERNAL_DIFF",
+            "CLAUDE_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "LONG_JOB_SEED",
+        ),
+        "example",
+    )
+    monkeypatch.setattr(os, "environ", caller | kept)
+    seen = []
+
+    def capture(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
+        seen.append((args, kwargs["env"]))
+        return subprocess.CompletedProcess(args, 0, stdout="")
+
+    monkeypatch.setattr(subprocess, "run", capture)
+
+    def group(args: list[str], env: dict[str, str]) -> int:
+        seen.append((args, env))
+        return 0
+
+    monkeypatch.setattr(switched_off, "in_own_group", group)
+    if diff:
+        switched_off._git_diff(["sample.py"])
+        command = ["git", "--no-pager", "diff", "--", "sample.py"]
+    else:
+        switched_off._git("status")
+        command = ["git", "status"]
+    assert seen == [(command, kept)]
+
+
 # Names a shell or `.env` may hold that change where the tests look, what compose reads,
 # or what the workers call. None of them is passed on.
 UNLISTED = {
