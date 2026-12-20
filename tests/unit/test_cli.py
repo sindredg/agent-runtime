@@ -870,7 +870,12 @@ def test_status_of_a_job_that_waits_names_its_question() -> None:
     api.steps = [*STEPS, ASKED]
     code, out, _ = run("status", JOB_ID, api=api)
     assert code == 0
-    assert out.splitlines()[-1] == "question:     5 (run_shell)"
+    assert out.splitlines()[-4:] == [
+        "  question: 5",
+        "  tool:     run_shell",
+        f"  input:    {json.dumps(ASKED['payload']['input'])}",
+        f"  reason:   {ASKED['payload']['reason']}",
+    ]
 
 
 def test_a_tool_name_or_model_with_control_codes_is_not_printed_raw() -> None:

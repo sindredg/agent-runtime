@@ -425,6 +425,18 @@ def _how_to_run() -> str:
     return "uv run runtime" if os.environ.get("UV") else "runtime"
 
 
+def _print_question(asked: dict[str, Any], out: TextIO) -> int:
+    payload, number = asked["payload"], int(asked["seq"])
+    # In full: this is what the person decides about. The input is
+    # printed exactly, as JSON: that is one line of ASCII, with
+    # everything a terminal would act on escaped.
+    print(f"  question: {number}", file=out)
+    print(f"  tool:     {one_line(str(payload.get('name')))}", file=out)
+    print(f"  input:    {json.dumps(payload.get('input'))}", file=out)
+    print(f"  reason:   {one_line(str(payload.get('reason')))}", file=out)
+    return number
+
+
 def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: TextIO) -> int:
     """Print the line for the status the job stopped at and turn it into an exit code.
 
@@ -444,14 +456,7 @@ def _finish(status: str, asked: Any, client: httpx2.Client, job_id: str, out: Te
             again = f"run `{_how_to_run()} status` again"
             print(f"Its question is not in the log yet: {again}.", file=out)
             return EXIT_NEEDS_APPROVAL
-        payload, number = asked["payload"], int(asked["seq"])
-        # In full: this is what the person decides about. The input is
-        # printed exactly, as JSON: that is one line of ASCII, with
-        # everything a terminal would act on escaped.
-        print(f"  question: {number}", file=out)
-        print(f"  tool:     {one_line(str(payload.get('name')))}", file=out)
-        print(f"  input:    {json.dumps(payload.get('input'))}", file=out)
-        print(f"  reason:   {one_line(str(payload.get('reason')))}", file=out)
+        number = _print_question(asked, out)
         command = _how_to_run()
         print(f"To let the call run: {command} approve {one_line(job_id)} {number}", file=out)
         print(f"To refuse it:        {command} deny {one_line(job_id)} {number}", file=out)
@@ -506,8 +511,7 @@ def _status(client: httpx2.Client, args: argparse.Namespace, out: TextIO) -> int
     if job["status"] == "needs_approval":
         asked = _open_question(client, args.job_id)
         if asked is not None:
-            name = one_line(str(asked["payload"].get("name")))
-            print(f"{'question:':<14}{int(asked['seq'])} ({name})", file=out)
+            _print_question(asked, out)
     return 0
 
 
