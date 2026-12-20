@@ -22,7 +22,7 @@ hash chain. It does not test the delivered app.
 |---|---|
 | Operator access | Authenticate callers, restrict actions and record who approved them. Keep the [current API](components/api.md#request-checks) local. |
 | Independent checks | Test the delivered revision against criteria the builder cannot edit. Report the verdict separately from job status. |
-| Local scaling | Share provider limits across workers and make submission safe to retry. Today, [backoff](components/backoff.md) applies to each job. |
+| Local scaling | Share provider limits across workers, make submission safe to retry and measure queue delays under load. |
 
 ## Guides
 
