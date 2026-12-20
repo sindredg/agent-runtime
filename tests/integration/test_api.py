@@ -1265,7 +1265,7 @@ def test_cancel_refused_step_rolls_back(
 
     response = api_test(database_url, body)
     assert response.status_code == 409
-    assert response.json() == {"detail": "cancel refused (SQLSTATE 23514)"}
+    assert response.json() == {"detail": "database refused the cancel (SQLSTATE 23514)"}
     assert "private_cancel_marker" not in response.text + caplog.text
 
 

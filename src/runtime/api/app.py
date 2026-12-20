@@ -322,7 +322,7 @@ def create_app(
                 raise HTTPException(status_code=404, detail="job not found") from None
             except CancelRefused as error:
                 raise HTTPException(
-                    status_code=409, detail=f"cancel refused (SQLSTATE {error})"
+                    status_code=409, detail=f"database refused the cancel (SQLSTATE {error})"
                 ) from None
             except InvalidTransition:
                 found = await get_job(conn, job_id)
