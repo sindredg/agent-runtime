@@ -1242,8 +1242,17 @@ def test_cancel_of_an_unknown_job_is_404_and_of_a_bad_id_422(database_url: str) 
     assert bad.status_code == 422
 
 
+@pytest.mark.parametrize(
+    ("refusal", "expected"),
+    [
+        ("check", 409),
+        ("deferred-step", 409),
+        ("deferred-job", 500),
+        ("deferred-transient", 500),
+    ],
+)
 def test_cancel_refused_step_rolls_back(
-    database_url: str, caplog: pytest.LogCaptureFixture
+    database_url: str, caplog: pytest.LogCaptureFixture, refusal: str, expected: int
 ) -> None:
     async def body(api: Api) -> httpx2.Response:
         job = await api.new_job()
@@ -1252,12 +1261,28 @@ def test_cancel_refused_step_rolls_back(
             before = await get_job(conn, job.id)
             steps = await read_steps(conn, job.id)
         owner = create_engine(as_owner(database_url))
-        async with owner.begin() as conn:
-            await conn.exec_driver_sql(
-                "ALTER TABLE steps ADD CONSTRAINT private_cancel_marker "
-                "CHECK (payload->>'cause' IS DISTINCT FROM 'cancel_requested') NOT VALID"
-            )
-        await owner.dispose()
+        try:
+            async with owner.begin() as conn:
+                if refusal == "check":
+                    await conn.exec_driver_sql(
+                        "ALTER TABLE steps ADD CONSTRAINT private_cancel_marker "
+                        "CHECK (payload->>'cause' IS DISTINCT FROM 'cancel_requested') NOT VALID"
+                    )
+                else:
+                    code = "40001" if refusal == "deferred-transient" else "23514"
+                    await conn.exec_driver_sql(
+                        "CREATE FUNCTION refuse_cancel() RETURNS trigger LANGUAGE plpgsql AS $$ "
+                        f"BEGIN RAISE EXCEPTION 'private_cancel_marker' USING ERRCODE = '{code}'; "
+                        "END $$"
+                    )
+                    event = "UPDATE ON jobs" if refusal == "deferred-job" else "INSERT ON steps"
+                    await conn.exec_driver_sql(
+                        f"CREATE CONSTRAINT TRIGGER refuse_cancel AFTER {event} "
+                        "DEFERRABLE INITIALLY DEFERRED FOR EACH ROW "
+                        "EXECUTE FUNCTION refuse_cancel()"
+                    )
+        finally:
+            await owner.dispose()
         response = await api.client.post(f"/jobs/{job.id}/cancel")
         async with api.engine.connect() as conn:
             assert await get_job(conn, job.id) == before
@@ -1265,8 +1290,9 @@ def test_cancel_refused_step_rolls_back(
         return response
 
     response = api_test(database_url, body)
-    assert response.status_code == 409
-    assert response.json() == {"detail": "database refused the cancel (SQLSTATE 23514)"}
+    assert response.status_code == expected
+    if expected == 409:
+        assert response.json() == {"detail": "database refused the cancel (SQLSTATE 23514)"}
     assert "private_cancel_marker" not in response.text
     assert all("private_cancel_marker" not in JsonFormatter().format(r) for r in caplog.records)
 

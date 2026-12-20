@@ -317,6 +317,9 @@ def create_app(
         cancellation steps answer 409.
         """
         async with engine().begin() as conn:
+            # Check even deferred triggers at the statement they guard. At
+            # commit a refusal of the job update and of the step look alike.
+            await conn.exec_driver_sql("SET CONSTRAINTS ALL IMMEDIATE")
             try:
                 job, done = await cancel_job(conn, job_id)
             except JobNotFound:
