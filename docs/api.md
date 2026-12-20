@@ -102,6 +102,7 @@ steps. It takes the list's parameters and loads again every 5 s.
   [claude_code jobs](claude-code-jobs.md). Only it takes `skills`: [Skills](skills.md#the-field).
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](approval.md#an-answer-names-its-question).
+- The API checks each pooled connection before reuse, replacing stale connections after a database restart. It does not replay a transaction.
 - What the cancel route answers: [Cancel, deadline and budget](halt.md#what-the-cancel-route-answers).
 - `prompt` and `system` are limited to 1,000,000 characters each, `files` to
   8 MiB of paths and contents, 10,000 entries and 32 levels

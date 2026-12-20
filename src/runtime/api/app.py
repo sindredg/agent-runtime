@@ -130,6 +130,7 @@ def create_app(
         app.state.engine = create_engine(
             app.state.config.database_url,
             application_name="runtime-api",
+            pool_pre_ping=True,
             pool_size=API_POOL_SIZE,
             max_overflow=API_POOL_OVERFLOW,
         )
