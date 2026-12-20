@@ -205,10 +205,19 @@ jobs:
         run: make clean
 
   integration:
-    name: Integration tests
+    name: Integration (${{ matrix.part }})
     needs: changes
     if: ${{ !cancelled() && needs.changes.outputs.code != 'false' }}
     runs-on: ubuntu-26.04
+    # Keep a separate result for each part, including on a partial rerun.
+    # Empty outputs leave the other runner's value in place.
+    outputs:
+      limits: ${{ matrix.part == 'limits-and-forge' && job.status || '' }}
+      remaining: ${{ matrix.part == 'remaining' && job.status || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [limits-and-forge, remaining]
     env:
       # The coding agent's image that the tests of its real command line run.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
@@ -253,15 +262,24 @@ jobs:
       - name: Measurement directory
         run: echo "CLAUDE_CODE_MEASURE_DIR=$RUNNER_TEMP/claude-code" >> "$GITHUB_ENV"
       - name: Integration tests
+        env:
+          PART: ${{ matrix.part }}
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
-          uv run --frozen pytest -v tests/integration
+          limits=tests/integration/test_claude_code_limits.py
+          forge=tests/integration/test_forge_tools.py
+          case "$PART" in
+            limits-and-forge) set -- "$limits" "$forge" ;;
+            remaining) set -- tests/integration --ignore="$limits" --ignore="$forge" ;;
+            *) exit 1 ;;
+          esac
+          uv run --frozen pytest -v "$@"
           echo "::$token::"
       # Printed also after a failure: a quarter run that fails raises a default.
       - name: The coding agent's measured limits
-        if: always()
+        if: always() && matrix.part == 'remaining'
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -284,6 +302,27 @@ jobs:
       - name: Stop the stack
         if: always()
         run: make clean
+
+  # Keep the required check independent of the matrix's display names.
+  integration-result:
+    name: Integration tests
+    needs: [changes, integration]
+    if: ${{ always() && needs.changes.outputs.code != 'false' }}
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Check both runners
+        env:
+          RESULT: ${{ needs.integration.result }}
+          LIMITS: ${{ needs.integration.outputs.limits }}
+          REMAINING: ${{ needs.integration.outputs.remaining }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          test "$RESULT" = success
+          test "$LIMITS" = success
+          test "$REMAINING" = success
+          echo "::$token::"
 
   escape:
     name: Escape tests
