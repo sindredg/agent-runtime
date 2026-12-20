@@ -771,8 +771,9 @@ ENTRIES: dict[str, SwitchedOff] = {
         edits=(
             Edit(
                 AGENT,
-                "            if (stuck := state.stuck_on) is not None:\n",
-                "            if False:  # switched off\n",
+                "            if (stuck := state.stuck_on) is not None:\n"
+                "                raise JobFailed(_repeat_error(stuck, tools))\n",
+                "",
             ),
         ),
         stack="up",
@@ -1991,6 +1992,40 @@ def options(workflow: str, field: str) -> list[str]:
     return names
 
 
+def undefined_name(text: str) -> str | None:
+    """Check the edited Python in isolation. Only Ruff's Python 3.15 builtins are assumed."""
+    try:
+        result = subprocess.run(  # noqa: S603 - the environment's pinned Ruff, input on stdin
+            [
+                str(Path(sys.executable).with_name("ruff")),
+                "check",
+                "--isolated",
+                "--no-cache",
+                "--target-version",
+                "py315",
+                "--select",
+                "F821",
+                "--ignore-noqa",
+                "--output-format",
+                "concise",
+                "-",
+            ],
+            input=text,
+            text=True,
+            capture_output=True,
+            env=inherited_environment(os.environ),
+            check=False,
+            timeout=30,
+        )
+    except OSError, subprocess.TimeoutExpired:
+        return "could not run Ruff to check names"
+    if result.returncode == 0:
+        return None
+    if result.returncode == 1 and result.stdout.strip():
+        return result.stdout.splitlines()[0]
+    return "Ruff could not check names"
+
+
 def check(root: Path = ROOT) -> list[str]:
     """What is wrong with the list against the code in `root`. Empty when nothing is."""
     problems = []
@@ -2002,6 +2037,8 @@ def check(root: Path = ROOT) -> list[str]:
             if not edit_path_problems(entry):
                 for path, text in edited_files(entry.edits, root).items():
                     compile(text, path, "exec")
+                    if problem := undefined_name(text):
+                        problems.append(f"{name}: {path}: {problem}")
         except (ValueError, SyntaxError) as error:
             problems.append(f"{name}: {error}")
         for expect in entry.expect:
@@ -2418,6 +2455,12 @@ def _failing_lines(message: str, traceback: str) -> str:
     pytest marks each failing statement with '>' at the start of its line.
     """
     marked = [line for line in traceback.splitlines() if line.startswith(">")]
+    # An exception inside an assertion marks that statement too. Only
+    # assertion failures and an expected exception that did not occur count.
+    if message.startswith("Failed: DID NOT RAISE "):
+        return "\n".join([message, *marked])
+    if message != "AssertionError" and not message.startswith(("AssertionError: ", "assert ")):
+        return ""
     return "\n".join([message, *marked])
 
 
@@ -2430,7 +2473,15 @@ def judge(entry: SwitchedOff, found: dict[str, tuple[str, str]]) -> list[str]:
             ok = result == "passed"
             want = f"passed ({expect.passes_because})"
         else:
-            ok = result == "failed" and expect.fails_with in text
+            if expect.fails_with.startswith("pytest.raises("):
+                matches = text.startswith("Failed: DID NOT RAISE ") and any(
+                    line.startswith(">") and expect.fails_with in line for line in text.splitlines()
+                )
+            else:
+                matches = (
+                    not text.startswith("Failed: DID NOT RAISE ") and expect.fails_with in text
+                )
+            ok = result == "failed" and matches
             want = f"failed on {expect.fails_with!r}"
         lines.append(f"{'ok' if ok else 'WRONG'}: {expect.node}: {result}, expected {want}")
     return lines

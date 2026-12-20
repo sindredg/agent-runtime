@@ -118,6 +118,82 @@ def test_only_a_failure_on_the_named_assertion_counts(
     assert [line.split(":")[0] for line in lines] == [verdict]
 
 
+@pytest.mark.parametrize("style", ["long", "short"])
+def test_only_an_assertion_failure_counts_in_pytest_xml(tmp_path: Path, style: str) -> None:
+    source = """import pytest
+
+def test_assertion():
+    total, BUDGET = 2, 1
+    assert total <= BUDGET
+
+def test_error():
+    def broken():
+        raise ValueError("total <= BUDGET")
+    assert broken(), "total <= BUDGET"
+
+def test_missing():
+    with pytest.raises(ValueError):
+        pass
+"""
+    (tmp_path / "test_sample.py").write_text(source)
+    report = tmp_path / "result.xml"
+    result = subprocess.run(  # noqa: S603 - a fixed synthetic test
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-c",
+            "/dev/null",
+            "--rootdir",
+            str(tmp_path),
+            f"--tb={style}",
+            f"--junitxml={report}",
+            "test_sample.py",
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        timeout=60,
+        check=False,
+    )
+    assert result.returncode == 1
+    found = switched_off.outcomes(report)
+    assert [status for status, _ in found.values()] == ["failed"] * 3
+    assert "assert 2 <= 1" in found["test_sample.py::test_assertion"][1]
+    assert "total <= BUDGET" not in found["test_sample.py::test_error"][1]
+    missing = switched_off.Expect("test_sample.py::test_missing", "pytest.raises(ValueError)")
+    entry = replace(ENTRY, expect=(missing,))
+    [line] = switched_off.judge(entry, found)
+    # The short traceback omits the marker for the statement that failed.
+    assert line.startswith("ok" if style == "long" else "WRONG")
+    wrong = {missing.node: ("failed", "AssertionError\n> with pytest.raises(ValueError):")}
+    assert switched_off.judge(entry, wrong)[0].startswith("WRONG")
+
+
+def test_check_refuses_undefined_names_and_a_failed_linter(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "sample.py").write_text("x = 1\n")
+
+    def check(expression: str) -> list[str]:
+        edit = switched_off.Edit("src/sample.py", "1", expression)
+        entry = replace(ENTRY, stack="none", edits=(edit,), expect=())
+        monkeypatch.setattr(switched_off, "ENTRIES", {"sample": entry})
+        return list(switched_off.check(tmp_path))
+
+    assert check("len([])") == []
+    [problem] = check("unknown_value  # noqa: F821")
+    assert "sample: src/sample.py" in problem and "unknown_value" in problem
+
+    def missing(*args: Any, **kwargs: Any) -> None:
+        raise FileNotFoundError
+
+    monkeypatch.setattr(subprocess, "run", missing)
+    [problem] = check("len([])")
+    assert "Ruff" in problem
+
+
 def test_a_test_that_did_not_run_is_wrong(tmp_path: Path) -> None:
     other = junit(tmp_path, "").read_text().replace("test_y", "test_z")
     (tmp_path / "junit.xml").write_text(other)
@@ -860,7 +936,7 @@ def test_the_scripts_own_git_commands_never_get_the_key() -> None:
 
 @pytest.mark.parametrize("diff", [False, True], ids=["status", "diff"])
 def test_git_receives_only_listed_variables(monkeypatch: pytest.MonkeyPatch, diff: bool) -> None:
-    kept = {"HOME": "/home/example", "PATH": "/bin", "UV_CACHE_DIR": "/tmp/cache"}
+    kept = {"HOME": "/home/example", "PATH": "/bin", "UV_CACHE_DIR": "/home/example/cache"}
     caller = dict.fromkeys(
         (
             "GIT_DIR",

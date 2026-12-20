@@ -809,12 +809,16 @@ def test_the_count_and_the_end_of_the_long_job_entry_get_neither_the_key_nor_the
     monkeypatch.setenv("CLAUDE_API_KEY", NOT_A_KEY)
     monkeypatch.setenv("ANTHROPIC_API_KEY", NOT_A_KEY)
     monkeypatch.setenv("LONG_JOB_SEED", OTHER_SEED)
+    monkeypatch.setenv("GIT_DIR", "elsewhere")
+    monkeypatch.setenv("GIT_EXTERNAL_DIFF", "other")
     # The phases' own environment holds both.
     phases = switched_off.child_environment(LONG, "claude", os.environ)
     assert {"CLAUDE_API_KEY", "LONG_JOB_SEED"} <= phases.keys()
 
     assert switched_off.run(NAME) == 0
     assert [(kind, args) for kind, args, _ in given[-2:]] == ENDED
+    [diff_env] = [env for _, args, env in given if args[:3] == ["git", "--no-pager", "diff"]]
+    assert not {"GIT_DIR", "GIT_EXTERNAL_DIFF", "CLAUDE_API_KEY", "LONG_JOB_SEED"} & diff_env.keys()
     assert given[0][0] == "count"
     for _, _, env in [given[0], *given[-2:]]:
         assert not {"CLAUDE_API_KEY", "ANTHROPIC_API_KEY", "LONG_JOB_SEED"} & env.keys()
