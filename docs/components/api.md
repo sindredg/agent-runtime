@@ -1,7 +1,6 @@
 # API
 
 The [API](../../src/runtime/api/app.py) queues jobs and streams saved events.
-[Workers](durability.md) claim jobs from Postgres and [call the model](model-provider.md).
 
 ![A client submits a job to the API. A worker claims it from Postgres and records steps. The API streams those steps to the client.](../diagrams/component-api.svg)
 
@@ -90,7 +89,7 @@ steps. It takes the list's parameters and loads again every 5 s.
 | 403 | A change sent with an `Origin` that is not the API's own: scheme, name and port |
 | 404 | The job does not exist |
 | 408 | A request body not in whole within 30 s |
-| 409 | An answer the job does not wait on, or a cancel of a job that succeeded or failed |
+| 409 | An answer the job does not wait on, or a cancel refused by the job state or a permanent database constraint |
 | 413 | A request body over 72 MiB, before it is parsed ([ADR 0053](../adr/0053-cap-api-request-bodies-and-open-event-streams.md)) |
 | 422 | A job id not a UUID, a parameter out of range, an unknown status or kind, an unknown field, a field the job's kind does not take, a missing question number |
 | 429 | An event stream past the limit of open streams |
@@ -103,6 +102,7 @@ steps. It takes the list's parameters and loads again every 5 s.
   [claude_code jobs](../claude-code/claude-code-jobs.md). Only it takes `skills`: [Skills](../claude-code/skills.md#the-field).
 - The body of approve and deny is `{"question": <seq>}`. See
   [Approval](../guides/approval.md#an-answer-names-its-question).
+- The API checks each pooled connection before reuse, replacing stale connections after a database restart. It does not replay a transaction.
 - What the cancel route answers: [Cancel, deadline and budget](halt.md#what-the-cancel-route-answers).
 - `prompt` and `system` are limited to 1,000,000 characters each, `files` to
   8 MiB of paths and contents, 10,000 entries and 32 levels

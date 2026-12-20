@@ -14,6 +14,7 @@ import asyncio
 import base64
 import io
 import os
+import socket
 import subprocess
 import sys
 import uuid
@@ -476,6 +477,11 @@ def new_server() -> Iterator[Server]:
         "COMPOSE_PROJECT_NAME": f"agent-runtime-restore-{uuid.uuid4().hex[:8]}",
         "POSTGRES_PASSWORD": uuid.uuid4().hex,
     }
+    # Docker can publish a different random port on restart. Pin a free
+    # localhost port so a client keeps the same database URL across it.
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        env["RESTORE_HOST_PORT"] = str(listener.getsockname()[1])
     try:
         compose(env, "up", "--detach", "--wait", "postgres")
         port = compose(env, "port", "postgres", "5432").strip().rsplit(":", 1)[1]
