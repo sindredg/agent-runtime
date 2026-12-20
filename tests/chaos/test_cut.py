@@ -76,7 +76,6 @@ PAUSE_SECONDS = LEASE_SECONDS + IN_FLIGHT_WITHIN + 10
 # Seconds the woken worker gets to show what it does.
 AFTER_WAKING = 15.0
 KEPT = CHAOS_DIR / "cut"
-# Seconds the API gets to take the cancel once the database is back.
 
 
 @dataclass(frozen=True)

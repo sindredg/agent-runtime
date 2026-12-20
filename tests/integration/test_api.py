@@ -27,6 +27,7 @@ from runtime.api import app as api_app
 from runtime.api.app import create_app
 from runtime.api.body import MAX_BODY_BYTES
 from runtime.config import DEFAULT_MAX_EVENT_STREAMS, ApiConfig
+from runtime.logs import JsonFormatter
 from runtime.store import held, jobs
 from runtime.store.engine import create_engine
 from runtime.store.jobs import Job, cancel_job, claim_job, create_job, get_job
@@ -1266,7 +1267,8 @@ def test_cancel_refused_step_rolls_back(
     response = api_test(database_url, body)
     assert response.status_code == 409
     assert response.json() == {"detail": "database refused the cancel (SQLSTATE 23514)"}
-    assert "private_cancel_marker" not in response.text + caplog.text
+    assert "private_cancel_marker" not in response.text
+    assert all("private_cancel_marker" not in JsonFormatter().format(r) for r in caplog.records)
 
 
 @pytest.mark.parametrize(
@@ -1299,4 +1301,5 @@ def test_cancel_keeps_unknown_and_transient_errors(
 
     response = api_test(database_url, body)
     assert response.status_code == 500
-    assert "private-marker" not in response.text + caplog.text
+    assert "private-marker" not in response.text
+    assert all("private-marker" not in JsonFormatter().format(r) for r in caplog.records)
