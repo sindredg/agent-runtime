@@ -53,7 +53,7 @@ Keyed entries in the list on `main`, judged by the kill runner's record.
   builds the run's settings from the entry, and gives the key to the stack and
   the tests only. The kill runner refuses a job past the entry's number.
 - The verdict is PASS, FINDING or INCONCLUSIVE:
-  [how a run is judged](../kill-runs.md#a-switched-off-run-on-the-claude-api).
+  [how a run is judged](../testing/kill-runs.md#a-switched-off-run-on-the-claude-api).
 - `rehearse` runs a keyed entry on the fake provider, with no key. It checks
   every step of the run before one that costs money, and is not a result.
 

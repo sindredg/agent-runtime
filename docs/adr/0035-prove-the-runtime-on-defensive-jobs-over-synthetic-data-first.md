@@ -31,12 +31,12 @@ change between runs. A job over synthetic data can carry its own answer key.
 Defensive jobs over synthetic data first.
 
 - The first workloads are, in this order, an access review of a synthetic
-  organisation ([Access review generator](../access-review.md)) and a log
+  organisation ([Access review generator](../testing/access-review.md)) and a log
   investigation.
 - Each is generated from a seed and graded against an answer key. The access
   review's verdict checks the grants a notice decides, in files first read
   after the job's first summary; the rest of the key is reported, not
-  asserted ([Long-job grader](../long-job-grader.md)).
+  asserted ([Long-job grader](../testing/long-job-grader.md)).
 - The rest of 0007 holds: the three controls the runtime enforces, OWASP
   APTS as the yardstick, no conformance claim, no testing tools shipped.
 
@@ -45,7 +45,7 @@ Defensive jobs over synthetic data first.
 - The access review runs with no sandbox: it reads files and opens issues,
   with no shell and no target, and no call waits on the approval gate. It
   exercises neither the target scope nor the gate; both keep their own tests
-  ([APTS table](../apts.md)). `runtime verify` runs on every graded job, so
+  ([APTS table](../security/apts.md)). `runtime verify` runs on every graded job, so
   it exercises the step log.
 - The log investigation is planned, not built. It will read text an attacker
   could have written. What such text can change is tested on the fake
@@ -54,4 +54,4 @@ Defensive jobs over synthetic data first.
 - Jobs against live targets stay what the controls are built for. None is a
   first workload.
 - At the time of this record no model has run the access review. Its
-  [grader](../long-job-grader.md) is configured, not tested.
+  [grader](../testing/long-job-grader.md) is configured, not tested.

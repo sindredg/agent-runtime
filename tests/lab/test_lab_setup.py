@@ -4,7 +4,7 @@ Gitea is published on 127.0.0.1 with an admin login, and it runs next to the
 stack. Its admin password is new on each run, and it shares no network with
 Postgres, the API or the fakes. A separate network stops name lookups only:
 whether Docker blocks a connection by address between two networks depends on
-the engine (docs/lab-demo.md).
+the engine (docs/guides/lab-demo.md).
 """
 
 import json

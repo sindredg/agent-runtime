@@ -3,7 +3,7 @@
 The evidence for the durability guarantees and the step log, from the run at
 `e2e5e97`. Its conditions are on the [Results](README.md) page. Outcomes with
 a mechanism off are from `1f57ee4`, unless a line names another commit. The
-mechanisms are in [Durability](../durability.md) and [Hash chain](../step-log-chain.md).
+mechanisms are in [Durability](../components/durability.md) and [Hash chain](../components/step-log-chain.md).
 
 ```mermaid
 pie showData title 200 kill runs, by what the kill hit
@@ -66,7 +66,7 @@ and the [limits of tool calls](../limits.md#tool-calls).
   for one approval.
 
 Against a real tracker, Gitea in a container (`make lab`,
-[Lab demo](../lab-demo.md)): 2 of 2 cases. The worker stopped itself once
+[Lab demo](../guides/lab-demo.md)): 2 of 2 cases. The worker stopped itself once
 before the call and once after it, another took over, and Gitea held
 exactly one issue.
 
@@ -109,7 +109,7 @@ the cap instead, and names the assertion it must fail on.
 
 ## The step log cannot be changed without detection
 
-Tested, with [stated limits](../step-log-chain.md#what-it-does-not-catch). Integration suite:
+Tested, with [stated limits](../components/step-log-chain.md#what-it-does-not-catch). Integration suite:
 `test_step_log_chain.py`, `test_verify_command.py`, `test_roles.py`.
 
 - The app role is refused UPDATE, DELETE and TRUNCATE on steps, and

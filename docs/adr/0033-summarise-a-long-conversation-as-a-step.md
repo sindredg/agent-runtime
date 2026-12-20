@@ -76,5 +76,5 @@ The continuation line:
 - Replay rebuilds the opening message from the stored text. A step whose
   message differs fails the job.
 - That the Claude API accepts the request's shape rests on its documentation.
-  An entry in the [contract test](../contract-test.md) checks it; it has not been run.
+  An entry in the [contract test](../testing/contract-test.md) checks it; it has not been run.
 - The summary call costs tokens and counts in `tokens_used`.
