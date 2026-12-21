@@ -121,7 +121,7 @@ Fields that are present only in some steps:
 |---|---|---|
 | `summary` | `model_request` | The call asks for a summary, with `tool_choice: none` |
 | `problem` | `model_response`, `summary` | The response cannot be used. A `summary` with one has no `message`. |
-| `content_dropped` | `model_response`, `summary` | The content could not be stored and was replaced by an empty list |
+| `content_dropped` | `model_response`, `summary` | When content cannot be stored, the reference agent saves `[]`. The [proxy](../claude-code/model-proxy.md#the-steps) omits `content`. |
 | `refusal` | `model_response`, `summary` | Why the model declined: `category` and `explanation`, each null when not sent or not usable |
 | `usage.thinking_tokens` | `model_response`, `summary` | Output tokens spent on thinking, when reported. Already inside `output_tokens`. |
 | `needs_approval` | `tool_intent` | The run has a person's approval behind it |

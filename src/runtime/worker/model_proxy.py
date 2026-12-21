@@ -166,12 +166,23 @@ FORWARDED_HEADERS = frozenset(
         "accept",
         "user-agent",
         "anthropic-version",
-        "anthropic-beta",
         "x-app",
         "x-claude-code-session-id",
     }
 )
 FORWARDED_PREFIX = "x-stainless-"
+# Feature names observed from CLI 2.1.332 (ADR 0062).
+FORWARDED_BETAS = frozenset(
+    {
+        "claude-code-20250219",
+        "interleaved-thinking-2025-05-14",
+        "context-management-2025-06-27",
+        "mid-conversation-tool-changes-2026-07-01",
+        "thinking-token-count-2026-05-13",
+        "effort-2025-11-24",
+        "thinking-display-updates-2026-08-18",
+    }
+)
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
 PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
@@ -684,7 +695,7 @@ def _parsed_and_stored(data: bytes) -> tuple[Parsed, bool]:
     """The parsed answer, and whether its content can be stored as it is."""
     parsed = parse_stream(data)
     try:
-        check_json(parsed.content)
+        check_json({"content": parsed.content})
     except InvalidPayload:
         return parsed, False
     return parsed, True
@@ -1713,6 +1724,10 @@ class ModelProxy:
             for name, value in headers.items()
             if name in FORWARDED_HEADERS or name.startswith(FORWARDED_PREFIX)
         }
+        names = (value.strip(" ") for value in headers.get("anthropic-beta", "").split(","))
+        betas = ",".join(name for name in names if name in FORWARDED_BETAS)
+        if betas:
+            kept["anthropic-beta"] = betas
         kept.update(
             {
                 "x-api-key": self._key,
