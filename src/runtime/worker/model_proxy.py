@@ -920,7 +920,7 @@ class ClaimState:
         """Log, once per claim, that a feature name does not pass upstream.
 
         The provider can refuse a call that uses such a feature, and its text
-        stays in the worker. This line then points at the cause.
+        stays in the worker. This line is then a hint at the cause.
         """
         if not self.dropped_beta_logged:
             self.dropped_beta_logged = True

@@ -347,6 +347,8 @@ def create_app(
                 for name, value in request.headers.items()
                 if name in LOGGED_HEADERS or name.startswith(LOGGED_HEADER_PREFIX)
             },
+            # Each field of its own: `headers` keeps the last of a repeated one.
+            "betas": request.headers.getlist("anthropic-beta"),
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
             # The hash of the bytes received, so a test can show that a request

@@ -1096,6 +1096,16 @@ def test_the_request_log_keeps_only_the_headers_of_its_allowlist() -> None:
         assert name not in entry["headers"]
 
 
+def test_the_request_log_keeps_each_beta_header() -> None:
+    api = client({"two": TWO_TURNS})
+    sent = [*HEADERS.items(), ("anthropic-beta", "b1,b2"), ("anthropic-beta", "b3")]
+    api.post("/v1/messages", json=request(), headers=sent)
+
+    (entry,) = api.get("/_fake/requests").json()
+
+    assert entry["betas"] == ["b1,b2", "b3"]
+
+
 def test_the_request_log_keeps_the_cache_tokens_and_the_session_id() -> None:
     api = client({"cached": CACHED, "two": TWO_TURNS})
     session = {**HEADERS, "x-claude-code-session-id": "3f1c0d2e-session"}

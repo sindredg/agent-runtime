@@ -1116,17 +1116,24 @@ def test_only_known_beta_names_reach_upstream(values: list[str], expected: str |
 def test_a_dropped_beta_name_is_logged_once_per_claim_without_the_name(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
+    def dropped() -> list[tuple[str, Any]]:
+        lines = [r for r in caplog.records if r.getMessage() == model_proxy.DROPPED_BETA_LINE]
+        return [(line.levelname, line.__dict__["job_id"]) for line in lines]
+
     async def scenario() -> None:
-        for _ in range(2):
-            claim = a_claim(Upstream())
+        # Two claims of one proxy.
+        claim = a_claim(Upstream())
+        second = claim.proxy.register(claim.running, MODEL)
+        for logged, state in ((1, claim.state), (2, second)):
             for value in (b"effort-2025-11-24", b"effort-2025-11-24, marker-1", b"marker-2,"):
-                answer = await ask(claim, raw(a_body()), headers=((b"anthropic-beta", value),))
+                header = (b"anthropic-beta", value)
+                answer = await ask(claim, raw(a_body()), token=state.token, headers=(header,))
                 assert answer.status == 200
+            assert dropped() == [("WARNING", JOB)] * logged
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
         in_loop(scenario)
-    dropped = [r for r in caplog.records if r.getMessage() == model_proxy.DROPPED_BETA_LINE]
-    assert [(r.levelname, r.__dict__["job_id"]) for r in dropped] == [("WARNING", JOB)] * 2
+    assert len(dropped()) == 2
     # The container writes the names: none reaches the worker's log.
     assert not any("marker" in JsonFormatter().format(record) for record in caplog.records)
 

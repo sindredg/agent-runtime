@@ -623,11 +623,12 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
 ) -> None:
     """The start of a session under a real model's name, with no proxy between.
 
-    Each request names exactly FORWARDED_BETAS. It also holds a system message
-    with an effort of its own, which the provider refuses if the proxy drops
-    the feature's name. Under a scenario's name the CLI sends neither, so the
-    scripted sessions do not show it. The fake has no scenario of this name
-    and answers 404, so a feature that only a later turn uses is not seen.
+    Each request names exactly FORWARDED_BETAS, in one header field: the proxy
+    reads only the last. It also holds a system message with an effort of its
+    own, which the provider refuses if the proxy drops the feature's name.
+    Under a scenario's name the CLI sends neither, so the scripted sessions do
+    not show it. The fake has no scenario of this name and answers 404, so a
+    feature that only a later turn uses is not seen.
     """
 
     async def body(docker: Docker) -> Ran:
@@ -643,7 +644,8 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
     assert sent, "the CLI sent no request"
     for each in sent:
         assert (each["body"]["model"], each["status"]) == (model, 404)
-        assert set(each["headers"]["anthropic-beta"].split(",")) == FORWARDED_BETAS
+        (names,) = each["betas"]
+        assert {name.strip(" ") for name in names.split(",")} == FORWARDED_BETAS
         efforts = [m for m in each["body"]["messages"] if "output_config" in m]
         assert efforts, "no message has an effort of its own"
         assert all(
