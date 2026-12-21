@@ -171,9 +171,9 @@ FORWARDED_HEADERS = frozenset(
     }
 )
 FORWARDED_PREFIX = "x-stainless-"
-# Feature names observed from CLI 2.1.332 (ADR 0062). It sends the effort name
-# only for a model it knows, and then a message that carries its own
-# `output_config`: without the name the provider answers 400 to every call.
+# Feature names observed from CLI 2.1.332 (ADR 0062). It sends the
+# per-turn-control name only for a model it knows, and then a message with its
+# own `output_config`. The provider refuses that message without the name.
 FORWARDED_BETAS = frozenset(
     {
         "claude-code-20250219",
@@ -186,10 +186,8 @@ FORWARDED_BETAS = frozenset(
         "thinking-display-updates-2026-08-18",
     }
 )
-# Other feature names are dropped. A claim logs at most this many of them, each
-# cut at this length: they come from the container.
-DROPPED_BETAS = 8
-DROPPED_BETA_LENGTH = 64
+# Logged once per claim when another name is dropped. Never the name itself:
+# the container writes it, and it can hold anything the container knows.
 DROPPED_BETA_LINE = "model feature not passed upstream"
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
@@ -855,8 +853,8 @@ class ClaimState:
         self.ending_lines = 0
         # The calls read after the budget refusal.
         self.ending_read = 0
-        # The feature names logged as dropped (`log_dropped`).
-        self.dropped_betas: set[str] = set()
+        # Whether DROPPED_BETA_LINE is logged.
+        self.dropped_beta_logged = False
         self.calls = 0
         self.tasks: set[asyncio.Task[None]] = set()
         # The first error of a call's task: the run ends the claim with it.
@@ -918,18 +916,15 @@ class ClaimState:
             return
         log.info(line, extra={"job_id": job_id, "status": status, "error_type": kind})
 
-    def log_dropped(self, names: list[str]) -> None:
-        """Log each feature name that does not pass upstream, once per claim.
+    def log_dropped_beta(self) -> None:
+        """Log, once per claim, that a feature name does not pass upstream.
 
         The provider can refuse a call that uses such a feature, and its text
-        stays in the worker. This line is then the only hint at the cause.
+        stays in the worker. This line then points at the cause.
         """
-        for name in names:
-            short = name[:DROPPED_BETA_LENGTH]
-            if short in self.dropped_betas or len(self.dropped_betas) == DROPPED_BETAS:
-                continue
-            self.dropped_betas.add(short)
-            log.warning(DROPPED_BETA_LINE, extra={"job_id": self.running.job.id, "feature": short})
+        if not self.dropped_beta_logged:
+            self.dropped_beta_logged = True
+            log.warning(DROPPED_BETA_LINE, extra={"job_id": self.running.job.id})
 
     def ending(self, digest: str, max_tokens: int) -> None:
         """Log a call refused as the claim ends for the budget, while fewer than ENDING_READ are."""
@@ -1751,7 +1746,8 @@ class ModelProxy:
         betas = ",".join(name for name in names if name in FORWARDED_BETAS)
         if betas:
             kept["anthropic-beta"] = betas
-        state.log_dropped([name for name in names if name and name not in FORWARDED_BETAS])
+        if any(name and name not in FORWARDED_BETAS for name in names):
+            state.log_dropped_beta()
         kept.update(
             {
                 "x-api-key": self._key,

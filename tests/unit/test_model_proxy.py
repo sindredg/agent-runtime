@@ -34,6 +34,7 @@ from sqlalchemy.exc import DBAPIError
 from fake_provider.messages import encode_sse, stream_events
 from runtime.config import ProviderConfig
 from runtime.failpoints import Failpoints
+from runtime.logs import JsonFormatter
 from runtime.provider.messages import MAX_TOKEN_COUNT
 from runtime.store import held
 from runtime.store.held import LeaseLost
@@ -1112,41 +1113,34 @@ def test_only_known_beta_names_reach_upstream(values: list[str], expected: str |
     in_loop(scenario)
 
 
-def dropped_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[Any, str]]:
-    return [
-        (record.__dict__["job_id"], record.__dict__["feature"])
-        for record in caplog.records
-        if record.getMessage() == model_proxy.DROPPED_BETA_LINE
-    ]
-
-
-def test_a_dropped_beta_name_is_logged_once_per_claim(caplog: pytest.LogCaptureFixture) -> None:
+def test_a_dropped_beta_name_is_logged_once_per_claim_without_the_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     async def scenario() -> None:
-        claim = a_claim(Upstream())
-        for value in (b"effort-2025-11-24,new-1, new-1 ,", b"new-1,new-2", b"effort-2025-11-24"):
-            answer = await ask(claim, raw(a_body()), headers=((b"anthropic-beta", value),))
-            assert answer.status == 200
+        for _ in range(2):
+            claim = a_claim(Upstream())
+            for value in (b"effort-2025-11-24", b"effort-2025-11-24, marker-1", b"marker-2,"):
+                answer = await ask(claim, raw(a_body()), headers=((b"anthropic-beta", value),))
+                assert answer.status == 200
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
         in_loop(scenario)
-    assert dropped_lines(caplog) == [(JOB, "new-1"), (JOB, "new-2")]
+    dropped = [r for r in caplog.records if r.getMessage() == model_proxy.DROPPED_BETA_LINE]
+    assert [(r.levelname, r.__dict__["job_id"]) for r in dropped] == [("WARNING", JOB)] * 2
+    # The container writes the names: none reaches the worker's log.
+    assert not any("marker" in JsonFormatter().format(record) for record in caplog.records)
 
 
-def test_the_lines_for_dropped_beta_names_are_few_and_short(
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    names = [f"{number}{'x' * 100}" for number in range(model_proxy.DROPPED_BETAS + 1)]
-
+def test_known_beta_names_and_empty_ones_log_nothing(caplog: pytest.LogCaptureFixture) -> None:
     async def scenario() -> None:
         claim = a_claim(Upstream())
-        for _ in range(2):
-            header = (b"anthropic-beta", ",".join(names).encode())
+        for value in (",".join(CLI_BETAS), "", " , "):
+            header = (b"anthropic-beta", value.encode())
             assert (await ask(claim, raw(a_body()), headers=(header,))).status == 200
 
     with caplog.at_level(logging.INFO, logger="runtime.worker"):
         in_loop(scenario)
-    shown = [name[: model_proxy.DROPPED_BETA_LENGTH] for name in names[:-1]]
-    assert dropped_lines(caplog) == [(JOB, name) for name in shown]
+    assert model_proxy.DROPPED_BETA_LINE not in [r.getMessage() for r in caplog.records]
 
 
 @pytest.mark.parametrize("name", [b"x-stainless-os", b"anthropic-beta"])

@@ -15,6 +15,7 @@ MESSAGE_EFFORT = frozenset(
         "per-turn-control-2026-07-01",
     }
 )
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 
 
 class RequestError(Exception):
@@ -48,21 +49,37 @@ def _text_id(block: dict[str, Any], key: str) -> str:
     return value
 
 
+def _check_effort(position: int, message: dict[str, Any], named: bool) -> None:
+    """A message's own `output_config`: an effort, on a system message, with its feature named."""
+    if not named or message["role"] != "system":
+        raise _invalid(f"messages.{position}.output_config: Extra inputs are not permitted")
+    config = message["output_config"]
+    if (
+        not isinstance(config, dict)
+        or list(config) != ["effort"]
+        or config["effort"] not in EFFORTS
+    ):
+        raise _invalid(f"messages.{position}.output_config: holds one known effort only")
+
+
 def _check_system(position: int, message: dict[str, Any]) -> None:
     """A system message holds text only: a string or a list of `text` blocks."""
     if any(block.get("type") != "text" for block in _blocks(message)):
         raise _invalid(f"messages.{position}: a system message holds text blocks only")
 
 
-def check_features(messages: list[dict[str, Any]], beta: str) -> None:
-    """Refuse a message's `output_config` whose feature `anthropic-beta` does not name.
+def check_features(messages: list[dict[str, Any]], betas: list[str]) -> None:
+    """Refuse a message's `output_config` as the API documents it.
 
-    The API's documented answer. A proxy that drops the name fails here too.
+    `betas` are the values of each `anthropic-beta` header. A proxy that drops
+    the feature's name fails here as it would there.
     """
-    if MESSAGE_EFFORT.isdisjoint(name.strip() for name in beta.split(",")):
-        for position, message in enumerate(messages):
-            if "output_config" in message:
-                raise _invalid(f"messages.{position}.output_config: Extra inputs are not permitted")
+    named = not MESSAGE_EFFORT.isdisjoint(
+        name.strip(" ") for value in betas for name in value.split(",")
+    )
+    for position, message in enumerate(messages):
+        if "output_config" in message:
+            _check_effort(position, message, named)
 
 
 def check_request(body: Any) -> list[dict[str, Any]]:

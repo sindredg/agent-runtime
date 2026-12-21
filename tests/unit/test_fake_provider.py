@@ -237,11 +237,15 @@ def test_missing_key_is_401_and_missing_version_is_400() -> None:
 
 
 EFFORT_MESSAGE = {"role": "system", "content": [], "output_config": {"effort": "low"}}
+EFFORT_BETA = {**HEADERS, "anthropic-beta": "per-turn-control-2026-07-01"}
 
 
-@pytest.mark.parametrize("beta", [None, "", "effort-2025-11-24", "per-turn-control-2026"])
+@pytest.mark.parametrize(
+    "beta",
+    [None, "", "effort-2025-11-24", "per-turn-control-2026", "\tper-turn-control-2026-07-01"],
+)
 def test_a_messages_output_config_without_its_feature_name_is_400(beta: str | None) -> None:
-    headers = HEADERS if beta is None else {**HEADERS, "anthropic-beta": beta}
+    headers = HEADERS if beta is None else {**HEADERS, "anthropic-beta": f"x-1,{beta},y-1"}
     answer = client().post(
         "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
     )
@@ -261,12 +265,33 @@ def test_a_messages_output_config_without_its_feature_name_is_400(beta: str | No
         "per-turn-control-2026-07-01",
     ],
 )
-def test_a_messages_output_config_passes_with_its_feature_name(name: str) -> None:
-    headers = {**HEADERS, "anthropic-beta": f"effort-2025-11-24, {name}"}
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_messages_output_config_passes_with_its_feature_name(name: str, apart: bool) -> None:
+    values = ["effort-2025-11-24", name] if apart else [f"effort-2025-11-24, {name}"]
+    headers = [*HEADERS.items(), *(("anthropic-beta", value) for value in values)]
     answer = client().post(
         "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
     )
     assert answer.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {**USER, "output_config": {"effort": "low"}},
+        {**EFFORT_MESSAGE, "output_config": {}},
+        {**EFFORT_MESSAGE, "output_config": "low"},
+        {**EFFORT_MESSAGE, "output_config": {"effort": "most"}},
+        {**EFFORT_MESSAGE, "output_config": {"effort": "low", "format": {}}},
+    ],
+)
+def test_a_messages_output_config_holds_an_effort_on_a_system_message(
+    message: dict[str, Any],
+) -> None:
+    messages = [message] if message["role"] == "user" else [USER, message]
+    answer = client().post("/v1/messages", headers=EFFORT_BETA, json=request(messages=messages))
+    assert error_of(answer) == (400, "invalid_request_error")
+    assert f"messages.{len(messages) - 1}.output_config: " in answer.json()["error"]["message"]
 
 
 def test_unknown_model_is_404() -> None:

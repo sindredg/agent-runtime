@@ -248,7 +248,7 @@ def create_app(
         if "anthropic-version" not in headers:
             raise RequestError(400, "invalid_request_error", "anthropic-version header is required")
         messages = check_request(body)
-        check_features(body["messages"], headers.get("anthropic-beta", ""))
+        check_features(body["messages"], headers.getlist("anthropic-beta"))
         name = body["model"]
         scenario = known.get(name)
         if scenario is None:
