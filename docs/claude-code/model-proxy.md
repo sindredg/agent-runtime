@@ -41,10 +41,12 @@ A body is refused (400) for:
   once its process holds over 896 MiB of data (heap and private mappings, 100 MiB idle;
   not the stack), as millions of small nested values need. The widest valid body needs 698 MiB.
 
-A header value outside printable ASCII is a counted 400. Upstream go only
-`accept`, `user-agent`, `anthropic-version`, `anthropic-beta`, `x-app`,
-`x-claude-code-session-id` and `x-stainless-*`, unchanged, and the proxy's own
-`x-api-key`, `content-type` and `accept-encoding`. Of the query only `beta=true`.
+A header value outside printable ASCII or tab is a counted 400. The proxy forwards `accept`, `user-agent`,
+`anthropic-version`, `x-app`, `x-claude-code-session-id` and `x-stainless-*`. It sets `x-api-key`,
+`content-type` and `accept-encoding`. Only `beta=true` passes from the query.
+
+For `anthropic-beta`, only known names pass, in order. An empty result omits the header.
+A CLI upgrade that requires a new name may fail. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
 
 ## The server
 
@@ -115,7 +117,7 @@ Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that te
 - An error answer, or a call that never reached the provider, is recorded with `error_type` and 0 tokens.
 - Any other transport error, a 200 not an event stream, a cut answer or
   unknown usage (no final output count) counts the reservation, `cut: true`.
-- Content that cannot be stored is replaced by `content_dropped: true`.
+- Content that cannot be stored at its depth in the step is replaced by `content_dropped: true`. Its usage still counts.
 - An answer over 64 MiB, or a write that fails, releases nothing: the stream
   ends with an `error` event, and the reservation counts as unrecorded.
 
@@ -130,9 +132,8 @@ Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that te
 
 ## End to end
 
-The budget, the deadline, a cancel, a call its killed worker never answered and
-an answer held past the CLI's watchdog are tested on the real image:
-[Results](../results/claude-code-limits.md).
+[Real-image results](../results/claude-code-limits.md) cover the budget, deadline, cancellation,
+worker loss during a call and an answer held past the CLI watchdog.
 
 ## Limits
 

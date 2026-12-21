@@ -1039,7 +1039,6 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert "authorization" not in headers
     assert sent["token"] not in json.dumps(headers)
     assert headers["anthropic-version"] == "2023-06-01"
-    # Verbatim: an allowlist of betas breaks the coding agent on its next release.
     assert headers["anthropic-beta"] == "claude-code-20250219,interleaved-thinking-2025-05-14"
     assert headers["x-claude-code-session-id"] == "11111111-2222-4333-8444-555555555555"
     assert headers["x-stainless-retry-count"] == "0"
@@ -1071,11 +1070,52 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert headers["content-length"] != "999"
 
 
+# Sent by the pinned CLI on the fake provider.
+CLI_BETAS = (
+    "claude-code-20250219",
+    "interleaved-thinking-2025-05-14",
+    "context-management-2025-06-27",
+    "mid-conversation-tool-changes-2026-07-01",
+    "thinking-token-count-2026-05-13",
+    "effort-2025-11-24",
+    "thinking-display-updates-2026-08-18",
+)
+
+
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ([",".join(CLI_BETAS)], ",".join(CLI_BETAS)),
+        ([", ".join(reversed(CLI_BETAS))], ",".join(reversed(CLI_BETAS))),
+        (
+            [" , effort-2025-11-24,unknown, effort-2025-11-24 , "],
+            "effort-2025-11-24,effort-2025-11-24",
+        ),
+        (["Effort-2025-11-24,effort-2025,effort-2025-11-24-extra,\teffort-2025-11-24"], None),
+        (["claude-code-20250219", "future"], None),
+        ([" , , "], None),
+    ],
+    ids=["all", "reverse-spaced", "mixed", "lookalikes", "last-field", "empty"],
+)
+def test_only_known_beta_names_reach_upstream(values: list[str], expected: str | None) -> None:
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        headers = tuple((b"anthropic-beta", value.encode()) for value in values)
+        answer = await ask(claim, raw(a_body()), headers=headers, query=b"other=1&beta=true")
+        assert answer.status == 200
+        (request,) = claim.upstream.sent
+        assert request.headers.get("anthropic-beta") == expected
+        assert request.url.query == b"beta=true"
+
+    in_loop(scenario)
+
+
+@pytest.mark.parametrize("name", [b"x-stainless-os", b"anthropic-beta"])
 @pytest.mark.parametrize("value", [b"caf\xc3\xa9", b"a\x7fb", b"a\x00b", b"\xff"])
-def test_a_header_value_outside_printable_ascii_gets_400_counted(value: bytes) -> None:
+def test_a_header_value_outside_printable_ascii_gets_400_counted(name: bytes, value: bytes) -> None:
     async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(Upstream())
-        return claim, await ask(claim, raw(a_body()), headers=((b"x-stainless-os", value),))
+        return claim, await ask(claim, raw(a_body()), headers=((name, value),))
 
     claim, answered = in_loop(scenario)
     assert answered.status == 400
@@ -1550,6 +1590,44 @@ def test_an_answer_whose_content_cannot_be_stored_keeps_its_tokens() -> None:
     assert recorded["content_dropped"] is True
     assert "content" not in recorded
     assert recorded["tokens"] == 190
+
+
+@pytest.mark.parametrize("arrays", [96, 97], ids=["depth-100", "depth-101"])
+def test_tool_answer_at_the_stored_depth_limit_keeps_its_charge(arrays: int) -> None:
+    # The payload, content list, block and input object add four more levels.
+    value: Any = 1
+    for _ in range(arrays):
+        value = [value]
+    block = {"type": "tool_use", "name": "read", "id": "tool_1", "input": {"value": value}}
+    message = {**a_message(), "stop_reason": "tool_use", "content": [block]}
+    data = sse(message)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(data)), tokens_used=7)
+        answered = await ask(claim, raw(a_body()))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 200
+    assert answered.body == data
+    request, response = claim.writer.steps
+    assert (request.kind, response.kind) == (StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE)
+    payload = response.payload
+    assert payload["request"] == request.seq
+    assert payload["usage"] == message["usage"]
+    assert payload["stop_reason"] == "tool_use"
+    assert payload["cut"] is False
+    assert payload["tokens"] == claim.writer.tokens_added == 190
+    assert claim.state.used() == 197
+    assert claim.state.failure() is None
+    assert (claim.state.reserved, claim.state.in_flight, claim.state.unrecorded) == (0, 0, 0)
+    if arrays == 96:
+        assert payload["content"] == [block]
+        assert "content_dropped" not in payload
+    else:
+        assert "content" not in payload
+        assert payload["content_dropped"] is True
 
 
 # The budget

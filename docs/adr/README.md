@@ -75,6 +75,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0059](0059-bound-api-connections-and-body-reservations.md) | Bound admitted API connections, header time and body reservations. Extends 0053. | See [API refusals](../components/api.md#refusals). |
 | [0060](0060-explain-a-refused-cancel.md) | Roll back an immediate cancel whose step the database permanently refuses. | [409 with SQLSTATE](../components/halt.md#what-the-cancel-route-answers) |
 | [0061](0061-isolate-large-json-requests.md) | Parse large JSON bodies in a separate process. | [Memory and request limits](../components/api.md#refusals) |
+| [0062](0062-filter-model-beta-features.md) | Forward only known beta features. | [Model proxy](../claude-code/model-proxy.md#one-call-in-order) |
 
 There is no record 0024: it was withdrawn before anything was built.
 

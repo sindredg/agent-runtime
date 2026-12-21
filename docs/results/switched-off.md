@@ -1,21 +1,16 @@
 # Results: switched-off runs from the list
 
-Each entry of `scripts/switched_off.py` removes one mechanism, runs the tests
-that guard it, and names the assertion each test must fail on
-([ADR 0021](../adr/0021-run-switched-off-runs-from-a-reviewed-list.md)).
-A test that ends any other way is red.
+Each [entry](../../scripts/switched_off.py) removes one mechanism and names the
+assertion each test must fail on ([ADR 0021](../adr/0021-run-switched-off-runs-from-a-reviewed-list.md)).
+An unexpected failure also fails the run.
 
-The list can also say that a test passes, with the reason:
+Some tests must still pass when the change cannot affect them.
 
-- Three tests of `resume-off` kill the worker before any step is complete,
-  so starting over is the same as resuming.
-- One test of `long-replay-skips-summary` has no takeover, so no worker
-  reads a log with a summary in it.
-- One test of `replay-reruns-the-response` stops the worker after both calls
-  of the response have their result, so no call is open.
+- Three `resume-off` tests stop before any step completes.
+- One `long-replay-skips-summary` test has no takeover to replay the summary.
+- One `replay-reruns-the-response` test stops with both calls already answered.
 
-Status: tested. All 62 entries of the fake provider ran in one run from
-`main` at `f712da4`.
+## Full run on main at `f712da4`
 
 ```mermaid
 flowchart LR
@@ -32,6 +27,20 @@ flowchart LR
 | Tests | 183 of 183 ended as the list says: 179 failed on their named assertion, 4 passed as listed. |
 | Provider | The fake provider. No job of the run holds a secret. |
 | Where | GitHub-hosted `ubuntu-26.04` runners, one job per entry. The logs are public and kept 90 days. |
+
+## Two later checks on main
+
+Each ran once at `7867ff6` on a GitHub-hosted Ubuntu 26.04 runner with the fake provider.
+All three tests failed on their named assertions, as required.
+
+| Entry and run | Setup | What the test caught |
+|---|---|---|
+| [`worker-call-start-off`](https://github.com/sindredg/agent-runtime/actions/runs/50858541205) | One Docker stand-in, no workers or seed | Restarting the 0.5 s allowance after a 0.6 s intent write put the latest possible end past the takeover wait. |
+| [`resume-off-two-calls`](https://github.com/sindredg/agent-runtime/actions/runs/50858727082) | Three workers, empty replay. Seed `20261218` for 20 random runs. | 17 kills sent to lease holders, 16 takeovers. In 8 runs both calls repeated and the tracker recorded two issues per job without approval. |
+
+The replay run also stopped one worker just after it recorded the `create_issue` result.
+After one takeover, `read_file` and `create_issue` each had results in both epochs.
+The fake tracker held two issues for the same call with no approval to repeat it.
 
 ## The entries
 
@@ -101,12 +110,10 @@ flowchart LR
 | `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
 | `replay-reruns-the-response` | The calls replay leaves open: a takeover runs every call of the last response again | Chaos | 4 |
 
-`replay-reruns-the-response` joined the list after the run at `f712da4`. It
-ran alone at `2ada9c7` (PR 532's branch, local arm64 host): 3 of 4 tests
-failed on the per-call check and the fourth passed, as listed.
-
-Only its failpoint tests are listed. A random kill seldom lands in the few
-milliseconds in which a call of the response is open.
+After the full run, `replay-reruns-the-response` ran alone at `2ada9c7`
+(PR 532's branch, local arm64 host). Three tests failed the per-call check
+and one passed, as listed. It uses failpoints because random kills seldom
+land while a call is open.
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the
@@ -134,13 +141,10 @@ for one call ([run 46527850393](https://github.com/sindredg/agent-runtime/action
   provider key and the tracker token in a tool result and in two answers of the API.
 - `thinking-signature-changed`, on the Claude API, did not run here. It has [its own run](kill-runs.md#with-the-stored-signature-changed) at `5a5bfa6`.
 
-## What this run does not show
+## Limits
 
-- One run per entry. The entries on the chaos stack kill workers at random
-  times, so a second run takes other paths.
-- The takeover cap's chaos test ends in its wait for a final job, not on
-  an assertion. Its entry runs the store test of the cap instead.
-- The escape suite's two switches are environment variables of the suite,
-  not entries ([sandbox](sandbox.md)).
-- An entry shows that its tests can fail. It does not show that they catch
-  every way the mechanism can break.
+- The [sandbox scheduling check](https://github.com/sindredg/agent-runtime/issues/396) has no recorded switched-off result.
+- One run per entry at each revision. Random kill times can exercise different paths.
+- The takeover cap entry uses the store test because the chaos test times out before its assertion.
+- The [escape suite](sandbox.md) controls its two switches with environment variables.
+- A named failure shows sensitivity to one change. Other defects can go undetected.

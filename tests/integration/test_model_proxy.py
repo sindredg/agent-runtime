@@ -23,7 +23,7 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from fake_provider.app import create_app
-from fake_provider.scenario import parse_scenario
+from fake_provider.scenario import Scenario, parse_scenario
 from runtime.config import ProviderConfig
 from runtime.store.engine import sqlalchemy_url
 from runtime.store.jobs import Job, claim_job, create_job, get_job
@@ -43,6 +43,7 @@ from runtime.worker.model_proxy import (
     ModelProxy,
     Server,
     check_body,
+    parse_stream,
     shut,
     start,
 )
@@ -66,7 +67,7 @@ def a_body(max_tokens: int = 100) -> bytes:
     ).encode()
 
 
-def scenario(delay: float) -> Any:
+def scenario(delay: float) -> Scenario:
     return parse_scenario(
         json.dumps(
             {"turns": [{"content": [{"type": "text", "text": "Done."}], "delay_seconds": delay}]}
@@ -139,6 +140,7 @@ def proxied[T](
     delay: float = 0,
     budget: int = 100_000,
     ping_seconds: float = 10,
+    fake_scenario: Scenario | None = None,
 ) -> T:
     """Run `body` with a claim held by hand, its proxy serving, and the fake upstream."""
 
@@ -158,7 +160,7 @@ def proxied[T](
             running = HeldJob(
                 job, lease, Halt(job.id), asyncio.Event(), StepWriter(engine, lease, 0), []
             )
-            fake = create_app({MODEL: scenario(delay)})
+            fake = create_app({MODEL: fake_scenario or scenario(delay)})
             async with serving(fake) as fake_port:
                 url = f"http://127.0.0.1:{fake_port}"
                 provider = ProviderConfig(
@@ -220,6 +222,47 @@ def test_an_answered_call_is_relayed_with_its_steps_and_tokens(database_url: str
     assert response.payload["request"] == request.seq
     assert response.payload["cut"] is False
     assert response.payload["tokens"] == billed(upstream[0])
+
+
+@pytest.mark.parametrize("arrays", [96, 97], ids=["depth-100", "depth-101"])
+def test_stored_tool_content_and_usage_at_the_depth_limit(database_url: str, arrays: int) -> None:
+    value: Any = 1
+    for _ in range(arrays):
+        value = [value]
+    block = {"type": "tool_use", "name": "read", "input": {"value": value}}
+    turn = {"content": [block], "cache_read_tokens": 2, "cache_creation_tokens": 3}
+    fake_scenario = parse_scenario(json.dumps({"turns": [turn]}))
+    expected = [{**block, "id": "toolu_fake_proxied_00_00"}]
+
+    async def body(on: Proxied) -> None:
+        answer = await on.post(a_body(max_tokens=1000))
+        assert answer.status_code == 200
+        delivered = parse_stream(answer.content)
+        assert delivered.complete
+        assert delivered.content == expected
+        assert delivered.stop_reason == "tool_use"
+        (upstream,) = await on.sent_upstream()
+        usage = upstream["usage"]
+        assert (usage["cache_read_input_tokens"], usage["cache_creation_input_tokens"]) == (2, 3)
+        assert delivered.usage == usage
+        request, response = await on.steps()
+        assert (request.kind, response.kind) == (StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE)
+        payload = response.payload
+        assert payload["request"] == request.seq
+        assert payload["cut"] is False
+        assert payload["usage"] == usage
+        async with on.engine.connect() as conn:
+            job = await get_job(conn, on.job.id)
+        assert job is not None
+        assert job.tokens_used == payload["tokens"] == billed(upstream)
+        if arrays == 96:
+            assert payload["content"] == expected
+            assert "content_dropped" not in payload
+        else:
+            assert "content" not in payload
+            assert payload["content_dropped"] is True
+
+    proxied(database_url, body, fake_scenario=fake_scenario)
 
 
 def test_a_stale_token_gets_401_and_nothing_goes_upstream(database_url: str) -> None:
