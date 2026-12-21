@@ -320,10 +320,10 @@ claude-code-cut:
 
 # The same job on the Claude API: `make claude-code-check-claude
 # CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5` (or claude-sonnet-5-5). It costs
-# money: at most the job's budget of 300,000 tokens. Needs CLAUDE_API_KEY in
-# the environment, the stack of `make up` and the coding agent's image built
-# (CLAUDE_CODE_TEST_IMAGE): this target builds nothing. Only the test's own
-# worker gets the key. First the count of `make up-claude`, without the key.
+# money. The 300,000-token budget estimates input before each call.
+# Needs CLAUDE_API_KEY in the environment, the stack of `make up` and the
+# coding agent's image built (CLAUDE_CODE_TEST_IMAGE). Host processes and
+# the test worker see the key. The unfinished job count runs without it.
 # Recorded runs start from the Manual runs workflow, from main.
 claude-code-check-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished

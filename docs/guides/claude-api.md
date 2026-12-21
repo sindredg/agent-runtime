@@ -31,13 +31,24 @@ flowchart LR
 
 ## The check of a `claude_code` job
 
-One `claude_code` job through a worker of its own and its [model proxy](../claude-code/model-proxy.md); only that worker gets the key.
-`make claude-code-check` runs the same test on the fake provider, free. Each call prints its status and token counts.
+The check runs one job through its own worker and [model proxy](../claude-code/model-proxy.md).
+`make claude-code-check` uses the fake for free. On the API, the host shell, make,
+uv, pytest and Docker Compose see the key. Of the containers, only the test
+worker gets it.
 
-- K1: at least one call answered, each a 200 naming the job's model; the worker refused none.
-- K2: each answer's tokens equal its usage recomputed, their sum is `tokens_used`, within the budget of 300,000; none cut.
-- K3: the job is final by its 600 s deadline (5 s after it for one that reaches it), its container and guard gone within 5 s of its end.
-- One run is one job. At most the whole budget at the model's highest price: $0.75 on
-  `claude-haiku-5-5`, $3.00 on `claude-sonnet-5-5`, the only two it takes. From `main` only, after approval.
+- K1 requires at least one answer, all with status 200 and the job's model.
+  It checks for `model call refused` lines for the job in the [worker logs](../claude-code/model-proxy.md#refusals).
+- K2 compares each answer's input, including cache writes and reads, with its request's `input_bound`.
+  Usage must match the step counts and sum to `tokens_used` within 300,000 tokens, with no cut.
+  The fake's total must agree. No cache usage fails on the fake. The API allows that gap alone.
+- K3 checks the 600 s deadline (5 s extra for a job reaching it), then removal of the container
+  and guard within 5 s of the job's end.
+- K4 reports observations. A requested Write of `hello.txt` does not prove the file was written.
 
+The [token budget](../claude-code/model-proxy.md#the-budget) depends on unverified assumptions about how the provider
+counts input. K2 checks reported usage after the call. Neither caps the bill.
+For 300,000 tokens, example rates of $2.50 and $10 per million give $0.75 and
+$3.00 respectively. Check current rates and any extra charges before a run.
+
+The check accepts `claude-haiku-5-5` or `claude-sonnet-5-5`.
 The stack's other settings are in [Settings](settings.md).

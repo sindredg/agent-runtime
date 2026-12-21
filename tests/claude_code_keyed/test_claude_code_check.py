@@ -8,7 +8,8 @@ recorded. It prints no body, no header and no key.
 - K1: at least one call was answered, every answer is a 200 from the job's
   model, and the worker logged no refusal for the job.
 - K2: each answer's tokens, recomputed from its stored usage, equal its
-  step's; their sum equals `tokens_used`, within the budget; no call was cut.
+  step's. Input including cache fits that request's bound.
+  The sum equals `tokens_used` within the budget. No call was cut.
   On the fake, the sum also equals what the fake answered. With no cache
   tokens anywhere, K2 is not exercised: a failure on the fake.
 - K3: the job is final by its deadline, and its container and guard were
@@ -21,7 +22,6 @@ the runner's fixed labels only: the job's error is shown as its length.
 
 import asyncio
 import time
-from collections import Counter
 from datetime import datetime
 from typing import Any
 
@@ -44,58 +44,25 @@ from claude_code_workers import (
 from integration.conftest import database_now
 from runtime.sandbox.docker import Docker
 from runtime.store.status import FINAL_STATUSES
-from runtime.store.steps import Step, StepKind
+from runtime.store.steps import StepKind
 from runtime.worker.model_proxy import REFUSED_LINE
 
 from .settings import Settings
 from .verdicts import (
-    COUNTS,
     NOT_EXERCISED,
     PASSED,
     Checked,
-    ended_shown,
-    error_shown,
+    call_lines,
     k1,
     k2,
     k3,
+    k4,
     show,
 )
 
 PROMPT = "Create a file named hello.txt that holds the word hello. Then stop."
 BUDGET = 300_000
 DEADLINE_IN = 600.0
-
-
-def hello_written(steps: list[Step]) -> str:
-    """Whether the job's answers wrote hello.txt with the word hello, read from their
-    tool calls: the worker removes the workspace once the job is final. No text is shown.
-
-    "yes": a Write of hello.txt that holds hello. "other tool": a call names hello.txt
-    otherwise. "no": neither.
-    """
-    calls = [
-        block
-        for step in steps
-        if step.kind is StepKind.MODEL_RESPONSE
-        for block in step.payload.get("content") or []
-        if isinstance(block, dict) and block.get("type") == "tool_use"
-    ]
-    for call in calls:
-        given = call.get("input")
-        if not isinstance(given, dict):
-            continue
-        path, text = given.get("file_path"), given.get("content")
-        if (
-            call.get("name") == "Write"
-            and isinstance(path, str)
-            and path.endswith("/hello.txt")
-            and isinstance(text, str)
-            and text.strip() == "hello"
-        ):
-            return "yes"
-    if any("hello.txt" in str(call.get("input")) for call in calls):
-        return "other tool"
-    return "no"
 
 
 async def final_by(engine: AsyncEngine, job_id: Any, until: float) -> datetime | None:
@@ -131,42 +98,11 @@ def run_job(workers: Workers, chosen: Settings) -> Checked:
     return on_workers(workers, body)
 
 
-def most_in_flight(steps: list[Step]) -> int:
-    answered = {
-        step.payload.get("request")
-        for step in steps
-        if step.kind is StepKind.MODEL_RESPONSE and isinstance(step.payload.get("request"), int)
-    }
-    open_calls, most = 0, 0
-    for step in sorted(steps, key=lambda each: each.seq):
-        if step.kind is StepKind.MODEL_REQUEST:
-            open_calls += 1
-        elif step.kind is StepKind.MODEL_RESPONSE and step.payload.get("request") in answered:
-            open_calls -= 1
-        most = max(most, open_calls)
-    return most
-
-
-def other_calls(requests: list[Step]) -> int:
-    """Calls that differ from the main loop's: another `max_tokens` asked than the
-    first call's, or a body smaller than the call's before. The loop's body grows."""
-    if not requests:
-        return 0
-    first = requests[0].payload.get("max_tokens_asked")
-    differ = 0
-    for before, call in zip([None, *requests], requests, strict=False):
-        smaller = before is not None and call.payload.get("body_bytes", 0) < before.payload.get(
-            "body_bytes", 0
-        )
-        differ += call.payload.get("max_tokens_asked") != first or smaller
-    return differ
-
-
 def test_one_claude_code_job_through_its_workers_proxy(
     workers: Workers, check_settings: Settings
 ) -> None:
     checked = run_job(workers, check_settings)
-    job, steps = checked.run.job, checked.run.steps
+    job = checked.run.job
     requests = checked.run.of(StepKind.MODEL_REQUEST)
     responses = [step.payload for step in checked.run.of(StepKind.MODEL_RESPONSE)]
     refused = [
@@ -182,41 +118,23 @@ def test_one_claude_code_job_through_its_workers_proxy(
         f"provider {check_settings.provider} model {check_settings.model}"
         f" budget {BUDGET} deadline {DEADLINE_IN:g} s"
     )
-    for request in requests:
-        number = request.payload.get("request")
-        answers = [each for each in responses if each.get("request") == request.seq]
-        if not answers:
-            show(f"call {number} seq {request.seq}: no answer recorded")
-        for answer in answers:
-            usage = answer.get("usage") or {}
-            counts = " ".join(f"{name} {usage.get(name)}" for name in COUNTS)
-            show(
-                f"call {number} seq {request.seq} status {answer.get('status')} {counts}"
-                f" cut {answer.get('cut')}"
-            )
+    for line in call_lines(requests, responses, fake=check_settings.provider == "fake"):
+        show(line)
     verdicts = {
         "K1": k1(job, responses, refused),
-        "K2": k2(job, responses, fake_sum),
+        "K2": k2(job, requests, responses, fake_sum),
         "K3": k3(job, checked),
     }
     for name, verdict in verdicts.items():
         show(f"{name} {verdict}")
-    ended = next(iter(checked.run.of(StepKind.CONTAINER_ENDED)), None)
-    kinds = Counter(f"{line.get('status')} {line.get('error_type')}" for line in refused)
-    first = requests[0].payload.get("input_bound") if requests else None
-    show(f"K4 status {job.status.value} error {error_shown(job.error)}")
-    if checked.final_at is not None:
-        early = (job.deadline - checked.final_at).total_seconds()
-        side = "before" if early >= 0 else "after"
-        show(f"K4 final {abs(early):.1f} s {side} the deadline")
-    show(f"K4 container_ended {ended_shown(ended.payload if ended else None)}")
-    show(f"K4 hello.txt written with hello: {hello_written(steps)}")
-    show(f"K4 calls {len(requests)} most in flight {most_in_flight(steps)}")
-    show(f"K4 first input_bound {first} tokens_used {job.tokens_used}")
-    show(f"K4 refusals {dict(sorted(kinds.items()))}")
-    show(f"K4 calls that differ from the main loop's {other_calls(requests)}")
+    for line in k4(checked, refused):
+        show(line)
 
-    # NOT EXERCISED passes on the Claude API only: the fake's scenario reports cache tokens.
-    allowed = {PASSED, NOT_EXERCISED} if check_settings.provider == "claude" else {PASSED}
-    failed = {name: said for name, said in verdicts.items() if said not in allowed}
+    # Only K2 can lack cache coverage, and the fake must exercise it.
+    failed = {
+        name: said
+        for name, said in verdicts.items()
+        if said != PASSED
+        and not (name == "K2" and said == NOT_EXERCISED and check_settings.provider == "claude")
+    }
     assert failed == {}

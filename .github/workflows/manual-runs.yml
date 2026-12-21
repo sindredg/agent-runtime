@@ -430,7 +430,7 @@ jobs:
         run: |
           case "$MODEL" in claude-?*) ;; *) echo "Not a model id." >&2; exit 1;; esac
           case "$MODEL" in *[!a-z0-9.-]*) echo "Not a model id." >&2; exit 1;; esac
-      # The check's worst case is stated for two models only. `case` tests the
+      # The check accepts two models. `case` tests the
       # whole string.
       - name: Check the model of the claude-code suite
         if: inputs.suite == 'claude-code'
@@ -493,7 +493,7 @@ jobs:
           echo "::stop-commands::$token"
           docker build --tag "$CLAUDE_CODE_TEST_IMAGE" images/claude-code
           echo "::$token::"
-      # The key is given to this step only. Only the test's own worker gets it,
+      # The key reaches this step's host processes and the test worker
       # through tests/claude_code_keyed/compose.claude.yml. It prints a line
       # per call, K1 to K3 and K4: counts and fixed sentences.
       - name: Check of a claude_code job on the Claude API

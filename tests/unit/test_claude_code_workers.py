@@ -10,10 +10,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 import claude_code_keyed.conftest as keyed_conftest
+import claude_code_keyed.test_claude_code_check as check
 import claude_code_workers
 from claude_code_keyed import verdicts
 from claude_code_keyed.settings import (
@@ -27,6 +29,9 @@ from claude_code_keyed.settings import (
 from claude_code_keyed.verdicts import Checked
 from claude_code_workers import COMPOSE_FILE, FAKE_PROVIDER, Run, Watch, Workers
 from runtime.store.jobs import Job
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step, StepKind
+from runtime.worker.model_proxy import REFUSED_LINE
 
 KEY = "sk-not-a-real-key"
 
@@ -167,10 +172,18 @@ def test_the_settings_refuse_with_a_fixed_sentence(environ: dict[str, str], refu
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 MODEL = "claude-haiku-5-5"
+JOB = UUID(int=1)
+
+
+def request_step(seq: int = 7, bound: object = 5_000) -> Step:
+    return Step(JOB, seq, StepKind.MODEL_REQUEST, {"request": 1, "input_bound": bound}, 1, NOW)
 
 
 def a_job(**changes: Any) -> Job:
     given: dict[str, Any] = {
+        "id": JOB,
+        "status": JobStatus.SUCCEEDED,
+        "error": None,
         "spec": {"model": MODEL},
         "tokens_used": 10_000,
         "token_budget": 300_000,
@@ -186,7 +199,13 @@ def an_answer(**changes: Any) -> dict[str, Any]:
         "cache_read_input_tokens": 3_000,
         "output_tokens": 0,
     }
-    given: dict[str, Any] = {"status": 200, "model": MODEL, "usage": usage, "tokens": 5_000}
+    given: dict[str, Any] = {
+        "request": 7,
+        "status": 200,
+        "model": MODEL,
+        "usage": usage,
+        "tokens": 5_000,
+    }
     return {**given, **changes}
 
 
@@ -210,13 +229,50 @@ def test_k1_fails_on_each_part(
 
 
 def test_k2_passes_exact_counts_with_cache_tokens() -> None:
+    requests = [request_step(), request_step(8, 3_000)]
+    usage = {**an_answer()["usage"], "cache_read_input_tokens": 1_000, "output_tokens": 2_000}
+    # Answers can arrive out of order. Output goes into the total only.
+    answers = [an_answer(request=8, usage=usage), an_answer(content_dropped=True)]
+    assert verdicts.k2(a_job(), requests, answers, 10_000) == verdicts.PASSED
+    for smaller in (
+        [request_step(bound=4_999), requests[1]],
+        [requests[0], request_step(8, 2_999)],
+    ):
+        assert "reported input exceeds" in verdicts.k2(a_job(), smaller, answers, 10_000)
+
+
+@pytest.mark.parametrize(
+    ("requests", "answer"),
+    [
+        ([], an_answer()),
+        ([request_step(1)], an_answer(request=True)),
+        ([request_step(), request_step()], an_answer()),
+        ([request_step()], an_answer(request=None)),
+        ([request_step()], an_answer(request=1)),
+    ],
+)
+def test_k2_requires_a_unique_request_step(requests: list[Step], answer: dict[str, Any]) -> None:
+    job = a_job(tokens_used=5_000)
+    assert "no unique request" in verdicts.k2(job, requests, [answer], 5_000)
+
+
+def test_k2_rejects_two_answers_to_the_same_request() -> None:
     answers = [an_answer(), an_answer()]
-    assert verdicts.k2(a_job(), answers, 10_000) == verdicts.PASSED
+    assert "no unique request" in verdicts.k2(a_job(), [request_step()], answers, 10_000)
+
+
+@pytest.mark.parametrize("bound", [None, True, "5000", 5_000.0, 0, -1])
+def test_k2_rejects_invalid_bounds(bound: object) -> None:
+    job = a_job(tokens_used=5_000)
+    said = verdicts.k2(job, [request_step(bound=bound)], [an_answer()], 5_000)
+    assert "no valid input bound" in said
 
 
 def test_k2_without_cache_tokens_is_not_exercised() -> None:
     usage = {**an_answer()["usage"], "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
-    said = verdicts.k2(a_job(tokens_used=1_000), [an_answer(usage=usage, tokens=1_000)], None)
+    said = verdicts.k2(
+        a_job(tokens_used=1_000), [request_step()], [an_answer(usage=usage, tokens=1_000)], None
+    )
     assert said == verdicts.NOT_EXERCISED
 
 
@@ -235,14 +291,18 @@ def test_k2_without_cache_tokens_is_not_exercised() -> None:
 def test_k2_fails_on_each_part(
     job: dict[str, Any], answer: dict[str, Any], fake_sum: int | None, said: str
 ) -> None:
-    found = verdicts.k2(a_job(**{"tokens_used": 5_000, **job}), [an_answer(**answer)], fake_sum)
+    found = verdicts.k2(
+        a_job(**{"tokens_used": 5_000, **job}), [request_step()], [an_answer(**answer)], fake_sum
+    )
     assert found.startswith("FAIL") and said in found
 
 
 def test_k2_counts_iterations_when_larger() -> None:
     usage = {**an_answer()["usage"], "iterations": 9_000}
     answer = an_answer(usage=usage, tokens=9_000)
-    assert verdicts.k2(a_job(tokens_used=9_000), [answer], None) == verdicts.PASSED
+    assert (
+        verdicts.k2(a_job(tokens_used=9_000), [request_step()], [answer], None) == verdicts.PASSED
+    )
 
 
 def checked(final_in: float | None, both: bool = True, gone_in: float | None = 1.0) -> Checked:
@@ -352,3 +412,84 @@ def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.Monke
     monkeypatch.setattr(subprocess, "run", run)
     assert a_worker().log() == [{"message": "worker-1"}, {"message": "worker-2"}]
     assert listed == [("ps", "--all", "--format", "{{.Names}}", "worker")]
+
+
+def report_run(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], bound: int) -> Checked:
+    result = checked(1.0)
+    result.run = Run(
+        a_job(tokens_used=answer["tokens"]),
+        [request_step(bound=bound), Step(JOB, 8, StepKind.MODEL_RESPONSE, answer, 1, NOW)],
+        [answer],
+    )
+    monkeypatch.setattr(check, "run_job", lambda *_: result)
+    monkeypatch.setattr(Workers, "log", lambda _: [])
+    return result
+
+
+def test_only_the_api_allows_no_cache_and_still_checks_the_bound(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    usage = {**an_answer()["usage"], "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    answer = an_answer(usage=usage, tokens=1_000)
+    report_run(monkeypatch, answer, 1_000)
+    run = check.test_one_claude_code_job_through_its_workers_proxy
+    run(a_worker(), Settings("claude", MODEL))
+    assert f"K2 {verdicts.NOT_EXERCISED}" in capsys.readouterr().out
+    with pytest.raises(AssertionError, match="K2"):
+        run(a_worker(), Settings("fake", MODEL))
+    report_run(monkeypatch, answer, 999)
+    with pytest.raises(AssertionError, match="K2"):
+        run(a_worker(), Settings("claude", MODEL))
+    assert "K2 FAIL: reported input exceeds" in capsys.readouterr().out
+
+
+def test_only_k2_can_lack_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    report_run(monkeypatch, an_answer(), 5_000)
+    monkeypatch.setattr(check, "k1", lambda *_: verdicts.NOT_EXERCISED)
+    with pytest.raises(AssertionError, match="K1"):
+        check.test_one_claude_code_job_through_its_workers_proxy(
+            a_worker(), Settings("claude", MODEL)
+        )
+
+
+def test_k4_and_the_printed_report_include_only_counts_and_fixed_labels(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = "private_marker"
+    write = {
+        "type": "tool_use",
+        "name": "Write",
+        "input": {"file_path": "/workspace/hello.txt", "content": "hello"},
+    }
+    answer = an_answer(content=[write, {"type": "text", "text": marker}], cut=False)
+    result = report_run(monkeypatch, answer, 5_001)
+    result.run.job = a_job(status=JobStatus.FAILED, error=marker, tokens_used=5_000)
+    ended = {"ended": marker, "exit_code": 1, "result": marker}
+    result.run.steps.append(Step(JOB, 9, StepKind.CONTAINER_ENDED, ended, 1, NOW))
+    refusal = {
+        "message": REFUSED_LINE,
+        "job_id": str(JOB),
+        "status": 400,
+        "error_type": "invalid_request_error",
+    }
+    lines = [refusal, {**refusal, "status": marker, "error_type": marker}]
+    monkeypatch.setattr(Workers, "log", lambda _: [*lines, {"message": marker}])
+    expected = [
+        f"K4 status failed error {len(marker)} characters",
+        "K4 final 599.0 s before the deadline",
+        "K4 container_ended ended other exit_code 1 oom_killed None is_error None",
+        "K4 hello.txt Write requested with hello: yes",
+        "K4 calls 1 most in flight 1",
+        "K4 first input_bound 5001 tokens_used 5000",
+        "K4 refusals {'400 invalid_request_error': 1, 'None other': 1}",
+        "K4 calls that differ from the main loop's 0",
+    ]
+    assert verdicts.k4(result, lines) == expected
+    with pytest.raises(AssertionError, match="K1"):
+        check.test_one_claude_code_job_through_its_workers_proxy(
+            a_worker(), Settings("fake", MODEL)
+        )
+    out = capsys.readouterr().out
+    assert marker not in out
+    assert "call 1 seq 7 input_bound 5001 status 200 input_tokens 1000" in out
+    assert [line for line in out.splitlines() if line.startswith("K4")] == expected

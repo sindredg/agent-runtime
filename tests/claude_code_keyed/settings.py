@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 PROVIDERS = ("fake", "claude")
-# The models whose worst case the docs state (docs/guides/claude-api.md).
+# The models the check accepts (docs/guides/claude-api.md).
 MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5")
 # The fake provider's scenario of the check.
 FAKE_MODEL = "claude-code-hello"
