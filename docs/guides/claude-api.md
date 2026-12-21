@@ -40,7 +40,7 @@ worker gets it.
   It checks for `model call refused` lines for the job in the [worker logs](../claude-code/model-proxy.md#refusals).
 - K2 compares each answer's input, including cache writes and reads, with its request's `input_bound`.
   Usage must match the step counts and sum to `tokens_used` within 300,000 tokens, with no cut.
-  The fake's total must agree. No cache usage fails on the fake. The API allows that gap alone.
+  The fake's total must agree and include cache usage. Only the API allows missing cache coverage.
 - K3 checks the 600 s deadline (5 s extra for a job reaching it), then removal of the container
   and guard within 5 s of the job's end.
 - K4 reports observations. A requested Write of `hello.txt` does not prove the file was written.
@@ -50,5 +50,12 @@ counts input. K2 checks reported usage after the call. Neither caps the bill.
 For 300,000 tokens, example rates of $2.50 and $10 per million give $0.75 and
 $3.00 respectively. Check current rates and any extra charges before a run.
 
-The check accepts `claude-haiku-5-5` or `claude-sonnet-5-5`.
-The stack's other settings are in [Settings](settings.md).
+Use `claude-haiku-5-5` or `claude-sonnet-5-5` with the [default local database](settings.md)
+and `/var/run/docker.sock`. Export `CLAUDE_API_KEY` for this check. It skips
+environment files. Build `CLAUDE_CODE_TEST_IMAGE` first and leave
+`CLAUDE_CODE_WORKER_IMAGE` unset.
+
+The keyed recipe removes the test project after pytest exits. If the whole
+session dies, run `make down` before another check. Both `make down` and
+`make clean` first remove the local test workers and their labelled volumes.
+Unlabelled volumes and guards with no identifiable test job stay in place.

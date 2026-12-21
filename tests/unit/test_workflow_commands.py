@@ -602,8 +602,21 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
 # that line runs. A target whose rule changed in any way is no longer quiet:
 # the step is wrapped, or the rule is reviewed into this list again.
 QUIET_TARGETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "clean": (
+    "coding-workers-down": (
         (),
+        (
+            '@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host'
+            ' unix:///var/run/docker.sock "$$@"; };  \t'
+            "found=$$(local_docker ps --all --quiet --filter"
+            " label=com.docker.compose.project=agent-runtime-claude-code-worker);  \t"
+            'if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter'
+            " label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi;  \t"
+            'if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen'
+            " --no-env-file --offline python tests/claude_code_project.py cleanup; fi",
+        ),
+    ),
+    "clean": (
+        ("coding-workers-down",),
         (
             "docker compose -f docker-compose.yml"
             " -f compose/docker-compose.lab.yml"
@@ -841,7 +854,7 @@ def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
 
 
 CLEAN = (
-    "clean:\n"
+    "clean: coding-workers-down\n"
     "\tdocker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
     " down --volumes --remove-orphans\n"
 )
@@ -886,18 +899,20 @@ def test_a_quiet_steps_make_target_whose_recipe_gained_a_command_is_no_longer_qu
     "changed",
     [
         # A prerequisite runs first.
-        ("clean:\n", "clean: logs\n"),
+        ("clean: coding-workers-down\n", "clean: logs\n"),
+        ("coding-workers-down:\n", "coding-workers-down:\n\tcat .kills/*/results.jsonl\n"),
         # A second rule for the target, alone or beside another.
         ("logs:\n", "clean:\n\techo x\n\nlogs:\n"),
         ("logs:\n", "logs clean:\n"),
         # A double-colon rule, and a variable set for the target.
-        ("clean:\n", "clean::\n"),
-        ("clean:\n", "clean: SHELL = /bin/x\nclean:\n"),
+        ("clean: coding-workers-down\n", "clean::\n"),
+        ("clean: coding-workers-down\n", "clean: SHELL = /bin/x\nclean:\n"),
         # make goes on with the recipe inside a conditional, and CI sets CI.
         (CLEAN, CLEAN + "ifdef CI\n\tcat .kills/*/results.jsonl\nendif\n"),
     ],
     ids=[
         "prerequisite",
+        "changed-prerequisite",
         "second-rule",
         "shared-rule",
         "double-colon",

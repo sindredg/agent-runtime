@@ -437,7 +437,16 @@ def test_the_keyed_run_refuses_to_start_without_the_image(
     with pytest.raises(pytest.exit.Exception, match="builds nothing"):
         keyed_conftest.pytest_sessionstart(cast(pytest.Session, None))
     # Only the look for the image: nothing built.
-    assert ran == [["docker", "image", "inspect", claude_code_workers.IMAGE]]
+    assert ran == [
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "inspect",
+            claude_code_workers.IMAGE,
+        ]
+    ]
 
 
 def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -451,7 +460,16 @@ def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("CLAUDE_CODE_CHECK_PROVIDER", "claude")
     monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", MODEL)
     keyed_conftest.pytest_sessionstart(cast(pytest.Session, None))
-    assert ran == [["docker", "image", "inspect", claude_code_workers.IMAGE]]
+    assert ran == [
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "inspect",
+            claude_code_workers.IMAGE,
+        ]
+    ]
 
 
 def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.MonkeyPatch) -> None:

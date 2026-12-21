@@ -16,11 +16,13 @@ from pathlib import Path
 
 import pytest
 
+from claude_code_project import check_settings as check_local_stack
 from claude_code_workers import (
     COMPOSE_FILE,
     FAKE_PROVIDER,
-    IMAGE,
+    NO_IMAGE,
     Workers,
+    image_present,
     started,
 )
 from claude_code_workers import real_image as real_image
@@ -33,12 +35,13 @@ from .settings import Settings, settings
 
 OVERLAY = Path(__file__).with_name("compose.claude.yml")
 URLS = {"fake": FAKE_PROVIDER, "claude": CLAUDE_API_URL}
-NO_IMAGE = "Build the coding agent's image first: the run on the Claude API builds nothing."
 
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     try:
         chosen = settings(os.environ)
+        if chosen.provider == "claude":
+            check_local_stack()
     except ValueError as refused:
         pytest.exit(str(refused), returncode=pytest.ExitCode.USAGE_ERROR)
     if chosen.provider == "fake":
@@ -51,8 +54,7 @@ def pytest_sessionstart(session: pytest.Session) -> None:
         if check.returncode != 0:
             pytest.exit(check.stderr.strip(), returncode=pytest.ExitCode.USAGE_ERROR)
         return
-    inspect = ["docker", "image", "inspect", IMAGE]
-    if subprocess.run(inspect, capture_output=True, check=False, timeout=60).returncode != 0:  # noqa: S603
+    if not image_present():
         pytest.exit(NO_IMAGE, returncode=pytest.ExitCode.USAGE_ERROR)
 
 

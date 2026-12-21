@@ -2,7 +2,7 @@
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 .PHONY: chaos-cut claude-code-cut
-.PHONY: backup restore
+.PHONY: backup restore coding-workers-down
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -25,6 +25,10 @@ endif
 # And for the model of `make claude-code-check-claude`.
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
+endif
+# The keyed check refuses even an empty test worker image override.
+ifdef CLAUDE_CODE_WORKER_IMAGE
+override export CLAUDE_CODE_WORKER_IMAGE := $(value CLAUDE_CODE_WORKER_IMAGE)
 endif
 # And for the database, the file and the folder of `make backup` and `make restore`.
 ifdef DATABASE
@@ -111,12 +115,21 @@ long-job-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished && env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f compose/docker-compose.long.yml -f compose/docker-compose.claude.yml up --build --wait
 	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short --show-capture=no tests/long_job
 
+# The stack alone needs no Python tools. Look for the test project's
+# workers (old services too) or labelled volumes before starting uv.
+# Both commands below also run in a workflow step without log filtering.
+coding-workers-down:
+	@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host unix:///var/run/docker.sock "$$@"; }; \
+	found=$$(local_docker ps --all --quiet --filter label=com.docker.compose.project=agent-runtime-claude-code-worker); \
+	if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi; \
+	if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup; fi
+
 # Stop the services and keep the database volume.
-down:
+down: coding-workers-down
 	docker compose down
 
 # Stop the services and delete the database volume, and the lab's Gitea data.
-clean:
+clean: coding-workers-down
 	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans
 
 # Back up the database DATABASE (default runtime) of the running postgres
@@ -326,6 +339,8 @@ claude-code-cut:
 # the test worker see the key. The unfinished job count runs without it.
 # Recorded runs start from the Manual runs workflow, from main.
 claude-code-check-claude:
-	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
 	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-5) ;; *) echo "Name the model: make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5 (or claude-sonnet-5-5)" >&2; exit 1;; esac
-	CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen pytest -v -s --tb=short --show-capture=no tests/claude_code_keyed
+	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_keyed || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"
