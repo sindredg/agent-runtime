@@ -681,7 +681,10 @@ def test_make_claude_code_check_starts_the_stack_then_the_test_on_the_fake(tmp_p
 
 
 @pytest.mark.parametrize("target", ["down", "clean"])
-@pytest.mark.parametrize("present", ["worker", "volume", "absent", "error"])
+@pytest.mark.parametrize(
+    "present",
+    ["worker", "volume", "absent", "error", "volume-error", "helper-error", "stack-error"],
+)
 def test_stack_stop_first_checks_for_the_local_coding_project(
     tmp_path: Path, target: str, present: str
 ) -> None:
@@ -690,13 +693,16 @@ def test_stack_stop_first_checks_for_the_local_coding_project(
     docker.write_text(
         "#!/bin/sh\n"
         f'echo "$@" >> "{calls}"\n'
-        'if [ "$1" = compose ]; then exit 0; fi\n'
+        f'if [ "$1" = compose ]; then exit {int(present == "stack-error")}; fi\n'
         'test -z "$CLAUDE_API_KEY$DOCKER_CONTEXT$COMPOSE_FILE" || exit 97\n'
         + {
             "worker": 'if [ "$3" = ps ]; then echo worker; fi\n',
             "volume": 'if [ "$3" = volume ]; then echo volume; fi\n',
             "absent": "exit 0\n",
             "error": "exit 1\n",
+            "volume-error": 'if [ "$3" = volume ]; then exit 1; fi\n',
+            "helper-error": 'if [ "$3" = ps ]; then echo worker; fi\n',
+            "stack-error": "exit 0\n",
         }[present]
     )
     uv = tmp_path / "uv"
@@ -704,6 +710,7 @@ def test_stack_stop_first_checks_for_the_local_coding_project(
         "#!/bin/sh\n"
         'test -z "$CLAUDE_API_KEY$DOCKER_CONTEXT$COMPOSE_FILE" || exit 97\n'
         f'echo "uv $@" >> "{calls}"\n'
+        f"exit {int(present == 'helper-error')}\n"
     )
     for stub in (uv, docker):
         stub.chmod(0o755)
@@ -725,20 +732,21 @@ def test_stack_stop_first_checks_for_the_local_coding_project(
     project = "agent-runtime-claude-code-worker"
     host = "--host unix:///var/run/docker.sock"
     expected = [f"{host} ps --all --quiet --filter label=com.docker.compose.project={project}"]
-    if present in ("volume", "absent"):
+    if present in ("volume", "absent", "volume-error", "stack-error"):
         expected.append(
             f"{host} volume ls --quiet --filter label=agent-runtime.test-project={project}"
         )
-    if present in ("volume", "worker"):
+    if present in ("volume", "worker", "helper-error"):
         expected.append(
             "uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup"
         )
-    if present != "error":
-        expected.append(
-            "compose down"
-            if target == "down"
-            else "compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
-            " down --volumes --remove-orphans"
-        )
-    assert (done.returncode == 0) is (present != "error")
+    expected.append(
+        "compose down"
+        if target == "down"
+        else "compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
+        " down --volumes --remove-orphans"
+    )
+    failed = present in ("error", "volume-error", "helper-error")
+    assert (done.returncode != 0) is (failed or present == "stack-error")
     assert calls.read_text().splitlines() == expected
+    assert (b"Coding test cleanup failed" in done.stderr) is failed

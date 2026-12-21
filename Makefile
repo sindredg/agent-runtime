@@ -2,7 +2,7 @@
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 .PHONY: chaos-cut claude-code-cut
-.PHONY: backup restore coding-workers-down
+.PHONY: backup restore
 
 # The group that owns the Docker socket. The worker joins it to start a
 # container for each sandboxed tool call. Every compose command needs it.
@@ -115,22 +115,28 @@ long-job-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished && env -u LONG_JOB_SEED docker compose -f docker-compose.yml -f compose/docker-compose.long.yml -f compose/docker-compose.claude.yml up --build --wait
 	LONG_JOB_PROVIDER=claude LONG_JOB_PHASE=control uv run --frozen pytest -v --tb=short --show-capture=no tests/long_job
 
-# The stack alone needs no Python tools. Look for the test project's
-# workers (old services too) or labelled volumes before starting uv.
-# Both commands below also run in a workflow step without log filtering.
-coding-workers-down:
-	@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host unix:///var/run/docker.sock "$$@"; }; \
-	found=$$(local_docker ps --all --quiet --filter label=com.docker.compose.project=agent-runtime-claude-code-worker); \
-	if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi; \
-	if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup; fi
-
-# Stop the services and keep the database volume.
-down: coding-workers-down
-	docker compose down
-
-# Stop the services and delete the database volume, and the lab's Gitea data.
-clean: coding-workers-down
-	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans
+# Remove local coding test workers first. A stack with no test project
+# needs no Python tools. Always try the requested stack shutdown, even
+# if coding cleanup failed. Only clean deletes stack volumes and lab data.
+down clean:
+	@local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host unix:///var/run/docker.sock "$$@"; }; \
+	coding_cleanup() { \
+	  found=$$(local_docker ps --all --quiet --filter label=com.docker.compose.project=agent-runtime-claude-code-worker) || return 1; \
+	  if [ -z "$$found" ]; then \
+	    found=$$(local_docker volume ls --quiet --filter label=agent-runtime.test-project=agent-runtime-claude-code-worker) || return 1; \
+	  fi; \
+	  if [ -n "$$found" ]; then \
+	    env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup; \
+	  fi; \
+	}; \
+	cleanup_status=0; \
+	coding_cleanup || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
+	if [ "$@" = clean ]; then \
+	  docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans; \
+	else \
+	  docker compose down; \
+	fi || exit $$?; \
+	exit "$$cleanup_status"
 
 # Back up the database DATABASE (default runtime) of the running postgres
 # service into BACKUP_DIR (default backups/), through its container
