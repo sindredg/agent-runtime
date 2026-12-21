@@ -1,7 +1,6 @@
 """The coding tests' Docker project. Cleanup works without Compose files or keys."""
 
 import os
-import signal
 import subprocess
 import sys
 from collections.abc import Callable
@@ -137,7 +136,4 @@ def main(args: list[str]) -> int:
 
 
 if __name__ == "__main__":
-    # The limit in the Makefile ends a slow cleanup with SIGTERM. As an exception it
-    # also ends the Docker client that runs: subprocess.run kills its child then.
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
     sys.exit(main(sys.argv[1:]))

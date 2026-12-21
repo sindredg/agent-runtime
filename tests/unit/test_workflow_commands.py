@@ -601,32 +601,16 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
 # as the Makefile has them. `QUIET` pins the step's own line; this pins what
 # that line runs. A target whose rule changed in any way is no longer quiet:
 # the step is wrapped, or the rule is reviewed into this list again.
-# A `make TARGET` in a pinned recipe runs that target's rule too.
-CLEANUP_LINES = (
-    '@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME"'
-    " timeout --foreground --kill-after=10 60 docker --host"
-    ' unix:///var/run/docker.sock "$$@"; };',
-    "found=$$(local_docker ps --all --quiet --filter"
-    " label=com.docker.compose.project=agent-runtime-claude-code-worker);",
-    'if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter'
-    " label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi;",
-    'if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME"'
-    " timeout --foreground --kill-after=10 180 uv run --frozen --no-env-file --offline"
-    " python tests/claude_code_project.py cleanup; fi",
-)
-CLEAN_LINES = (
-    "@cleanup_status=0; trap 'exit 130' INT;",
-    "make --no-print-directory coding-workers-down ||"
-    " { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; };",
-    "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
-    " down --volumes --remove-orphans || exit $$?;",
-    'exit "$$cleanup_status"',
-)
 QUIET_TARGETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
-    "coding-workers-down": ((), ("  \t".join(CLEANUP_LINES),)),
-    "clean": ((), ("  \t".join(CLEAN_LINES),)),
+    "clean": (
+        (),
+        (
+            "docker compose -f docker-compose.yml"
+            " -f compose/docker-compose.lab.yml"
+            " down --volumes --remove-orphans",
+        ),
+    ),
 }
-SUBMAKE = re.compile(r"\bmake --no-print-directory ([a-z][\w-]*) ")
 STOP = ["exec 2>&1", "token=$(openssl rand -hex 16)", 'echo "::stop-commands::$token"']
 RESUME = 'echo "::$token::"'
 
@@ -763,7 +747,6 @@ def unpinned_targets(
 
     A call is `make TARGET` alone on its line. Anything else that names make,
     and any target whose rule or prerequisites differ from the pin, is listed.
-    A target a pinned recipe calls through make is checked the same way.
     """
     rules = makefile_rules(makefile)
     wrong = []
@@ -782,10 +765,7 @@ def unpinned_targets(
                 if pin is None or rules.get(target) != [pin]:
                     wrong.append((file, step.job, step.name, target))
                     continue
-                called = [name for line in pin[1] for name in SUBMAKE.findall(line)]
-                named = re.findall(r"\bmake\b", "\n".join(pin[1]), re.IGNORECASE)
-                assert len(named) == len(called), "an unread make call"
-                todo += [name for name in (*pin[0], *called) if name not in seen]
+                todo += [needed for needed in pin[0] if needed not in seen]
     return wrong
 
 
@@ -860,8 +840,11 @@ def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
     assert unwrapped([("manual-runs.yml", tests)]) == [("manual-runs.yml", "claude", "Commit")]
 
 
-CLEAN = "\nclean:\n\t" + " \\\n\t".join(CLEAN_LINES) + "\n"
-CLEANUP = "\ncoding-workers-down:\n\t" + " \\\n\t".join(CLEANUP_LINES) + "\n"
+CLEAN = (
+    "clean:\n"
+    "\tdocker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
+    " down --volumes --remove-orphans\n"
+)
 
 
 def stops() -> list[tuple[str, Step]]:
@@ -903,21 +886,18 @@ def test_a_quiet_steps_make_target_whose_recipe_gained_a_command_is_no_longer_qu
     "changed",
     [
         # A prerequisite runs first.
-        ("\nclean:\n", "\nclean: logs\n"),
-        # The target the recipe calls gained a command.
-        (CLEANUP, CLEANUP + "\tcat .kills/*/results.jsonl\n"),
+        ("clean:\n", "clean: logs\n"),
         # A second rule for the target, alone or beside another.
         ("logs:\n", "clean:\n\techo x\n\nlogs:\n"),
         ("logs:\n", "logs clean:\n"),
         # A double-colon rule, and a variable set for the target.
-        ("\nclean:\n", "\nclean::\n"),
-        ("\nclean:\n", "\nclean: SHELL = /bin/x\nclean:\n"),
+        ("clean:\n", "clean::\n"),
+        ("clean:\n", "clean: SHELL = /bin/x\nclean:\n"),
         # make goes on with the recipe inside a conditional, and CI sets CI.
         (CLEAN, CLEAN + "ifdef CI\n\tcat .kills/*/results.jsonl\nendif\n"),
     ],
     ids=[
         "prerequisite",
-        "changed-called-target",
         "second-rule",
         "shared-rule",
         "double-colon",

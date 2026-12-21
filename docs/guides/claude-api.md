@@ -56,6 +56,12 @@ environment files. Build `CLAUDE_CODE_TEST_IMAGE` first and leave
 `CLAUDE_CODE_WORKER_IMAGE` unset.
 
 The keyed recipe removes the test project after pytest exits. If the whole
-session dies, run `make down` before another check. Both `make down` and
-`make clean` first remove the local test workers and their labelled volumes.
-Unlabelled volumes and guards with no identifiable test job stay in place.
+session dies, the test worker can run on with the key in its environment, and
+`make down` and `make clean` leave it. Remove it before another check:
+
+```sh
+uv run --frozen --no-env-file python tests/claude_code_project.py cleanup
+```
+
+This removes the local test workers and their labelled volumes. Unlabelled
+volumes and guards with no identifiable test job stay in place.

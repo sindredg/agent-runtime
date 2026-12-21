@@ -43,7 +43,7 @@ uv run runtime submit examples/hello.json --follow
 The [example](examples/hello.json) reads `hello.txt`. Look for
 `Hello from the workspace.` in the tool result and `succeeded` at the end.
 [Walk through the six recorded steps](docs/components/agent-loop.md#follow-the-quickstart).
-Run `make down` to stop the stack and keep its data. It also removes the [coding test project](docs/guides/claude-api.md#the-check-of-a-claude_code-job).
+Run `make down` to stop the stack and keep the data.
 
 **Keep the API on localhost.** It [has no authentication](docs/limits.md#api).
 Workers share one Docker host, one Postgres instance and a workspace volume.
@@ -120,7 +120,7 @@ every run produced duplicates in five of five jobs, on the fake provider and on 
 | `make test` | Run unit tests ([Testing](docs/testing/README.md)) |
 | `make backup` | Back up Postgres to `backups/` ([Backup and restore](docs/guides/backup.md)) |
 | `make restore BACKUP=<file>` | Restore a backup into an empty database |
-| `make clean` | Remove the coding test project and delete stack volumes, including the lab's Gitea data |
+| `make clean` | Delete the stack's volumes, including the lab's Gitea data |
 
 </details>
 
