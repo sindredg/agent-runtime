@@ -42,6 +42,7 @@ from fake_provider.faults import SPEND_CAP_DETAILS, BrokenStream, Fault
 from fake_provider.messages import build_message, encode_sse, estimate_tokens, stream_events
 from fake_provider.requests import (
     RequestError,
+    check_features,
     check_request,
     turn_after_last_call,
     turn_index,
@@ -247,6 +248,7 @@ def create_app(
         if "anthropic-version" not in headers:
             raise RequestError(400, "invalid_request_error", "anthropic-version header is required")
         messages = check_request(body)
+        check_features(body["messages"], headers.get("anthropic-beta", ""))
         name = body["model"]
         scenario = known.get(name)
         if scenario is None:

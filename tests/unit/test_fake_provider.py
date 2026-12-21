@@ -236,6 +236,39 @@ def test_missing_key_is_401_and_missing_version_is_400() -> None:
     assert error_of(no_version) == (400, "invalid_request_error")
 
 
+EFFORT_MESSAGE = {"role": "system", "content": [], "output_config": {"effort": "low"}}
+
+
+@pytest.mark.parametrize("beta", [None, "", "effort-2025-11-24", "per-turn-control-2026"])
+def test_a_messages_output_config_without_its_feature_name_is_400(beta: str | None) -> None:
+    headers = HEADERS if beta is None else {**HEADERS, "anthropic-beta": beta}
+    answer = client().post(
+        "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
+    )
+    assert error_of(answer) == (400, "invalid_request_error")
+    # The API's documented text, with the message's position.
+    assert (
+        answer.json()["error"]["message"]
+        == "messages.1.output_config: Extra inputs are not permitted"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "mid-conversation-output-config-2026-07-01",
+        "mid-conversation-effort-2026-08-01",
+        "per-turn-control-2026-07-01",
+    ],
+)
+def test_a_messages_output_config_passes_with_its_feature_name(name: str) -> None:
+    headers = {**HEADERS, "anthropic-beta": f"effort-2025-11-24, {name}"}
+    answer = client().post(
+        "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
+    )
+    assert answer.status_code == 200
+
+
 def test_unknown_model_is_404() -> None:
     response = client().post("/v1/messages", json=request(model="nope"), headers=HEADERS)
     assert error_of(response) == (404, "not_found_error")

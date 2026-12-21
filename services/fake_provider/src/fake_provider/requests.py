@@ -5,6 +5,16 @@ from typing import Any
 
 # The roles a message may have. A `system` message is left out of the order checks.
 ROLES = ("user", "assistant", "system")
+# The names in `anthropic-beta` that let a message carry its own `output_config`:
+# the documented one, and two older ones for the same feature. The coding
+# agent's CLI 2.1.332 sends the last.
+MESSAGE_EFFORT = frozenset(
+    {
+        "mid-conversation-output-config-2026-07-01",
+        "mid-conversation-effort-2026-08-01",
+        "per-turn-control-2026-07-01",
+    }
+)
 
 
 class RequestError(Exception):
@@ -42,6 +52,17 @@ def _check_system(position: int, message: dict[str, Any]) -> None:
     """A system message holds text only: a string or a list of `text` blocks."""
     if any(block.get("type") != "text" for block in _blocks(message)):
         raise _invalid(f"messages.{position}: a system message holds text blocks only")
+
+
+def check_features(messages: list[dict[str, Any]], beta: str) -> None:
+    """Refuse a message's `output_config` whose feature `anthropic-beta` does not name.
+
+    The API's documented answer. A proxy that drops the name fails here too.
+    """
+    if MESSAGE_EFFORT.isdisjoint(name.strip() for name in beta.split(",")):
+        for position, message in enumerate(messages):
+            if "output_config" in message:
+                raise _invalid(f"messages.{position}.output_config: Extra inputs are not permitted")
 
 
 def check_request(body: Any) -> list[dict[str, Any]]:

@@ -1070,11 +1070,13 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert headers["content-length"] != "999"
 
 
-# Sent by the pinned CLI on the fake provider.
+# Sent by the pinned CLI for the real models' names
+# (test_the_cli_names_only_features_the_proxy_passes_on).
 CLI_BETAS = (
     "claude-code-20250219",
     "interleaved-thinking-2025-05-14",
     "context-management-2025-06-27",
+    "per-turn-control-2026-07-01",
     "mid-conversation-tool-changes-2026-07-01",
     "thinking-token-count-2026-05-13",
     "effort-2025-11-24",
@@ -1108,6 +1110,43 @@ def test_only_known_beta_names_reach_upstream(values: list[str], expected: str |
         assert request.url.query == b"beta=true"
 
     in_loop(scenario)
+
+
+def dropped_lines(caplog: pytest.LogCaptureFixture) -> list[tuple[Any, str]]:
+    return [
+        (record.__dict__["job_id"], record.__dict__["feature"])
+        for record in caplog.records
+        if record.getMessage() == model_proxy.DROPPED_BETA_LINE
+    ]
+
+
+def test_a_dropped_beta_name_is_logged_once_per_claim(caplog: pytest.LogCaptureFixture) -> None:
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        for value in (b"effort-2025-11-24,new-1, new-1 ,", b"new-1,new-2", b"effort-2025-11-24"):
+            answer = await ask(claim, raw(a_body()), headers=((b"anthropic-beta", value),))
+            assert answer.status == 200
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        in_loop(scenario)
+    assert dropped_lines(caplog) == [(JOB, "new-1"), (JOB, "new-2")]
+
+
+def test_the_lines_for_dropped_beta_names_are_few_and_short(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    names = [f"{number}{'x' * 100}" for number in range(model_proxy.DROPPED_BETAS + 1)]
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        for _ in range(2):
+            header = (b"anthropic-beta", ",".join(names).encode())
+            assert (await ask(claim, raw(a_body()), headers=(header,))).status == 200
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        in_loop(scenario)
+    shown = [name[: model_proxy.DROPPED_BETA_LENGTH] for name in names[:-1]]
+    assert dropped_lines(caplog) == [(JOB, name) for name in shown]
 
 
 @pytest.mark.parametrize("name", [b"x-stainless-os", b"anthropic-beta"])
