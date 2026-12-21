@@ -601,7 +601,7 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
 # as the Makefile has them. `QUIET` pins the step's own line; this pins what
 # that line runs. A target whose rule changed in any way is no longer quiet:
 # the step is wrapped, or the rule is reviewed into this list again.
-# A `$(MAKE) TARGET` in a pinned recipe runs that target's rule too.
+# A `make TARGET` in a pinned recipe runs that target's rule too.
 CLEANUP_LINES = (
     '@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host'
     ' unix:///var/run/docker.sock "$$@"; };',
@@ -614,7 +614,7 @@ CLEANUP_LINES = (
 )
 CLEAN_LINES = (
     "@cleanup_status=0;",
-    "$(MAKE) --no-print-directory coding-workers-down ||"
+    "make --no-print-directory coding-workers-down ||"
     " { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; };",
     "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
     " down --volumes --remove-orphans || exit $$?;",
@@ -624,7 +624,7 @@ QUIET_TARGETS: dict[str, tuple[tuple[str, ...], tuple[str, ...]]] = {
     "coding-workers-down": ((), ("  \t".join(CLEANUP_LINES),)),
     "clean": ((), ("  \t".join(CLEAN_LINES),)),
 }
-SUBMAKE = re.compile(r"\$\(MAKE\) --no-print-directory ([a-z][\w-]*) ")
+SUBMAKE = re.compile(r"\bmake --no-print-directory ([a-z][\w-]*) ")
 STOP = ["exec 2>&1", "token=$(openssl rand -hex 16)", 'echo "::stop-commands::$token"']
 RESUME = 'echo "::$token::"'
 
@@ -761,7 +761,7 @@ def unpinned_targets(
 
     A call is `make TARGET` alone on its line. Anything else that names make,
     and any target whose rule or prerequisites differ from the pin, is listed.
-    A target a pinned recipe calls through `$(MAKE)` is checked the same way.
+    A target a pinned recipe calls through make is checked the same way.
     """
     rules = makefile_rules(makefile)
     wrong = []
@@ -781,7 +781,8 @@ def unpinned_targets(
                     wrong.append((file, step.job, step.name, target))
                     continue
                 called = [name for line in pin[1] for name in SUBMAKE.findall(line)]
-                assert "".join(pin[1]).count("MAKE") == len(called), "an unread make call"
+                named = re.findall(r"\bmake\b", "\n".join(pin[1]), re.IGNORECASE)
+                assert len(named) == len(called), "an unread make call"
                 todo += [name for name in (*pin[0], *called) if name not in seen]
     return wrong
 

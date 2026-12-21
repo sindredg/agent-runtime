@@ -127,16 +127,18 @@ coding-workers-down:
 # Stop the services and keep the database volume. The coding test workers go
 # first. A failed prerequisite would skip the stack's own shutdown, so the
 # cleanup is a call: the stack stops either way, and either failure fails.
+# The call says make, not the MAKE variable: a line that holds the variable
+# runs even under make -n, and a dry run would then stop the stack.
 down:
 	@cleanup_status=0; \
-	$(MAKE) --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
+	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose down || exit $$?; \
 	exit "$$cleanup_status"
 
 # The same, and delete the database volume and the lab's Gitea data.
 clean:
 	@cleanup_status=0; \
-	$(MAKE) --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
+	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans || exit $$?; \
 	exit "$$cleanup_status"
 

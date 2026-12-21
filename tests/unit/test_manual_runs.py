@@ -750,3 +750,32 @@ def test_stack_stop_first_checks_for_the_local_coding_project(
     assert (done.returncode != 0) is (failed or present == "stack-error")
     assert calls.read_text().splitlines() == expected
     assert (b"Coding test cleanup failed" in done.stderr) is failed
+
+
+@pytest.mark.parametrize("target", ["down", "clean"])
+@pytest.mark.parametrize(("flag", "code"), [("-n", 0), ("-q", 1), ("-t", 0)])
+def test_a_stack_stop_that_only_looks_runs_nothing(
+    tmp_path: Path, target: str, flag: str, code: int
+) -> None:
+    """make runs a recipe line that holds `$(MAKE)` even under these flags."""
+    calls = tmp_path / "calls"
+    for name in ("docker", "uv"):
+        stub = tmp_path / name
+        stub.write_text(f'#!/bin/sh\necho "{name} $@" >> "{calls}"\n')
+        stub.chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - both programs are stand-ins
+        ["make", "--no-print-directory", flag, target],  # noqa: S607
+        cwd=ROOT,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "DOCKER_GID": "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    assert not calls.exists(), calls.read_text()
+    assert done.returncode == code
+    assert ("docker compose" in done.stdout) is (flag == "-n")
