@@ -34,7 +34,9 @@ The pass line, for each build:
 
 1. The job ends `succeeded`.
 2. `takeovers` is at least 1: the kill landed before the end.
-3. The final listing (every path and its SHA-256) equals the scripted one.
+3. The turn 6 listing (every path and its SHA-256) equals the scripted one.
+   A kill after this listing leaves a gap. A takeover can reuse the recorded
+   listing, so the check misses any later changes to the workspace.
 4. Every `container_started` carries the session id of the first start.
 5. The turns the fake served for the job, in arrival order, never go back.
 

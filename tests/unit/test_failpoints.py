@@ -287,7 +287,24 @@ def test_the_start_logs_its_warning_line_exactly_when_a_failure_setting_is_on(
 
 # A value given to the switch: `NAME=`, `NAME:`, `"NAME":` or `["NAME"] =`.
 # The one line that reads it, `env.get("KEEP_OLDER_CONTAINERS") == "1"`, is not one.
-SETS_KEEP_OLDER = re.compile(r"KEEP_OLDER_CONTAINERS[\"'\]]*\s*[=:]")
+# A bare list entry passes the host's value to the service.
+SETS_KEEP_OLDER = re.compile(
+    r"KEEP_OLDER_CONTAINERS[\"'\]]*\s*[=:]|^\s*-\s+[\"']?KEEP_OLDER_CONTAINERS[\"']?\s*(?:#.*)?$",
+    re.MULTILINE,
+)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "KEEP_OLDER_CONTAINERS=1",
+        '    "KEEP_OLDER_CONTAINERS": 1',
+        "    - KEEP_OLDER_CONTAINERS",
+        "    - 'KEEP_OLDER_CONTAINERS'  # from the shell",
+    ],
+)
+def test_the_switch_guard_finds_values_and_inheritance(line: str) -> None:
+    assert SETS_KEEP_OLDER.search(line)
 
 
 def test_no_file_outside_the_tests_keeps_older_containers() -> None:
