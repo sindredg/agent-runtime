@@ -65,6 +65,7 @@ class Call(TypedDict):  # one `model_request` step and its answer
     error_type: str | None
     tokens: int  # as stored: 0 for a refusal, the full reservation for a cut answer
     cut: bool  # it broke off, so what the provider counted is not known
+    withheld: bool  # a broken answer, which the coding agent never got
     usage: dict[str, int]  # the four counts, or empty
     tools: list[str]  # the tools the answer calls, by name
 

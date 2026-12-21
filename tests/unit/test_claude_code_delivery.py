@@ -222,7 +222,13 @@ ENDED: dict[str, tuple[dict[str, Any], int, int]] = {
     "never sent": ({"status": None, "tokens": 0}, 0, 0),
     "cut before a status": ({"status": None, "cut": True, "tokens": 80}, 80, 620),
     "cut in its stream": (
-        {"status": 200, "cut": True, "tokens": 80, "usage": {"input_tokens": 9}},
+        {
+            "status": 200,
+            "cut": True,
+            "withheld": True,
+            "tokens": 80,
+            "usage": {"input_tokens": 9},
+        },
         80,
         620,
     ),
@@ -274,6 +280,7 @@ CASES: dict[str, dict[str, Any]] = {
         "end.takeovers": 2,
         "calls.2.tokens_used": 10,
         "calls.3.status": 529,
+        "calls.3.withheld": True,
     },
     "limits": {
         "end.status": "failed",
@@ -565,9 +572,11 @@ def test_kill_rechecks_owner_once_and_reads_again(monkeypatch: pytest.MonkeyPatc
     run = watch.Run(workers, "fake")
     first = JobView.model_validate(job())
     api = Api(Mock(), Mock())
-    run.steps = steps()[:4]
+    # A broken answer names a tool too. The coding agent never got it.
+    broken = {**steps()[2].payload, "request": 4, "cut": True, "withheld": True}
+    run.steps = [*steps()[:4], step(5, StepKind.MODEL_RESPONSE, **broken), request(6)]
     changed = replace(job(), lease_owner="different")
-    after = [*run.steps, step(5, StepKind.MODEL_RESPONSE, request=4)]
+    after = [*run.steps, step(7, StepKind.MODEL_RESPONSE, request=6)]
     read = AsyncMock(side_effect=[(changed, run.steps), (job(), run.steps), (job(), after)])
     monkeypatch.setattr(watch, "read", read)
     snapshot = Mock(return_value=(7, b"x"))

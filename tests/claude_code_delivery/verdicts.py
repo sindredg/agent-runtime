@@ -68,7 +68,7 @@ def takeover(record: Record) -> list[str]:
     if "end" not in record or record["end"]["takeovers"] != 1:
         problems.append("The job did not record one takeover.")
     later = [c for c in calls if c["epoch"] == 2]
-    if not any(c["status"] == 200 for c in later):
+    if not any(c["status"] == 200 and not c["withheld"] for c in later):
         problems.append("The second claim has no successful answer.")
     carried = sum(
         c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]

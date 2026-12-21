@@ -150,6 +150,7 @@ def calls(steps: list[Step]) -> list[r.Call]:
                 error_type=error if error in REFUSALS else None,
                 tokens=answer.get("tokens", 0),
                 cut=answer.get("cut", False),
+                withheld=answer.get("withheld", False),
                 usage={
                     k: v
                     for k, v in usage.items()
@@ -316,6 +317,7 @@ class Run:
                 for s in steps
                 if s.kind == StepKind.MODEL_RESPONSE
                 and s.payload.get("status") == 200
+                and not s.payload.get("withheld")
                 and any(b.get("type") == "tool_use" for b in s.payload.get("content", []))
             ),
             default=0,
