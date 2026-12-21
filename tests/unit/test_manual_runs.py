@@ -7,7 +7,9 @@ Neither job restores or saves the uv cache.
 """
 
 import os
+import shutil
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -680,6 +682,14 @@ def test_make_claude_code_check_starts_the_stack_then_the_test_on_the_fake(tmp_p
     assert called.read_text().splitlines() == ["docker compose up", "uv pytest provider=fake"]
 
 
+# What each stop command asks of the stack, after the coding cleanup.
+STACK_STOP = {
+    "down": "compose down",
+    "clean": "compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
+    " down --volumes --remove-orphans",
+}
+
+
 @pytest.mark.parametrize("target", ["down", "clean"])
 @pytest.mark.parametrize(
     "present",
@@ -740,12 +750,7 @@ def test_stack_stop_first_checks_for_the_local_coding_project(
         expected.append(
             "uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup"
         )
-    expected.append(
-        "compose down"
-        if target == "down"
-        else "compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
-        " down --volumes --remove-orphans"
-    )
+    expected.append(STACK_STOP[target])
     failed = present in ("error", "volume-error", "helper-error")
     assert (done.returncode != 0) is (failed or present == "stack-error")
     assert calls.read_text().splitlines() == expected
@@ -779,3 +784,53 @@ def test_a_stack_stop_that_only_looks_runs_nothing(
     assert not calls.exists(), calls.read_text()
     assert done.returncode == code
     assert ("docker compose" in done.stdout) is (flag == "-n")
+
+
+def gone(pid: int, seconds: float = 5) -> bool:
+    """Whether the process ended within `seconds`: init reaps an orphan a moment later."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+@pytest.mark.parametrize("target", ["down", "clean"])
+def test_a_stack_stop_goes_on_when_the_local_daemon_never_answers(
+    tmp_path: Path, target: str
+) -> None:
+    calls, blocked = tmp_path / "calls", tmp_path / "blocked"
+    programs = {
+        # The stack's stop answers. The lookup of coding workers never does.
+        "docker": f'if [ "$1" = compose ]; then echo "$@" >> "{calls}"; exit 0; fi\n'
+        f'echo $$ > "{blocked}"\nexec sleep 30\n',
+        "uv": f'echo uv >> "{calls}"\n',
+        # The recipe's own limit, shortened to one second.
+        "timeout": f'echo "$1 $2" >> "{calls}"\nshift 2\n'
+        f'exec {shutil.which("timeout")} --kill-after=1 1 "$@"\n',
+    }
+    for name, body in programs.items():
+        stub = tmp_path / name
+        stub.write_text("#!/bin/sh\n" + body)
+        stub.chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - every program the recipe starts is a stand-in
+        ["make", "--no-print-directory", target],  # noqa: S607
+        cwd=ROOT,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "DOCKER_GID": "0",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=15,
+    )
+    assert calls.read_text().splitlines() == ["--kill-after=10 180", STACK_STOP[target]]
+    assert "Coding test cleanup failed" in done.stderr
+    assert done.returncode != 0
+    # The limit ended the lookup too: nothing is left waiting for the daemon.
+    assert gone(int(blocked.read_text()))

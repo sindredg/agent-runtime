@@ -614,7 +614,7 @@ CLEANUP_LINES = (
 )
 CLEAN_LINES = (
     "@cleanup_status=0;",
-    "make --no-print-directory coding-workers-down ||"
+    "timeout --kill-after=10 180 make --no-print-directory coding-workers-down ||"
     " { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; };",
     "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
     " down --volumes --remove-orphans || exit $$?;",

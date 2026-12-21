@@ -294,4 +294,20 @@ def test_cleanup_failure_is_visible_without_diagnostics(
 
     monkeypatch.setattr(project, "local_docker", fail)
     assert project.main(["cleanup"]) == 1
-    assert capsys.readouterr().err == "Could not remove the coding test project.\n"
+    assert capsys.readouterr() == ("", "Could not remove the coding test project.\n")
+
+
+def test_a_cleanup_that_worked_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The workflows' stop step runs it unwrapped, so it shows nothing it read."""
+    calls: list[tuple[str, ...]] = []
+
+    def docker(*args: str) -> str:
+        calls.append(args)
+        return str(JOB) if args[-2] == "--format" else MARKER
+
+    monkeypatch.setattr(project, "local_docker", docker)
+    assert project.main(["cleanup"]) == 0
+    assert capsys.readouterr() == ("", "")
+    assert calls[-1] == ("volume", "rm", MARKER)
