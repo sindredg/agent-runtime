@@ -1300,6 +1300,26 @@ ENTRIES: dict[str, SwitchedOff] = {
             ),
         ),
     ),
+    "worker-call-start-off": SwitchedOff(
+        issue=330,
+        what="counting a sandboxed call's start bound from before the intent write",
+        edits=(
+            Edit(
+                SANDBOXED,
+                "        began = time.monotonic() if call.started is None else call.started\n",
+                "        began = time.monotonic()  # switched off\n",
+            ),
+        ),
+        stack="none",
+        expect=(
+            Expect(
+                "tests/unit/test_sandboxed_call_start.py"
+                "::test_a_slow_write_of_the_intent_leaves_no_container_past_the_takeovers_wait",
+                "assert all(latest_end(settings, start) <= waited_until"
+                " for start in docker.starts)",
+            ),
+        ),
+    ),
     "workspace-timeout-off": SwitchedOff(
         issue=158,
         what="the time box of one measurement of the workspace",
@@ -1901,6 +1921,20 @@ ENTRIES: dict[str, SwitchedOff] = {
                 None,
                 "the stop comes after both results: no call is open, so none runs again",
             ),
+        ),
+    ),
+    "resume-off-two-calls": SwitchedOff(
+        issue=534,
+        what="replaying the step log after a worker stops during a job with two calls",
+        edits=(Edit(AGENT, REPLAY, "    state = replay(spec.prompt, [])  # switched off\n"),),
+        stack="chaos",
+        expect=(
+            Expect(
+                "tests/chaos/test_two_calls.py"
+                "::test_jobs_with_two_calls_in_one_response_survive_a_kill_at_a_random_time",
+                "assert not failures",
+            ),
+            Expect(f"{TWO_CALLS_FAILPOINT}[create_issue-after_tool_result]", EACH_CALL),
         ),
     ),
 }

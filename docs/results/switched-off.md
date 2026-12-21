@@ -14,8 +14,7 @@ The list can also say that a test passes, with the reason:
 - One test of `replay-reruns-the-response` stops the worker after both calls
   of the response have their result, so no call is open.
 
-Status: tested. All 62 entries of the fake provider ran in one run from
-`main` at `f712da4`.
+At `f712da4` on `main`, one run tested all 62 fake entries at that revision.
 
 ```mermaid
 flowchart LR
@@ -105,8 +104,11 @@ flowchart LR
 ran alone at `2ada9c7` (PR 532's branch, local arm64 host): 3 of 4 tests
 failed on the per-call check and the fourth passed, as listed.
 
-Only its failpoint tests are listed. A random kill seldom lands in the few
+That entry uses only failpoints. A random kill seldom lands in the few
 milliseconds in which a call of the response is open.
+
+`worker-call-start-off` and `resume-off-two-calls` are configured.
+Their recorded runs are pending.
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the
