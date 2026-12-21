@@ -32,6 +32,7 @@ from typing import Any
 import pytest
 
 from claude_code_workers import real_image as real_image
+from fake_provider.requests import EFFORTS
 from runtime.config import (
     CLAUDE_CODE_CPUS,
     CLAUDE_CODE_MEMORY_MIB,
@@ -624,8 +625,8 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
     """The start of a session under a real model's name, with no proxy between.
 
     Each request names exactly FORWARDED_BETAS, in one header field: the proxy
-    reads only the last. It also holds a system message with an effort of its
-    own, which the provider refuses if the proxy drops the feature's name.
+    reads only the last. It also holds a system message with a known effort of
+    its own, which the provider refuses if the proxy drops the feature's name.
     Under a scenario's name the CLI sends neither, so the scripted sessions do
     not show it. The fake has no scenario of this name and answers 404, so a
     feature that only a later turn uses is not seen.
@@ -648,9 +649,8 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
         assert {name.strip(" ") for name in names.split(",")} == FORWARDED_BETAS
         efforts = [m for m in each["body"]["messages"] if "output_config" in m]
         assert efforts, "no message has an effort of its own"
-        assert all(
-            m["role"] == "system" and list(m["output_config"]) == ["effort"] for m in efforts
-        )
+        assert all(m["role"] == "system" for m in efforts)
+        assert {m["output_config"].get("effort") for m in efforts} <= set(EFFORTS)
 
 
 def peaks(ran: Ran) -> dict[str, str]:
