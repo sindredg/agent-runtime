@@ -55,7 +55,8 @@ With the mechanism off:
 | `ESCAPE_NO_RULES=1`: a guard with no rules | All 7 scope tests failed, the other 16 passed |
 
 The two `ESCAPE_` switches are environment variables of `make escape`, with
-no list entry.
+no list entry. No entry leaves the tool call's seccomp profile out yet
+([issue 396](https://github.com/sindredg/agent-runtime/issues/396)).
 
 Which attempts have a failing run:
 

@@ -16,9 +16,8 @@ owner, over the container's socket. The reasons are in [ADR 0056](../adr/0056-ba
 | `make restore BACKUP=<file>` | Restores the file into `runtime`, if it is empty and nobody else is connected |
 | `make restore BACKUP=<file> DATABASE=<name>` | The same into another empty database |
 
-- `DATABASE` is a lower-case letter, then up to 62 lower-case letters,
-  digits or underscores. Anything else is refused before Docker runs. A
-  restore also refuses the server's own `postgres`, `template0` and `template1`.
+- `DATABASE` is a lower-case letter, then up to 62 lower-case letters, digits or underscores.
+  A restore also refuses the server's own `postgres`, `template0` and `template1`.
 - `BACKUP_DIR` puts the backups in another folder. Keep it outside the
   checkout: git ignores `backups/` only, and a folder under `src/` would go
   into the image. A folder it makes gets mode 700. One that exists has to be
@@ -27,10 +26,9 @@ owner, over the container's socket. The reasons are in [ADR 0056](../adr/0056-ba
   write, not a link. The checks read the folder and the file, not the folders above them.
 - The stack's `postgres` service has to run. The API and the workers may run during a backup.
 
-`scripts/backup.py` exits 0 when done and 1 when refused or failed. It exits
-2 for a `DATABASE` it does not take, an empty `BACKUP_DIR` or no `BACKUP`,
-and 128 plus the signal's number when a stop ended it. `make` reports every
-failure as 2. The reason is on stderr.
+`scripts/backup.py` exits 0 when done and 1 when refused or failed. It exits 2 for a `DATABASE`
+it does not take, an empty `BACKUP_DIR` or no `BACKUP`, and 128 plus the signal's number when
+a stop ended it. `make` reports every failure as 2. The reason is on stderr.
 
 ## What a backup holds
 
@@ -69,14 +67,15 @@ for the database. Anything else is refused before anything is written. Then:
 The chain's insert trigger is created after the rows, so the restored hashes
 and heads are the dumped ones. `runtime verify --all` checks them on the copy.
 
-A restore cannot be stopped midway. Its commands run in a session of their
-own, so the signal of Ctrl-C, a closed terminal or `timeout` reaches the script
-alone. A stop before the role is created ends it with nothing written. A later
-one waits for the commit or the rollback, says which, and exits 128 plus its number.
+A restore cannot be stopped midway: Ctrl-C or a closed terminal reaches the script
+alone. A stop before the role is created ends it with nothing written. A later one
+waits for the commit or the rollback, says which, and exits 128 plus its number. Until then
+it prints nothing, also when the restore hangs ([issue 547](https://github.com/sindredg/agent-runtime/issues/547)).
 
-A failed `pg_restore` is followed by a second check: "rolled back" only if the
-target is as empty as before, else what it holds and that the outcome is not
-known. SIGKILL, or any other fatal signal, leaves the restore to end in the container.
+A failed `pg_restore` is followed by one check: "rolled back" if the target is as empty as
+before, else what it holds and that the outcome is not known. It misses a `pg_restore` that
+has not connected yet and can still commit ([issue 549](https://github.com/sindredg/agent-runtime/issues/549)).
+A fatal signal such as SIGKILL leaves the restore to end in the container.
 
 ### Onto a new volume (a new host, or after `make clean`)
 
@@ -139,7 +138,8 @@ no step from after it. Nothing checks this, and a renamed file loses it.
   a dump cut short in its rows passes it; the restore finds it and rolls back.
 - A stop ends the `docker` command, not `pg_dump` in the container. A `pg_dump` that
   waits for a lock stays in the container until it gets it, then ends. Checked by hand, not by a test.
-- The session check is one moment. A session that connects after it is not seen.
+- The session check is one moment. A session that connects after it is not seen. The stack's own
+  health check counts, so a restore can be refused by chance ([issue 548](https://github.com/sindredg/agent-runtime/issues/548)).
 - A `runtime_app` that exists keeps its attributes: the restore checks its
   name only ([what the roles do not protect](../components/database-roles.md#what-this-does-not-protect)).
 - A `runtime_app` created by a restore that then fails stays, without a login.

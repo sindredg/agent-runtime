@@ -15,8 +15,9 @@ flowchart LR
 
 ## Runs
 
-One run per row, from the Manual runs workflow on GitHub Actions (Linux
-x86_64, 4 CPUs): seed `20261119`, 3 + 20 + 5 + 5 jobs.
+Every run on this page is from the Manual runs workflow on GitHub Actions (Linux
+x86_64, 4 CPUs), with 3 workers, a 6 s lease and the fake issue tracker. In
+this table: one run per row, seed `20261119`, 3 + 20 + 5 + 5 jobs.
 
 | Provider, model | Commit | Window | Kills that hit the holder | Tokens, all jobs | Most in one job | Run |
 |---|---|---|---|---|---|---|
@@ -34,8 +35,8 @@ has two issues.
 
 Status: tested for the `after_tool_ran` test, which has a switched-off run on
 the fake provider and on `claude-haiku-5-5` (below). The other three tests,
-and the Opus, Fable and `88e652a` rows, passed with no switched-off run of
-their own.
+and the Opus, Fable, Sonnet and `88e652a` runs, passed with no switched-off
+run of their own.
 
 ### The `after_tool_ran` test on Sonnet
 

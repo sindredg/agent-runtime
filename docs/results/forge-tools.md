@@ -63,6 +63,9 @@ CI run. The tools pushed 3 files, an empty one among them, and opened a pull
 request. Each check found its call, and said "not done" for a call that never
 ran ([Lab demo](../guides/lab-demo.md)).
 
+A script called the two tools directly there. A `claude_code` job, and a worker
+stopped in a call, were tested on the fake forge only.
+
 A second push to the branch got Gitea's 422 and a second pull request its 409.
 The branch's head and `main` stayed, with one pull request. With `new_branch`
 removed from the push, the case failed: Gitea took the second push. That run

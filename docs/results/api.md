@@ -44,7 +44,7 @@ sequenceDiagram
 | Date | 2026-11-17 |
 | Model | `claude-haiku-5-5` |
 | Stack | `make up`, one worker, the fake issue tracker |
-| Runs | each job once, on one machine |
+| Runs | each job once, by hand, on one machine. Its platform was not recorded. |
 
 Each pass line was fixed before its run. The first job failed twice before
 it passed, at the first model call, on a wrong API key.

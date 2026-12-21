@@ -27,7 +27,7 @@ Every run passed its clauses ([what a job is checked on](../testing/long-job.md#
 | 1, nobody interrupts | 1 | `succeeded`: 3 summaries, 47 requests, 180 steps, 88,551 tokens |
 | 2, stop after the first summary | 1 | `succeeded`, 1 takeover. The requests are run 1's. |
 | 3, stop at a summary request, before it is sent | 1 | `succeeded`, 1 takeover. The requests are run 1's. |
-| 4, planned kills | 5 | `succeeded`, 12 takeovers. 12 kills planned, 12 reached inside their request. |
+| 4, planned kills | 5 | `succeeded` with run 1's requests, 12 takeovers. 12 kills planned, 12 reached inside their request. |
 | 5, bad summary answers | 6 | `failed` on the stored summary. No tool ran after it, and the bad answer's own call opened no issue. |
 | 6, other tracker numbers | 2 | `succeeded`. Six digits moved no summary; seven moved the first a turn earlier. |
 | 7, workers with another trigger | 4 | 2 taken over `succeeded` with run 1's requests. A job begun with no trigger and its reference were both refused for the window. |
@@ -41,7 +41,7 @@ Each of the five mechanisms was switched off in a run from `main` at
 [switched-off runs](switched-off.md#the-entries).
 
 Entries `long-trigger-off`, `long-replay-skips-summary`, `long-summary-cut`,
-`long-own-trigger` and `long-oversize-off`.
+`long-own-trigger` and `long-oversize-off`. No entry covers runs 3, 5 and 6.
 
 ## What these results do not show
 

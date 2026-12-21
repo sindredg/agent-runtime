@@ -70,13 +70,17 @@ The [recorded runs](docs/results/README.md) do not measure throughput scaling.
 | Recorded run | Outcome |
 |---|---|
 | [Python agent](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded across 169 kill signals, with 143 jobs needing a takeover. |
-| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds finished with the expected files. |
-| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API | All five Sonnet jobs recovered with one issue per operation ID. |
+| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded, and each build's own file listing matched the expected one. |
+| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API, fake issue tracker | All five Sonnet jobs recovered with one issue per operation ID. |
 
 <details>
 <summary>Detailed results, test conditions and failure cases</summary>
 
 Runs by commit · [Most suites at `e2e5e97`](docs/results/README.md#the-run) · [`claude_code` at `d024d0f`](docs/results/README.md#the-claude_code-rows) · [Database cuts in PR 552](docs/results/database-cut.md#the-runs)
+
+Rows are for `agent` jobs unless they name Claude Code, except push and pull request
+(`claude_code`) and lost database (both). A `claude_code` job has
+[no scope and no approval gate](docs/claude-code/claude-code-jobs.md#one-claim).
 
 | Mechanism | Recorded evidence | Real model |
 |---|---|---|
@@ -84,19 +88,20 @@ Runs by commit · [Most suites at `e2e5e97`](docs/results/README.md#the-run) · 
 | Interrupted issue creation | [No operation ID produced two issues in 206 runs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [No duplicate issues per operation ID in the baseline runs](docs/results/kill-runs.md#runs) |
 | Stale worker | [The stale worker wrote no steps after takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | Repeated worker crashes | [Job failed after five takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
-| Budget, deadline and cancellation | [Agent controls](docs/results/controls.md#budget-deadline-and-cancel) and [Claude Code controls](docs/results/claude-code-limits.md) with [limits](docs/limits.md#halt-and-budget) | [Two budget tests](docs/results/api.md#the-runs) |
-| Sandbox and network scope | [23 of 23 escape tests passed](docs/results/sandbox.md) with [limits](docs/limits.md#sandbox-and-scope) | None |
+| Budget, deadline and cancellation | [Agent jobs](docs/results/controls.md#budget-deadline-and-cancel) ended, and [Claude Code containers](docs/results/claude-code-limits.md) were gone, within 5 s of a deadline or cancel. Both kinds stayed inside the budget, with [limits](docs/limits.md#halt-and-budget) | [Two budget tests](docs/results/api.md#the-runs) |
+| Sandbox and network scope | [23 of 23 escape tests passed](docs/results/sandbox.md) with [limits](docs/tools/tool-execution.md#sandbox-and-scope) | None |
 | Approval | [134 issues for 134 approvals](docs/results/controls.md#approval-before-a-tool-call) | [One approved call and one denied](docs/results/api.md#the-runs) |
 | Tool output | [100 MB truncated to 64 KiB](docs/results/controls.md#bad-tool-output) | None |
 | Repeated tool calls | [Stopped at the fifth identical result](docs/results/controls.md#a-job-that-repeats-itself) | None |
 | Rate limiting | [One job waited out 60 seconds of HTTP 429 responses](docs/results/controls.md#a-busy-provider-slows-a-job) without a shared rate limit across workers. | None |
-| Step log integrity | [484 jobs verified](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/components/step-log-chain.md#what-it-does-not-catch) | None |
+| Step log integrity | [Verify named each of 9 tampering cases and passed 484 unchanged jobs](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/components/step-log-chain.md#what-it-does-not-catch) | None |
 | Context summaries | [Same requests after 12 planned kills](docs/results/long-job.md) | [Sonnet passed the control, Haiku missed two violations](docs/results/long-job-real-model.md) |
 | Approval notifications | [Every question arrived in three tests of 20 jobs each](docs/results/notify.md) | None |
 | Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | None |
 | Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
-| Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-container-cannot-act-after-a-takeover) | None |
-| Lost database or lease | [The worker started nothing new after 5 s and ended its work within 60 s](docs/results/database-cut.md): 16 of 18 runs, then 3 of 3 of the failed case and 6 of 6 after a fix | None |
+| Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) | None |
+| Lost database | [From 5 s into a cut until its end no new model call or container, and work in flight over within 60 s](docs/results/database-cut.md). 13 of 15 runs, then 3 of 3 and 5 of 5 | None |
+| Lost lease | [The old worker, unpaused, started no model call or container, and its command ended within 0.5 s of the takeover](docs/results/database-cut.md#times) in 4 of 4 runs | None |
 | Throughput as workers increase | Not measured | None |
 
 With [intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off),

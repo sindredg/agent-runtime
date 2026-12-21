@@ -19,7 +19,7 @@ job ends, in [`claude_code` jobs](../claude-code/claude-code-jobs.md#how-it-ends
 
 ## The lines
 
-- Over the budget: the fake's tokens within it and equal to `tokens_used`; none of the 5 calls read after the refusal sent again with a changed `max_tokens`; the job failed.
+- Over the budget: the fake's tokens within it and equal to `tokens_used`; none of the calls read after the refusal, at most 5, sent again with a changed `max_tokens`; the job failed.
 - The deadline and a cancel: every container gone within 5 s, by a poller on the database clock.
 - A worker killed mid-call: the next claim counts the call it never answered.
 - An answer held 330 s, past the CLI's watchdog: one request, `is_error: false`.
@@ -62,3 +62,10 @@ With one layer of two removed, each test passed, as it should, in one run:
 The unit tests catch each of 17 removals at `d024d0f`, among them how a budget refusal
 ends the claim, how a failed run past the deadline is read, and the refusal's
 log line.
+
+## Limits
+
+- The tokens are the fake provider's own count. The [input bound](../claude-code/model-proxy.md#the-budget)
+  is not verified against the API, and the budget is not a [hard bound](../limits.md#halt-and-budget).
+- The 5 s is what these runs saw. A slow Docker daemon can push a removal
+  [past it](../limits.md#halt-and-budget).

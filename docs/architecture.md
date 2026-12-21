@@ -1,6 +1,7 @@
 # Architecture
 
 [Decision records](adr/) explain the design. [Results](results/README.md) give the evidence.
+The [index](README.md) lists the other pages.
 
 ## Components
 
@@ -9,7 +10,7 @@
 | Component | Code | What it does |
 |---|---|---|
 | `api` | `src/runtime/api/` | Accepts jobs, serves jobs, steps and a read-only [status page](components/api.md#status-page), takes cancels and approval answers. Holds no state. |
-| `worker` | `src/runtime/worker/` | Runs one job at a time under a lease; any worker can continue any job. Posts parked jobs' questions to `NOTIFY_URL`. |
+| `worker` | `src/runtime/worker/` | Runs one job at a time under a lease; any worker that claims the job's kind can continue it. Posts parked jobs' questions to `NOTIFY_URL`. |
 | `postgres` | `migrations/`, `src/runtime/store/` | Jobs, the step log and the queue. Runs under an init process. |
 | `migrate` | `migrations/`, `src/runtime/store/migrate.py` | Runs the migrations as the owner, sets the login of the [app role](components/database-roles.md), and exits. `api` and `worker` start after it. |
 | `fake-provider` | `services/fake_provider/` | Answers `POST /v1/messages` from scenario files and logs each request. |
@@ -18,14 +19,17 @@
 | Host check | `packages/allowed_hosts/` | Shared by `api` and the fakes: a request must name the service in `Host` ([API](components/api.md)). |
 | Access review generator | `packages/access_review/` | Builds a synthetic access-review job from a seed, with its two answer keys and a hash commitment ([Access review generator](testing/access-review.md)). |
 | `gitea` | `compose/docker-compose.lab.yml` | A real issue tracker and forge for the [lab demo](guides/lab-demo.md). Not in `make up`. |
-| Provider client | `src/runtime/provider/` | The worker's one way to call a model: the official SDK behind a `Provider` interface. |
+| Provider client | `src/runtime/provider/` | Calls the model for `agent` jobs: the official SDK behind a `Provider` interface. |
 | Tools | `src/runtime/tools/`, `packages/forge_tools/` | `run_shell` and `list_dir` run in a container per call; `read_file` and `create_issue` in the worker. `push` and `open_pull_request` are [forge tools](claude-code/forge-tools.md). |
 | Sandbox | `src/runtime/sandbox/` | Starts, reads and removes the container of each sandboxed call. A scoped call also gets a guard container. |
-| Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code/claude-code-jobs.md) in one container per claim, behind a guard of its own, and removes both at every end. |
+| Coding agent runner | `src/runtime/worker/claude_code.py` | Runs a [`claude_code` job](claude-code/claude-code-jobs.md) in one container per claim, behind a guard of its own. It tries to remove both at the end ([Cleanup](claude-code/claude-code-jobs.md#cleanup)). |
 | Model proxy | `src/runtime/worker/model_proxy.py`, `runtime_tools.py` | Serves a `claude_code` container's [model calls](claude-code/model-proxy.md), checked and within the budget, and its [runtime tool calls](claude-code/runtime-tools.md). |
 | CLI | `src/runtime/cli.py`, `src/runtime/verify.py` | `runtime submit`, `list`, `status`, `logs`, `answer`, `approve`, `deny`, `cancel` talk to the API. `runtime verify` reads the database. |
 
-## How a job runs
+## How an `agent` job runs
+
+In a `claude_code` job the coding agent runs its own loop in a container:
+[One claim](claude-code/claude-code-jobs.md#one-claim).
 
 ```mermaid
 sequenceDiagram
@@ -84,14 +88,15 @@ Rules of one turn:
 
 | State | Where | Who reads it |
 |---|---|---|
-| The conversation | The step log, table `steps` | A worker, once, when it gets the job |
+| An `agent` job's conversation | The step log, table `steps` | A worker, once, when it gets the job |
+| A `claude_code` job's conversation | The coding agent's [session file](claude-code/claude-code-workspace.md#the-session) in the workspace | The coding agent, when a claim resumes it |
 | Status, lease, token count, deadline, cancel request | The job's row in `jobs` | The claim, the worker's fenced writes and its cancel watcher |
 | The files the tools left | `WORKSPACE_ROOT/<job id>` | The tools of whichever worker holds the job |
 
-A worker replays the log into the conversation (`worker/replay.py`) and folds
-in each step it writes itself. A job another worker left is read the same way.
-Only a tool call with an intent and no result needs more: see
-[Interrupted tool calls](tools/interrupted-calls.md).
+For an `agent` job a worker replays the log into the conversation
+(`worker/replay.py`) and folds in each step it writes itself. A job another
+worker left is read the same way. Only a tool call with an intent and no
+result needs more: see [Interrupted tool calls](tools/interrupted-calls.md).
 
 ## Workspace
 
@@ -109,41 +114,3 @@ Only a tool call with an intent and no result needs more: see
   Workers of the kind sweep those first; other workers keep such workspaces
   ([Cleanup](claude-code/claude-code-jobs.md#cleanup)).
 - `read_file` refuses absolute paths, `..`, and symlinks that lead out.
-
-## Pages
-
-| Page | Covers |
-|---|---|
-| [Running jobs](guides/usage.md) | The examples, job files, the CLI |
-| [API](components/api.md) | Routes and the event stream |
-| [Job statuses](components/job-statuses.md) | The statuses a job moves through |
-| [Jobs and steps](components/data-model.md) | Who moves a job, tables, step kinds |
-| [Database roles](components/database-roles.md) | The owner, the app role, and the start check |
-| [Hash chain](components/step-log-chain.md) | How the step log is chained, and what a change runs into |
-| [Backup and restore](guides/backup.md) | `make backup` and `make restore`: what a backup holds, a restore into an empty database, the limits |
-| [Durability](components/durability.md) | Claim, lease, fencing, takeover, graceful stop |
-| [Interrupted tool calls](tools/interrupted-calls.md) | When a call runs again, and when a person is asked |
-| [Sandbox](tools/sandbox.md) | The container of a tool call and its time bounds |
-| [claude_code jobs](claude-code/claude-code-jobs.md) | A coding agent's container per claim, its network, its ends and its cleanup |
-| [The model proxy](claude-code/model-proxy.md) | A `claude_code` container's model calls: checks, the budget, steps, refusals |
-| [A claude_code job's workspace](claude-code/claude-code-workspace.md) | Its size limits, the session, the worker's writes into it, its removal |
-| [The coding agent's image](claude-code/claude-code-image.md) | What it holds, the container's processes, the agent's flags, its measured limits |
-| [Skills](claude-code/skills.md) | The skill folders a `claude_code` job names: the volume, the check, the hash, the mount |
-| [Runtime tools](claude-code/runtime-tools.md) | A `claude_code` job's outside changes: the CLI, the route, the key, the same call after a takeover. [Forge tools](claude-code/forge-tools.md): push and pull request. |
-| [Scope](tools/scope.md) | What a tool can reach on the network |
-| [Cancel, deadline and budget](components/halt.md) | How a job is stopped and kept inside its limits |
-| [Backoff](components/backoff.md) | How a job waits out a 429, a 529 or an error that may pass |
-| [Approval](guides/approval.md) | Asking a person before a tool call runs |
-| [Settings](guides/settings.md) | Environment variables |
-| [The Claude API](guides/claude-api.md) | The stack and the runs on a real model |
-| [Testing](testing/README.md) | Suites, failure switches, commands |
-| [The contract test](testing/contract-test.md) | The fake provider against the Claude API, both ways |
-| [Long job](testing/long-job.md) | One job longer than the context window, compared request by request with an uninterrupted run |
-| [Kill runs](testing/kill-runs.md) | Killed workers judged without a reference run, on the fake provider or a real model |
-| [Access review generator](testing/access-review.md) | A synthetic organisation rendered as one job, its two keys and the commitment command |
-| [Long-job grader](testing/long-job-grader.md) | That job on the long stack, killed three times and graded by its outcome |
-| [Results](results/README.md) | The evidence behind each guarantee |
-| [Runs against the Claude API](results/api.md) | Eight jobs with a real model |
-| [Known limits](limits.md) | What is accepted and what is not built |
-| [OWASP APTS](security/apts.md) | The APTS requirements of the runtime's layer, and the status of each |
-| [Framework mapping](security/framework-mapping.md) | OWASP Agentic Top 10, 12-Factor Agents and AWS reliability, item by item |

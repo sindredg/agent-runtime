@@ -110,10 +110,10 @@ The fake tracker held two issues for the same call with no approval to repeat it
 | `intent-write-off-kills` | The intent write, in the kill runs ([ADR 0039](../adr/0039-judge-the-intent-write-entry-of-the-kill-runs-by-its-duplicates.md)) | Kills | 1 |
 | `replay-reruns-the-response` | The calls replay leaves open: a takeover runs every call of the last response again | Chaos | 4 |
 
-After the full run, `replay-reruns-the-response` ran alone at `2ada9c7`
-(PR 532's branch, local arm64 host). Three tests failed the per-call check
-and one passed, as listed. It uses failpoints because random kills seldom
-land while a call is open.
+After the full run, `replay-reruns-the-response` ran alone at `2ada9c7` (PR
+532's branch, local arm64 host). Three tests failed the per-call check and one
+passed, as listed. Stopped after `create_issue` ran, the job opened two issues
+for one call. The entry uses failpoints: a random kill seldom lands in an open call.
 
 `long-notices-dropped` runs on the Claude API, in a run of its own. At
 `e2e5e97`, on `claude-sonnet-5-5`, it ended PASS: the control passed, and the

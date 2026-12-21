@@ -44,6 +44,9 @@ What a retry can still do is under [Tool calls](#tool-calls).
 - "Not done" from a tool's check is the tool author's claim, and so is the bound
   a tool names for its request. After a takeover `create_issue` waits 12 s for
   its request. One the tracker stores later still makes two ([ADR 0025](../adr/0025-a-tool-in-the-worker-names-how-long-its-request-can-arrive.md)).
+- A check asks the tracker or forge the worker is set to now. If `TRACKER_*` or `FORGE_*` changed
+  after the intent, it can say "not done", and the call makes a second issue
+  ([issue 104](https://github.com/sindredg/agent-runtime/issues/104)), branch or pull request in the new place.
 - On Gitea, the `create_issue` check misses an issue whose marker line a person edited
   or wrote below, and can be fooled. It trusts that the issue count Gitea sends with each
   page counts the list that page came from ([ADR 0019](../adr/0019-find-a-gitea-issue-by-a-marker-line-not-by-search.md)).
@@ -59,26 +62,30 @@ What a retry can still do is under [Tool calls](#tool-calls).
   a call failed that asks again makes a new call with a new id. So does a job a
   [restore](../guides/backup.md#limits) resumes, for a call made after the backup.
 - A `claude_code` job's [runtime tools](../claude-code/runtime-tools.md#limits) key a call by its content:
-  the same input is one call. A check that cannot tell gets no person, and every job gets
-  every tool. A push makes a new branch only, with no deletion, mode or link
-  ([forge tools](../claude-code/forge-tools.md#limits)).
+  the same input is one call. A check that cannot tell gets no person. A push makes a new
+  branch only, with no deletion, mode or link ([forge tools](../claude-code/forge-tools.md#limits)).
+- A job gets every tool its worker offers for its kind, and cannot narrow them ([issue 221](https://github.com/sindredg/agent-runtime/issues/221)).
 - A push holds at most 32 MiB of files and 1 MiB of paths, each file's and directory's
   whole path added up. 31.5 MiB of files raised the worker's peak memory by about 165 MiB
   on the fake forge; 0.94 MiB of paths in 9,808 files, 15 MiB more. A claim may run
   2 tool calls at once; the worker has no memory limit in compose.
 - The model proxy's 4 check processes can hold 3.5 GiB of data at once, 896 MiB each:
   a claim's 2 model calls and 2 runtime tool calls can fill them
-  ([model proxy](../claude-code/model-proxy.md#one-call-in-order)).
+  ([model proxy](../claude-code/model-proxy.md#one-call-in-order)). The worker holds each body
+  too: one near 32 MiB added about 264 MiB in one measurement ([issue 463](https://github.com/sindredg/agent-runtime/issues/463)).
 - A tool in the worker process that is running when its worker loses the lease, or when
-  its job is halted, runs to its end. Its result is dropped.
+  its job is halted, runs to its end. Its result is dropped. Claude Code's own tools run on
+  until their container is removed.
 - `read_file`, `crash_worker` and the lookup of `create_issue` have no general timeout.
   One that outlasts the stop grace period is killed with its worker.
 - A worker told to stop while it writes a `tool_intent` still runs the tool.
 - A worker that takes over an interrupted call of a tool it does not offer
-  stores "unknown tool". The call may have run. Give all workers the same tools.
-- The wait before a decision about an interrupted sandboxed call assumes the
-  worker was not paused before the start request, and that Docker does not
-  act on a request late. A container that starts later can still be running.
+  stores "unknown tool". The call may have run. Give all workers the same tools, and the
+  same `MODEL`: a job that names none runs on its current worker's ([issue 220](https://github.com/sindredg/agent-runtime/issues/220)).
+- The wait before a decision about an interrupted sandboxed call assumes that the first
+  worker was not paused before the start request, that its clock is not slower than the
+  database's ([issue 331](https://github.com/sindredg/agent-runtime/issues/331)), and that Docker does not act
+  on a request late. Otherwise the container can still be running.
 - Text in a tool result, or brought back by a summary inside a user message,
   cannot change the scope, the approval gate or the step log. The goal is not
   protected: a model can follow the text. Fake provider only
@@ -91,7 +98,8 @@ What a retry can still do is under [Tool calls](#tool-calls).
 - The [workspace limit](sandbox.md#workspace-size) is soft and misses some
   writes: one call can still fill the disk of the Docker volumes and Postgres.
 - A command can also write to `/dev/shm` (counted against its memory) and
-  `/dev/mqueue`. Neither outlives the call.
+  `/dev/mqueue`. Neither outlives the call. Core dumps follow the host's `core_pattern`: a pipe
+  pattern sends them to a helper on the host, outside the workspace limit ([issue 402](https://github.com/sindredg/agent-runtime/issues/402)).
 - A tool container whose removal failed, or was cut off when its worker exited,
   stays on the host stopped. One whose `create` was cut off is removed by name; if
   Docker creates it after that, it stays `created`, without running. The sweep

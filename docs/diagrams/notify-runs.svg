@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="740" height="256" viewBox="0 0 740 256" role="img" aria-labelledby="notify-runs-title notify-runs-desc">
-  <title id="notify-runs-title">The three runs of the G12 test</title>
+  <title id="notify-runs-title">The three notification runs</title>
   <desc id="notify-runs-desc">Each run parks 20 jobs. With no kill each question arrives once. With workers killed while the receiver holds a POST for 1.5 s, a killed POST is sent again as a repeat. With the receiver down for 45 s, refusing every POST with a 503, every question arrives after its return.</desc>
   <defs>
     <marker id="notify-runs-arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto">

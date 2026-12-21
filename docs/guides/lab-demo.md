@@ -12,7 +12,7 @@ over. Afterwards Gitea holds the issue exactly once.
 make lab
 ```
 
-The first run pulls Gitea 28.4.0 with Docker. The cases take about a minute.
+The first run pulls Gitea 28.4.0 with Docker. The tests take about two minutes.
 Teardown stops Gitea and restores the default stack. After failed setup it
 stops Gitea and restores the stack only if it finds a running lab worker.
 `make clean` deletes Gitea's data.
@@ -115,6 +115,8 @@ flowchart LR
 - While Gitea is up, nothing in front of it checks `Host`. A local program,
   or a page that reaches loopback, meets Gitea's own login and the public
   repository. A `LAB_GITEA_PASSWORD`, when set, must not be a public value.
+- While `make lab` sets up, local users can see both passwords in the process list
+  ([issue 514](https://github.com/sindredg/agent-runtime/issues/514)).
 - The worker reads the token from `TRACKER_TOKEN`
   ([Settings](settings.md#worker-the-issue-tracker-and-notifications)).
 
@@ -132,4 +134,4 @@ matches that line exactly. It answers "not done" only after a whole, steady list
 - One job per case, on one machine. It is a demonstration, not a rate.
 - A check that runs while the request is still on its way to Gitea.
 - An issue whose marker line a person edited, or wrote below. A rerun then
-  opens a second issue. See [Known limits](../limits.md#tool-calls).
+  opens a second issue. See [the limits of tool calls](../tools/tool-execution.md#tool-calls).

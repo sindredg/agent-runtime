@@ -1,7 +1,8 @@
 # Results
 
-Each tested guarantee has a test with a pass line fixed before the run, and
-a run with the mechanism switched off to show that the test can fail.
+Each tested guarantee has a test with a pass line fixed before the run. Most also have
+a run with the mechanism switched off, to show that the test can fail. Those without one
+include the checks the [sandbox page](sandbox.md) lists.
 
 The table with one line per guarantee is in the [README](../../README.md#results). The evidence is on ten pages:
 
@@ -16,7 +17,7 @@ The table with one line per guarantee is in the [README](../../README.md#results
 - [A `claude_code` job's budget, deadline and cancel](claude-code-limits.md): the model proxy and the container end to end.
 - [A worker that loses its database or its lease](database-cut.md): Postgres paused or stopped, a worker paused past its lease.
 
-Jobs on a real model, named in the README's Real model column; no status rests on them:
+Jobs on a real model. The README's Recorded evidence column does not rest on them:
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
@@ -66,7 +67,7 @@ How a kill run works, and the stack's switches: [Failure switches](../testing/fa
 
 The code these rows measured has changed since. CI runs their suites on each
 pull request that changes more than `docs/` and on each push to `main`, with
-20 kills, not 200.
+20 kills, not 200. CI does not run `runtime verify --all` after its chaos run.
 
 ## The `claude_code` rows
 
@@ -76,6 +77,13 @@ pull request that changes more than `docs/` and on each push to `main`, with
 | [Push and pull request](forge-tools.md) | 3 local runs of its 7 tests, and the same CI run | The local host, and the runner |
 | [Budget, deadline and cancel](claude-code-limits.md) | The same CI run: 21 tests | The runner |
 | The switched-off runs of the three | Each removal once unless its page says more, then restored. Older runs are named on the pages | Local host: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 |
+
+The code these rows measured has changed since. CI repeats the suites on `main`: run
+[50906474591](https://github.com/sindredg/agent-runtime/actions/runs/50906474591) at `35630c0` passed 20 random kills (seed 1026241451),
+10 failpoint builds, 3 stale runs, 21 limits tests and 7 forge tests.
+
+The switched-off runs were not repeated, and the [switched-off list](switched-off.md)
+has no entry for them.
 
 ## Runs with a mechanism switched off
 
@@ -87,7 +95,8 @@ The outcomes on the guarantee pages are from 30 switches at `1f57ee4`, unless
 a line names another commit. Their output is kept on the machine that ran
 them, not in the repository.
 
-Runs at other commits:
+The table has runs at other commits. For later ones see [Switched-off runs](switched-off.md),
+[Database cut](database-cut.md#switched-off) and the three `claude_code` pages above.
 
 | Commit | What ran | Page |
 |---|---|---|
@@ -95,22 +104,24 @@ Runs at other commits:
 | `49b9c6e` | Intent write off, fake provider and Claude API. Entries `intent-write-off-kills` and `intent-write-off-kills-claude`. | [Kill runs](kill-runs.md#with-the-intent-write-switched-off) |
 | `11b6792` | Seven switched-off runs. The pages name their entries. | [Durability](durability.md), [Controls](controls.md) |
 | `5a5bfa6` | Stored signature changed, Claude API: 5 of 5 jobs refused. Entry `thinking-signature-changed`. | [Kill runs](kill-runs.md#with-the-stored-signature-changed) |
-| `30108d4` | The notification's 5 s timing run | [Notification](notify.md#the-first-delivery-comes-within-5-s) |
+| `30108d4` | Entries `notify-loop-off` and `notify-row-off` | [Notification](notify.md#with-the-mechanism-off) |
 
 ## What these results do not show
 
 - Nothing in the run at `e2e5e97` reached a real model provider: the [contract test](../testing/contract-test.md) and the
   real-model pages above did. The one real issue tracker is Gitea in a container, in the lab.
 - 12 lease renewals timed out in 11 s of the chaos run's receiver-down test,
-  which had 10 takeovers ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)). Of 53
-  earlier ones, 26 came at a kill, 18 near another worker's stop and 4 outside
-  a test; 5 are not explained ([issue 542](https://github.com/sindredg/agent-runtime/issues/542)).
+  which had 10 takeovers ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)).
+- Of the 53 renewals that timed out up to `e656fd8`, 26 came at a kill, 18 near another
+  worker's stop and 4 outside a test; 5 are not explained ([issue 542](https://github.com/sindredg/agent-runtime/issues/542)).
+  One more, at `4ed43c0`, has no cause named.
 - The run at `e2e5e97` ran on one host with one clock. A lost network to the
   database is covered by an integration test that cuts its sessions, not by a chaos run.
 
 ## Runs that do not count
 
-- `3b38cdf`: the clock check found a 100 ms step at the start; no test ran.
+- `3b38cdf`, first start: the clock check found a 100 ms step and no test ran.
+  The second start passed.
 - `e993b32`: every suite passed, but entry `refusal-triggers-off` named a test
   id that no longer existed and ran no test ([issue 216](https://github.com/sindredg/agent-runtime/issues/216)).
 - `8c22e4e`: a takeover waited up to 39 ms less than its bound ([issue 49](https://github.com/sindredg/agent-runtime/issues/49)).

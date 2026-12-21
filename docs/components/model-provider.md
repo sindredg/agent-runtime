@@ -27,9 +27,9 @@ before forwarding the answer events to Claude Code.
 | [`make up`](../../docker-compose.yml) | `http://fake-provider:8000/v1/messages` | Local test key. The provider returns scripted responses. |
 | [`make up-claude`](../../compose/docker-compose.claude.yml) | `https://api.anthropic.com/v1/messages` | The worker uses `CLAUDE_API_KEY`. Calls incur charges. |
 
-These commands configure the worker's provider. Claude Code also requires a
+Neither stack runs `claude_code` jobs: they need a
 [worker configured for that job kind](../claude-code/claude-code-jobs.md#a-worker-that-runs-them).
-Inside its container, `ANTHROPIC_BASE_URL` points at the worker's proxy
+Inside the job's container, `ANTHROPIC_BASE_URL` points at the worker's proxy
 and `ANTHROPIC_API_KEY` contains the claim token.
 
 See [Claude API setup](../guides/claude-api.md), [the proxy implementation](../../src/runtime/worker/model_proxy.py)

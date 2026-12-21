@@ -31,7 +31,7 @@ flowchart LR
 | `tests/lab` | `make lab` | A worker stopped in a call to Gitea, and the forge tools on it ([Lab demo](../guides/lab-demo.md)) |
 | `tests/kills` | `make kills` | Killed workers, judged without a reference run ([Kill runs](kill-runs.md)) |
 | `tests/long`, `tests/long_job` | `make long`, `make long-job` | A job longer than its context window, taken over at its summaries ([Long job](long-job.md)), or graded by its outcome ([Long-job grader](long-job-grader.md)) |
-| `tests/notify_timing` | `make notify-timing` | G12's timed run: each parked job's question reaches the fake receiver within 5 s |
+| `tests/notify_timing` | `make notify-timing` | The notification's timed run: each parked job's question reaches the fake receiver within 5 s |
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](../guides/claude-api.md#the-check-of-a-claude_code-job) |
 | `tests/claude_code_kills` | `make up`, then `make claude-code-kills`, or `make claude-code-cut` for the `cut` tests | `claude_code` jobs with workers killed or paused ([Results](../results/claude-code-kills.md)), or the database cut |
@@ -42,8 +42,10 @@ flowchart LR
 - They stop before the first test unless every worker is on the fake provider ([The Claude API](../guides/claude-api.md)).
   The kill runs stop unless every worker is on the provider they were started for.
 - The chaos stack, and the switches that end a worker or slow a fake on purpose: [Failure switches](failure-switches.md).
-- `make chaos`, `make chaos-cut`, `make kills` and `make long` replace the normal stack: run `make up` afterwards. `make lab` puts it back itself.
-- `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each G12 run (20),
+- `make chaos`, `chaos-cut`, `kills`, `kills-claude`, `long`, `long-job` and `long-job-claude` replace the normal stack,
+  and `make switched-off` takes it down: run `make up` afterwards. `make lab` puts it back itself.
+- The suites with `claude_code` workers share one Docker project. Run one at a time.
+- `CHAOS_RUNS` and `CHAOS_SEED` set the number and times of random kills, `CHAOS_NOTIFY_JOBS` the jobs of each notification run (20),
   and `NOTIFY_TIMING_JOBS` those of the timed run (50), whose recorded runs start from the Manual runs workflow.
 - `CLAUDE_CODE_KILLS_RUNS`, `_POINT_RUNS`, `_STALE_RUNS` and `_SEED` set those of `make claude-code-kills` (20, 2, 3).
   A failed build or run keeps its workers' and the fakes' logs in `.claude-code-kills/`; CI uploads them.
@@ -73,9 +75,10 @@ Locally, `make claude-code-kills` runs both groups together.
 
 A test that checks what happened outside a job does not read the job's own step log. It reads:
 
-- The request logs of the fake provider (an answer's four token counts, headers from an allowlist without the key,
-  `x-claude-code-session-id` as `session_id`) and the fake receiver, the fake tracker's or Gitea's issues,
-  and the fake forge's branches and create requests. Both fakes log each sender's address.
+- The fake provider's request log: an answer's four token counts, headers from an allowlist without the key,
+  and `x-claude-code-session-id` as `session_id`.
+- The fake receiver's log, the fake tracker's or Gitea's issues, and the fake forge's branches and create requests.
+  The fake provider and the fake forge log each sender's address.
 - The `crash_worker` tool's log file, and a worker's container log.
 - The records of a stand-in provider or tool, and Docker's list of containers.
 - The Postgres log, and a canary file on the host in the escape suite.
@@ -129,6 +132,6 @@ The names come from `main`'s list, and no job of that start holds a secret.
 | `uv run ruff check .` and `uv run ruff format --check .` | Lint and check formatting |
 | `uv run mypy` | Type check (strict) |
 | `uv run yamllint --strict .` | Lint YAML |
-| `uv run pre-commit run --all-files` | Run every check above, plus JSON syntax, SVG syntax and the limits of the Markdown pages |
+| `uv run pre-commit run --all-files` | Run every check above, plus JSON, SVG and Perl syntax (needs `perl`) and the limits of the Markdown pages |
 | `uv run pre-commit install` | Run the checks above before each commit. It does not run tests. |
 | `uv run alembic upgrade head --sql` | Print the schema's SQL from `migrations/`. Needs `DATABASE_URL` set, not a database. |

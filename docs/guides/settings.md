@@ -2,7 +2,7 @@
 
 Every service reads its settings from environment variables
 (`src/runtime/config.py`). The compose file sets them for the stack, and
-`.env` overrides the stack's defaults. Copy `.env.example` to start.
+`.env` overrides only those drawn below. Copy `.env.example` to start.
 
 ## From `.env` to a service
 
@@ -10,7 +10,7 @@ Every service reads its settings from environment variables
 flowchart LR
     E[.env] --> C[docker-compose.yml]
     C -->|LEASE_SECONDS, HEARTBEAT_SECONDS, TRACKER_URL, NOTIFY_URL| W[worker]
-    C -->|SANDBOX_TIMEOUT_SECONDS, STOP_GRACE_SECONDS| W
+    C -->|SANDBOX_TIMEOUT_SECONDS, STOP_GRACE_SECONDS, DOCKER_GID| W
     C -->|API_PORT, POSTGRES_PORT, FAKE_*_PORT| H[host ports on 127.0.0.1]
     C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
 ```
@@ -29,7 +29,7 @@ flowchart LR
 | `MODEL` | required | Model for jobs that name none. With the fake provider, a scenario name. |
 | `MAX_TOKENS` | 16000 | The most `max_tokens` a model call asks for |
 | `LEASE_SECONDS` | 30 | How long a claim or a renewal holds a job |
-| `HEARTBEAT_SECONDS` | 10 | Time between two renewals. Shorter than the lease. |
+| `HEARTBEAT_SECONDS` | 10 | Time between two renewals. Keep it under half the lease, or one failed renewal costs the job its lease ([issue 553](https://github.com/sindredg/agent-runtime/issues/553)). |
 | `POLL_INTERVAL_SECONDS` | 1 | Wait between two looks for a job when none was found |
 | `STOP_GRACE_SECONDS` | 75 | Time the worker gets after SIGTERM. Also the stack's `stop_grace_period`. |
 | `WORKER_ID` | host name and process id | Stored as `lease_owner` |

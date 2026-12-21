@@ -59,11 +59,11 @@ not the last step. Each step is hashed from the stored hash before it, so a
 changed step is named on its own.
 
 `runtime verify <job id>...` or `runtime verify --all` runs it, straight
-against the database ([ADR 0016](../adr/0016-verify-reads-the-database-not-the-api.md)).
-It prints each mismatch as job, step and reason. Exit status 0: every chain
-holds, 1: a mismatch, 2: a job could not be checked.
+against the database ([ADR 0016](../adr/0016-verify-reads-the-database-not-the-api.md)). It prints each mismatch as
+job, step and reason. Exit status 0: every chain holds, 1: a mismatch, 2: a job could
+not be checked. An error it does not expect ends in a traceback and status 1 too ([issue 576](https://github.com/sindredg/agent-runtime/issues/576)).
 
-Each error is one line. A network error shows its class and its text. An
+Any other error is one line. A network error shows its class and its text. An
 error the database sent shows its class and SQLSTATE, such as
 `InvalidPasswordError (28P01)`, and none of its text. Any other error of
 the driver shows its class, and says its text is not shown.

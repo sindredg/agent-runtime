@@ -43,10 +43,10 @@ What the second worker does depends on where the log ends:
 
 One `UPDATE` in `store/jobs.py` ([ADR 0002](../adr/0002-postgres-as-the-job-queue.md)).
 
-- Its subquery picks the oldest job of a kind the worker runs
-  (`WORKER_KINDS`) that is `queued`, `waiting` with `not_before` before the
-  database clock ([Backoff](backoff.md)), or `running` with
-  `lease_expires_at` before the database clock.
+- Its subquery picks the oldest job of a kind the worker runs (`WORKER_KINDS`)
+  that is `queued`, `waiting` with `not_before` before the database clock
+  ([Backoff](backoff.md)), or `running` with `lease_expires_at` before it. It reads
+  past every older queued job of another kind ([issue 372](https://github.com/sindredg/agent-runtime/issues/372)).
 - `FOR NO KEY UPDATE SKIP LOCKED` lets many workers claim at once.
 - It sets `lease_owner`, sets `lease_expires_at` from the database clock, and
   increments `lease_epoch`.
@@ -113,10 +113,11 @@ both or neither. A job with an `error` step is therefore never `running`.
 
 ![A database error on a write is read by its SQLSTATE: refused for good fails the job once, anything else drops it. A refused end step at the claim passes the job over.](../diagrams/refused-write.svg)
 
-- A write refused for good, such as by a constraint, a limit or an owner's
+- A step or a status change refused for good, such as by a constraint, a limit or an owner's
   trigger, fails the job once. A response whose step was refused is counted.
-- Any other error, an error on a read, and a refused failure drop the job.
-  The next worker takes it over.
+- A renewal that meets a database error is logged and tried again at the next beat.
+- Any other error, an error on a read, and a refused failure drop the job for the next
+  worker. A server error of SQLSTATE class 01 or 02 fails the job ([issue 569](https://github.com/sindredg/agent-runtime/issues/569)).
 - The claim and `fail_overdue` end each job in a savepoint, at most 50 a
   transaction. A job whose step is refused for good stays as it was, logged
   and passed over for a lease length ([ADR 0055](../adr/0055-read-a-refused-write-by-its-sqlstate.md)).
@@ -126,8 +127,7 @@ both or neither. A job with an `error` step is therefore never `running`.
 - A takeover of a job whose `takeovers` is already 5 is not made. The same
   statement marks the job `failed`, and the claim appends an `error` step in
   the same transaction.
-- A job is therefore taken over at most 5 times. The sixth takeover fails
-  it.
+- A job is therefore taken over at most 5 times. The sixth takeover fails it.
 - Claims after a release or an approval are not counted
   ([ADR 0006](../adr/0006-count-takeovers-apart-from-claims.md)).
 
