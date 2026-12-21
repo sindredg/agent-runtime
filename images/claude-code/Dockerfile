@@ -8,12 +8,12 @@
 
 # BuildKit checks each download's sha256 as it fetches it.
 FROM scratch AS cli-amd64
-ADD --checksum=sha256:1c89f2f1e0bee93742cff8de9181fc07c702ce0651f1492bb3b97487d3a84af1 \
-    https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.332.tgz /cli.tgz
+ADD --checksum=sha256:2dd8426ef50205ebc6eb8a25aba040b7cce497760573a0dc6c78e39b036030e2 \
+    https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.354.tgz /cli.tgz
 
 FROM scratch AS cli-arm64
-ADD --checksum=sha256:171a15f1192f411094f606a6602d11617e20d69984733ded2a79e85d9f5cc236 \
-    https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.332.tgz /cli.tgz
+ADD --checksum=sha256:a05948d7384bb7fcf598de8a5796046909203c13671187a6953630f078da8cb5 \
+    https://registry.npmjs.org/@anthropic-ai/claude-code-linux-arm64/-/claude-code-linux-arm64-2.1.354.tgz /cli.tgz
 
 # The target platform's package. `COPY --from` takes no variable, so a stage
 # picks it. DL3006 asks for a tagged image; this names a stage of this file.
@@ -29,8 +29,8 @@ COPY --from=cli /cli.tgz /tmp/cli.tgz
 # matched, checked again before it is unpacked. Another platform has no
 # command line here.
 RUN case "$TARGETARCH" in \
-        amd64) sum=1c89f2f1e0bee93742cff8de9181fc07c702ce0651f1492bb3b97487d3a84af1 ;; \
-        arm64) sum=171a15f1192f411094f606a6602d11617e20d69984733ded2a79e85d9f5cc236 ;; \
+        amd64) sum=2dd8426ef50205ebc6eb8a25aba040b7cce497760573a0dc6c78e39b036030e2 ;; \
+        arm64) sum=a05948d7384bb7fcf598de8a5796046909203c13671187a6953630f078da8cb5 ;; \
         *) echo "no coding agent for $TARGETARCH" >&2; exit 1 ;; \
     esac \
     && echo "$sum  /tmp/cli.tgz" > /tmp/cli.sha256 \

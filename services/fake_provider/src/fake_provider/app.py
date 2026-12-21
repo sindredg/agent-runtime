@@ -68,7 +68,7 @@ LOGGED_USAGE = (
     "cache_creation_input_tokens",
     "cache_read_input_tokens",
 )
-# Request headers the log keeps: those the coding agent's CLI sends (2.1.332),
+# Request headers the log keeps: those the coding agent's CLI sends (2.1.354),
 # less its key. Any other, a credential among them, is left out.
 LOGGED_HEADERS = frozenset(
     {

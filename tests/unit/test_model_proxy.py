@@ -87,7 +87,7 @@ RETRY_WORDS = ("max_tokens", "context length", "prompt is too long")
 
 
 def a_body(**changes: Any) -> dict[str, Any]:
-    """A request shaped as the coding agent's (keys from its 2.1.332 requests)."""
+    """A request shaped as the coding agent's (keys from its 2.1.354 requests)."""
     body: dict[str, Any] = {
         "model": MODEL,
         "max_tokens": 32000,
@@ -1024,7 +1024,7 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
             (b"anthropic-dangerous-direct-browser-access", b"true"),
             (b"x-other", b"1"),
             (b"accept", b"application/json"),
-            (b"user-agent", b"claude-cli/2.1.332"),
+            (b"user-agent", b"claude-cli/2.1.354"),
             (b"x-app", b"cli"),
         )
         await ask(claim, raw(a_body()), headers=headers, query=b"beta=true&other=1")
@@ -1048,7 +1048,7 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert headers["host"] == "upstream.test"
     for name, value in [
         ("accept", "application/json"),
-        ("user-agent", "claude-cli/2.1.332"),
+        ("user-agent", "claude-cli/2.1.354"),
         ("x-app", "cli"),
     ]:
         assert headers[name] == value
