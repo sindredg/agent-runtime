@@ -422,7 +422,7 @@ jobs:
     concurrency:
       group: claude-api
       cancel-in-progress: false
-    timeout-minutes: 100
+    timeout-minutes: 120
     env:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
@@ -541,6 +541,7 @@ jobs:
       # Run the whole route for free before the step with the key.
       - name: Delivery run on the fake provider
         if: inputs.suite == 'claude-code-delivery'
+        timeout-minutes: 15
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)

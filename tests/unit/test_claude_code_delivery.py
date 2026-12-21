@@ -112,6 +112,7 @@ def good() -> r.Record:
     return r.Record(
         format=1,
         errors=[],
+        failed_looks={},
         run=r.Run(
             provider="fake",
             commit="0" * 40,
@@ -133,6 +134,8 @@ def good() -> r.Record:
             jobs=1,
             job_id=str(JOB),
             as_sent=True,
+            created_at=NOW.isoformat(),
+            deadline=NOW.isoformat(),
             job_file_sha256="job",
             sample_sha256="sample",
         ),
@@ -141,12 +144,14 @@ def good() -> r.Record:
             r.Start(seq=5, epoch=2, owner="two", session=str(JOB), resume=True, skills=SKILLS),
         ],
         calls=calls,
-        cost=verdicts.cost(calls),
+        cost=verdicts.cost(calls, stopped=False),
         kill=r.Kill(
             count=1,
             epoch=1,
             answered_seq=3,
             request_seq=4,
+            report_bytes=1,
+            session_bytes=1,
             in_flight=True,
             intents=0,
             limits_kept=True,
@@ -207,11 +212,47 @@ def test_retried_529_needs_no_usage_and_cost_counts_the_unanswered_reservation()
     record = good()
     assert not any(verdicts.judge(record).values())
     assert record["cost"]["reported_usd"] == pytest.approx(108.2 / 1e6)
-    assert record["cost"]["unanswered_usd"] == pytest.approx(620 / 1e6)
+    assert record["cost"]["uncertain_usd"] == pytest.approx(620 / 1e6)
+
+
+# What the proxy stores for a call that no whole answer ended, and what the
+# next claim counts for it. The reservation of `request` is 30 + 50.
+ENDED: dict[str, tuple[dict[str, Any], int, int]] = {
+    "refused": ({"status": 529, "tokens": 0}, 0, 0),
+    "never sent": ({"status": None, "tokens": 0}, 0, 0),
+    "cut before a status": ({"status": None, "cut": True, "tokens": 80}, 80, 620),
+    "cut in its stream": (
+        {"status": 200, "cut": True, "tokens": 80, "usage": {"input_tokens": 9}},
+        80,
+        620,
+    ),
+}
+
+
+@pytest.mark.parametrize("ended", ENDED)
+def test_a_retried_call_passes_and_only_an_uncertain_charge_is_added(ended: str) -> None:
+    payload, tokens, uncertain = ENDED[ended]
+    record = good()
+    before = record["cost"]
+    retried = [
+        *steps()[:3],
+        replace(request(20), seq=20),
+        step(21, StepKind.MODEL_RESPONSE, request=20, **payload),
+        *steps()[3:5],
+        request(6, 2, 90 + tokens),
+        *steps()[6:],
+    ]
+    record["calls"] = watch.calls(retried)
+    record["cost"] = verdicts.cost(record["calls"], stopped=False)
+    record["end"]["tokens_used"] += tokens
+    assert not any(verdicts.judge(record).values())
+    assert record["cost"]["reported_usd"] == before["reported_usd"]
+    added = record["cost"]["uncertain_usd"] - before["uncertain_usd"]
+    assert added == pytest.approx(uncertain / 1e6)
 
 
 def test_missing_sections_fail_all_nine_lines() -> None:
-    lines = verdicts.judge(r.Record(format=1, run=good()["run"], errors=[]))
+    lines = verdicts.judge(r.Record(format=1, run=good()["run"], errors=[], failed_looks={}))
     assert len(lines) == 9 and all(lines.values())
 
 
@@ -241,7 +282,6 @@ CASES: dict[str, dict[str, Any]] = {
         "end.tokens_used": 21,
         "end.token_budget": 19,
         "end.exit_code": 1,
-        "calls.0.cut": True,
         "calls.0.usage": {},
     },
     "skills": {"starts.1.skills": {}, "skills.used": []},
@@ -293,16 +333,16 @@ def test_each_bad_field_fails_its_own_line(line: str) -> None:
 
 def test_kill_needs_every_condition() -> None:
     running, pending = job(), steps()[:4]
-    assert watch.can_kill(running, pending, True, b"x")
-    assert not watch.can_kill(replace(running, status=JobStatus.QUEUED), pending, True, b"x")
-    assert not watch.can_kill(replace(running, lease_epoch=2), pending, True, b"x")
-    assert not watch.can_kill(running, pending, False, b"x")
-    assert not watch.can_kill(running, pending, True, b"")
-    assert not watch.can_kill(running, pending[:-1], True, b"x")
+    assert watch.can_kill(running, pending, 1, b"x")
+    assert not watch.can_kill(replace(running, status=JobStatus.QUEUED), pending, 1, b"x")
+    assert not watch.can_kill(replace(running, lease_epoch=2), pending, 1, b"x")
+    assert not watch.can_kill(running, pending, 0, b"x")
+    assert not watch.can_kill(running, pending, 1, b"")
+    assert not watch.can_kill(running, pending[:-1], 1, b"x")
     intent = step(0, StepKind.TOOL_INTENT)
-    assert not watch.can_kill(running, [intent, *pending], True, b"x")
+    assert not watch.can_kill(running, [intent, *pending], 1, b"x")
     answer = step(5, StepKind.MODEL_RESPONSE, request=4)
-    assert not watch.can_kill(running, [*pending, answer], True, b"x")
+    assert not watch.can_kill(running, [*pending, answer], 1, b"x")
 
 
 def session(*blocks: dict[str, Any]) -> dict[str, bytes]:
@@ -320,7 +360,7 @@ def session(*blocks: dict[str, Any]) -> dict[str, bytes]:
     }
 
 
-def use(name: str, **args: str) -> dict[str, Any]:
+def use(name: str, **args: Any) -> dict[str, Any]:
     return {"type": "tool_use", "name": name, "id": "call", "input": args}
 
 
@@ -339,10 +379,14 @@ def test_session_needs_a_standalone_command_and_its_success_between_edit_and_pus
         assert not watch.activity(session(test, {**passed, "is_error": True}, push))[0]["passed"]
     for command in ("perl test.pl | cat", "echo perl test.pl", "cd a && cd b && perl test.pl"):
         assert not watch.activity(session(use("Bash", command=command), passed, push))[0]["runs"]
+    background = use("Bash", command="perl test.pl", run_in_background=True)
+    assert not watch.activity(session(background, passed, push))[0]["runs"]
 
 
-@pytest.mark.parametrize("row", ["none", "matching", "different"])
-def test_lost_answer_never_reposts(row: str, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("row", ["none", "matching", "different", "late"])
+def test_lost_answer_never_reposts(
+    row: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     run = watch.Run(Workers("database", {}, ""), "fake")
     data = settings.JOB_FILE.read_bytes()
     spec = json.loads(data)
@@ -367,8 +411,8 @@ def test_lost_answer_never_reposts(row: str, monkeypatch: pytest.MonkeyPatch) ->
             job(),
             spec=spec,
             token_budget=budget,
-            created_at=now,
-            deadline=now + timedelta(seconds=seconds),
+            created_at=now - timedelta(seconds=1),  # the database's clock may be behind
+            deadline=now + timedelta(seconds=seconds + 60 * (row == "late")),
         )
         return httpx2.Response(200, json=JobView.model_validate(found).model_dump(mode="json"))
 
@@ -385,8 +429,37 @@ def test_lost_answer_never_reposts(row: str, monkeypatch: pytest.MonkeyPatch) ->
     assert paths.count(("POST", "/jobs")) == 1
     assert len(servers) == paths.count(("GET", "/jobs")) == (2 if row == "none" else 1)
     assert run.record["submission"]["as_sent"] == (row == "matching")
-    assert watched.await_count == int(row == "matching")
+    # A job that is there is watched to its end, as sent or not.
+    assert watched.await_count == int(row != "none")
     assert not run.record["errors"]
+    last = "submissions 0" if row == "none" else "submissions 1"
+    assert capsys.readouterr().out.splitlines() == ["submitting", last]
+
+
+def test_a_failed_read_or_comparison_does_not_end_the_watch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run = watch.Run(Workers("database", {}, ""), "fake")
+    run.record["submission"] = good()["submission"]
+    sent = Mock()
+    first = JobView.model_validate(job()).model_dump(mode="json")
+    answers = [httpx2.ConnectError(MARKER), {"jobs": [{"id": str(JOB)}]}, first]
+    get = AsyncMock(
+        side_effect=[
+            each
+            if isinstance(each, Exception)
+            else Mock(raise_for_status=lambda e=each: Mock(json=lambda: e))
+            for each in answers
+        ]
+    )
+    watched = AsyncMock()
+    monkeypatch.setattr(run, "watch", watched)
+    monkeypatch.setattr(settings, "POLL_SECONDS", 0)
+    monkeypatch.setattr(watch, "as_sent", Mock(side_effect=KeyError(MARKER)))
+    assert asyncio.run(run.find(Api(Mock(get=get), Mock()), sent, NOW, time.monotonic() + 5))
+    watched.assert_awaited_once()
+    assert run.record["failed_looks"] == {"ConnectError": 1}
+    assert run.record["errors"] == [("compare", "KeyError")]
 
 
 async def inline(fn: Callable[..., Any], *args: Any) -> Any:
@@ -405,12 +478,28 @@ def test_look_error_then_cost_stop_still_watches_to_final(monkeypatch: pytest.Mo
     monkeypatch.setattr(watch, "containers_left", lambda _: 0)
     api = Api(Mock(post=AsyncMock(return_value=Mock())), Mock())
     asyncio.run(run.watch(api, JobView.model_validate(job()), time.monotonic() + 5))
-    assert run.record["errors"] == [("look", "ValueError")]
+    assert run.record["failed_looks"] == {"ValueError": 1}
+    assert not run.record["errors"]
     assert run.record["end"]["status"] == "cancelled"
     assert run.record["cost"]["stopped"]
     assert read.await_count == 3
     assert isinstance(api.client.post, AsyncMock)
     api.client.post.assert_awaited_once_with(f"/jobs/{JOB}/cancel")
+
+
+def test_an_answer_the_rules_cannot_read_does_not_hide_the_end(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(watch, "to_thread", inline)
+    run = watch.Run(Workers("database", {}, ""), "fake")
+    final = replace(job(), status=JobStatus.SUCCEEDED)
+    monkeypatch.setattr(watch, "read", AsyncMock(return_value=(final, steps())))
+    monkeypatch.setattr(watch, "calls", Mock(side_effect=KeyError(MARKER)))
+    monkeypatch.setattr(settings, "GONE_SECONDS", 0)
+    monkeypatch.setattr(watch, "containers_left", lambda _: 0)
+    asyncio.run(run.watch(Api(Mock(), Mock()), JobView.model_validate(job()), time.monotonic() + 5))
+    assert run.record["end"]["status"] == "succeeded"
+    assert run.record["failed_looks"] == {"KeyError": 1}
 
 
 def test_output_omits_written_text_even_if_sealing_fails(
@@ -441,7 +530,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
     order = []
 
     def seal(raw: Path, certificate: Path, out: Path) -> None:
-        if (raw.parent / "record.json").is_file() and len(list(raw.iterdir())) == 3:
+        if (raw.parent / "record.json").is_file() and len(list(raw.iterdir())) == 4:
             order.append("seal")
         raise ValueError(MARKER)
 
@@ -481,7 +570,7 @@ def test_kill_rechecks_owner_once_and_reads_again(monkeypatch: pytest.MonkeyPatc
     after = [*run.steps, step(5, StepKind.MODEL_RESPONSE, request=4)]
     read = AsyncMock(side_effect=[(changed, run.steps), (job(), run.steps), (job(), after)])
     monkeypatch.setattr(watch, "read", read)
-    snapshot = Mock(return_value=(True, b"x"))
+    snapshot = Mock(return_value=(7, b"x"))
     monkeypatch.setattr(watch, "snapshot", snapshot)
     asyncio.run(run.observe(api, first, job()))
     assert not workers.kill_one.called
@@ -490,7 +579,12 @@ def test_kill_rechecks_owner_once_and_reads_again(monkeypatch: pytest.MonkeyPatc
     snapshot.assert_called_with("reader", JOB, str(JOB))
     assert not run.record["kill"]["in_flight"]
     assert run.record["kill"]["answered_seq"] == 3
+    assert (run.record["kill"]["report_bytes"], run.record["kill"]["session_bytes"]) == (7, 1)
     assert read.await_count == 3
+    assert not run.record["errors"]
+    for _ in range(2):  # Another owner within one claim is an error, noted once.
+        asyncio.run(run.observe(api, first, changed))
+    assert run.record["errors"] == [("owner", "Changed")]
 
 
 def test_preflight_refuses_each_failed_question_and_an_extra_holder(

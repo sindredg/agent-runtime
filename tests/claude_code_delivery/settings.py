@@ -33,8 +33,9 @@ WORKERS = 2
 # From the submission to the last look at the job. Past the job's deadline it
 # leaves time for a takeover and the runtime's own end.
 WAIT_SECONDS = 3_900
-# Between two looks at the job while the kill is still to come.
+# Between two looks at the job, before the kill and after it.
 POLL_SECONDS = 0.2
+SLOW_POLL_SECONDS = 1.0
 # The job's containers are gone this long after its end.
 GONE_SECONDS = 5
 

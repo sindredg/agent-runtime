@@ -35,6 +35,8 @@ class Submission(TypedDict):
     jobs: int  # jobs in the run's own new database
     job_id: str | None
     as_sent: bool  # kind, spec and both limits, read back, equal job.json
+    created_at: str | None  # both as the API answered them
+    deadline: str | None
     job_file_sha256: str
     sample_sha256: str
 
@@ -57,11 +59,12 @@ class Call(TypedDict):  # one `model_request` step and its answer
     max_tokens_asked: int
     reserved: int
     tokens_used: int
-    status: int | None  # None: no answer was stored
+    answered: bool  # something was stored for it: an answer, a refusal or a cut
+    status: int | None  # None: no answer, or it ended before its status
     stop_reason: str | None
     error_type: str | None
-    tokens: int  # 0 without an answer
-    cut: bool
+    tokens: int  # as stored: 0 for a refusal, the full reservation for a cut answer
+    cut: bool  # it broke off, so what the provider counted is not known
     usage: dict[str, int]  # the four counts, or empty
     tools: list[str]  # the tools the answer calls, by name
 
@@ -71,6 +74,8 @@ class Kill(TypedDict):
     epoch: int
     answered_seq: int  # the answer whose tools had run
     request_seq: int  # the later request that carries their results
+    report_bytes: int  # `report.pl` and the session file when the condition held
+    session_bytes: int
     in_flight: bool  # that request had no stored answer after the kill
     intents: int  # `tool_intent` steps of the killed epoch, read after the kill
     limits_kept: bool  # budget and deadline equal those of the submission
@@ -160,8 +165,9 @@ class Key(TypedDict):
 
 
 class Cost(TypedDict):
-    reported_usd: float  # the stored usage at USD_PER_MILLION
-    unanswered_usd: float  # requests without an answer, each at its full reservation
+    usd_per_million: dict[str, float]
+    reported_usd: float  # the stored usage of whole answers
+    uncertain_usd: float  # calls without an answer or with a cut one, at their full reservation
     stopped: bool  # the run cancelled the job at COST_STOP_USD
 
 
@@ -184,3 +190,5 @@ class Record(TypedDict):
     cost: NotRequired[Cost]
     # Where the run failed, if it did: a fixed label and an exception's type name.
     errors: list[tuple[str, str]]
+    # Single looks that raised, by the exception's type name. Another look followed.
+    failed_looks: dict[str, int]

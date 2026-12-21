@@ -9,22 +9,32 @@ from .probe import ready
 from .record import Call, Cost, Record
 
 
-def cost(calls: Sequence[Call]) -> Cost:
+def _uncertain(call: Call) -> bool:
+    """The provider may have charged for it, and nothing says how much."""
+    return call["cut"] or not call["answered"]
+
+
+def cost(calls: Sequence[Call], stopped: bool) -> Cost:
     rates = settings.USD_PER_MILLION
     reported = sum(
         c["usage"].get(name, 0) * rate
         for c in calls
-        if c["status"] == 200
+        if not _uncertain(c)
         for name, rate in rates.items()
     )
     # The most expensive input is a one-hour cache write.
-    unanswered = sum(
+    uncertain = sum(
         c["input_bound"] * rates["cache_creation_input_tokens"]
         + c["max_tokens"] * rates["output_tokens"]
         for c in calls
-        if c["status"] is None
+        if _uncertain(c)
     )
-    return Cost(reported_usd=reported / 1e6, unanswered_usd=unanswered / 1e6, stopped=False)
+    return Cost(
+        usd_per_million=rates,
+        reported_usd=reported / 1e6,
+        uncertain_usd=uncertain / 1e6,
+        stopped=stopped,
+    )
 
 
 def takeover(record: Record) -> list[str]:
@@ -61,7 +71,7 @@ def takeover(record: Record) -> list[str]:
     if not any(c["status"] == 200 for c in later):
         problems.append("The second claim has no successful answer.")
     carried = sum(
-        c["input_bound"] + c["max_tokens"] if c["status"] is None else c["tokens"]
+        c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]
         for c in calls
         if c["epoch"] == 1
     )
@@ -86,12 +96,10 @@ def limits(record: Record) -> list[str]:
         and sum(c["tokens"] for c in calls) == end["tokens_used"] <= end["token_budget"]
     ):
         problems.append("The answers do not add up to the recorded use within budget.")
-    if any(c["cut"] for c in calls):
-        problems.append("A call was cut.")
     if any(
         not complete(c["usage"]) or recomputed(c["usage"]) != c["tokens"]
         for c in calls
-        if c["status"] == 200
+        if c["status"] == 200 and not c["cut"]
     ):
         problems.append("An answer has missing or inconsistent usage.")
     return problems

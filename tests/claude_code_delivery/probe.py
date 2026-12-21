@@ -15,23 +15,30 @@ import json, sys
 from os import environ as env
 import httpx2
 
+def ask(method, url, **more):
+    try:
+        return client.request(method, url, **more)
+    except httpx2.HTTPError as error:
+        return httpx2.Response(599, text=type(error).__name__)
+
 bot, model, betas = sys.argv[1:]
 with httpx2.Client(timeout=15, trust_env=False) as client:
     forge = env["FORGE_URL"] + "/api/v1"
     auth = {"Authorization": "token " + env["FORGE_TOKEN"]}
-    user = client.get(forge + "/user", headers=auth)
-    base = client.get(forge + "/repos/" + env["FORGE_REPO"] + "/branches/main", headers=auth)
+    user = ask("GET", forge + "/user", headers=auth)
+    base = ask("GET", forge + "/repos/" + env["FORGE_REPO"] + "/branches/main", headers=auth)
     api = env["ANTHROPIC_BASE_URL"] + "/v1"
     headers = {"x-api-key": env["ANTHROPIC_API_KEY"], "anthropic-version": "2023-06-01"}
-    page = client.get(api + "/models/" + model, headers=headers)
+    page = ask("GET", api + "/models/" + model, headers=headers)
     messages = [
         {"role": "user", "content": "Hello"},
         {"role": "system", "content": [], "output_config": {"effort": "medium"}},
     ]
-    count = client.post(api + "/messages/count_tokens",
-                        headers={**headers, "anthropic-beta": betas},
-                        json={"model": model, "messages": messages})
+    count = ask("POST", api + "/messages/count_tokens",
+                headers={**headers, "anthropic-beta": betas},
+                json={"model": model, "messages": messages})
     print(json.dumps({
+        "refusals": [r.text[:2000] for r in (user, base, page, count) if r.status_code != 200],
         "user": user.status_code,
         "bot": user.status_code == 200 and user.json()["login"] == bot,
         "base": base.json()["commit"]["id"] if base.status_code == 200 else None,
@@ -58,7 +65,8 @@ def holders(workers: Workers) -> int:
     return len(names)
 
 
-def check(workers: Workers, repository: Forge) -> Preflight:
+def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight:
+    """Ask in each worker. `refusals` gets the texts of refused answers, for the sealed files."""
     names = workers.names()
     containers = json.loads(docker_cli("inspect", *names))
     expected = {
@@ -94,6 +102,7 @@ def check(workers: Workers, repository: Forge) -> Preflight:
                     ",".join(sorted(FORWARDED_BETAS)),
                 )
             )
+            refusals += data["refusals"]
             result["forge_user"].append(data["user"])
             result["forge_base"].append(data["base"] == repository.base_sha)
             result["model"].append(data["page"])

@@ -239,6 +239,12 @@ def test_an_extra_effect_is_visible(
     assert record["issues"] == int(change == "issue")
     assert (record["main_sha"] != record["base_sha"]) == (change == "main")
     assert (delivery is None) == (change == "branch")
+    # What was not expected leaves the runner too.
+    work = tmp_path / "work"
+    heads = git(work, "bundle", "list-heads", "delivery.bundle").decode()
+    assert f"refs/heads/{BRANCH}\n" in heads
+    assert ("refs/heads/extra\n" in heads) == (change == "branch")
+    assert (work / "pull-request.md").read_text().count("# Report\n") == record["pulls"]
 
 
 @pytest.mark.parametrize("change", ["middle", "unknown"])
@@ -262,12 +268,12 @@ def test_short_ids_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
         read_local(tmp_path, monkeypatch, "short")
 
 
-def test_a_different_mirror_tip_stops_the_bundle(
+def test_a_different_mirror_tip_is_refused_after_the_bundle(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     with pytest.raises(ValueError, match="mirror and Gitea disagree"):
         read_local(tmp_path, monkeypatch, "mismatch")
-    assert not (tmp_path / "work" / "delivery.bundle").exists()
+    assert (tmp_path / "work" / "delivery.bundle").is_file()
 
 
 @pytest.mark.parametrize("mode", ["100755", "120000", "160000", "changed"])

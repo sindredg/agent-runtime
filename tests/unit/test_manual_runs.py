@@ -589,17 +589,22 @@ def test_delivery_has_one_keyed_step_after_the_free_run() -> None:
     assert "build" not in step and "make up" not in step
 
 
+def minutes(text: str) -> int:
+    return int(text.split("timeout-minutes: ")[1].splitlines()[0])
+
+
 def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     submission = JobSubmission.model_validate_json(delivery.JOB_FILE.read_bytes())
     assert submission.kind == "claude_code"
     assert submission.model == delivery.MODEL
     assert submission.timeout_seconds is not None
     job = claude_job()
-    step = step_text(job, PAID_DELIVERY)
-    step_minutes = int(step.split("timeout-minutes: ")[1].splitlines()[0])
-    job_minutes = int(job.split("    steps:")[0].split("timeout-minutes: ")[1].splitlines()[0])
-    assert (step_minutes, job_minutes) == (75, 100)
-    assert submission.timeout_seconds < delivery.WAIT_SECONDS < step_minutes * 60 < job_minutes * 60
+    paid = minutes(step_text(job, PAID_DELIVERY))
+    assert submission.timeout_seconds < delivery.WAIT_SECONDS < paid * 60
+    # A slow free run cannot take the paid step's time: 25 minutes are left for the set-up.
+    free = minutes(step_text(job, FREE_DELIVERY))
+    assert (free, paid, minutes(job.split("    steps:")[0])) == (15, 75, 120)
+    assert free + paid + 25 <= 120
 
 
 CHECK = "claude-code-check-claude"

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import subprocess
+import time
 from dataclasses import asdict
 from pathlib import Path
 from uuid import uuid4
@@ -31,7 +32,11 @@ def run_job(run: Run) -> None:
         timeout=10,
     ).stdout.strip()
     record["run"]["image"] = docker_cli("image", "inspect", "--format", "{{.Id}}", IMAGE).strip()
-    record["preflight"] = probe.check(run.workers, run.repository)
+    for pause in (10, 30, 0):  # A busy provider can refuse a free question too.
+        record["preflight"] = probe.check(run.workers, run.repository, run.refusals)
+        if probe.ready(record["preflight"]):
+            break
+        time.sleep(pause)
     if probe.ready(record["preflight"]):
         record["key"]["holders_before"] = probe.holders(run.workers)
         if record["key"]["holders_before"] == settings.WORKERS:
@@ -46,6 +51,8 @@ def save(run: Run, work: Path) -> None:
     with attempt(run.record, "session files"):
         for index, data in enumerate(run.sessions.values()):
             (raw / f"session-{index}.jsonl").write_bytes(data)
+    with attempt(run.record, "refusals"):
+        (raw / "refusals.json").write_text(json.dumps(run.refusals))
     with attempt(run.record, "worker logs"):
         (raw / "workers.json").write_text(json.dumps(run.workers.log()))
 

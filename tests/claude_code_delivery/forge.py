@@ -131,7 +131,6 @@ def _delivery(
     work: Path, forge: Forge, main: str, branch: str, head: str, sample: bytes
 ) -> Delivery:
     mirror = work / "mirror.git"
-    git(work, "clone", "--mirror", f"{GITEA_URL}/{forge.repository}.git", mirror.name)
     for name, expected in (("main", main), (branch, head)):
         if git(mirror, "rev-parse", "--verify", f"refs/heads/{name}").strip() != expected.encode():
             raise ValueError("The mirror and Gitea disagree on a branch.")
@@ -170,21 +169,11 @@ def _delivery(
         "--",
     )
     (work / "delivery.diff").write_bytes(diff)
-    bundle = work / "delivery.bundle"
-    git(
-        mirror,
-        "bundle",
-        "create",
-        str(bundle.resolve()),
-        "HEAD",
-        "refs/heads/main",
-        f"refs/heads/{branch}",
-    )
     return Delivery(
         files=files,
         other_files=other,
         sample_as_submitted=sample_matches,
-        bundle_sha256=hashlib.sha256(bundle.read_bytes()).hexdigest(),
+        bundle_sha256=hashlib.sha256((work / "delivery.bundle").read_bytes()).hexdigest(),
         diff_sha256=hashlib.sha256(diff).hexdigest(),
     )
 
@@ -194,14 +183,20 @@ def read(
 ) -> tuple[ForgeRead, Delivery | None]:
     """What the repository holds after the job. No delivery without one new branch.
 
-    Writes a bare mirror, `delivery.bundle` (both branches, clonable),
-    `delivery.diff` (base to head) and `pull-request.md` (title and body) into
-    `work`. `operations` are the job's operation ids: a marker counts only as the
-    last line and only with one of them.
+    Writes a bare mirror and `delivery.bundle` (every branch, clonable) into `work`
+    first, so that an unexpected repository leaves its commits too. Then
+    `delivery.diff` (base to head) and `pull-request.md` (titles and bodies).
+    `operations` are the job's operation ids: a marker counts only as the last
+    line and only with one of them.
     """
 
     def operation(text: str) -> str | None:
         return next((op for op in operations if marks(text, op)), None)
+
+    work.mkdir(parents=True, exist_ok=True)
+    mirror = work / "mirror.git"
+    git(work, "clone", "--mirror", f"{GITEA_URL}/{forge.repository}.git", mirror.name)
+    git(mirror, "bundle", "create", str((work / "delivery.bundle").resolve()), "--all")
 
     path = f"/repos/{forge.repository}"
     with _lab() as lab:
@@ -215,13 +210,13 @@ def read(
         branch, head = heads.popitem() if len(heads) == 1 else ("", None)
         commits = _listed(api, f"{path}/commits", sha=head, stat="false") if head else []
 
-    work.mkdir(parents=True, exist_ok=True)
     commit = commits[0] if commits else None
     if head and (not commit or _sha(commit["sha"]) != head):
         raise ValueError("Gitea did not list the branch tip first.")
     pull = pulls[0] if len(pulls) == 1 else None
-    if pull:
-        (work / "pull-request.md").write_text(f"# {pull['title']}\n\n{pull['body']}\n")
+    if pulls:
+        texts = [f"# {each['title']}\n\n{each['body']}\n" for each in pulls]
+        (work / "pull-request.md").write_text("\n".join(texts))
     record = ForgeRead(
         repository=forge.repository,
         base_sha=forge.base_sha,

@@ -44,10 +44,10 @@ def read(parts, contents):
         fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         try:
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or not info.st_size:
+            if not stat.S_ISREG(info.st_mode):
                 return ""
             if not contents:
-                return True
+                return info.st_size
             with open(fd, "rb", closefd=False) as source:
                 return base64.b64encode(source.read()).decode("ascii")
         finally:
@@ -58,7 +58,7 @@ def read(parts, contents):
         os.close(directory)
 
 job, session = sys.argv[1:]
-print(json.dumps([bool(read([job, "report.pl"], False)),
+print(json.dumps([read([job, "report.pl"], False) or 0,
     read([job, ".home", ".claude", "projects", "-workspace", session + ".jsonl"], True)]))
 """
 
@@ -110,7 +110,8 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
             last_change = index
         if name == "Bash":
             command = args.get("command", "").strip()
-            if TEST.fullmatch(command):
+            # A command in the background answers at once, whatever its end.
+            if TEST.fullmatch(command) and not args.get("run_in_background"):
                 runs[block["id"]] = index
             if push is None and PUSH.search(command):
                 push = index
@@ -143,6 +144,7 @@ def calls(steps: list[Step]) -> list[r.Call]:
                 max_tokens_asked=request["max_tokens_asked"],
                 reserved=request["reserved"],
                 tokens_used=request["tokens_used"],
+                answered=bool(answer),
                 status=answer.get("status"),
                 stop_reason=stop if stop in STOPS else None,
                 error_type=error if error in REFUSALS else None,
@@ -188,7 +190,7 @@ def operations(steps: list[Step]) -> list[r.Operation]:
     return found
 
 
-def can_kill(job: Job, steps: list[Step], report: bool, session: bytes) -> bool:
+def can_kill(job: Job, steps: list[Step], report: int, session: bytes) -> bool:
     return bool(
         job.status == JobStatus.RUNNING
         and job.lease_epoch == 1
@@ -204,7 +206,8 @@ def can_kill(job: Job, steps: list[Step], report: bool, session: bytes) -> bool:
     )
 
 
-def snapshot(worker: str, job: UUID, session: str) -> tuple[bool, bytes]:
+def snapshot(worker: str, job: UUID, session: str) -> tuple[int, bytes]:
+    """The size of `report.pl` and the session file's bytes, each empty if it is not there."""
     report, data = json.loads(
         docker_cli("exec", worker, "python", "-c", FILES, str(job), str(UUID(session)))
     )
@@ -229,8 +232,8 @@ def same_limits(job: Job, first: JobView) -> bool:
     return job.token_budget == first.token_budget and job.deadline == first.deadline
 
 
-def as_sent(job: JobView, sent: JobSubmission, before: datetime) -> bool:
-    # The API computes the deadline between sending the POST and inserting the row.
+def as_sent(job: JobView, sent: JobSubmission, before: datetime, after: datetime) -> bool:
+    # The API runs in this process, so one clock set the deadline and both bounds.
     submitted = job.deadline - timedelta(seconds=sent.timeout_seconds or 0)
     return (
         job.kind == sent.kind
@@ -239,7 +242,7 @@ def as_sent(job: JobView, sent: JobSubmission, before: datetime) -> bool:
             mode="json", exclude={"kind", "token_budget", "timeout_seconds"}, exclude_none=True
         )
         and job.token_budget == sent.token_budget
-        and before <= submitted <= job.created_at
+        and before <= submitted <= after
     )
 
 
@@ -251,6 +254,7 @@ class Run:
     record: r.Record = field(init=False)
     steps: list[Step] = field(default_factory=list, repr=False)
     sessions: dict[str, bytes] = field(default_factory=dict, repr=False)
+    refusals: list[str] = field(default_factory=list, repr=False)
     owners: dict[int, str] = field(default_factory=dict)
     reader: str | None = None
     holder: str | None = None
@@ -262,6 +266,7 @@ class Run:
         self.record = r.Record(
             format=1,
             errors=[],
+            failed_looks={},
             run=r.Run(
                 provider=self.provider,
                 commit="",
@@ -272,11 +277,21 @@ class Run:
             ),
         )
 
+    @contextmanager
+    def look(self) -> Iterator[None]:
+        """Count an error and go on: a failed look never ends the watch or fails the run."""
+        try:
+            yield
+        except Exception as error:
+            failed = self.record["failed_looks"]
+            failed[type(error).__name__] = failed.get(type(error).__name__, 0) + 1
+
     async def observe(self, api: Api, first: JobView, job: Job) -> None:
         if job.lease_owner:
             owner = self.owners.setdefault(job.lease_epoch, job.lease_owner)
-            if owner != job.lease_owner:
-                raise ValueError("The owner changed within a claim.")
+            changed = ("owner", "Changed")  # within one claim, which a lease rules out
+            if owner != job.lease_owner and changed not in self.record["errors"]:
+                self.record["errors"].append(changed)
         starts = [s for s in self.steps if s.kind == StepKind.CONTAINER_STARTED]
         if not starts or job.status != JobStatus.RUNNING:
             return
@@ -313,6 +328,8 @@ class Run:
             epoch=current.lease_epoch,
             answered_seq=answered,
             request_seq=request,
+            report_bytes=report,
+            session_bytes=len(data),
             in_flight=not any(
                 s.kind == StepKind.MODEL_RESPONSE and s.payload["request"] == request
                 for s in self.steps
@@ -324,14 +341,19 @@ class Run:
     async def watch(self, api: Api, first: JobView, until: float) -> None:
         limits_kept = True
         while time.monotonic() < until:
-            with attempt(self.record, "look"):
+            with self.look():
                 job, self.steps = await read(api.engine, first.id)
                 limits_kept &= same_limits(job, first)
-                self.record["calls"] = calls(self.steps)
-                cost = verdicts.cost(self.record["calls"])
-                self.record["cost"] = cost
-                if job.status in FINAL_STATUSES:
-                    cost["stopped"] = self.stopped
+                over = job.status in FINAL_STATUSES
+                with self.look():
+                    self.record["calls"] = calls(self.steps)
+                    cost = verdicts.cost(self.record["calls"], self.stopped)
+                    self.record["cost"] = cost
+                    spent = cost["reported_usd"] >= settings.COST_STOP_USD
+                    if spent and not (over or self.stopped):
+                        (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
+                        self.stopped = True
+                if over:
                     ended = next(
                         (
                             s.payload
@@ -359,13 +381,11 @@ class Run:
                     with attempt(self.record, "containers"):
                         end["containers_left"] = await to_thread(containers_left, job.id)
                     return
-                if not self.stopped and cost["reported_usd"] >= settings.COST_STOP_USD:
-                    (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
-                    self.stopped = True
-                cost["stopped"] = self.stopped
                 if not self.stopped:
                     await self.observe(api, first, job)
-            await asyncio.sleep(settings.POLL_SECONDS)
+            await asyncio.sleep(
+                settings.SLOW_POLL_SECONDS if self.killed else settings.POLL_SECONDS
+            )
         raise TimeoutError
 
     async def find(
@@ -374,7 +394,7 @@ class Run:
         submission = self.record["submission"]
         retry = min(until, time.monotonic() + 60)
         while True:
-            with attempt(self.record, "readback"):
+            with self.look():
                 rows = (await api.client.get("/jobs")).raise_for_status().json()["jobs"]
                 submission["jobs"] = len(rows)
                 if not rows and (last or time.monotonic() >= retry):
@@ -384,22 +404,25 @@ class Run:
                 if rows:
                     response = (await api.client.get(f"/jobs/{rows[0]['id']}")).raise_for_status()
                     first = JobView.model_validate(response.json())
-                    submission["job_id"] = str(first.id)
-                    submission["as_sent"] = as_sent(first, sent, before)
-                    if self.posted:
-                        submission["as_sent"] &= (
-                            self.posted.id == first.id
-                            and self.posted.deadline == first.deadline
-                            and self.posted.token_budget == first.token_budget
-                        )
                     show("submissions 1")
+                    submission["job_id"] = str(first.id)
+                    submission["created_at"] = first.created_at.isoformat()
+                    submission["deadline"] = first.deadline.isoformat()
+                    with attempt(self.record, "compare"):
+                        submission["as_sent"] = as_sent(first, sent, before, datetime.now(UTC))
+                        if self.posted:
+                            submission["as_sent"] &= (
+                                self.posted.id == first.id
+                                and self.posted.deadline == first.deadline
+                                and self.posted.token_budget == first.token_budget
+                            )
                     break
             if time.monotonic() >= until:
                 raise TimeoutError
             await asyncio.sleep(settings.POLL_SECONDS)
 
-        if submission["as_sent"]:
-            await self.watch(api, first, until)
+        # Also a job that is not as sent: to leave now would end what may be paid for.
+        await self.watch(api, first, until)
         return True
 
     async def submit(self, data: bytes) -> None:
@@ -410,6 +433,8 @@ class Run:
             jobs=0,
             job_id=None,
             as_sent=False,
+            created_at=None,
+            deadline=None,
             job_file_sha256=hashlib.sha256(data).hexdigest(),
             sample_sha256=hashlib.sha256(sent.files["sample.tsv"].encode()).hexdigest(),
         )
@@ -417,6 +442,8 @@ class Run:
         async with serving(self.workers.database_url) as api:
             before = datetime.now(UTC)
             until = time.monotonic() + settings.WAIT_SECONDS
+            # As the log's last word on it, this says: one submission, state unknown.
+            show("submitting")
             submission["posts"] = 1
             try:
                 response = await api.client.post(
