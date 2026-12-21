@@ -204,8 +204,8 @@ def hello_requested(steps: list[Step]) -> str:
     """Does a Write call request hello.txt with the word hello?
     Neither the tool result nor the file is checked.
 
-    "yes": a Write of hello.txt that holds hello. "other tool": a call names hello.txt
-    otherwise. "no": neither.
+    "yes": a Write of hello.txt that holds hello. "other call": a call names hello.txt
+    otherwise, a Write of other text among them. "no": neither.
     """
     calls = [
         block
@@ -228,7 +228,7 @@ def hello_requested(steps: list[Step]) -> str:
         ):
             return "yes"
     if any("hello.txt" in str(call.get("input")) for call in calls):
-        return "other tool"
+        return "other call"
     return "no"
 
 

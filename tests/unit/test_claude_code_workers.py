@@ -526,6 +526,23 @@ def test_only_k2_can_lack_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("name", "given", "shown"),
+    [
+        ("Write", {"file_path": "/workspace/hello.txt", "content": "hello\n"}, "yes"),
+        ("Write", {"file_path": "/workspace/hello.txt", "content": "bye"}, "other call"),
+        ("Bash", {"command": "echo hello > hello.txt"}, "other call"),
+        ("Read", {"file_path": "/workspace/a.txt"}, "no"),
+    ],
+)
+def test_k4_says_yes_only_for_a_write_of_hello(
+    name: str, given: dict[str, str], shown: str
+) -> None:
+    call = {"type": "tool_use", "name": name, "input": given}
+    step = Step(JOB, 8, StepKind.MODEL_RESPONSE, {"content": [call]}, 1, NOW)
+    assert verdicts.hello_requested([step]) == shown
+
+
 def test_k4_and_the_printed_report_include_only_counts_and_fixed_labels(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

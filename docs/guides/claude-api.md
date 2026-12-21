@@ -41,8 +41,8 @@ worker gets it.
 - K2 compares each answer's input, including cache writes and reads, with its request's `input_bound`.
   Usage must match the step counts and sum to `tokens_used` within 300,000 tokens, with no cut.
   The fake's total must agree and include cache usage. Only the API allows missing cache coverage.
-- K3 checks the 600 s deadline (5 s extra for a job reaching it), then removal of the container
-  and guard within 5 s of the job's end.
+- K3 checks the 600 s deadline (5 s extra for a job reaching it). It must see the container and
+  its guard, then see both gone within 5 s of the first look that finds the job ended.
 - K4 reports observations. A requested Write of `hello.txt` does not prove the file was written.
 
 The [token budget](../claude-code/model-proxy.md#the-budget) depends on unverified assumptions about how the provider
@@ -55,9 +55,10 @@ and `/var/run/docker.sock`. Export `CLAUDE_API_KEY` for this check. It skips
 environment files. Build `CLAUDE_CODE_TEST_IMAGE` first and leave
 `CLAUDE_CODE_WORKER_IMAGE` unset.
 
-The keyed recipe removes the test project after pytest exits. If the whole
-session dies, the test worker can run on with the key in its environment, and
-`make down` and `make clean` leave it. Remove it before another check:
+The keyed recipe tries to remove the test project after pytest exits. If it
+prints `Coding test cleanup failed`, or the whole session dies, the test worker
+can stay with the key in its environment. `make down` and `make clean` leave
+it. Run this once Docker answers, and before another check:
 
 ```sh
 uv run --frozen --no-env-file python tests/claude_code_project.py cleanup
