@@ -29,7 +29,7 @@ on:
           switched-off-rehearsal (an entry of the Claude API on the fake provider),
           switched-off-all (every entry of the fake provider, whatever provider is picked),
           long-job (the long-job harness), claude-code (one job on claude-haiku-5-5 or
-          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-5).
+          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-6).
           Both coding suites run on the Claude API from main only
         type: choice
         options:
@@ -127,7 +127,12 @@ on:
       model:
         description: The Claude model (ignored on the fake provider)
         type: choice
-        options: [claude-haiku-5-5, claude-sonnet-5-5, claude-opus-5-5, claude-fable-5-2]
+        options:
+          - claude-haiku-5-5
+          - claude-sonnet-5-5
+          - claude-sonnet-5-6
+          - claude-opus-5-5
+          - claude-fable-5-2
       long_job:
         description: >-
           For suite long-job on the Claude API: counts (short jobs, a report and no
@@ -464,8 +469,8 @@ jobs:
         if: inputs.suite == 'claude-code-delivery'
         run: |
           case "$MODEL" in
-            claude-sonnet-5-5) ;;
-            *) echo "The delivery run takes claude-sonnet-5-5 only." >&2; exit 1;;
+            claude-sonnet-5-6) ;;
+            *) echo "The delivery run takes claude-sonnet-5-6 only." >&2; exit 1;;
           esac
           case "$GITHUB_RUN_ATTEMPT" in
             1) ;;

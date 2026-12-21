@@ -24,7 +24,7 @@ RECORDS = REPO_ROOT / ".claude-code-delivery"
 
 PROVIDERS = ("fake", "claude")
 # Both runs submit it. The fake provider has a scenario of this name.
-MODEL = "claude-sonnet-5-5"
+MODEL = "claude-sonnet-5-6"
 # As in compose.delivery.yml.
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10

@@ -750,12 +750,14 @@ def test_free_delivery_needs_the_stack_and_runs_the_count_test_and_cleanup(tmp_p
 
 
 @pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
-@pytest.mark.parametrize("target", [CHECK, DELIVERY])
+@pytest.mark.parametrize(
+    ("target", "model"), [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL)]
+)
 def test_the_keyed_recipe_also_cleans_up_after_failure(
-    tmp_path: Path, target: str, test_exit: str, cleanup_exit: int
+    tmp_path: Path, target: str, model: str, test_exit: str, cleanup_exit: int
 ) -> None:
     code, called, _ = coding_recipe(
-        tmp_path, delivery.MODEL, target=target, test_exit=test_exit, cleanup_exit=cleanup_exit
+        tmp_path, model, target=target, test_exit=test_exit, cleanup_exit=cleanup_exit
     )
     assert code != 0
     assert called == [GUARD, "uv pytest -v -s provider=claude key=yes", CLEANUP]

@@ -317,7 +317,7 @@ claude-code-delivery: up
 # The stack and coding image must be ready before the key reaches this step.
 claude-code-delivery-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
-	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-sonnet-5-5) ;; *) echo "Name the model: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-5" >&2; exit 1;; esac
+	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-sonnet-5-6) ;; *) echo "Name the model: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6" >&2; exit 1;; esac
 	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
 	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
 	exit "$$status"
