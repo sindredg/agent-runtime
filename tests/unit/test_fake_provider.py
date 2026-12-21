@@ -280,6 +280,8 @@ def test_a_messages_output_config_passes_with_its_feature_name(name: str, apart:
     [
         {**USER, "output_config": {"effort": "low"}},
         {**EFFORT_MESSAGE, "output_config": {}},
+        {**EFFORT_MESSAGE, "output_config": {"effort": None}},
+        {**EFFORT_MESSAGE, "output_config": None},
         {**EFFORT_MESSAGE, "output_config": "low"},
         {**EFFORT_MESSAGE, "output_config": {"effort": "most"}},
         {**EFFORT_MESSAGE, "output_config": {"effort": "low", "format": {}}},
@@ -292,6 +294,21 @@ def test_a_messages_output_config_holds_an_effort_on_a_system_message(
     answer = client().post("/v1/messages", headers=EFFORT_BETA, json=request(messages=messages))
     assert error_of(answer) == (400, "invalid_request_error")
     assert f"messages.{len(messages) - 1}.output_config: " in answer.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "system", "output_config": {"effort": "low"}},
+        {"role": "system", "content": "Go on.", "output_config": {"effort": "max"}},
+        {"role": "system", "content": "Go on.", "output_config": {}},
+        {"role": "system", "content": "Go on.", "output_config": {"effort": None}},
+        {"role": "system", "content": "Go on.", "output_config": None},
+    ],
+)
+def test_a_system_message_holds_an_effort_or_content(message: dict[str, Any]) -> None:
+    body = request(messages=[USER, message])
+    assert client().post("/v1/messages", headers=EFFORT_BETA, json=body).status_code == 200
 
 
 def test_unknown_model_is_404() -> None:

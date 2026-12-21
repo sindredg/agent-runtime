@@ -45,9 +45,9 @@ A header value outside printable ASCII or tab is a counted 400. The proxy forwar
 `anthropic-version`, `x-app`, `x-claude-code-session-id` and `x-stainless-*`. It sets `x-api-key`,
 `content-type` and `accept-encoding`. Only `beta=true` passes from the query.
 
-For `anthropic-beta`, only known names pass, in order. An empty result omits the header. A claim logs once
-that it dropped a name, never which. CI compares the list with a session's first calls from the pinned CLI, under
-two model names. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
+For `anthropic-beta`, only known names of the last such field pass, in order. An empty result omits the header.
+Once per claim, the proxy logs that it dropped a name from that field, never which. CI compares the list with a
+session's first calls from the pinned CLI, under two model names. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
 
 ## The server
 

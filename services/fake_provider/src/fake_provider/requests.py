@@ -34,7 +34,8 @@ def _invalid(message: str) -> RequestError:
 
 def _blocks(message: dict[str, Any]) -> list[dict[str, Any]]:
     """A message's content as blocks. A plain string is one text block."""
-    content = message.get("content")
+    # A message with an `output_config` may leave it out: `_check_effort` says when.
+    content = message.get("content", [] if "output_config" in message else None)
     if isinstance(content, str):
         return [{"type": "text", "text": content}]
     if isinstance(content, list) and all(isinstance(block, dict) for block in content):
@@ -50,16 +51,22 @@ def _text_id(block: dict[str, Any], key: str) -> str:
 
 
 def _check_effort(position: int, message: dict[str, Any], named: bool) -> None:
-    """A message's own `output_config`: an effort, on a system message, with its feature named."""
+    """A message's own `output_config`: a known effort, on a system message, its feature named.
+
+    Without an effort the message needs content. Null counts as left out.
+    """
     if not named or message["role"] != "system":
         raise _invalid(f"messages.{position}.output_config: Extra inputs are not permitted")
     config = message["output_config"]
-    if (
-        not isinstance(config, dict)
-        or list(config) != ["effort"]
-        or config["effort"] not in EFFORTS
-    ):
-        raise _invalid(f"messages.{position}.output_config: holds one known effort only")
+    if config is None:
+        config = {}
+    if not isinstance(config, dict) or set(config) - {"effort"}:
+        raise _invalid(f"messages.{position}.output_config: holds an effort only")
+    effort = config.get("effort")
+    if effort is None and not message.get("content"):
+        raise _invalid(f"messages.{position}.output_config: no effort, and no content")
+    if effort not in (None, *EFFORTS):
+        raise _invalid(f"messages.{position}.output_config: not a known effort")
 
 
 def _check_system(position: int, message: dict[str, Any]) -> None:
@@ -69,10 +76,10 @@ def _check_system(position: int, message: dict[str, Any]) -> None:
 
 
 def check_features(messages: list[dict[str, Any]], betas: list[str]) -> None:
-    """Refuse a message's `output_config` as the API documents it.
+    """Refuse a message's `output_config` by the rules in the API's guide and its SDK.
 
-    `betas` are the values of each `anthropic-beta` header. A proxy that drops
-    the feature's name fails here as it would there.
+    `betas` are the values of each `anthropic-beta` header. A message that holds
+    one is refused when none of them names the feature.
     """
     named = not MESSAGE_EFFORT.isdisjoint(
         name.strip(" ") for value in betas for name in value.split(",")
