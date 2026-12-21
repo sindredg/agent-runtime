@@ -1,0 +1,387 @@
+"""Read a local delivery through a stand-in for Gitea. Check what can leave the run."""
+
+import base64
+import hashlib
+import io
+import json
+import secrets
+import subprocess
+import tarfile
+from collections.abc import Callable
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import httpx2
+import pytest
+
+from claude_code_delivery import export, forge
+from claude_code_delivery.forge import Forge, git
+from claude_code_delivery.record import Delivery, ForgeRead
+from lab.conftest import ADMIN, BOT
+from runtime.tools.trackers import marked
+
+BRANCH = "app/report-abc123"
+SAMPLE = b"one\ttwo\r\n"
+REPO = f"{ADMIN}/delivery"
+
+
+def lab_double(
+    monkeypatch: pytest.MonkeyPatch, respond: Callable[[httpx2.Request], httpx2.Response]
+) -> list[str]:
+    events: list[str] = []
+
+    def lab() -> SimpleNamespace:
+        return SimpleNamespace(
+            api=nullcontext(),
+            gitea=httpx2.Client(
+                base_url="http://gitea.test", transport=httpx2.MockTransport(respond)
+            ),
+            gitea_up=lambda: events.append("up"),
+            user=lambda name, password, admin: events.append(f"{name} admin={admin}"),
+        )
+
+    monkeypatch.setattr(forge, "Lab", lab)
+    return events
+
+
+def test_new_repository_has_one_base_file_and_a_writer(monkeypatch: pytest.MonkeyPatch) -> None:
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path.removeprefix(f"/repos/{REPO}")
+        events.append(f"{request.method} {path}")
+        if path == "/branches/main":
+            return httpx2.Response(200, json={"commit": {"id": "a" * 40}})
+        data = json.loads(request.content)
+        if path == "/user/repos":
+            if events.count("POST /user/repos") == 2:
+                return httpx2.Response(409)
+            assert data == {"name": "delivery", "private": False, "default_branch": "main"}
+        elif path == "/contents":
+            assert data["new_branch"] == "main"
+            assert [file["path"] for file in data["files"]] == ["BASE"]
+        elif path == f"/collaborators/{BOT}":
+            assert data == {"permission": "write"}
+        else:
+            assert data["scopes"] == ["write:repository", "read:user"]
+            return httpx2.Response(201, json={"sha1": secrets.token_hex(20)})
+        return httpx2.Response(201)
+
+    events = lab_double(monkeypatch, respond)
+    forge.start()
+    repo = forge.set_up("delivery")
+    assert events == [
+        "up",
+        f"{ADMIN} admin=True",
+        f"{BOT} admin=False",
+        "POST /user/repos",
+        "POST /contents",
+        f"PUT /collaborators/{BOT}",
+        f"POST /users/{BOT}/tokens",
+        "GET /branches/main",
+    ]
+    assert repo.base_sha == "a" * 40
+    labels = set(repo.settings())
+    assert labels == {"DELIVERY_FORGE_URL", "DELIVERY_FORGE_REPO", "DELIVERY_FORGE_TOKEN"}
+    destination = repo.settings()["DELIVERY_FORGE_REPO"]
+    url = repo.settings()["DELIVERY_FORGE_URL"]
+    assert destination == REPO and url == "http://gitea:3000"
+    with pytest.raises(httpx2.HTTPStatusError):
+        forge.set_up("delivery")
+
+
+def commit(repo: Path, message: str) -> str:
+    git(
+        repo,
+        "-c",
+        "user.email=bot@lab.invalid",
+        "-c",
+        f"user.name={BOT}",
+        "commit",
+        "--allow-empty",
+        "-m",
+        message,
+    )
+    return git(repo, "rev-parse", "HEAD").decode().strip()
+
+
+def read_local(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str = ""
+) -> tuple[ForgeRead, Delivery | None]:
+    repo = tmp_path / f"{REPO}.git"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-b", "main")
+    (repo / "BASE").write_text("Base\n")
+    git(repo, "add", "BASE")
+    base = commit(repo, "Initial commit")
+    git(repo, "switch", "-c", BRANCH)
+    parent = commit(repo, "Extra") if change == "commit" else base
+    for name in ("README.md", "test.pl", "report.pl", "extra\nfile"):
+        (repo / name).write_text("file\n")
+    (repo / "sample.tsv").write_bytes(SAMPLE)
+    git(repo, "add", ".")
+    if change == "100755":
+        git(repo, "update-index", "--chmod=+x", "sample.tsv")
+    elif change in ("120000", "160000"):
+        oid = base if change == "160000" else git(repo, "rev-parse", ":sample.tsv").decode().strip()
+        git(repo, "update-index", "--cacheinfo", f"{change},{oid},sample.tsv")
+    message = marked("Report", "push")
+    head = commit(repo, message)
+    if change == "main":
+        git(repo, "switch", "main")
+    main = commit(repo, "Moved") if change == "main" else base
+    user = {"login": BOT}
+    pull = {
+        "title": "Report",
+        "body": marked("Tested", "open") + ("\nmore" if change == "middle" else ""),
+        "user": user,
+        "state": "open",
+        "number": 1,
+        "base": {"ref": "main"},
+        "head": {"sha": head},
+    }
+    rows: dict[str, list[dict[str, Any]]] = {
+        "branches": [
+            {"name": "main", "commit": {"id": main}},
+            {"name": BRANCH, "commit": {"id": head}},
+        ],
+        "tags": [],
+        "issues": [],
+        "pulls": [pull],
+        "commits": [
+            {
+                "sha": head,
+                "parents": [{"sha": parent}],
+                "author": user,
+                "commit": {"message": message},
+            },
+            {"sha": base},
+        ],
+    }
+    if change == "mismatch":
+        rows["branches"][0]["commit"]["id"] = head
+    elif change == "branch":
+        git(repo, "branch", "extra", "main")
+        rows["branches"].append({"name": "extra", "commit": {"id": main}})
+    elif change == "commit":
+        rows["commits"].insert(1, {"sha": parent})
+    elif change == "tag":
+        git(repo, "tag", "extra")
+        rows["tags"].append({"name": "extra"})
+    elif change == "issue":
+        rows["issues"].append({"state": "closed"})
+    elif change == "pull":
+        rows["pulls"].append({**pull, "state": "closed", "number": 2})
+    elif change == "short":
+        rows["pulls"][0]["head"]["sha"] = head[:10]
+    elif change == "different":
+        rows["pulls"][0]["head"]["sha"] = head[:10] + "0" * 30
+        rows["pulls"][0]["user"] = {"login": ADMIN}
+        rows["commits"][0]["author"] = {"login": ADMIN}
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        endpoint = request.url.path.removeprefix(f"/repos/{REPO}/")
+        params = request.url.params
+        if endpoint in ("issues", "pulls"):
+            assert params["state"] == "all"
+        if endpoint == "issues":
+            assert params["type"] == "issues"
+        if endpoint == "commits":
+            assert params["sha"] == head
+        # Even a short page need not be the last.
+        start = int(params["page"]) - 1
+        return httpx2.Response(200, json=rows[endpoint][start : start + 1])
+
+    lab_double(monkeypatch, respond)
+    monkeypatch.setattr(forge, "GITEA_URL", tmp_path.as_uri())
+    operations = ["push"] if change == "unknown" else ["push", "open"]
+    sample = b"different" if change == "changed" else SAMPLE
+    return forge.read(
+        Forge(REPO, base, secrets.token_hex(20)), operations, sample, tmp_path / "work"
+    )
+
+
+def test_bundle_clones_both_tips_and_records_the_committed_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, delivery = read_local(tmp_path, monkeypatch)
+    assert record["parents"] == [record["base_sha"]] == [record["main_sha"]]
+    assert record["branch_fits"] and record["author_is_bot"]
+    assert record["pull_open"] and record["pull_into_main"] and record["pull_by_bot"]
+    assert record["pull_number"] == 1
+    assert record["pull_head_sha"] == record["head_sha"]
+    assert (record["commit_operation"], record["pull_operation"]) == ("push", "open")
+    assert delivery is not None and delivery["sample_as_submitted"]
+    assert delivery["other_files"] == 1
+    files = {file["path"]: file for file in delivery["files"]}
+    assert set(files) == {"README.md", "report.pl", "sample.tsv", "test.pl"}
+    assert files["sample.tsv"]["sha256"] == hashlib.sha256(SAMPLE).hexdigest()
+    work = tmp_path / "work"
+    assert (work / "pull-request.md").stat().st_size > 0
+    for name in ("bundle", "diff"):
+        data = (work / f"delivery.{name}").read_bytes()
+        digest = delivery["bundle_sha256"] if name == "bundle" else delivery["diff_sha256"]
+        assert hashlib.sha256(data).hexdigest() == digest
+    git(work, "clone", "--bare", "delivery.bundle", "copy.git")
+    for branch, sha in (("main", record["main_sha"]), (BRANCH, record["head_sha"])):
+        assert git(work / "copy.git", "rev-parse", branch).decode().strip() == sha
+
+
+@pytest.mark.parametrize("change", ["branch", "commit", "tag", "pull", "issue", "main"])
+def test_an_extra_effect_is_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    record, delivery = read_local(tmp_path, monkeypatch, change)
+    assert record["branches"] == 2 + (change == "branch")
+    assert record["commits"] == (0 if change == "branch" else 2 + (change == "commit"))
+    assert record["tags"] == int(change == "tag")
+    assert record["pulls"] == 1 + (change == "pull")
+    assert record["issues"] == int(change == "issue")
+    assert (record["main_sha"] != record["base_sha"]) == (change == "main")
+    assert (delivery is None) == (change == "branch")
+
+
+@pytest.mark.parametrize("change", ["middle", "unknown"])
+def test_only_a_known_final_marker_counts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    record, _ = read_local(tmp_path, monkeypatch, change)
+    assert record["pull_operation"] is None
+
+
+def test_wrong_author_poster_and_head_are_visible(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record, _ = read_local(tmp_path, monkeypatch, "different")
+    assert not record["author_is_bot"] and not record["pull_by_bot"]
+    assert record["pull_head_sha"] != record["head_sha"]
+
+
+def test_short_ids_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="full commit id"):
+        read_local(tmp_path, monkeypatch, "short")
+
+
+def test_a_different_mirror_tip_stops_the_bundle(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(ValueError, match="mirror and Gitea disagree"):
+        read_local(tmp_path, monkeypatch, "mismatch")
+    assert not (tmp_path / "work" / "delivery.bundle").exists()
+
+
+@pytest.mark.parametrize("mode", ["100755", "120000", "160000", "changed"])
+def test_sample_mode_and_content_are_read_separately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    _, delivery = read_local(tmp_path, monkeypatch, mode)
+    assert delivery is not None
+    sample = next(file for file in delivery["files"] if file["path"] == "sample.tsv")
+    assert sample["mode"] == ("100644" if mode == "changed" else mode)
+    assert delivery["sample_as_submitted"] == (mode in ("100755", "120000"))
+
+
+@pytest.mark.parametrize("where", ["blob", "path", "message"])
+def test_packed_git_objects_are_scanned(tmp_path: Path, where: str) -> None:
+    secret = secrets.token_hex(20)
+    source = tmp_path / "source"
+    source.mkdir()
+    git(source, "init", "-b", "main")
+    path = source / (secret if where == "path" else "file")
+    path.write_text(secret if where == "blob" else "data")
+    git(source, "add", ".")
+    commit(source, secret if where == "message" else "message")
+    work = tmp_path / "work"
+    work.mkdir()
+    git(work, "clone", "--mirror", source.as_uri(), "mirror.git")
+    count = export.hits(work, [secret])
+    assert count > 0
+
+
+@pytest.mark.parametrize("offset", [0, 1, 2])
+def test_base64_inside_a_longer_value(tmp_path: Path, offset: int) -> None:
+    secret = secrets.token_urlsafe(32)
+    data = b"x" * offset + secret.encode() + b"tail"
+    (tmp_path / "log").write_bytes(base64.b64encode(data))
+    count = export.hits(tmp_path, [secret])
+    assert count == 1
+
+
+def test_a_hit_keeps_only_the_record_and_all_hashes(tmp_path: Path) -> None:
+    secret = secrets.token_hex(20)
+    work, checked = tmp_path / "work", tmp_path / "checked"
+    work.mkdir()
+    (work / secret).write_text("ordinary")
+    names = ["record.json", "delivery.bundle", "sealed.cms"]
+    for name in names:
+        (work / name).write_bytes(b"data")
+    count = export.publish(work, checked, names, [secret])
+    assert count == 1
+    assert {path.name for path in checked.iterdir()} == {"record.json", "SHA256SUMS"}
+    assert export.printed(checked) == [f"{hashlib.sha256(b'data').hexdigest()}  {n}" for n in names]
+
+
+@pytest.mark.parametrize("size", [150_000, 150_001])
+def test_clean_export_and_log_limit(tmp_path: Path, size: int) -> None:
+    work, checked = tmp_path / "work", tmp_path / "checked"
+    work.mkdir()
+    (work / "raw").write_text("private")
+    (work / "delivery.bundle").write_bytes(bytes(size))
+    names = ["delivery.bundle", "missing"]
+    count = export.publish(work, checked, names, [secrets.token_hex(20)])
+    assert count == 0
+    assert {path.name for path in checked.iterdir()} == {"delivery.bundle", "SHA256SUMS"}
+    checksum, payload = export.printed(checked)
+    assert checksum == f"{hashlib.sha256(bytes(size)).hexdigest()}  delivery.bundle"
+    if size == 150_000:
+        assert len(payload) == 200_000
+        assert base64.b64decode(payload) == bytes(size)
+    else:
+        assert payload == "delivery.bundle 150001 bytes"
+
+
+def test_a_hit_in_the_record_never_reaches_the_log(tmp_path: Path) -> None:
+    secret = secrets.token_hex(20)
+    work, checked = tmp_path / "work", tmp_path / "checked"
+    work.mkdir()
+    (work / "record.json").write_text(secret)
+    with pytest.raises(ValueError, match="failed the scan"):
+        export.publish(work, checked, ["record.json"], [secret])
+    assert not checked.exists()
+
+
+def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
+    def openssl(*args: str) -> bytes:
+        return subprocess.run(  # noqa: S603 - test files only
+            ["openssl", *args],  # noqa: S607
+            cwd=tmp_path,
+            capture_output=True,
+            check=True,
+            timeout=30,
+        ).stdout
+
+    openssl(
+        "req",
+        "-new",
+        "-x509",
+        "-newkey",
+        "rsa:2048",
+        "-nodes",
+        "-subj",
+        "/CN=test",
+        "-keyout",
+        "test.key",
+        "-out",
+        "test.crt",
+    )
+    raw = tmp_path / "raw"
+    raw.mkdir()
+    data = bytes(range(256))
+    (raw / "session").write_bytes(data)
+    export.seal(raw, tmp_path / "test.crt", tmp_path / "raw.cms")
+    cms = ("-inform", "DER", "-in", "raw.cms")
+    assert b"aes-256-cbc" in openssl("cms", "-cmsout", "-print", *cms)
+    plain = openssl("cms", "-decrypt", *cms, "-inkey", "test.key", "-recip", "test.crt")
+    with tarfile.open(fileobj=io.BytesIO(plain)) as archive:
+        member = archive.extractfile("raw/session")
+        assert member is not None and member.read() == data
