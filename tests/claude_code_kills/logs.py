@@ -25,8 +25,7 @@ def save(workers: Workers, fake_forge_url: str, name: str) -> Path:
     """Write every test worker's log, an exited one's too, and both fakes' request logs."""
     directory = ROOT / name
     directory.mkdir(parents=True, exist_ok=True)
-    listed = workers.compose("ps", "--all", "--format", "{{.Names}}", "worker").split()
-    for worker in sorted(listed):
+    for worker in workers.names(include_exited=True):
         logged = subprocess.run(  # noqa: S603 - fixed command, a name from compose
             ["docker", "logs", "--timestamps", worker],  # noqa: S607
             stdout=subprocess.PIPE,

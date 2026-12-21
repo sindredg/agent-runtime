@@ -290,7 +290,7 @@ def test_a_failure_keeps_the_logs_says_where_and_still_fails(
 def test_a_failed_compose_command_says_what_compose_wrote_to_stderr(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    stderr = "container agent-runtime-claude-code-worker-worker-2 is unhealthy\n"
+    stderr = "container agent-runtime-claude-code-worker-coding-worker-2 is unhealthy\n"
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         return subprocess.CompletedProcess(args, 1, stdout="", stderr=stderr)
@@ -300,8 +300,8 @@ def test_a_failed_compose_command_says_what_compose_wrote_to_stderr(
     with pytest.raises(claude_code_workers.ComposeFailed) as failed:
         workers.up(2)
     assert str(failed.value) == (
-        "docker compose up --detach --wait --scale worker=2 exited 1:\n"
-        "container agent-runtime-claude-code-worker-worker-2 is unhealthy"
+        "docker compose up --detach --wait --scale coding-worker=2 exited 1:\n"
+        "container agent-runtime-claude-code-worker-coding-worker-2 is unhealthy"
     )
 
 
@@ -366,7 +366,7 @@ def test_a_kill_returns_only_once_each_killed_worker_has_stopped(
     monkeypatch.setattr(claude_code_workers.Workers, "compose", compose)
     workers = claude_code_workers.Workers("postgresql://x", {}, "http://fake")
     workers.kill()
-    assert composed[-1] == ("kill", "worker")
+    assert composed[-1] == ("kill", "coding-worker")
     running = ("inspect", "--format", "{{.State.Running}}")
     assert docker.calls == [(*running, "worker-1")] * 4 + [(*running, "worker-2")] * 4
 

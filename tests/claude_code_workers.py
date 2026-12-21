@@ -48,6 +48,7 @@ from runtime.store.steps import Step, StepKind, read_steps
 
 COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
 PROJECT = "agent-runtime-claude-code-worker"
+SERVICE = "coding-worker"
 FAKE_PROVIDER = "http://fake-provider:8000"
 # The poller's interval, and how long it goes on past the event.
 POLL = 0.2
@@ -116,20 +117,24 @@ class Workers:
         return done.stdout
 
     def up(self, count: int = 1) -> None:
-        self.compose("up", "--detach", "--wait", "--scale", f"worker={count}")
-        for name in self.names():
+        self.compose("up", "--detach", "--wait", "--scale", f"{SERVICE}={count}")
+        names = self.names()
+        assert len(names) == len(set(names)) == count, f"expected {count} distinct test workers"
+        for name in names:
             # Only this variable: on the Claude API the environment holds the key.
             url = docker_cli("exec", name, "printenv", "ANTHROPIC_BASE_URL").strip()
-            assert url == self.provider_url, f"{name} calls {url}"
+            if url != self.provider_url:
+                raise AssertionError("test worker uses the wrong provider")
 
-    def names(self) -> list[str]:
-        return sorted(self.compose("ps", "--format", "{{.Names}}", "worker").split())
+    def names(self, *, include_exited: bool = False) -> list[str]:
+        flags = ["--all"] if include_exited else []
+        return sorted(self.compose("ps", *flags, "--format", "{{.Names}}", SERVICE).split())
 
     def kill(self) -> None:
         """SIGKILL every worker and wait until none runs: `kill` returns before a container
         has exited, and an `up` that sees it running and then exited fails."""
         names = self.names()
-        self.compose("kill", "worker")
+        self.compose("kill", SERVICE)
         self.until_stopped(names)
 
     def kill_one(self, name: str) -> None:
@@ -189,8 +194,9 @@ class Workers:
         """Every JSON line the workers logged, in the order of each worker."""
         lines = []
         # Also a worker that exited: its log holds its part of the job.
-        listed = self.compose("ps", "--all", "--format", "{{.Names}}", "worker").split()
-        for name in sorted(listed):
+        listed = self.names(include_exited=True)
+        assert listed, "no test worker listed for logs"
+        for name in listed:
             # The worker logs to stderr.
             logged = subprocess.run(  # noqa: S603 - fixed command, a name from compose
                 ["docker", "logs", name],  # noqa: S607

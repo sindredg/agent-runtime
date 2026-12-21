@@ -6,7 +6,7 @@
 name: agent-runtime-claude-code-worker
 
 services:
-  worker:
+  coding-worker:
     extends:
       file: ../../docker-compose.yml
       service: worker

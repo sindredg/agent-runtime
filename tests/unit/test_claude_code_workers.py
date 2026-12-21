@@ -97,6 +97,62 @@ def test_up_checks_every_worker_against_the_expected_provider(
     assert asked == [("exec", "worker-1", "printenv", "ANTHROPIC_BASE_URL")]
 
 
+def test_the_test_overlays_only_extend_the_distinct_service() -> None:
+    import yaml  # type: ignore[import-untyped]  # Installed with yamllint.
+
+    tests = COMPOSE_FILE.parents[1]
+    files = [
+        COMPOSE_FILE,
+        COMPOSE_FILE.with_name("compose.claude-code-failpoint.yml"),
+        tests / "claude_code_keyed/compose.claude.yml",
+        tests / "claude_code_kills/compose.default-lease.yml",
+        tests / "claude_code_kills/compose.keep-older.yml",
+    ]
+    # Compose merges services by name. An old name would add a second service.
+    for path in files:
+        root = yaml.compose(path.read_text(), Loader=yaml.SafeLoader)
+        (services,) = (value for key, value in root.value if key.value == "services")
+        assert [key.value for key, _ in services.value] == ["coding-worker"], path
+    assert "      service: worker\n" in COMPOSE_FILE.read_text()
+
+
+@pytest.mark.parametrize("listed", ["", "a", "a b c", "a a"])
+def test_up_requires_exactly_the_requested_workers(
+    monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    monkeypatch.setattr(Workers, "compose", lambda *_: listed)
+    monkeypatch.setattr(claude_code_workers, "docker_cli", lambda *_: FAKE_PROVIDER)
+    with pytest.raises(AssertionError, match="expected 2"):
+        a_worker().up(2)
+
+
+def test_up_checks_the_second_worker_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[tuple[str, ...]] = []
+
+    def compose(_: Workers, *args: str) -> str:
+        commands.append(args)
+        return "one two"
+
+    def docker_cli(_cmd: str, name: str, *_: str) -> str:
+        return FAKE_PROVIDER if name == "one" else KEY
+
+    monkeypatch.setattr(Workers, "compose", compose)
+    monkeypatch.setattr(claude_code_workers, "docker_cli", docker_cli)
+    with pytest.raises(AssertionError, match="wrong provider") as failed:
+        a_worker().up(2)
+    assert KEY not in str(failed.value)
+    assert commands == [
+        ("up", "--detach", "--wait", "--scale", "coding-worker=2"),
+        ("ps", "--format", "{{.Names}}", "coding-worker"),
+    ]
+
+
+def test_log_requires_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Workers, "compose", lambda *_: "")
+    with pytest.raises(AssertionError, match="no test worker listed"):
+        a_worker().log()
+
+
 def test_submit_puts_the_prompt_and_the_model_in_the_spec(monkeypatch: pytest.MonkeyPatch) -> None:
     made: list[dict[str, Any]] = []
 
@@ -411,7 +467,7 @@ def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.Monke
     monkeypatch.setattr(Workers, "compose", compose)
     monkeypatch.setattr(subprocess, "run", run)
     assert a_worker().log() == [{"message": "worker-1"}, {"message": "worker-2"}]
-    assert listed == [("ps", "--all", "--format", "{{.Names}}", "worker")]
+    assert listed == [("ps", "--all", "--format", "{{.Names}}", "coding-worker")]
 
 
 def report_run(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], bound: int) -> Checked:

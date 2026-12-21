@@ -2,7 +2,7 @@
 # tests/claude_code_kills/test_cut.py: the default lease and heartbeat, so a
 # cut of the database is measured as a normal stack would see it.
 services:
-  worker:
+  coding-worker:
     environment:
       LEASE_SECONDS: "30"
       HEARTBEAT_SECONDS: "10"
