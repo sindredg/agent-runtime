@@ -11,6 +11,7 @@ runtime's tracker code, and from the workers' own logs.
 import base64
 import os
 import secrets
+import subprocess
 import time
 from collections.abc import Iterator
 from datetime import UTC, datetime
@@ -238,8 +239,24 @@ def lab(request: pytest.FixtureRequest) -> Iterator[Lab]:
                 # Gitea stops, with its data kept for a restart (docs/guides/lab-demo.md).
                 docker(*COMPOSE, "stop", "gitea")
             finally:
-                if ready:
-                    # The stack of `make up`: one worker, on the fake tracker. A
-                    # setup that failed started Gitea only, so nothing is replaced.
+                if ready or lab_workers_running():
+                    # A failed setup may have inherited an earlier session's workers.
                     docker("docker", "compose", "up", "--detach", "--wait", "--no-build")
         print("\nGitea is stopped. docs/guides/lab-demo.md says how to start it again.", flush=True)
+
+
+def lab_workers_running() -> bool:
+    workers = docker(*COMPOSE, "ps", "--status", "running", "--quiet", "worker").split()
+    # A worker can disappear after ps. Another may still need replacing.
+    failure: Exception | None = None
+    for worker in workers:
+        try:
+            kind = docker("docker", "exec", worker, "sh", "-c", 'echo "${TRACKER_KIND-}"')
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as error:
+            failure = failure or error
+            continue
+        if kind.strip() == "gitea":
+            return True
+    if failure is not None:
+        raise failure
+    return False

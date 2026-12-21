@@ -1,4 +1,4 @@
-"""Compare each pinned image digest with the digest its tag points to now.
+"""Compare image digests and the packaged CLI version with their registry tags.
 
 Images are pinned by digest, with the tag kept for readability. A tag moves
 when its image is rebuilt, for example with a fixed package, and the pin
@@ -12,7 +12,8 @@ to each new build.
 
 Reads the Dockerfiles and compose files git tracks and asks the registry
 through `docker buildx imagetools`, which needs no pull and no login for a
-public image. Run from anywhere: `python3 -I scripts/image_pins.py`.
+public image. curl reads the CLI package tags from npm.
+Run from anywhere: `python3 -I scripts/image_pins.py`.
 """
 
 import json
@@ -38,6 +39,17 @@ INSPECT = ["docker", "buildx", "imagetools", "inspect", "--format", "{{json .Man
 # A lookup with no answer by then, like one where docker does not start,
 # leaves its pin not read; the other pins are still asked.
 LOOKUP_SECONDS = 120
+
+CLI_IMAGE = Path("images/claude-code/Dockerfile")
+PACKAGE = "@anthropic-ai/claude-code"
+TAGS_URL = f"https://registry.npmjs.org/-/package/{PACKAGE}/dist-tags"
+TAGS_BYTES = 16384
+IDENTIFIERS = r"[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*"
+VERSION = rf"[0-9]+\.[0-9]+\.[0-9]+(?:-{IDENTIFIERS})?(?:\+{IDENTIFIERS})?"
+CLI_ADD = re.compile(
+    r"^ADD\s+(?:--\S+\s+)*https://registry\.npmjs\.org/@anthropic-ai/"
+    r"claude-code-linux-(x64|arm64)/-/claude-code-linux-\1-(" + VERSION + r")\.tgz\s+\S+$"
+)
 
 
 @dataclass(frozen=True)
@@ -126,8 +138,66 @@ def compare(pins: dict[Pin, list[str]], lookup: Callable[[str], str] = current) 
     return 2 if unread or not pins else 1 if moved else 0
 
 
+def packaged_version(path: Path) -> str:
+    lines = path.read_text(encoding="utf-8").splitlines()
+    instructions = "\n".join(line for line in lines if not line.lstrip().startswith("#"))
+    pins = [
+        match.groups()
+        for line in instructions.replace("\\\n", " ").splitlines()
+        if (match := CLI_ADD.fullmatch(line.strip()))
+    ]
+    if sorted(arch for arch, _ in pins) != ["arm64", "x64"] or pins[0][1] != pins[1][1]:
+        raise LookupError("expected one matching version for x64 and arm64")
+    return pins[0][1]
+
+
+def stable_version() -> str:
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed program, arguments and registry
+            [  # noqa: S607 - curl from PATH, as in CI
+                "curl",
+                "--disable",
+                "--silent",
+                "--fail",
+                "--max-time",
+                str(LOOKUP_SECONDS),
+                "--max-filesize",
+                str(TAGS_BYTES),
+                TAGS_URL,
+            ],
+            capture_output=True,
+            check=False,
+            timeout=LOOKUP_SECONDS,
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise LookupError("could not read npm dist-tags") from error
+    if done.returncode or len(done.stdout) > TAGS_BYTES:
+        raise LookupError("could not read npm dist-tags")
+    try:
+        stable = json.loads(done.stdout)["stable"]
+    except (ValueError, KeyError, TypeError, RecursionError) as error:
+        raise LookupError("invalid npm dist-tags") from error
+    if not isinstance(stable, str) or not re.fullmatch(VERSION, stable):
+        raise LookupError("invalid npm stable version")
+    return stable
+
+
+def compare_cli() -> int:
+    try:
+        pinned = packaged_version(ROOT / CLI_IMAGE)
+        stable = stable_version()
+    except (LookupError, OSError, UnicodeError) as error:
+        print(f"NOT READ {PACKAGE} ({CLI_IMAGE}): {error}")
+        return 2
+    if stable != pinned:
+        print(f"MOVED    {PACKAGE} {pinned}, stable is {stable} ({CLI_IMAGE})")
+        return 1
+    print(f"same     {PACKAGE} {pinned} ({CLI_IMAGE})")
+    return 0
+
+
 def main() -> int:
-    return compare(read_pins(pin_files()))
+    return max(compare(read_pins(pin_files())), compare_cli())
 
 
 if __name__ == "__main__":

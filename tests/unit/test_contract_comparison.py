@@ -9,8 +9,8 @@ its `tool_use` block had a `caller` field that the fake does not return.
 import ast
 import copy
 import importlib.util
-import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -313,6 +313,12 @@ def pytest_collection_finish(session):
         module.target = target
         module.httpx2 = SimpleNamespace(post=post)
         module.AnthropicProvider = no_provider
+        if SCENARIO == "transport":
+            def failed_post(*args, **kwargs):
+                raise RuntimeError("sample transport unavailable")
+
+            module.raw_exchange = lambda name: module.raw_message(name, [TEXT])
+            module.httpx2 = SimpleNamespace(post=failed_post)
         module.REPORTS = Path(os.environ["MADE_UP_REPORTS"])
 """
 # Each failure every scenario must reach, by the message of its assert.
@@ -330,30 +336,37 @@ REACHED = {
 }
 
 
-@pytest.mark.parametrize("scenario", list(REACHED))
-def test_a_failed_contract_assert_prints_no_text_of_the_answer(
-    tmp_path: Path, scenario: str
-) -> None:
-    """The contract test runs as the workflow runs it, `CI=true` and `-v`, on made-up answers.
-
-    Under `CI=true` pytest does not shorten what it prints. No key and no call.
-    """
+def contract_report(
+    tmp_path: Path, scenario: str, node: str = ""
+) -> subprocess.CompletedProcess[str]:
+    """Run the contract command's pytest options with a local plugin and invented answers."""
+    workflow = CONTRACT.parents[2] / ".github/workflows/manual-runs.yml"
+    (command,) = [
+        shlex.split(line) for line in workflow.read_text().splitlines() if "tests/contract" in line
+    ]
+    assert command[:5] == ["CONTRACT_MODEL=$MODEL", "uv", "run", "--frozen", "pytest"]
+    assert command[-1] == "tests/contract"
+    assert command[5:-1] in (["-v"], ["-v", "--tb=short"])
     (tmp_path / "made_up_answers.py").write_text(ANSWERS)
-    environment = {
-        name: value
-        for name, value in os.environ.items()
-        if name not in ("PYTEST_ADDOPTS", "ANTHROPIC_API_KEY", "CLAUDE_API_KEY", "CONTRACT_MODEL")
-    }
-    done = subprocess.run(  # noqa: S603 - this interpreter and the repository's own test
+    return subprocess.run(  # noqa: S603 - the local interpreter and a synthetic pytest plugin
         [
-            *(sys.executable, "-m", "pytest", "-v", "-p", "no:cacheprovider"),
-            *("-p", "made_up_answers", str(CONTRACT)),
+            sys.executable,
+            "-I",
+            "-c",
+            "import sys, pytest; sys.path.insert(0, sys.argv.pop(1)); "
+            "raise SystemExit(pytest.main(sys.argv[1:]))",
+            str(tmp_path),
+            *command[5:-1],
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "made_up_answers",
+            str(CONTRACT) + node,
         ],
         cwd=CONTRACT.parents[2],
         env={
-            **environment,
             "CI": "true",
-            "PYTHONPATH": str(tmp_path),
+            "HOME": str(tmp_path),
             "MADE_UP_SCENARIO": scenario,
             "MADE_UP_REPORTS": str(tmp_path / "reports"),
         },
@@ -362,6 +375,22 @@ def test_a_failed_contract_assert_prints_no_text_of_the_answer(
         check=False,
         timeout=120,
     )
+
+
+def test_a_contract_transport_failure_omits_answer_arguments(tmp_path: Path) -> None:
+    done = contract_report(tmp_path, "transport", "::test_what_only_the_api_returns_is_declared")
+    report = done.stdout + done.stderr
+    assert done.returncode == 1
+    assert "1 error" in report and "RuntimeError: sample transport unavailable" in report
+    assert re.search(r"test_messages_contract\.py:[0-9]+:", report)
+    assert MARK not in report
+
+
+@pytest.mark.parametrize("scenario", list(REACHED))
+def test_a_failed_contract_assert_prints_no_text_of_the_answer(
+    tmp_path: Path, scenario: str
+) -> None:
+    done = contract_report(tmp_path, scenario)
     out = done.stdout + done.stderr
     assert done.returncode == 1, out
     assert "11 failed" in out

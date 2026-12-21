@@ -5,7 +5,7 @@ one of them refused on purpose) and needs a key. A recorded run starts from
 the Manual runs workflow (docs/testing/contract-test.md). On a local machine:
 
     make up
-    ANTHROPIC_API_KEY=... CONTRACT_MODEL=<model id> uv run pytest tests/contract
+    ANTHROPIC_API_KEY=... CONTRACT_MODEL=<id> uv run --frozen pytest -v --tb=short tests/contract
 
 The same two-turn exchange (a tool call, then the answer) runs against both
 providers through the runtime's own client. Then the raw JSON of the same

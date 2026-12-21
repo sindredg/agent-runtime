@@ -121,7 +121,8 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   the job's spec and every step.
 - One client can hold every [event stream](components/api.md#the-event-stream) place by not reading.
   The [HTTP limits](components/api.md#refusals) also count connections and body bytes per
-  process. Parsed values use additional memory. The API starts one process.
+  API instance. The parser runs in a separate process for large JSON bodies.
+  The byte budget excludes parsed values and temporary copies.
 
 ## Images
 
@@ -129,5 +130,5 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   Debian-based images, Go's standard library in Postgres's `gosu`, with no TLS
   or network code, `libxml2` in the [lab's](guides/lab-demo.md) Gitea), and findings no release
   fixes yet, the worst in Postgres's `libxml2`. Those stay until one does.
-- CI scans nothing. A [weekly check](../.github/workflows/image-pins.yml) fails when a tag moves
-  past its pin (the pin is moved by hand); a new tag is not reported.
+- The [weekly check](../.github/workflows/image-pins.yml) reports moved image tags and changes
+  to the packaged CLI's npm stable tag. Pins move by hand. CI performs no image scan.

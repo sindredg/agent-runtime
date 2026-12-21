@@ -299,15 +299,18 @@ async def _append_next_step(
     the same transaction. Until that transaction ends no worker can write a step for
     the job, so the next `seq` cannot be taken in between.
     """
-    await conn.execute(
-        insert(steps).values(
-            job_id=job.id,
-            seq=next_seq(job.id),
-            kind=kind,
-            payload=payload,
-            lease_epoch=job.lease_epoch,
-        )
+    statement = insert(steps).values(
+        job_id=job.id,
+        seq=next_seq(job.id),
+        kind=kind,
+        payload=payload,
+        lease_epoch=job.lease_epoch,
     )
+    # The transaction can start before the deadline and check it afterwards.
+    # The default now() would date the error before the deadline in that case.
+    if kind is StepKind.ERROR and job.error == DEADLINE_ERROR:
+        statement = statement.values(created_at=func.clock_timestamp())
+    await conn.execute(statement)
 
 
 async def _record_end(conn: AsyncConnection, job: Job, previous: str) -> None:

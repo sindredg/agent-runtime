@@ -532,7 +532,7 @@ jobs:
           token=$(openssl rand -hex 16)
           echo "::stop-commands::$token"
           make up
-          CONTRACT_MODEL="$MODEL" uv run --frozen pytest -v tests/contract
+          CONTRACT_MODEL="$MODEL" uv run --frozen pytest -v --tb=short tests/contract
           echo "::$token::"
       # Of a contract run, the step prints the list of what only the API
       # sent. The raw exchanges stay on the runner, which is discarded, and
