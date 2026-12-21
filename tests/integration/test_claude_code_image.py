@@ -1,14 +1,15 @@
 """The coding agent's real image, run through the runner's own container body and command.
 
-No key and no network, except in the measurement: the command line ends
+No key and no network, except where the tests below say so: the command line ends
 "Not logged in" right after its start, which is far enough for the prompt on
 stdin, the session file, its refusals, its flags and its processes. A hook
 in `.home/.claude/settings.json` holds it alive: hooks run before the login
 check, and it waits for them. Each test with a hook first asserts the hook's
 start marker, so that it cannot pass on a hook that never ran.
 
-The measurement adds one thing to the runner's body: a network to a fake
-provider of its own, and a made-up key.
+Two tests add one thing to the runner's body, a network to a fake provider of
+its own and a made-up key: the measurement, and the names of the features that
+the CLI asks for under a real model's name.
 
 The image is CLAUDE_CODE_TEST_IMAGE, which CI builds before the tests. The
 fixture builds it when the tag is absent, and removes only a tag it built.
@@ -31,6 +32,7 @@ from typing import Any
 import pytest
 
 from claude_code_workers import real_image as real_image
+from fake_provider.requests import EFFORTS
 from runtime.config import (
     CLAUDE_CODE_CPUS,
     CLAUDE_CODE_MEMORY_MIB,
@@ -50,7 +52,7 @@ from runtime.worker.claude_code import (
     container_name,
     prepare_start,
 )
-from runtime.worker.model_proxy import ModelProxy
+from runtime.worker.model_proxy import FORWARDED_BETAS, ModelProxy
 from runtime.worker.workspace import prepare_workspace
 
 from .test_claude_code_job import UNCALLED, compose_service
@@ -602,6 +604,55 @@ def fake_network() -> Iterator[str]:
         docker_cli("network", "rm", name)
 
 
+def reach_the_fake(network: str) -> Callable[[dict[str, Any]], None]:
+    """Give the container `network`, the fake's address there and a made-up key."""
+
+    def change(body: dict[str, Any]) -> None:
+        body["NetworkDisabled"] = False
+        body["HostConfig"]["NetworkMode"] = network
+        body["Env"] += [
+            "ANTHROPIC_BASE_URL=http://fake-provider:8000",
+            "ANTHROPIC_API_KEY=not-a-key",
+        ]
+
+    return change
+
+
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+def test_the_cli_names_only_features_the_proxy_passes_on(
+    real: Real, fake_network: str, model: str
+) -> None:
+    """The start of a session under a real model's name, with no proxy between.
+
+    Each request names exactly FORWARDED_BETAS, in one header field: the proxy
+    reads only the last. It also holds a system message with a known effort of
+    its own, which the provider refuses if the proxy drops the feature's name.
+    Under a scenario's name the CLI sends neither, so the scripted sessions do
+    not show it. The fake has no scenario of this name and answers 404, so a
+    feature that only a later turn uses is not seen.
+    """
+
+    async def body(docker: Docker) -> Ran:
+        return await real.start(
+            docker, real.workspace(), uuid.uuid4(), "Say hello.",
+            model=model, change=reach_the_fake(fake_network), seconds=60, within=90,
+        )  # fmt: skip
+
+    on_docker(body)
+    url = "http://localhost:8000/_fake/requests"
+    read = f"import urllib.request as r; print(r.urlopen({url!r}).read().decode())"
+    sent = json.loads(docker_cli("exec", fake_network, "python", "-c", read))
+    assert sent, "the CLI sent no request"
+    for each in sent:
+        assert (each["body"]["model"], each["status"]) == (model, 404)
+        (names,) = each["betas"]
+        assert {name.strip(" ") for name in names.split(",")} == FORWARDED_BETAS
+        efforts = [m for m in each["body"]["messages"] if "output_config" in m]
+        assert efforts, "no message has an effort of its own"
+        assert all(m["role"] == "system" for m in efforts)
+        assert {m["output_config"].get("effort") for m in efforts} <= set(EFFORTS)
+
+
 def peaks(ran: Ran) -> dict[str, str]:
     """What the scenario's last step printed of the container's cgroup, and the arch."""
     for block in reversed(ran.tool_results()):
@@ -631,14 +682,6 @@ def test_the_defaults_fit_the_coding_agents_scripted_sessions(
     }
     limits: dict[str, dict[str, Any]] = {"defaults": {}, "quarter": quarter}
 
-    def reach_the_fake(body: dict[str, Any]) -> None:
-        body["NetworkDisabled"] = False
-        body["HostConfig"]["NetworkMode"] = fake_network
-        body["Env"] += [
-            "ANTHROPIC_BASE_URL=http://fake-provider:8000",
-            "ANTHROPIC_API_KEY=not-a-key",
-        ]
-
     async def body(docker: Docker) -> list[tuple[str, str, Ran]]:
         found = []
         for scenario in SCENARIOS:
@@ -646,7 +689,7 @@ def test_the_defaults_fit_the_coding_agents_scripted_sessions(
                 for _ in range(RUNS):
                     ran = await real.start(
                         docker, real.workspace(), uuid.uuid4(), "Do the steps.",
-                        model=scenario, change=reach_the_fake, limits=given,
+                        model=scenario, change=reach_the_fake(fake_network), limits=given,
                         seconds=120, within=150,
                     )  # fmt: skip
                     found.append((scenario, label, ran))

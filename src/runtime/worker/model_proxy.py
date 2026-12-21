@@ -171,18 +171,24 @@ FORWARDED_HEADERS = frozenset(
     }
 )
 FORWARDED_PREFIX = "x-stainless-"
-# Feature names observed from CLI 2.1.332 (ADR 0062).
+# Feature names observed from CLI 2.1.332 (ADR 0062). It sends the
+# per-turn-control name only for a model it knows, and then a message with its
+# own `output_config`. The provider refuses that message without the name.
 FORWARDED_BETAS = frozenset(
     {
         "claude-code-20250219",
         "interleaved-thinking-2025-05-14",
         "context-management-2025-06-27",
+        "per-turn-control-2026-07-01",
         "mid-conversation-tool-changes-2026-07-01",
         "thinking-token-count-2026-05-13",
         "effort-2025-11-24",
         "thinking-display-updates-2026-08-18",
     }
 )
+# Logged once per claim when another name is dropped. Never the name itself:
+# the container writes it, and it can hold anything the container knows.
+DROPPED_BETA_LINE = "model feature not passed upstream"
 # Response headers of an upstream error passed on to the client. Rate-limit
 # headers describe the key's whole account and stay in the worker.
 PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
@@ -847,6 +853,8 @@ class ClaimState:
         self.ending_lines = 0
         # The calls read after the budget refusal.
         self.ending_read = 0
+        # Whether DROPPED_BETA_LINE is logged.
+        self.dropped_beta_logged = False
         self.calls = 0
         self.tasks: set[asyncio.Task[None]] = set()
         # The first error of a call's task: the run ends the claim with it.
@@ -907,6 +915,16 @@ class ClaimState:
             log.info(UNLOGGED_LINE, extra={"job_id": job_id, "cap": REFUSAL_CAP})
             return
         log.info(line, extra={"job_id": job_id, "status": status, "error_type": kind})
+
+    def log_dropped_beta(self) -> None:
+        """Log, once per claim, that a feature name does not pass upstream.
+
+        The provider can refuse a call that uses such a feature, and its text
+        stays in the worker. This line is then a hint at the cause.
+        """
+        if not self.dropped_beta_logged:
+            self.dropped_beta_logged = True
+            log.warning(DROPPED_BETA_LINE, extra={"job_id": self.running.job.id})
 
     def ending(self, digest: str, max_tokens: int) -> None:
         """Log a call refused as the claim ends for the budget, while fewer than ENDING_READ are."""
@@ -1718,16 +1736,18 @@ class ModelProxy:
                 extra={"job_id": state.running.job.id, "error": repr(error)},
             )
 
-    def _upstream_headers(self, headers: dict[str, str]) -> dict[str, str]:
+    def _upstream_headers(self, state: ClaimState, headers: dict[str, str]) -> dict[str, str]:
         kept = {
             name: value
             for name, value in headers.items()
             if name in FORWARDED_HEADERS or name.startswith(FORWARDED_PREFIX)
         }
-        names = (value.strip(" ") for value in headers.get("anthropic-beta", "").split(","))
+        names = [value.strip(" ") for value in headers.get("anthropic-beta", "").split(",")]
         betas = ",".join(name for name in names if name in FORWARDED_BETAS)
         if betas:
             kept["anthropic-beta"] = betas
+        if any(name and name not in FORWARDED_BETAS for name in names):
+            state.log_dropped_beta()
         kept.update(
             {
                 "x-api-key": self._key,
@@ -1749,7 +1769,11 @@ class ModelProxy:
         """Call upstream, record its answer, and hand the answer to the relay."""
         params = {"beta": "true"} if ("beta", "true") in parse_qsl(query) else {}
         request = self.client.build_request(
-            "POST", self.url, params=params, headers=self._upstream_headers(headers), content=data
+            "POST",
+            self.url,
+            params=params,
+            headers=self._upstream_headers(state, headers),
+            content=data,
         )
         try:
             response = await self.client.send(request, stream=True)

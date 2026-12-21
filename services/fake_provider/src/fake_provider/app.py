@@ -42,6 +42,7 @@ from fake_provider.faults import SPEND_CAP_DETAILS, BrokenStream, Fault
 from fake_provider.messages import build_message, encode_sse, estimate_tokens, stream_events
 from fake_provider.requests import (
     RequestError,
+    check_features,
     check_request,
     turn_after_last_call,
     turn_index,
@@ -247,6 +248,7 @@ def create_app(
         if "anthropic-version" not in headers:
             raise RequestError(400, "invalid_request_error", "anthropic-version header is required")
         messages = check_request(body)
+        check_features(body["messages"], headers.getlist("anthropic-beta"))
         name = body["model"]
         scenario = known.get(name)
         if scenario is None:
@@ -345,6 +347,8 @@ def create_app(
                 for name, value in request.headers.items()
                 if name in LOGGED_HEADERS or name.startswith(LOGGED_HEADER_PREFIX)
             },
+            # Each field of its own: `headers` keeps the last of a repeated one.
+            "betas": request.headers.getlist("anthropic-beta"),
             "tool_choice": body.get("tool_choice") if isinstance(body, dict) else None,
             "body": body,
             # The hash of the bytes received, so a test can show that a request

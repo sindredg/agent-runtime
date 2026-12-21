@@ -236,6 +236,82 @@ def test_missing_key_is_401_and_missing_version_is_400() -> None:
     assert error_of(no_version) == (400, "invalid_request_error")
 
 
+EFFORT_MESSAGE = {"role": "system", "content": [], "output_config": {"effort": "low"}}
+EFFORT_BETA = {**HEADERS, "anthropic-beta": "per-turn-control-2026-07-01"}
+
+
+@pytest.mark.parametrize(
+    "beta",
+    [None, "", "effort-2025-11-24", "per-turn-control-2026", "\tper-turn-control-2026-07-01"],
+)
+def test_a_messages_output_config_without_its_feature_name_is_400(beta: str | None) -> None:
+    headers = HEADERS if beta is None else {**HEADERS, "anthropic-beta": f"x-1,{beta},y-1"}
+    answer = client().post(
+        "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
+    )
+    assert error_of(answer) == (400, "invalid_request_error")
+    # The API's documented text, with the message's position.
+    assert (
+        answer.json()["error"]["message"]
+        == "messages.1.output_config: Extra inputs are not permitted"
+    )
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "mid-conversation-output-config-2026-07-01",
+        "mid-conversation-effort-2026-08-01",
+        "per-turn-control-2026-07-01",
+    ],
+)
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_messages_output_config_passes_with_its_feature_name(name: str, apart: bool) -> None:
+    values = ["effort-2025-11-24", name] if apart else [f"effort-2025-11-24, {name}"]
+    headers = [*HEADERS.items(), *(("anthropic-beta", value) for value in values)]
+    answer = client().post(
+        "/v1/messages", headers=headers, json=request(messages=[USER, EFFORT_MESSAGE])
+    )
+    assert answer.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {**USER, "output_config": {"effort": "low"}},
+        {**EFFORT_MESSAGE, "output_config": {}},
+        {**EFFORT_MESSAGE, "output_config": {"effort": None}},
+        {**EFFORT_MESSAGE, "output_config": None},
+        {**EFFORT_MESSAGE, "output_config": "low"},
+        {**EFFORT_MESSAGE, "output_config": {"effort": "most"}},
+        {**EFFORT_MESSAGE, "output_config": {"effort": "low", "format": {}}},
+    ],
+)
+def test_a_messages_output_config_holds_an_effort_on_a_system_message(
+    message: dict[str, Any],
+) -> None:
+    messages = [message] if message["role"] == "user" else [USER, message]
+    answer = client().post("/v1/messages", headers=EFFORT_BETA, json=request(messages=messages))
+    assert error_of(answer) == (400, "invalid_request_error")
+    assert f"messages.{len(messages) - 1}.output_config: " in answer.json()["error"]["message"]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "system", "output_config": {"effort": "low"}},
+        {"role": "system", "content": "Go on.", "output_config": {"effort": "max"}},
+        {"role": "system", "content": "Go on.", "output_config": {}},
+        {"role": "system", "content": "Go on.", "output_config": {"effort": None}},
+        {"role": "system", "content": "Go on.", "output_config": None},
+        {"role": "system", "content": "", "output_config": {}},
+    ],
+)
+def test_a_system_message_holds_an_effort_or_content(message: dict[str, Any]) -> None:
+    body = request(messages=[USER, message])
+    assert client().post("/v1/messages", headers=EFFORT_BETA, json=body).status_code == 200
+
+
 def test_unknown_model_is_404() -> None:
     response = client().post("/v1/messages", json=request(model="nope"), headers=HEADERS)
     assert error_of(response) == (404, "not_found_error")
@@ -1036,6 +1112,16 @@ def test_the_request_log_keeps_only_the_headers_of_its_allowlist() -> None:
     assert entry["headers"]["x-stainless-arch"] == "x64"
     for name in ("x-api-key", "authorization", "proxy-authorization", "cookie", "x-other"):
         assert name not in entry["headers"]
+
+
+def test_the_request_log_keeps_each_beta_header() -> None:
+    api = client({"two": TWO_TURNS})
+    sent = [*HEADERS.items(), ("anthropic-beta", "b1,b2"), ("anthropic-beta", "b3")]
+    api.post("/v1/messages", json=request(), headers=sent)
+
+    (entry,) = api.get("/_fake/requests").json()
+
+    assert entry["betas"] == ["b1,b2", "b3"]
 
 
 def test_the_request_log_keeps_the_cache_tokens_and_the_session_id() -> None:

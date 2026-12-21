@@ -34,6 +34,7 @@ from sqlalchemy.exc import DBAPIError
 from fake_provider.messages import encode_sse, stream_events
 from runtime.config import ProviderConfig
 from runtime.failpoints import Failpoints
+from runtime.logs import JsonFormatter
 from runtime.provider.messages import MAX_TOKEN_COUNT
 from runtime.store import held
 from runtime.store.held import LeaseLost
@@ -1070,11 +1071,13 @@ def test_the_headers_upstream_carry_the_providers_key_and_not_the_claims() -> No
     assert headers["content-length"] != "999"
 
 
-# Sent by the pinned CLI on the fake provider.
+# Sent by the pinned CLI for the real models' names
+# (test_the_cli_names_only_features_the_proxy_passes_on).
 CLI_BETAS = (
     "claude-code-20250219",
     "interleaved-thinking-2025-05-14",
     "context-management-2025-06-27",
+    "per-turn-control-2026-07-01",
     "mid-conversation-tool-changes-2026-07-01",
     "thinking-token-count-2026-05-13",
     "effort-2025-11-24",
@@ -1108,6 +1111,43 @@ def test_only_known_beta_names_reach_upstream(values: list[str], expected: str |
         assert request.url.query == b"beta=true"
 
     in_loop(scenario)
+
+
+def test_a_dropped_beta_name_is_logged_once_per_claim_without_the_name(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    def dropped() -> list[tuple[str, Any]]:
+        lines = [r for r in caplog.records if r.getMessage() == model_proxy.DROPPED_BETA_LINE]
+        return [(line.levelname, line.__dict__["job_id"]) for line in lines]
+
+    async def scenario() -> None:
+        # Two claims of one proxy.
+        claim = a_claim(Upstream())
+        second = claim.proxy.register(claim.running, MODEL)
+        for logged, state in ((1, claim.state), (2, second)):
+            for value in (b"effort-2025-11-24", b"effort-2025-11-24, marker-1", b"marker-2,"):
+                header = (b"anthropic-beta", value)
+                answer = await ask(claim, raw(a_body()), token=state.token, headers=(header,))
+                assert answer.status == 200
+            assert dropped() == [("WARNING", JOB)] * logged
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        in_loop(scenario)
+    assert len(dropped()) == 2
+    # The container writes the names: none reaches the worker's log.
+    assert not any("marker" in JsonFormatter().format(record) for record in caplog.records)
+
+
+def test_known_beta_names_and_empty_ones_log_nothing(caplog: pytest.LogCaptureFixture) -> None:
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        for value in (",".join(CLI_BETAS), "", " , "):
+            header = (b"anthropic-beta", value.encode())
+            assert (await ask(claim, raw(a_body()), headers=(header,))).status == 200
+
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        in_loop(scenario)
+    assert model_proxy.DROPPED_BETA_LINE not in [r.getMessage() for r in caplog.records]
 
 
 @pytest.mark.parametrize("name", [b"x-stainless-os", b"anthropic-beta"])

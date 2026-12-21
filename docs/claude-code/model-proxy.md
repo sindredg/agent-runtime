@@ -45,8 +45,9 @@ A header value outside printable ASCII or tab is a counted 400. The proxy forwar
 `anthropic-version`, `x-app`, `x-claude-code-session-id` and `x-stainless-*`. It sets `x-api-key`,
 `content-type` and `accept-encoding`. Only `beta=true` passes from the query.
 
-For `anthropic-beta`, only known names pass, in order. An empty result omits the header.
-A CLI upgrade that requires a new name may fail. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
+For `anthropic-beta`, only known names of the last such field pass, in order. An empty result omits the header.
+A call sent on without a name it had there is logged, once per claim and never with the name. CI compares the
+list with a session's first calls from the pinned CLI, under two model names. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
 
 ## The server
 
@@ -145,5 +146,5 @@ worker loss during a call and an answer held past the CLI watchdog.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.
-- The real CLI ran only on the fake's model names: a real name sent unchanged is not verified.
+- CI runs whole sessions of the real CLI under the fake's model names only. Under two real names it sees the first calls.
 - The proxy is a listening surface in the worker, reached only through the [guard](claude-code-jobs.md#the-network).
