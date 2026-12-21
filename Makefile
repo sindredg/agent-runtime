@@ -117,29 +117,31 @@ long-job-claude:
 
 # Remove the local coding test workers and their volumes. Look for the test
 # project's workers (old services too) or labelled volumes before starting
-# uv: a stack with no test project needs no Python tools.
+# uv: a stack with no test project needs no Python tools. Each call has a
+# limit, for a daemon that never answers. --foreground keeps it in the
+# terminal's process group: Ctrl-C ends it at once and nothing runs after it.
 coding-workers-down:
-	@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host unix:///var/run/docker.sock "$$@"; }; \
+	@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" timeout --foreground --kill-after=10 60 docker --host unix:///var/run/docker.sock "$$@"; }; \
 	found=$$(local_docker ps --all --quiet --filter label=com.docker.compose.project=agent-runtime-claude-code-worker); \
 	if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi; \
-	if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup; fi
+	if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" timeout --foreground --kill-after=10 180 uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup; fi
 
 # Stop the services and keep the database volume. The coding test workers go
-# first. A failed prerequisite would skip the stack's own shutdown, so the
-# cleanup is a call with a time limit: the stack stops even if the local
-# daemon never answers, and either failure fails. The call says make, not the
-# MAKE variable: a line that holds the variable runs even under make -n, and
-# a dry run would then stop the stack.
+# first. A failed prerequisite would skip the stack's own stop, so the cleanup
+# is a call: after a failure the stack's stop is still called, and either
+# failure fails. The stack's own stop has no limit: it waits for its daemon.
+# The call says make, not the MAKE variable: a line that holds the variable
+# runs even under make -n, and a dry run would then stop the stack.
 down:
 	@cleanup_status=0; \
-	timeout --kill-after=10 180 make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
+	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose down || exit $$?; \
 	exit "$$cleanup_status"
 
 # The same, and delete the database volume and the lab's Gitea data.
 clean:
 	@cleanup_status=0; \
-	timeout --kill-after=10 180 make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
+	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans || exit $$?; \
 	exit "$$cleanup_status"
 

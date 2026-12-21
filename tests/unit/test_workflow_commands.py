@@ -603,18 +603,20 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
 # the step is wrapped, or the rule is reviewed into this list again.
 # A `make TARGET` in a pinned recipe runs that target's rule too.
 CLEANUP_LINES = (
-    '@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME" docker --host'
+    '@set -e; local_docker() { env -i PATH="$$PATH" HOME="$$HOME"'
+    " timeout --foreground --kill-after=10 60 docker --host"
     ' unix:///var/run/docker.sock "$$@"; };',
     "found=$$(local_docker ps --all --quiet --filter"
     " label=com.docker.compose.project=agent-runtime-claude-code-worker);",
     'if [ -z "$$found" ]; then found=$$(local_docker volume ls --quiet --filter'
     " label=agent-runtime.test-project=agent-runtime-claude-code-worker); fi;",
-    'if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen'
-    " --no-env-file --offline python tests/claude_code_project.py cleanup; fi",
+    'if [ -n "$$found" ]; then env -i PATH="$$PATH" HOME="$$HOME"'
+    " timeout --foreground --kill-after=10 180 uv run --frozen --no-env-file --offline"
+    " python tests/claude_code_project.py cleanup; fi",
 )
 CLEAN_LINES = (
     "@cleanup_status=0;",
-    "timeout --kill-after=10 180 make --no-print-directory coding-workers-down ||"
+    "make --no-print-directory coding-workers-down ||"
     " { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; };",
     "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"
     " down --volumes --remove-orphans || exit $$?;",
