@@ -1,6 +1,7 @@
 .PHONY: all up up-claude down clean logs test integration escape chaos lab kills kills-claude
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
+.PHONY: claude-code-delivery claude-code-delivery-claude
 .PHONY: chaos-cut claude-code-cut
 .PHONY: backup restore
 
@@ -22,7 +23,7 @@ endif
 ifdef SWITCHED_OFF_MODEL
 override export SWITCHED_OFF_MODEL := $(value SWITCHED_OFF_MODEL)
 endif
-# And for the model of `make claude-code-check-claude`.
+# Both coding suites pass the model to their Claude API checks this way.
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
 endif
@@ -304,6 +305,22 @@ skills-load:
 # check below. Prints a line per call, K1 to K3, and what it recorded.
 claude-code-check: up
 	CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen pytest -v -s --tb=short tests/claude_code_keyed
+
+# Build an app, lose a worker and deliver one pull request to Gitea.
+# Exercise the count and cleanup on the fake provider too.
+claude-code-delivery: up
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
+	@status=0; env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"
+
+# The stack and coding image must be ready before the key reaches this step.
+claude-code-delivery-claude:
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
+	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-sonnet-5-5) ;; *) echo "Name the model: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-5" >&2; exit 1;; esac
+	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"
 
 # Kill runs of `claude_code` jobs on the fake provider and the fake forge
 # (tests/claude_code_kills): builds killed at random times and at each

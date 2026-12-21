@@ -7,6 +7,7 @@
 # `make lab` builds it and runs tests/lab, which sets Gitea up first: the
 # workers need the token it makes. The workers stay on the fake provider.
 # At the end tests/lab stops Gitea and brings the normal stack back.
+# The delivery run starts just Gitea here and uses its own repository.
 name: agent-runtime
 
 services:
@@ -20,7 +21,7 @@ services:
       GITEA__server__ROOT_URL: http://127.0.0.1:${LAB_GITEA_PORT:-3000}/
       GITEA__server__DISABLE_SSH: "true"
       GITEA__server__START_SSH_SERVER: "false"
-      # Users are made by tests/lab, not by sign-up.
+      # The lab and delivery tests create their users.
       GITEA__service__DISABLE_REGISTRATION: "true"
     # Its own network, which only the workers join: Gitea shares none with
     # Postgres, the API or the fakes.

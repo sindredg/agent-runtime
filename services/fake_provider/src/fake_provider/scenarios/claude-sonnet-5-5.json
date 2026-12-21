@@ -1,0 +1,80 @@
+{
+  "description": "Build a small Perl report, wait for a worker takeover, test it and deliver it to Gitea.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {"type": "tool_use", "name": "Skill", "input": {"skill": "app-builder"}}
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/report.pl",
+            "content": "use strict;\nuse warnings;\nmy ($jobs, $failed) = (0, 0);\nwhile (<STDIN>) {\n    my @row = split /\\t/;\n    next unless $row[0] eq 'J';\n    ++$jobs;\n    ++$failed if $row[4] eq 'failed';\n}\nprint \"<!doctype html><title>Jobs</title><p>Jobs: $jobs. Failed: $failed.</p>\\n\";\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/test.pl",
+            "content": "use strict;\nuse warnings;\nmy $report = `perl report.pl < sample.tsv`;\ndie \"Report failed\\n\" if $? || $report ne \"<!doctype html><title>Jobs</title><p>Jobs: 4. Failed: 2.</p>\\n\";\nprint \"ok\\n\";\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/README.md",
+            "content": "# Job counts\n\nRun `perl report.pl < sample.tsv > report.html` to count jobs and failures.\nRun `perl test.pl` to check the counts on the sample.\n"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "tool_use", "name": "Bash", "input": {"command": "perl test.pl", "description": "Check the job counts"}}
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/report-abc123\", \"message\": \"Count jobs and failures\"}\nEOF",
+            "description": "Push the report"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/report-abc123\", \"base\": \"main\", \"title\": \"Count jobs and failures\", \"body\": \"The report counts jobs and failures. `perl test.pl` passed.\"}\nEOF",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "content": [{"type": "text", "text": "Pull request 1 adds the job report. The sample test passed."}]
+    }
+  ]
+}

@@ -104,6 +104,7 @@ def test_the_test_overlays_only_extend_the_distinct_service() -> None:
     files = [
         COMPOSE_FILE,
         COMPOSE_FILE.with_name("compose.claude-code-failpoint.yml"),
+        tests / "claude_code_delivery/compose.delivery.yml",
         tests / "claude_code_keyed/compose.claude.yml",
         tests / "claude_code_kills/compose.default-lease.yml",
         tests / "claude_code_kills/compose.keep-older.yml",

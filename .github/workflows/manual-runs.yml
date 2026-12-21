@@ -1,10 +1,10 @@
 # Runs started by hand, on a machine with a steady clock (ADR 0020): the
 # kill runs and their must-fail run, on the fake provider or the Claude API,
 # the contract test, the switched-off runs of scripts/switched_off.py
-# (ADR 0021), the long-job harness of tests/long_job, and the check of one
-# `claude_code` job of tests/claude_code_keyed. Each entry of that
-# list names its provider: one on the Claude API runs in a job that holds
-# the key (ADR 0022), and the entry of the long-job harness runs in the
+# (ADR 0021), the long-job harness of tests/long_job, the one-job check
+# of tests/claude_code_keyed and the delivery run of tests/claude_code_delivery.
+# Each switched-off entry names its provider. An entry on the Claude API runs
+# in a job with the key (ADR 0022). The long-job harness runs in the
 # `long-job` job. `switched-off-all` runs every entry of the fake provider,
 # one job and one verdict each. Only `workflow_dispatch` starts this workflow.
 #
@@ -28,8 +28,9 @@ on:
           (G12's timed run, always on the fake provider), switched-off,
           switched-off-rehearsal (an entry of the Claude API on the fake provider),
           switched-off-all (every entry of the fake provider, whatever provider is picked),
-          long-job (the long-job harness), or claude-code (one claude_code job; on the
-          Claude API from main only, on claude-haiku-5-5 or claude-sonnet-5-5)
+          long-job (the long-job harness), claude-code (one job on claude-haiku-5-5 or
+          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-5).
+          Both coding suites run on the Claude API from main only
         type: choice
         options:
           - kills
@@ -41,6 +42,7 @@ on:
           - switched-off-all
           - long-job
           - claude-code
+          - claude-code-delivery
       switched_off:
         description: >-
           For the switched-off suites. From main only. Provider and model have to be
@@ -164,7 +166,7 @@ jobs:
     env:
       SUITE: ${{ inputs.suite }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
-      # The coding agent's image of suite claude-code, built as CI builds it.
+      # The coding agent's image for both coding suites, built as CI builds it.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       - name: Refuse the contract test
@@ -246,7 +248,7 @@ jobs:
       # In its own step, as in CI: a failed download fails here. It prints a
       # mirror's text, so it is wrapped.
       - name: Build the coding agent's image
-        if: inputs.suite == 'claude-code'
+        if: startsWith(inputs.suite, 'claude-code')
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -262,6 +264,23 @@ jobs:
           echo "::stop-commands::$token"
           make claude-code-check
           echo "::$token::"
+      - name: Delivery run on the fake provider
+        if: inputs.suite == 'claude-code-delivery'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-delivery
+          echo "::$token::"
+      - name: Delivered files
+        if: always() && inputs.suite == 'claude-code-delivery'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: claude-code-delivery-${{ inputs.provider }}
+          path: .claude-code-delivery/${{ inputs.provider }}/checked/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - name: Results
         if: always()
         run: |
@@ -403,12 +422,12 @@ jobs:
     concurrency:
       group: claude-api
       cancel-in-progress: false
-    timeout-minutes: 90
+    timeout-minutes: 100
     env:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
-      # The coding agent's image of suite claude-code, built before the key's step.
+      # The coding agent's image for both coding suites, built before the key's step.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       # A switched-off run is evidence for main's code: the list, the edit and
@@ -419,9 +438,9 @@ jobs:
         run: |
           echo "A switched-off run starts from main only." >&2
           exit 1
-      # The same for the check of a claude_code job: its record is main's.
+      # Both coding suites record a run of main.
       - name: Refuse a claude-code run off main
-        if: inputs.suite == 'claude-code' && github.ref != 'refs/heads/main'
+        if: startsWith(inputs.suite, 'claude-code') && github.ref != 'refs/heads/main'
         run: |
           echo "A claude-code run on the Claude API starts from main only." >&2
           exit 1
@@ -440,6 +459,17 @@ jobs:
           case "$MODEL" in
             claude-haiku-5-5|claude-sonnet-5-5) ;;
             *) echo "Not a model of the claude-code check." >&2; exit 1;;
+          esac
+      - name: Check the delivery run
+        if: inputs.suite == 'claude-code-delivery'
+        run: |
+          case "$MODEL" in
+            claude-sonnet-5-5) ;;
+            *) echo "The delivery run takes claude-sonnet-5-5 only." >&2; exit 1;;
+          esac
+          case "$GITHUB_RUN_ATTEMPT" in
+            1) ;;
+            *) echo "A second attempt would submit again. Start a new run." >&2; exit 1;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -480,7 +510,7 @@ jobs:
       # fake provider, then the coding agent's image. Both print a mirror's
       # text, so they are wrapped.
       - name: Start the stack for the claude-code check
-        if: inputs.suite == 'claude-code'
+        if: startsWith(inputs.suite, 'claude-code')
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -488,7 +518,7 @@ jobs:
           make up
           echo "::$token::"
       - name: Build the coding agent's image
-        if: inputs.suite == 'claude-code'
+        if: startsWith(inputs.suite, 'claude-code')
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)
@@ -508,6 +538,36 @@ jobs:
           echo "::stop-commands::$token"
           make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"
           echo "::$token::"
+      # Run the whole route for free before the step with the key.
+      - name: Delivery run on the fake provider
+        if: inputs.suite == 'claude-code-delivery'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-delivery
+          echo "::$token::"
+      # Only this step of the delivery run gets the key.
+      - name: Delivery run on the Claude API
+        if: inputs.suite == 'claude-code-delivery'
+        timeout-minutes: 75
+        env:
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"
+          echo "::$token::"
+      - name: Delivered files
+        if: always() && inputs.suite == 'claude-code-delivery'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: claude-code-delivery-${{ inputs.provider }}
+          path: .claude-code-delivery/${{ inputs.provider }}/checked/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       # The key is given to this step only. The script hands it to the stack
       # and the tests, runs its own git commands without it, and starts such
       # an entry only when SWITCHED_OFF_PROVIDER says so. It prints the edit,

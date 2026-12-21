@@ -1,14 +1,13 @@
 """Workers of `claude_code` jobs of a test's own, and the helpers that run one job on them.
 
-The limits test (`tests/integration/test_claude_code_limits.py`) and the
-keyed check (`tests/claude_code_keyed`) share them. The workers are the
-stack's worker service, claiming only that kind, with the coding agent's real
+The limits test, kill runs, keyed check and delivery run share them.
+They use the stack's worker service, claiming only that kind, with the real
 image (`tests/integration/compose.claude-code-worker.yml`, and an overlay on
 top for another provider). They have a database, a workspace volume and a
 skills volume of their own. `make skills-load` fills the skills volume, from
 the repository's `skills/` or a directory the test gives.
 
-The pytest setting `pythonpath` puts `tests/` on the path, so both suites
+The pytest setting `pythonpath` puts `tests/` on the path, so all suites
 import this module by one name.
 """
 

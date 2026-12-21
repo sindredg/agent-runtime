@@ -1,8 +1,8 @@
 # Workers for the claude_code integration, kill and provider checks.
 # Each test has its own worker project, database, workspace and skills
 # volumes on the stack's networks. The base uses the fake provider.
-# Only the keyed check overlays tests/claude_code_keyed/compose.claude.yml
-# to switch its worker to the Claude API.
+# The keyed check and delivery run add tests/claude_code_keyed/compose.claude.yml
+# to switch their workers to the Claude API.
 name: agent-runtime-claude-code-worker
 
 services:
