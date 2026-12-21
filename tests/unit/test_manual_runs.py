@@ -537,7 +537,12 @@ def test_the_fake_job_builds_the_image_before_the_claude_code_check() -> None:
 
 
 def claude_code_check_claude(
-    tmp_path: Path, model: str | None, *, guard_exit: int = 0
+    tmp_path: Path,
+    model: str | None,
+    *,
+    guard_exit: int = 0,
+    test_exit: str = "0",
+    cleanup_exit: int = 0,
 ) -> tuple[int, list[str], bool]:
     """Run `make claude-code-check-claude` with a stub uv and a stub docker.
 
@@ -550,12 +555,15 @@ def claude_code_check_claude(
     (stub / "docker").write_text(f'#!/bin/sh\necho "docker $1" >> {called}\nexit 0\n')
     (stub / "uv").write_text(
         "#!/bin/sh\n"
+        'test "$3" = "--no-env-file" || exit 98\n'
+        'shift; if [ "$3" = "--offline" ]; then shift; fi\n'
         # Whether a key reached it, never the key.
         'if [ -n "$CLAUDE_API_KEY" ]; then key=yes; else key=no; fi\n'
         f'echo "uv $3 $4 $5 provider=$CLAUDE_CODE_CHECK_PROVIDER key=$key" >> {called}\n'
         f"printf '%s\\n' \"$CLAUDE_CODE_CHECK_MODEL\" >> {tmp_path / 'models'}\n"
-        f'case "$4 $5" in "scripts/switched_off.py unfinished") exit {guard_exit};; esac\n'
-        "exit 0\n"
+        f'case "$4 $5" in "tests/claude_code_project.py check") exit {guard_exit};; '
+        f'"tests/claude_code_project.py cleanup") exit {cleanup_exit};; esac\n'
+        + ("kill -KILL $$\n" if test_exit == "kill" else f"exit {test_exit}\n")
     )
     for program in ("docker", "uv"):
         (stub / program).chmod(0o755)
@@ -579,10 +587,16 @@ def claude_code_check_claude(
         timeout=60,
     )
     lines = called.read_text().splitlines() if called.exists() else []
+    if test_exit != "0" or cleanup_exit:
+        # GNU make maps every failed recipe to 2. It reports the original exit.
+        expected = 137 if test_exit == "kill" else int(test_exit) or cleanup_exit
+        assert f"Error {expected}" in done.stderr
+        assert ("Coding test cleanup failed" in done.stderr) is bool(cleanup_exit)
     return done.returncode, lines, (tmp_path / "injected").exists()
 
 
-GUARD = "uv python scripts/switched_off.py unfinished provider= key=no"
+GUARD = "uv python tests/claude_code_project.py check provider= key=no"
+CLEANUP = "uv python tests/claude_code_project.py cleanup provider= key=no"
 
 
 @pytest.mark.parametrize(
@@ -624,12 +638,23 @@ def test_make_claude_code_check_claude_runs_the_count_then_the_test_and_builds_n
     recipe = recipe.split("\n\n")[0]
 
     assert code == 0
-    assert called == [GUARD, "uv pytest -v -s provider=claude key=yes"]
-    assert (tmp_path / "models").read_text().splitlines() == [model, model]
+    assert called == [GUARD, "uv pytest -v -s provider=claude key=yes", CLEANUP]
+    assert (tmp_path / "models").read_text().splitlines() == [model, model, ""]
     # No prerequisite, no stack start, no build.
     assert recipe.split("\n", 1)[0].strip() == ""
     assert "docker" not in recipe
     assert "--tb=short --show-capture=no tests/claude_code_keyed" in recipe
+
+
+@pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
+def test_the_keyed_recipe_also_cleans_up_after_failure(
+    tmp_path: Path, test_exit: str, cleanup_exit: int
+) -> None:
+    code, called, _ = claude_code_check_claude(
+        tmp_path, "claude-haiku-5-5", test_exit=test_exit, cleanup_exit=cleanup_exit
+    )
+    assert code != 0
+    assert called == [GUARD, "uv pytest -v -s provider=claude key=yes", CLEANUP]
 
 
 def test_make_claude_code_check_starts_the_stack_then_the_test_on_the_fake(tmp_path: Path) -> None:

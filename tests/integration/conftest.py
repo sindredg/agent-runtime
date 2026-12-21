@@ -196,12 +196,12 @@ def as_app(database_url: str) -> str:
     return app.set(database=database).render_as_string(hide_password=False)
 
 
-def alembic(database_url: str, *args: str) -> None:
+def alembic(database_url: str, *args: str, env: dict[str, str] | None = None) -> None:
     """Run the alembic command line, as the migrate service does."""
     subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
         [sys.executable, "-m", "alembic", *args],
         cwd=REPO_ROOT,
-        env={**os.environ, "DATABASE_URL": database_url},
+        env={**(os.environ if env is None else env), "DATABASE_URL": database_url},
         check=True,
         timeout=60,
     )

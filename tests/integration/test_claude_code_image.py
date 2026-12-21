@@ -621,8 +621,8 @@ def test_the_defaults_fit_the_coding_agents_scripted_sessions(
 ) -> None:
     """Both sessions pass at the defaults and at a quarter of the memory, processes and CPUs.
 
-    Passing is a result that is not an error, every tool call without an
-    error, no process refused and none killed for memory.
+    A pass needs exit status 0, a successful result, no tool errors,
+    every measurement, no refused process and no out-of-memory kill.
     """
     quarter = {
         "memory": CLAUDE_CODE_MEMORY_MIB // 4 * MIB,

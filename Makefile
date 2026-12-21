@@ -26,6 +26,10 @@ endif
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
 endif
+# The keyed check refuses even an empty test worker image override.
+ifdef CLAUDE_CODE_WORKER_IMAGE
+override export CLAUDE_CODE_WORKER_IMAGE := $(value CLAUDE_CODE_WORKER_IMAGE)
+endif
 # And for the database, the file and the folder of `make backup` and `make restore`.
 ifdef DATABASE
 override export DATABASE := $(value DATABASE)
@@ -320,12 +324,14 @@ claude-code-cut:
 
 # The same job on the Claude API: `make claude-code-check-claude
 # CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5` (or claude-sonnet-5-5). It costs
-# money: at most the job's budget of 300,000 tokens. Needs CLAUDE_API_KEY in
-# the environment, the stack of `make up` and the coding agent's image built
-# (CLAUDE_CODE_TEST_IMAGE): this target builds nothing. Only the test's own
-# worker gets the key. First the count of `make up-claude`, without the key.
+# money. The 300,000-token budget estimates input before each call.
+# Needs CLAUDE_API_KEY in the environment, the stack of `make up` and the
+# coding agent's image built (CLAUDE_CODE_TEST_IMAGE). Host processes and
+# the test worker see the key. The unfinished job count runs without it.
 # Recorded runs start from the Manual runs workflow, from main.
 claude-code-check-claude:
-	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen python scripts/switched_off.py unfinished
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
 	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-5) ;; *) echo "Name the model: make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=claude-haiku-5-5 (or claude-sonnet-5-5)" >&2; exit 1;; esac
-	CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen pytest -v -s --tb=short --show-capture=no tests/claude_code_keyed
+	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_keyed || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"

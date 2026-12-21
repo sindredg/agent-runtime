@@ -3,6 +3,6 @@
 # older claim's container running, so the test can show that its calls are
 # refused. Never for anything but failure tests.
 services:
-  worker:
+  coding-worker:
     environment:
       KEEP_OLDER_CONTAINERS: "1"

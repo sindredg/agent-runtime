@@ -30,14 +30,17 @@ import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+import claude_code_project as project
 from integration.conftest import (
+    DEFAULT_DATABASE_URL,
     REPO_ROOT,
     alembic,
     as_app,
     database_now,
     temporary_database,
 )
-from integration.test_sandbox import SOCKET, docker_cli, our_containers
+from integration.test_sandbox import SOCKET
+from integration.test_sandbox import docker_cli as fake_docker
 from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import JOB_LABEL, LABEL
 from runtime.store.engine import sqlalchemy_url
@@ -47,27 +50,52 @@ from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind, read_steps
 
 COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
-PROJECT = "agent-runtime-claude-code-worker"
+PROJECT = project.PROJECT
+SERVICE = "coding-worker"
 FAKE_PROVIDER = "http://fake-provider:8000"
 # The poller's interval, and how long it goes on past the event.
 POLL = 0.2
 POLL_PAST = 30.0
 
 # The coding agent's image that the workers run: CLAUDE_CODE_TEST_IMAGE, which
-# CI builds before the tests. The fixture builds it when the tag is absent,
-# and removes only a tag it built.
+# CI builds before the tests. On the fake only, the fixture builds a
+# missing tag and removes only a tag it built.
 IMAGE = os.environ.get("CLAUDE_CODE_TEST_IMAGE", "agent-runtime-claude-code:test")
 # The download is about 185 MB.
 BUILD_SECONDS = 900
 SKILLS = REPO_ROOT / "skills"
 
 
+NO_IMAGE = "Build the coding agent's image first: the run on the Claude API builds nothing."
+
+
+def docker_cli(*args: str) -> str:
+    if project.keyed():
+        return project.local_docker(*args)
+    return fake_docker(*args)
+
+
+def image_present() -> bool:
+    cli = project.LOCAL if project.keyed() else ["docker"]
+    return (
+        subprocess.run(  # noqa: S603 - inspect the configured test image
+            [*cli, "image", "inspect", IMAGE],
+            env=project.paths() if project.keyed() else None,
+            capture_output=True,
+            check=False,
+            timeout=60,
+        ).returncode
+        == 0
+    )
+
+
 @pytest.fixture(scope="session")
 def real_image() -> Iterator[str]:
-    inspect = ["docker", "image", "inspect", IMAGE]
     build = ["docker", "build", "--quiet", "--tag", IMAGE, str(REPO_ROOT / "images/claude-code")]
     # The docker CLI from PATH, as in the other tests; the tag from the environment.
-    present = subprocess.run(inspect, capture_output=True, check=False, timeout=60).returncode == 0  # noqa: S603
+    present = image_present()
+    if not present and project.keyed():
+        pytest.fail(NO_IMAGE)
     if not present:
         subprocess.run(build, capture_output=True, check=True, timeout=BUILD_SECONDS)  # noqa: S603
     try:
@@ -78,7 +106,7 @@ def real_image() -> Iterator[str]:
 
 
 class ComposeFailed(Exception):
-    """A compose command that failed, with what compose wrote to stderr."""
+    """A failed Compose command. Include stderr on the fake only."""
 
     def __init__(self, command: str, code: int, stderr: str) -> None:
         super().__init__(f"docker compose {command} exited {code}:\n{stderr.strip()}")
@@ -100,10 +128,15 @@ class Workers:
     skills_volume: str = ""
 
     def compose(self, *args: str, timeout: float = 300) -> str:
-        """Compose's output. A failed command raises ComposeFailed with compose's stderr."""
+        """Compose output. Only the fake shows diagnostics from Compose."""
         named = [part for path in self.files for part in ("-f", str(path))]
+        command = (
+            [*project.LOCAL, "compose", "--env-file", "/dev/null"]
+            if project.keyed()
+            else ["docker", "compose"]
+        )
         done = subprocess.run(  # noqa: S603 - fixed command, arguments from the tests
-            ["docker", "compose", "-p", PROJECT, *named, *args],  # noqa: S607
+            [*command, "-p", PROJECT, *named, *args],
             cwd=REPO_ROOT,
             env=self.env,
             capture_output=True,
@@ -112,24 +145,29 @@ class Workers:
             timeout=timeout,
         )
         if done.returncode != 0:
-            raise ComposeFailed(" ".join(args), done.returncode, done.stderr)
+            reason = "diagnostics withheld" if project.keyed() else done.stderr
+            raise ComposeFailed(" ".join(args), done.returncode, reason)
         return done.stdout
 
     def up(self, count: int = 1) -> None:
-        self.compose("up", "--detach", "--wait", "--scale", f"worker={count}")
-        for name in self.names():
+        self.compose("up", "--detach", "--wait", "--scale", f"{SERVICE}={count}")
+        names = self.names()
+        assert len(names) == len(set(names)) == count, f"expected {count} distinct test workers"
+        for name in names:
             # Only this variable: on the Claude API the environment holds the key.
             url = docker_cli("exec", name, "printenv", "ANTHROPIC_BASE_URL").strip()
-            assert url == self.provider_url, f"{name} calls {url}"
+            if url != self.provider_url:
+                raise AssertionError("test worker uses the wrong provider")
 
-    def names(self) -> list[str]:
-        return sorted(self.compose("ps", "--format", "{{.Names}}", "worker").split())
+    def names(self, *, include_exited: bool = False) -> list[str]:
+        flags = ["--all"] if include_exited else []
+        return sorted(self.compose("ps", *flags, "--format", "{{.Names}}", SERVICE).split())
 
     def kill(self) -> None:
         """SIGKILL every worker and wait until none runs: `kill` returns before a container
         has exited, and an `up` that sees it running and then exited fails."""
         names = self.names()
-        self.compose("kill", "worker")
+        self.compose("kill", SERVICE)
         self.until_stopped(names)
 
     def kill_one(self, name: str) -> None:
@@ -189,11 +227,14 @@ class Workers:
         """Every JSON line the workers logged, in the order of each worker."""
         lines = []
         # Also a worker that exited: its log holds its part of the job.
-        listed = self.compose("ps", "--all", "--format", "{{.Names}}", "worker").split()
-        for name in sorted(listed):
+        listed = self.names(include_exited=True)
+        assert listed, "no test worker listed for logs"
+        for name in listed:
             # The worker logs to stderr.
+            cli = project.LOCAL if project.keyed() else ["docker"]
             logged = subprocess.run(  # noqa: S603 - fixed command, a name from compose
-                ["docker", "logs", name],  # noqa: S607
+                [*cli, "logs", name],
+                env=project.paths() if project.keyed() else None,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -232,6 +273,7 @@ def load_skills(volume: str, source: Path) -> None:
             f"SKILLS_DIR={source}",
         ],
         cwd=REPO_ROOT,
+        env={**project.paths(), "DOCKER_HOST": project.HOST} if project.keyed() else None,
         capture_output=True,
         text=True,
         check=True,
@@ -252,13 +294,25 @@ def started(
     """One worker on a new database and volumes, checked against `provider_url`, its
     skills volume filled from `skills`. Taken down, with the database and the volumes,
     on exit."""
+    if project.keyed():
+        project.check_settings()
+        if stack_database_url != DEFAULT_DATABASE_URL:
+            raise ValueError("The Claude API check needs the default local database settings.")
+        base = {
+            **project.paths(),
+            "DOCKER_GID": project.group(),
+            "CLAUDE_API_KEY": os.environ.get("CLAUDE_API_KEY", ""),
+        }
+    else:
+        base = dict(os.environ)
+        if "DOCKER_GID" not in base:
+            base["DOCKER_GID"] = project.group()
     volume = f"test-workspaces-{uuid.uuid4().hex}"
     skills_volume = f"test-skills-{uuid.uuid4().hex}"
     with temporary_database(stack_database_url) as owner_url:
-        alembic(owner_url, "upgrade", "head")
+        alembic(owner_url, "upgrade", "head", env=project.paths() if project.keyed() else None)
         env = {
-            **os.environ,
-            "DOCKER_GID": os.environ.get("DOCKER_GID", str(os.stat("/var/run/docker.sock").st_gid)),
+            **base,
             "CLAUDE_CODE_WORKER_DATABASE": owner_url.rsplit("/", 1)[1],
             "CLAUDE_CODE_WORKER_VOLUME": volume,
             "CLAUDE_CODE_SKILLS_VOLUME": skills_volume,
@@ -268,19 +322,18 @@ def started(
             as_app(owner_url), env, fake_provider_url, files, provider_url, skills_volume
         )
         # Empty: Docker fills it from the worker image's directory, with its owner.
-        docker_cli("volume", "create", volume)
-        docker_cli("volume", "create", skills_volume)
         try:
+            for name in (volume, skills_volume):
+                docker_cli("volume", "create", "--label", project.OWNER, name)
             # Filled before the worker starts.
             found.load_skills(skills)
             found.up()
             yield found
         finally:
-            found.compose("down", "--timeout", "90")
-            # A failed run can leave a container that holds a volume.
-            for container in our_containers(volume) + our_containers(skills_volume):
-                docker_cli("rm", "--force", container)
-            docker_cli("volume", "rm", "--force", volume, skills_volume)
+            try:
+                found.compose("down", "--timeout", "90")
+            finally:
+                project.cleanup(docker_cli)
 
 
 # One job
@@ -342,7 +395,7 @@ class Run:
 @asynccontextmanager
 async def connected(workers: Workers) -> AsyncIterator[tuple[AsyncEngine, Docker]]:
     engine = create_async_engine(sqlalchemy_url(workers.database_url), pool_size=3)
-    docker = Docker(SOCKET)
+    docker = Docker(project.SOCKET if project.keyed() else SOCKET)
     try:
         yield engine, docker
     finally:
@@ -415,17 +468,6 @@ async def finish(workers: Workers, engine: AsyncEngine, job_id: UUID) -> Run:
     return Run(job, steps, log)
 
 
-def remove_containers(job_id: UUID) -> None:
-    """Remove what a failed run left of the job: its containers, by name."""
-    listed = docker_cli(
-        "ps", "--all", "--format", "{{.Names}}", "--filter", f"label={JOB_LABEL}={job_id}"
-    )
-    prefix = f"agent-runtime-claude-code-{job_id}-"
-    for name in listed.split():
-        if name.startswith(prefix):
-            docker_cli("rm", "--force", name)
-
-
 async def cancel_and_clear(engine: AsyncEngine, job_id: UUID) -> None:
     """End a job a failed run left, so that the worker takes the next one."""
     job, _ = await read(engine, job_id)
@@ -433,7 +475,7 @@ async def cancel_and_clear(engine: AsyncEngine, job_id: UUID) -> None:
         async with engine.begin() as conn:
             await cancel_job(conn, job_id)
         await until_final(engine, job_id, 120)
-    remove_containers(job_id)
+    project.remove_job(docker_cli, job_id)
 
 
 def tokens(entry: dict[str, Any]) -> int:

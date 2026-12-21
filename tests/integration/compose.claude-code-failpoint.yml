@@ -4,7 +4,7 @@
 # compose/docker-compose.chaos.yml. Empty: no failpoint. Never for anything but
 # failure tests.
 services:
-  worker:
+  coding-worker:
     environment:
       FAILPOINT: ${FAILPOINT:-}
       FAILPOINT_TOOL: ${FAILPOINT_TOOL:-}

@@ -98,9 +98,9 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 502 | A transport error, or the provider's 200 not an event stream | No |
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
 
-The 100th counted refusal of a claim fails the job: "the coding agent's calls were refused 100 times".
-[Runtime tools'](runtime-tools.md#refusals) count too: refusals cost no tokens, so a budget cannot end a loop.
-A model call refused here logs `model call refused` (job, status, error type), at most 100 lines a claim.
+The 100th counted refusal fails the job. Model and [tool](runtime-tools.md#refusals) refusal logs share 100 lines per claim,
+then one suppression notice. `model call refused` gives job, status and error type.
+A budget refusal and up to five retries also get budget diagnostics. Later unread retries go unlogged.
 
 The texts are fixed but for an unknown body key, quoted if printable and at most 256 characters ([ADR 0058](../adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
 None names `max_tokens` or the context length: the CLI would retry such a call with changed values.
@@ -142,7 +142,6 @@ worker loss during a call and an answer held past the CLI watchdog.
   claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
 - A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
-- The coding agent may send a call refused for the budget again. The next 5 calls that reach their body are read and checked; later ones get the 400 unread, unlogged.
 - The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
 - The bound is a few times the real input: a budget is spent early.
 - A stream held past the CLI's 30 min idle cap fails. Not tried.

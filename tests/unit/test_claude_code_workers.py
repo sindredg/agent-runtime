@@ -10,10 +10,12 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 import claude_code_keyed.conftest as keyed_conftest
+import claude_code_keyed.test_claude_code_check as check
 import claude_code_workers
 from claude_code_keyed import verdicts
 from claude_code_keyed.settings import (
@@ -27,6 +29,9 @@ from claude_code_keyed.settings import (
 from claude_code_keyed.verdicts import Checked
 from claude_code_workers import COMPOSE_FILE, FAKE_PROVIDER, Run, Watch, Workers
 from runtime.store.jobs import Job
+from runtime.store.status import JobStatus
+from runtime.store.steps import Step, StepKind
+from runtime.worker.model_proxy import REFUSED_LINE
 
 KEY = "sk-not-a-real-key"
 
@@ -90,6 +95,62 @@ def test_up_checks_every_worker_against_the_expected_provider(
             workers.up()
     # Only the one variable is read: the environment can hold the key.
     assert asked == [("exec", "worker-1", "printenv", "ANTHROPIC_BASE_URL")]
+
+
+def test_the_test_overlays_only_extend_the_distinct_service() -> None:
+    import yaml  # type: ignore[import-untyped]  # Installed with yamllint.
+
+    tests = COMPOSE_FILE.parents[1]
+    files = [
+        COMPOSE_FILE,
+        COMPOSE_FILE.with_name("compose.claude-code-failpoint.yml"),
+        tests / "claude_code_keyed/compose.claude.yml",
+        tests / "claude_code_kills/compose.default-lease.yml",
+        tests / "claude_code_kills/compose.keep-older.yml",
+    ]
+    # Compose merges services by name. An old name would add a second service.
+    for path in files:
+        root = yaml.compose(path.read_text(), Loader=yaml.SafeLoader)
+        (services,) = (value for key, value in root.value if key.value == "services")
+        assert [key.value for key, _ in services.value] == ["coding-worker"], path
+    assert "      service: worker\n" in COMPOSE_FILE.read_text()
+
+
+@pytest.mark.parametrize("listed", ["", "a", "a b c", "a a"])
+def test_up_requires_exactly_the_requested_workers(
+    monkeypatch: pytest.MonkeyPatch, listed: str
+) -> None:
+    monkeypatch.setattr(Workers, "compose", lambda *_: listed)
+    monkeypatch.setattr(claude_code_workers, "docker_cli", lambda *_: FAKE_PROVIDER)
+    with pytest.raises(AssertionError, match="expected 2"):
+        a_worker().up(2)
+
+
+def test_up_checks_the_second_worker_too(monkeypatch: pytest.MonkeyPatch) -> None:
+    commands: list[tuple[str, ...]] = []
+
+    def compose(_: Workers, *args: str) -> str:
+        commands.append(args)
+        return "one two"
+
+    def docker_cli(_cmd: str, name: str, *_: str) -> str:
+        return FAKE_PROVIDER if name == "one" else KEY
+
+    monkeypatch.setattr(Workers, "compose", compose)
+    monkeypatch.setattr(claude_code_workers, "docker_cli", docker_cli)
+    with pytest.raises(AssertionError, match="wrong provider") as failed:
+        a_worker().up(2)
+    assert KEY not in str(failed.value)
+    assert commands == [
+        ("up", "--detach", "--wait", "--scale", "coding-worker=2"),
+        ("ps", "--format", "{{.Names}}", "coding-worker"),
+    ]
+
+
+def test_log_requires_a_worker(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(Workers, "compose", lambda *_: "")
+    with pytest.raises(AssertionError, match="no test worker listed"):
+        a_worker().log()
 
 
 def test_submit_puts_the_prompt_and_the_model_in_the_spec(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -167,10 +228,18 @@ def test_the_settings_refuse_with_a_fixed_sentence(environ: dict[str, str], refu
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
 MODEL = "claude-haiku-5-5"
+JOB = UUID(int=1)
+
+
+def request_step(seq: int = 7, bound: object = 5_000) -> Step:
+    return Step(JOB, seq, StepKind.MODEL_REQUEST, {"request": 1, "input_bound": bound}, 1, NOW)
 
 
 def a_job(**changes: Any) -> Job:
     given: dict[str, Any] = {
+        "id": JOB,
+        "status": JobStatus.SUCCEEDED,
+        "error": None,
         "spec": {"model": MODEL},
         "tokens_used": 10_000,
         "token_budget": 300_000,
@@ -186,7 +255,13 @@ def an_answer(**changes: Any) -> dict[str, Any]:
         "cache_read_input_tokens": 3_000,
         "output_tokens": 0,
     }
-    given: dict[str, Any] = {"status": 200, "model": MODEL, "usage": usage, "tokens": 5_000}
+    given: dict[str, Any] = {
+        "request": 7,
+        "status": 200,
+        "model": MODEL,
+        "usage": usage,
+        "tokens": 5_000,
+    }
     return {**given, **changes}
 
 
@@ -210,13 +285,50 @@ def test_k1_fails_on_each_part(
 
 
 def test_k2_passes_exact_counts_with_cache_tokens() -> None:
+    requests = [request_step(), request_step(8, 3_000)]
+    usage = {**an_answer()["usage"], "cache_read_input_tokens": 1_000, "output_tokens": 2_000}
+    # Answers can arrive out of order. Output goes into the total only.
+    answers = [an_answer(request=8, usage=usage), an_answer(content_dropped=True)]
+    assert verdicts.k2(a_job(), requests, answers, 10_000) == verdicts.PASSED
+    for smaller in (
+        [request_step(bound=4_999), requests[1]],
+        [requests[0], request_step(8, 2_999)],
+    ):
+        assert "reported input exceeds" in verdicts.k2(a_job(), smaller, answers, 10_000)
+
+
+@pytest.mark.parametrize(
+    ("requests", "answer"),
+    [
+        ([], an_answer()),
+        ([request_step(1)], an_answer(request=True)),
+        ([request_step(), request_step()], an_answer()),
+        ([request_step()], an_answer(request=None)),
+        ([request_step()], an_answer(request=1)),
+    ],
+)
+def test_k2_requires_a_unique_request_step(requests: list[Step], answer: dict[str, Any]) -> None:
+    job = a_job(tokens_used=5_000)
+    assert "no unique request" in verdicts.k2(job, requests, [answer], 5_000)
+
+
+def test_k2_rejects_two_answers_to_the_same_request() -> None:
     answers = [an_answer(), an_answer()]
-    assert verdicts.k2(a_job(), answers, 10_000) == verdicts.PASSED
+    assert "no unique request" in verdicts.k2(a_job(), [request_step()], answers, 10_000)
+
+
+@pytest.mark.parametrize("bound", [None, True, "5000", 5_000.0, 0, -1])
+def test_k2_rejects_invalid_bounds(bound: object) -> None:
+    job = a_job(tokens_used=5_000)
+    said = verdicts.k2(job, [request_step(bound=bound)], [an_answer()], 5_000)
+    assert "no valid input bound" in said
 
 
 def test_k2_without_cache_tokens_is_not_exercised() -> None:
     usage = {**an_answer()["usage"], "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
-    said = verdicts.k2(a_job(tokens_used=1_000), [an_answer(usage=usage, tokens=1_000)], None)
+    said = verdicts.k2(
+        a_job(tokens_used=1_000), [request_step()], [an_answer(usage=usage, tokens=1_000)], None
+    )
     assert said == verdicts.NOT_EXERCISED
 
 
@@ -235,14 +347,18 @@ def test_k2_without_cache_tokens_is_not_exercised() -> None:
 def test_k2_fails_on_each_part(
     job: dict[str, Any], answer: dict[str, Any], fake_sum: int | None, said: str
 ) -> None:
-    found = verdicts.k2(a_job(**{"tokens_used": 5_000, **job}), [an_answer(**answer)], fake_sum)
+    found = verdicts.k2(
+        a_job(**{"tokens_used": 5_000, **job}), [request_step()], [an_answer(**answer)], fake_sum
+    )
     assert found.startswith("FAIL") and said in found
 
 
 def test_k2_counts_iterations_when_larger() -> None:
     usage = {**an_answer()["usage"], "iterations": 9_000}
     answer = an_answer(usage=usage, tokens=9_000)
-    assert verdicts.k2(a_job(tokens_used=9_000), [answer], None) == verdicts.PASSED
+    assert (
+        verdicts.k2(a_job(tokens_used=9_000), [request_step()], [answer], None) == verdicts.PASSED
+    )
 
 
 def checked(final_in: float | None, both: bool = True, gone_in: float | None = 1.0) -> Checked:
@@ -321,7 +437,16 @@ def test_the_keyed_run_refuses_to_start_without_the_image(
     with pytest.raises(pytest.exit.Exception, match="builds nothing"):
         keyed_conftest.pytest_sessionstart(cast(pytest.Session, None))
     # Only the look for the image: nothing built.
-    assert ran == [["docker", "image", "inspect", claude_code_workers.IMAGE]]
+    assert ran == [
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "inspect",
+            claude_code_workers.IMAGE,
+        ]
+    ]
 
 
 def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -335,7 +460,16 @@ def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) ->
     monkeypatch.setenv("CLAUDE_CODE_CHECK_PROVIDER", "claude")
     monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", MODEL)
     keyed_conftest.pytest_sessionstart(cast(pytest.Session, None))
-    assert ran == [["docker", "image", "inspect", claude_code_workers.IMAGE]]
+    assert ran == [
+        [
+            "docker",
+            "--host",
+            "unix:///var/run/docker.sock",
+            "image",
+            "inspect",
+            claude_code_workers.IMAGE,
+        ]
+    ]
 
 
 def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -351,4 +485,102 @@ def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.Monke
     monkeypatch.setattr(Workers, "compose", compose)
     monkeypatch.setattr(subprocess, "run", run)
     assert a_worker().log() == [{"message": "worker-1"}, {"message": "worker-2"}]
-    assert listed == [("ps", "--all", "--format", "{{.Names}}", "worker")]
+    assert listed == [("ps", "--all", "--format", "{{.Names}}", "coding-worker")]
+
+
+def report_run(monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any], bound: int) -> Checked:
+    result = checked(1.0)
+    result.run = Run(
+        a_job(tokens_used=answer["tokens"]),
+        [request_step(bound=bound), Step(JOB, 8, StepKind.MODEL_RESPONSE, answer, 1, NOW)],
+        [answer],
+    )
+    monkeypatch.setattr(check, "run_job", lambda *_: result)
+    monkeypatch.setattr(Workers, "log", lambda _: [])
+    return result
+
+
+def test_only_the_api_allows_no_cache_and_still_checks_the_bound(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    usage = {**an_answer()["usage"], "cache_creation_input_tokens": 0, "cache_read_input_tokens": 0}
+    answer = an_answer(usage=usage, tokens=1_000)
+    report_run(monkeypatch, answer, 1_000)
+    run = check.test_one_claude_code_job_through_its_workers_proxy
+    run(a_worker(), Settings("claude", MODEL))
+    assert f"K2 {verdicts.NOT_EXERCISED}" in capsys.readouterr().out
+    with pytest.raises(AssertionError, match="K2"):
+        run(a_worker(), Settings("fake", MODEL))
+    report_run(monkeypatch, answer, 999)
+    with pytest.raises(AssertionError, match="K2"):
+        run(a_worker(), Settings("claude", MODEL))
+    assert "K2 FAIL: reported input exceeds" in capsys.readouterr().out
+
+
+def test_only_k2_can_lack_coverage(monkeypatch: pytest.MonkeyPatch) -> None:
+    report_run(monkeypatch, an_answer(), 5_000)
+    monkeypatch.setattr(check, "k1", lambda *_: verdicts.NOT_EXERCISED)
+    with pytest.raises(AssertionError, match="K1"):
+        check.test_one_claude_code_job_through_its_workers_proxy(
+            a_worker(), Settings("claude", MODEL)
+        )
+
+
+@pytest.mark.parametrize(
+    ("name", "given", "shown"),
+    [
+        ("Write", {"file_path": "/workspace/hello.txt", "content": "hello\n"}, "yes"),
+        ("Write", {"file_path": "/workspace/hello.txt", "content": "bye"}, "other call"),
+        ("Bash", {"command": "echo hello > hello.txt"}, "other call"),
+        ("Read", {"file_path": "/workspace/a.txt"}, "no"),
+    ],
+)
+def test_k4_says_yes_only_for_a_write_of_hello(
+    name: str, given: dict[str, str], shown: str
+) -> None:
+    call = {"type": "tool_use", "name": name, "input": given}
+    step = Step(JOB, 8, StepKind.MODEL_RESPONSE, {"content": [call]}, 1, NOW)
+    assert verdicts.hello_requested([step]) == shown
+
+
+def test_k4_and_the_printed_report_include_only_counts_and_fixed_labels(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    marker = "private_marker"
+    write = {
+        "type": "tool_use",
+        "name": "Write",
+        "input": {"file_path": "/workspace/hello.txt", "content": "hello"},
+    }
+    answer = an_answer(content=[write, {"type": "text", "text": marker}], cut=False)
+    result = report_run(monkeypatch, answer, 5_001)
+    result.run.job = a_job(status=JobStatus.FAILED, error=marker, tokens_used=5_000)
+    ended = {"ended": marker, "exit_code": 1, "result": marker}
+    result.run.steps.append(Step(JOB, 9, StepKind.CONTAINER_ENDED, ended, 1, NOW))
+    refusal = {
+        "message": REFUSED_LINE,
+        "job_id": str(JOB),
+        "status": 400,
+        "error_type": "invalid_request_error",
+    }
+    lines = [refusal, {**refusal, "status": marker, "error_type": marker}]
+    monkeypatch.setattr(Workers, "log", lambda _: [*lines, {"message": marker}])
+    expected = [
+        f"K4 status failed error {len(marker)} characters",
+        "K4 final 599.0 s before the deadline",
+        "K4 container_ended ended other exit_code 1 oom_killed None is_error None",
+        "K4 hello.txt Write requested with hello: yes",
+        "K4 calls 1 most in flight 1",
+        "K4 first input_bound 5001 tokens_used 5000",
+        "K4 refusals {'400 invalid_request_error': 1, 'None other': 1}",
+        "K4 calls that differ from the main loop's 0",
+    ]
+    assert verdicts.k4(result, lines) == expected
+    with pytest.raises(AssertionError, match="K1"):
+        check.test_one_claude_code_job_through_its_workers_proxy(
+            a_worker(), Settings("fake", MODEL)
+        )
+    out = capsys.readouterr().out
+    assert marker not in out
+    assert "call 1 seq 7 input_bound 5001 status 200 input_tokens 1000" in out
+    assert [line for line in out.splitlines() if line.startswith("K4")] == expected

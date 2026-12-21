@@ -2474,15 +2474,17 @@ def test_a_refused_request_step_gets_401_and_no_call_and_ends_the_claim() -> Non
     assert isinstance(claim.state.failure(), LeaseLost)
 
 
-def test_a_body_over_32_mib_is_refused_by_its_length() -> None:
+def test_a_body_over_32_mib_is_refused_by_its_length(caplog: pytest.LogCaptureFixture) -> None:
     async def scenario() -> Answered:
         claim = a_claim(Upstream())
         length = (b"content-length", str(32 * 1024 * 1024 + 1).encode())
         return await ask(claim, b"", headers=(length,))
 
-    answered = in_loop(scenario)
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        answered = in_loop(scenario)
     assert answered.status == 413
     assert not answered.read
+    assert refusal_lines(caplog) == [(JOB, 413, "request_too_large")]
 
 
 def test_a_length_of_4301_digits_is_refused_without_reading_the_body() -> None:
@@ -2546,7 +2548,9 @@ def test_a_length_over_the_limit_is_refused_before_a_read(length: str) -> None:
     assert read_with_length(length, b"x" * 11) == (413, 0)
 
 
-def test_a_body_that_takes_too_long_gets_408(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_body_that_takes_too_long_gets_408(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     monkeypatch.setattr(model_proxy, "READ_SECONDS", 0.1)
 
     async def scenario() -> Answered:
@@ -2570,8 +2574,10 @@ def test_a_body_that_takes_too_long_gets_408(monkeypatch: pytest.MonkeyPatch) ->
         await claim.proxy(scope, receive, send)
         return Answered(sent[0]["status"], {}, sent[1]["body"])
 
-    answered = in_loop(scenario)
+    with caplog.at_level(logging.INFO, logger="runtime.worker"):
+        answered = in_loop(scenario)
     assert answered.status == 408
+    assert refusal_lines(caplog) == [(JOB, 408, "timeout_error")]
 
 
 # The content allowlist (pass line)

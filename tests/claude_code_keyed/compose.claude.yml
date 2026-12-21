@@ -3,7 +3,7 @@
 # worker calls the API with the key. The stack's workers stay on the fake
 # provider. Every job then costs money.
 services:
-  worker:
+  coding-worker:
     environment:
       ANTHROPIC_BASE_URL: https://api.anthropic.com
       # Read from the shell only when this file is used.
