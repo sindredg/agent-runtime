@@ -51,7 +51,7 @@ USD_PER_MILLION = {
 COST_STOP_USD = 8.5
 
 # The raw files are published only encrypted to this certificate.
-CERTIFICATE = HERE / "evidence.pem"
+CERTIFICATE = HERE / "evidence.crt"
 # What the pull request must hold. Other files are counted, not refused.
 EXPECTED_FILES = ("README.md", "report.pl", "sample.tsv", "test.pl")
 
