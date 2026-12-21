@@ -79,7 +79,7 @@ pull request that changes more than `docs/` and on each push to `main`, with
 
 ## Runs with a mechanism switched off
 
-Each switch is a change to the source, built into the stack its tests use for one run, then restored.
+The runner edits the source, builds a stack if needed, runs the tests and restores the source.
 At `f712da4`, both random-kill checks used 20 runs each.
 [Switched-off runs](switched-off.md) lists outcomes by revision.
 
