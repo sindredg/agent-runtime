@@ -615,7 +615,7 @@ CLEANUP_LINES = (
     " python tests/claude_code_project.py cleanup; fi",
 )
 CLEAN_LINES = (
-    "@cleanup_status=0;",
+    "@cleanup_status=0; trap 'exit 130' INT;",
     "make --no-print-directory coding-workers-down ||"
     " { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; };",
     "docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml"

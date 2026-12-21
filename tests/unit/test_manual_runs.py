@@ -10,6 +10,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 from collections.abc import Iterator
 from contextlib import contextmanager, suppress
@@ -789,18 +790,19 @@ def test_a_stack_stop_that_only_looks_runs_nothing(
     assert ("docker compose" in done.stdout) is (flag == "-n")
 
 
-def ended(pid: int, seconds: float = 5) -> bool:
-    """Whether the process ended within `seconds`. One that nobody reaped yet has ended too."""
+def left(session: int, seconds: float = 5) -> dict[int, str]:
+    """The processes of a session that still run after `seconds`. A zombie has ended."""
     deadline = time.monotonic() + seconds
     while True:
-        try:
-            state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
-        except OSError:
-            return True
-        if state == "Z":
-            return True
-        if time.monotonic() >= deadline:
-            return False
+        running = {}
+        for stat in Path("/proc").glob("[0-9]*/stat"):
+            with suppress(OSError):
+                name, _, rest = stat.read_text().rpartition(")")
+                state, _, _, its_session = rest.split()[:4]
+                if its_session == str(session) and state != "Z":
+                    running[int(stat.parent.name)] = name
+        if not running or time.monotonic() >= deadline:
+            return running
         time.sleep(0.05)
 
 
@@ -808,56 +810,61 @@ class Silent(NamedTuple):
     """What the stand-ins of a silent daemon write, and the environment that finds them."""
 
     calls: Path  # the stack's own stop, which answers
-    limits: Path  # the flags and limit of each call to the local daemon
-    blocked: Path  # the pid of the call that never ends
+    limits: Path  # pid, flags and limit of each `timeout`
+    blocked: Path  # there once a Docker client waits for the daemon
     env: dict[str, str]
 
 
-def silent_daemon(top: Path, stalled: str, limit: str = "$3") -> Silent:
-    """The local daemon stops answering at `stalled`: the lookup or the removal.
+def silent_daemon(top: Path, stalled: str) -> Silent:
+    """The local daemon stops answering at the recipe's lookup or at the helper's first call.
 
-    `limit` replaces the recipe's own limits, for a test that waits for one.
-    PATH holds the stand-ins and three tools only: no recipe, however broken,
-    reaches a real Docker client.
+    PATH holds the stand-ins and two tools only: no recipe, however broken, reaches a
+    real Docker client. `uv` runs the real cleanup helper.
     """
     calls, limits, blocked = top / "calls", top / "limits", top / "blocked"
-    hang = f'echo $$ > "{blocked}"\nexec sleep 30\n'
+    answer = 'case " $* " in *" --no-trunc "*) ;; *) echo worker; exit 0;; esac\n'
     programs = {
         "docker": f'if [ "$1" = compose ]; then echo "$@" >> "{calls}"; exit 0; fi\n'
-        + (hang if stalled == "lookup" else "echo worker\n"),
-        "uv": hang,
-        "timeout": f'echo "$1 $2 $3" >> "{limits}"\nflags="$1 $2" limit="{limit}"\nshift 3\n'
-        f'exec {shutil.which("timeout")} $flags "$limit" "$@"\n',
+        f'{answer if stalled == "removal" else ""}echo waits > "{blocked}"\nexec sleep 30\n',
+        "uv": f'shift 5\nexec "{sys.executable}" "$@"\n',
+        "timeout": f'echo "$$ $1 $2 $3" >> "{limits}"\nexec {shutil.which("timeout")} "$@"\n',
+        # GNU make can lose a race with Ctrl-C and exit 2 instead of dying from it.
+        # The recipe's own call always does so here.
+        "make": f'trap : INT\n{shutil.which("make")} "$@" || exit 2\n',
     }
     for name, body in programs.items():
         stub = top / name
         stub.write_text("#!/bin/sh\n" + body)
         stub.chmod(0o755)
-    for tool in ("env", "make", "sleep"):
+    for tool in ("env", "sleep"):
         (top / tool).symlink_to(str(shutil.which(tool)))
     return Silent(calls, limits, blocked, {"PATH": str(top), "HOME": str(top), "DOCKER_GID": "0"})
 
 
 @contextmanager
 def stop_command(silent: Silent, *args: str) -> Iterator[subprocess.Popen[str]]:
-    """make in a process group of its own, as a terminal starts it. Nothing outlives the block."""
+    """make in a session of its own, once a Docker client waits. Nothing outlives the block."""
+    make = str(shutil.which("make"))
     with subprocess.Popen(  # noqa: S603 - every program the recipe starts is a stand-in
-        ["env", "--default-signal=INT", "make", "--no-print-directory", *args],  # noqa: S607
+        ["env", "--default-signal=INT", make, "--no-print-directory", *args],  # noqa: S607
         cwd=ROOT,
         env=silent.env,
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
-    ) as make:
+    ) as command:
         try:
-            yield make
+            deadline = time.monotonic() + 20
+            while not silent.blocked.exists():
+                assert time.monotonic() < deadline and command.poll() is None, "no client waits"
+                time.sleep(0.05)
+            yield command
         finally:
-            # Only a broken recipe leaves anything: its group, or a call outside the group.
-            with suppress(ProcessLookupError):
-                os.killpg(make.pid, signal.SIGKILL)
-            left = int(silent.blocked.read_text() or 0) if silent.blocked.exists() else 0
-            if left and not ended(left, 0):
-                os.kill(left, signal.SIGKILL)
+            # Only a broken recipe or helper leaves anything.
+            while running := left(command.pid, 0):
+                for pid in running:
+                    with suppress(ProcessLookupError):
+                        os.kill(pid, signal.SIGKILL)
 
 
 @pytest.mark.parametrize("target", ["down", "clean"])
@@ -865,17 +872,18 @@ def stop_command(silent: Silent, *args: str) -> Iterator[subprocess.Popen[str]]:
 def test_the_stacks_stop_is_still_called_when_the_local_daemon_never_answers(
     tmp_path: Path, stalled: str, target: str
 ) -> None:
-    silent = silent_daemon(tmp_path, stalled, limit="1")
-    with stop_command(silent, target) as make:
-        _, stderr = make.communicate(timeout=10)
-        limits = ["--foreground --kill-after=10 60", "--foreground --kill-after=10 180"]
-        reached = limits[:1] if stalled == "lookup" else limits
-        assert silent.limits.read_text().splitlines() == reached
+    silent = silent_daemon(tmp_path, stalled)
+    with stop_command(silent, target) as command:
+        limits = dict(line.split(" ", 1)[::-1] for line in silent.limits.read_text().splitlines())
+        recipe = ["--foreground --kill-after=10 60", "--foreground --kill-after=10 180"]
+        assert list(limits) == (recipe[:1] if stalled == "lookup" else recipe)
+        # `timeout` hands this on to the program it runs, as it does at its own limit.
+        os.kill(int(limits[recipe[len(limits) - 1]]), signal.SIGTERM)
+        _, stderr = command.communicate(timeout=10)
         assert silent.calls.read_text().splitlines() == [STACK_STOP[target]]
         assert "Coding test cleanup failed" in stderr
-        assert make.returncode != 0
-        # The limit ended the call too: nothing is left waiting for the daemon.
-        assert ended(int(silent.blocked.read_text()))
+        assert command.returncode != 0
+        assert left(command.pid) == {}
 
 
 @pytest.mark.parametrize("shell", ["sh", "bash"])
@@ -884,17 +892,12 @@ def test_the_stacks_stop_is_still_called_when_the_local_daemon_never_answers(
 def test_a_cancelled_stack_stop_ends_at_once_and_does_not_stop_the_stack(
     tmp_path: Path, stalled: str, target: str, shell: str
 ) -> None:
-    """Ctrl-C reaches the terminal's process group. A call outside it would run on, and bash
-    would then go on to the stack's own stop, which deletes the volumes under `clean`."""
+    """Ctrl-C reaches the terminal's process group. A call outside it would run on, and a recipe
+    that goes on would call the stack's own stop, which deletes the volumes under `clean`."""
     silent = silent_daemon(tmp_path, stalled)
-    with stop_command(silent, f"SHELL=/bin/{shell}", target) as make:
-        waiting, deadline = 0, time.monotonic() + 10
-        while not waiting and time.monotonic() < deadline:
-            time.sleep(0.05)
-            waiting = int(silent.blocked.read_text() or 0) if silent.blocked.exists() else 0
-        assert waiting, "no call started"
-        os.killpg(make.pid, signal.SIGINT)
-        make.communicate(timeout=5)
-        assert make.returncode != 0
-        assert ended(waiting)
+    with stop_command(silent, f"SHELL=/bin/{shell}", target) as command:
+        os.killpg(command.pid, signal.SIGINT)
+        command.communicate(timeout=5)
+        assert command.returncode != 0
+        assert left(command.pid) == {}
         assert not silent.calls.exists(), silent.calls.read_text()

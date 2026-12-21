@@ -130,17 +130,19 @@ coding-workers-down:
 # first. A failed prerequisite would skip the stack's own stop, so the cleanup
 # is a call: after a failure the stack's stop is still called, and either
 # failure fails. The stack's own stop has no limit: it waits for its daemon.
+# The trap ends the command on Ctrl-C. bash would go on to the stack's own stop
+# if the call exits with a status instead of dying from the signal.
 # The call says make, not the MAKE variable: a line that holds the variable
 # runs even under make -n, and a dry run would then stop the stack.
 down:
-	@cleanup_status=0; \
+	@cleanup_status=0; trap 'exit 130' INT; \
 	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose down || exit $$?; \
 	exit "$$cleanup_status"
 
 # The same, and delete the database volume and the lab's Gitea data.
 clean:
-	@cleanup_status=0; \
+	@cleanup_status=0; trap 'exit 130' INT; \
 	make --no-print-directory coding-workers-down || { cleanup_status=$$?; echo 'Coding test cleanup failed' >&2; }; \
 	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml down --volumes --remove-orphans || exit $$?; \
 	exit "$$cleanup_status"
