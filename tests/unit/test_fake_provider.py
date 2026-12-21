@@ -304,6 +304,7 @@ def test_a_messages_output_config_holds_an_effort_on_a_system_message(
         {"role": "system", "content": "Go on.", "output_config": {}},
         {"role": "system", "content": "Go on.", "output_config": {"effort": None}},
         {"role": "system", "content": "Go on.", "output_config": None},
+        {"role": "system", "content": "", "output_config": {}},
     ],
 )
 def test_a_system_message_holds_an_effort_or_content(message: dict[str, Any]) -> None:

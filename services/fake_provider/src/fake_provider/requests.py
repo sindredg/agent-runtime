@@ -7,7 +7,7 @@ from typing import Any
 ROLES = ("user", "assistant", "system")
 # The names in `anthropic-beta` that let a message carry its own `output_config`:
 # the documented one, and two older ones for the same feature. The coding
-# agent's CLI 2.1.332 sends the last.
+# agent's CLI 2.1.332 sends `per-turn-control-2026-07-01`.
 MESSAGE_EFFORT = frozenset(
     {
         "mid-conversation-output-config-2026-07-01",
@@ -53,7 +53,8 @@ def _text_id(block: dict[str, Any], key: str) -> str:
 def _check_effort(position: int, message: dict[str, Any], named: bool) -> None:
     """A message's own `output_config`: a known effort, on a system message, its feature named.
 
-    Without an effort the message needs content. Null counts as left out.
+    Without an effort the message needs content: a string, even an empty one,
+    or a block. Null counts as left out.
     """
     if not named or message["role"] != "system":
         raise _invalid(f"messages.{position}.output_config: Extra inputs are not permitted")
@@ -63,7 +64,7 @@ def _check_effort(position: int, message: dict[str, Any], named: bool) -> None:
     if not isinstance(config, dict) or set(config) - {"effort"}:
         raise _invalid(f"messages.{position}.output_config: holds an effort only")
     effort = config.get("effort")
-    if effort is None and not message.get("content"):
+    if effort is None and not _blocks(message):
         raise _invalid(f"messages.{position}.output_config: no effort, and no content")
     if effort not in (None, *EFFORTS):
         raise _invalid(f"messages.{position}.output_config: not a known effort")
