@@ -28,6 +28,7 @@ from runtime.config import ProviderConfig
 from runtime.store.engine import sqlalchemy_url
 from runtime.store.jobs import Job, claim_job, create_job, get_job
 from runtime.store.steps import Step, StepKind
+from runtime.worker import model_proxy
 from runtime.worker.halt import Halt, HaltReason
 from runtime.worker.held_job import HeldJob, StepWriter, read_log
 from runtime.worker.lease import Lease
@@ -494,6 +495,67 @@ async def closed_within(reader: asyncio.StreamReader, seconds: float) -> bytes |
         return None
     except ConnectionResetError:
         return b""
+
+
+def test_a_broken_answer_closes_after_pings_without_the_last_chunk(
+    database_url: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    async def body(on: Proxied) -> None:
+        fault = {"model": MODEL, "count": 1, "kind": "stream_error", "error": "api_error"}
+        assert (await on.client.put(f"{on.fake}/_fake/fault", json=fault)).status_code == 204
+        pinged = asyncio.Event()
+        append = on.running.writer.append
+
+        async def held(kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+            if kind is StepKind.MODEL_RESPONSE:
+                await pinged.wait()
+            return await append(kind, payload, tokens=tokens)
+
+        on.running.writer.append = held  # type: ignore[method-assign]
+        data = a_body()
+        headers = "".join(f"{key}: {value}\r\n" for key, value in on.headers().items())
+        reader = await opened(on.port)
+        try:
+            OPEN[-1].write(
+                f"POST {ROUTE} HTTP/1.1\r\nhost: localhost\r\n{headers}"
+                f"content-length: {len(data)}\r\n\r\n".encode()
+                + data
+            )
+            async with asyncio.timeout(SETTLE_SECONDS):
+                head = await reader.readuntil(b"\r\n\r\n")
+                assert head.startswith(b"HTTP/1.1 200")
+                assert b"transfer-encoding: chunked" in head.lower()
+                chunk = f"{len(PING):x}\r\n".encode() + PING + b"\r\n"
+                assert await reader.readexactly(len(chunk)) == chunk
+                pinged.set()
+                # Each line up to the close is a ping's size. The last chunk's would be 0.
+                while size := await reader.readline():
+                    assert size == f"{len(PING):x}\r\n".encode()
+                    assert await reader.readexactly(len(PING) + 2) == PING + b"\r\n"
+        finally:
+            pinged.set()
+            await close_all()
+        retry = await on.post(data)
+        assert retry.status_code == 200
+        assert parse_stream(retry.content).whole
+
+    proxied(database_url, body, ping_seconds=0.1)
+    assert not [r for r in caplog.records if r.name == "uvicorn.error"]
+
+
+def test_an_answer_that_goes_silent_is_held_back_as_broken(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The provider opens the answer and then sends nothing, without closing."""
+    monkeypatch.setattr(model_proxy, "UPSTREAM_TIMEOUT", httpx2.Timeout(30.0, read=0.5))
+
+    async def body(on: Proxied) -> list[dict[str, Any]]:
+        with pytest.raises(httpx2.RemoteProtocolError):
+            await on.post(a_body())
+        return await on.of(StepKind.MODEL_RESPONSE)
+
+    (recorded,) = proxied(database_url, body, delay=SETTLE_SECONDS)
+    assert (recorded["withheld"], recorded["cut"]) == (True, True)
 
 
 def test_a_ninth_connection_from_one_address_is_closed_and_the_eight_stay(

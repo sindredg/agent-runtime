@@ -1,7 +1,7 @@
 # claude_code jobs
 
 A `claude_code` job runs a coding agent in one container per claim, behind a guard of its own.
-The worker removes both at every end, so a stop takes seconds and the next claim resumes the
+The worker tries to remove both at every end, so a stop takes seconds. The next claim resumes the
 session, or ends the job if the log holds its run's success ([ADR 0042](../adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
 A [sweep](#cleanup) removes what no claim does ([ADR 0043](../adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
@@ -79,10 +79,10 @@ It joins a guard of its own, built as for a [scoped call](../tools/scope.md#the-
 
 - A workspace is removed only once its job's containers are gone. A failed removal, or a container the sweep leaves, keeps it for a later sweep.
 - A container list that fails skips that pass of the workspace sweep.
+- A removal that meets another one of the same container under way waits for it, up to 10 s.
 - The sweep leaves the live claim's container, and every container of a job the database does not know: another stack's, on a shared daemon.
 - `KEEP_OLDER_CONTAINERS=1`, for failure tests only, stops the next claim and the sweep from removing a lower epoch's container of a job that is not final.
-  The calls of its token are [refused](../results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) once its lease is over, but it can still write the workspace:
-  never set it on a worker that runs real jobs.
+  The calls of its token are [refused](../results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) once its lease is over, but it can still write the workspace: never set it on a worker that runs real jobs.
 - A worker without the kind sees no containers. Its sweep keeps the workspace of every `claude_code` job.
 
 ## How it ends

@@ -27,6 +27,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+import anthropic
 import httpx2
 import pytest
 from sqlalchemy.exc import DBAPIError
@@ -191,21 +192,26 @@ def event(name: str, data: dict[str, Any]) -> bytes:
 Answer = Callable[[httpx2.Request], Awaitable[httpx2.Response]]
 
 
-def streamed(data: bytes, gate: asyncio.Event | None = None) -> Answer:
+def streamed(data: bytes, gate: asyncio.Event | None = None, *, broken: bool = False) -> Answer:
     async def answer(request: httpx2.Request) -> httpx2.Response:
         async def chunks() -> AsyncIterator[bytes]:
             if gate is not None:
                 await gate.wait()
             yield data
+            if broken:
+                raise httpx2.ReadError("connection lost")
 
         return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=chunks())
 
     return answer
 
 
-def status(code: int, kind: str, message: str = "upstream says no", **headers: str) -> Answer:
+def status(
+    code: int, kind: str, message: str = "upstream says no", details: Any = None, **headers: str
+) -> Answer:
     async def answer(request: httpx2.Request) -> httpx2.Response:
-        body = {"type": "error", "error": {"type": kind, "message": message}}
+        error = {"type": kind, "message": message}
+        body = {"type": "error", "error": error | ({"details": details} if details else {})}
 
         async def chunks() -> AsyncIterator[bytes]:
             yield json.dumps(body).encode()
@@ -353,6 +359,9 @@ class Answered:
     pieces: list[bytes] = field(default_factory=list)
     # Whether the app read the request body.
     read: bool = False
+    completed: bool = False
+    closes: int = 0
+    disconnected: bool = False
 
     @property
     def error(self) -> dict[str, Any]:
@@ -379,6 +388,11 @@ async def ask(
     sent = [] if sent is None else sent
     answered = Answered(0, {}, b"")
     first = True
+    disconnected = gone or asyncio.Event()
+
+    def close() -> None:
+        answered.closes += 1
+        disconnected.set()
 
     async def receive() -> dict[str, Any]:
         nonlocal first
@@ -386,7 +400,8 @@ async def ask(
             first = False
             answered.read = True
             return {"type": "http.request", "body": body, "more_body": False}
-        await (gone or asyncio.Event()).wait()
+        await disconnected.wait()
+        answered.disconnected = True
         return {"type": "http.disconnect"}
 
     async def send(message: dict[str, Any]) -> None:
@@ -395,6 +410,7 @@ async def ask(
     key = claim.state.token if token is None else token
     scope = {
         "type": "http",
+        "state": {model_proxy.CLOSE_CONNECTION: close},
         "method": method,
         "path": path,
         "query_string": query,
@@ -407,6 +423,8 @@ async def ask(
             answered.headers = {k.decode(): v.decode() for k, v in message["headers"]}
         else:
             answered.pieces.append(message.get("body", b""))
+            if not message.get("more_body", False):
+                answered.completed = True
     answered.body = b"".join(answered.pieces)
     return answered
 
@@ -781,8 +799,15 @@ def test_the_last_message_delta_gives_the_output_total_and_replaces_input_counts
     assert parsed.stop_reason == "tool_use"
 
 
-def test_events_split_by_crlf_read_the_same() -> None:
-    assert parse_stream(API_STREAM.replace(b"\n", b"\r\n")) == parse_stream(API_STREAM)
+@pytest.mark.parametrize("end", [b"\r\n", b"\r"])
+def test_events_with_other_line_ends_read_the_same(end: bytes) -> None:
+    assert parse_stream(API_STREAM.replace(b"\n", end)) == parse_stream(API_STREAM)
+
+
+@pytest.mark.parametrize("end", [b"\n", b"\r\n", b"\r"])
+def test_a_held_answer_counts_its_usage_with_any_line_end(end: bytes) -> None:
+    parsed = parse_stream(ERROR_THEN_STOP.replace(b"\n", end))
+    assert (parsed.whole, parsed.tokens, parsed.error_type) == (False, 190, "api_error")
 
 
 def test_a_block_of_another_type_is_counted_not_kept() -> None:
@@ -877,16 +902,81 @@ def test_a_stream_without_its_final_output_count_has_unknown_tokens(how: str) ->
     assert parsed.tokens is None
 
 
+PLAIN = sse(a_message())
+BEFORE_DELTA = PLAIN.split(b"event: message_delta")[0]
+AFTER_DELTA = PLAIN.split(b"event: message_stop")[0]
+IN_TEXT = PLAIN.split(b"event: content_block_stop")[0]
+STREAM_ERROR = event("error", {"type": "error", "error": {"type": "api_error"}})
+STOP = {"type": "message_stop"}
+ERROR_THEN_STOP = AFTER_DELTA + STREAM_ERROR + event("message_stop", STOP)
+# A client skips a ping whatever its data says.
+STOP_IN_A_PING = AFTER_DELTA + event("ping", STOP)
+
+
+@pytest.mark.parametrize(
+    ("data", "whole"),
+    [
+        pytest.param(PLAIN, True, id="plain"),
+        pytest.param(without_final_count(PLAIN, "no delta"), True, id="no-count"),
+        pytest.param(BEFORE_DELTA, False, id="before-delta"),
+        pytest.param(AFTER_DELTA, False, id="after-delta"),
+        pytest.param(IN_TEXT + STREAM_ERROR, False, id="in-text"),
+        pytest.param(PLAIN + event("error", {"type": "error", "error": {}}), False, id="untyped"),
+        pytest.param(ERROR_THEN_STOP, False, id="error-then-stop"),
+        pytest.param(PLAIN.replace(b"\n", b"\r\n"), True, id="crlf"),
+        pytest.param(PLAIN[:-1], False, id="cut-in-the-stops-end"),
+        pytest.param(PLAIN[:-2], False, id="cut-before-the-stops-end"),
+        pytest.param(PLAIN + event("error", {}), False, id="error-by-name-only"),
+        pytest.param(PLAIN + b"event: error\ndata: not json\n\n", False, id="error-not-json"),
+        pytest.param(PLAIN + b"event: error\n\n", False, id="error-without-data"),
+        pytest.param(PLAIN + b"event: error\ndata: {}\n", True, id="error-without-its-end"),
+        pytest.param(STOP_IN_A_PING, False, id="stop-in-a-ping"),
+        pytest.param(PLAIN.replace(b"\n", b"\r"), True, id="cr"),
+        pytest.param(PLAIN.replace(b"\n", b"\r\n")[:-2], False, id="crlf-cut-in-the-stops-end"),
+        pytest.param(
+            BEFORE_DELTA
+            + b"event: content_block_delta\ndata: {not\n\n"
+            + PLAIN[len(BEFORE_DELTA) :],
+            False,
+            id="undecodable-delta",
+        ),
+        # The official SDKs skip an event without data, and any ping.
+        pytest.param(PLAIN + b"event: later\n\n", True, id="no-data"),
+        pytest.param(PLAIN + b"event: message_delta\ndata:\n\n", True, id="empty-data"),
+        pytest.param(PLAIN + event("later", {"type": "later"}), True, id="unknown-event"),
+        pytest.param(PLAIN + b"event: later\ndata: not json\n\n", False, id="unknown-not-json"),
+        pytest.param(PLAIN + b"event: ping\ndata: not json\n\n", True, id="ping-not-json"),
+        pytest.param(PLAIN + b"data: not json\n\n", True, id="no-name-not-json"),
+        # A field without its colon is empty. An empty name can stay for the next event.
+        pytest.param(PLAIN + b"event\ndata: not json\n\n", False, id="empty-name-not-json"),
+        pytest.param(PLAIN + b"event\n\ndata: not json\n\n", False, id="empty-name-carried"),
+        pytest.param(PLAIN + b"event:\n\ndata: not json\n\n", False, id="empty-value-carried"),
+        pytest.param(PLAIN + b"event: error\nevent: later\n\n", True, id="error-renamed"),
+        pytest.param(PLAIN + event("later", {"type": "error"}), False, id="error-by-type-only"),
+        pytest.param(AFTER_DELTA + event("later", STOP), False, id="stop-under-another-name"),
+        pytest.param(AFTER_DELTA + b"event: message_stop\ndata: 1\n\n", False, id="no-object"),
+        pytest.param(PLAIN.replace(b'_stop"}\n\n', b'_stop", "x": NaN}\n\n'), False, id="nan"),
+        pytest.param(PLAIN + b": \xff\n\n", False, id="comment-not-utf-8"),
+        pytest.param(PLAIN + b"\xef\xbb\xbfevent: error\n\n", False, id="line-with-a-mark"),
+        pytest.param(PLAIN.replace(b"data: ", b"data: \xef\xbb\xbf"), False, id="data-with-a-mark"),
+    ],
+)
+def test_a_whole_answer_has_a_stop_and_no_error(data: bytes, whole: bool) -> None:
+    assert parse_stream(data).whole is whole
+
+
 def test_a_call_whose_stream_has_no_final_output_count_counts_its_reservation() -> None:
     data = without_final_count(sse(a_message()), "no delta")
 
-    async def scenario() -> Claim:
+    async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(Upstream(streamed(data)))
-        await ask(claim, raw(a_body(max_tokens=100)))
-        return claim
+        return claim, await ask(claim, raw(a_body(max_tokens=100)))
 
-    claim = in_loop(scenario)
+    claim, answered = in_loop(scenario)
+    assert answered.body == data
+    assert answered.completed and not answered.closes
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert "withheld" not in recorded
     assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
 
 
@@ -1265,6 +1355,32 @@ def test_only_a_prompt_too_long_error_keeps_the_providers_message(
     assert recorded == {"request": 1, "status": code, "error_type": kind, "tokens": 0}
 
 
+@pytest.mark.parametrize(
+    ("details", "sent", "got"),
+    [
+        ({"error_code": "enforced_spend_limit_reached"}, {}, "false"),
+        ({"error_code": "enforced_spend_limit_reached"}, {"X-Should-Retry": "true"}, "false"),
+        ({"error_code": "another"}, {"X-Should-Retry": "true"}, "true"),
+        ({"error_code": "another"}, {}, None),
+        ("enforced_spend_limit_reached", {}, None),
+        (None, {}, None),
+    ],
+)
+def test_a_spend_cap_tells_the_agent_not_to_retry(
+    details: Any, sent: dict[str, str], got: str | None
+) -> None:
+    """The agent would wait out any other 429 until the job's deadline."""
+    answer = status(429, "rate_limit_error", "private", details, **sent)
+
+    async def scenario() -> Answered:
+        return await ask(a_claim(Upstream(answer)), raw(a_body()))
+
+    answered = in_loop(scenario)
+    assert answered.status == 429
+    assert answered.headers.get("x-should-retry") == got
+    assert b"private" not in answered.body and b"spend" not in answered.body
+
+
 def test_an_upstream_error_passes_through_with_its_status_and_retry_headers() -> None:
     answer = status(
         529,
@@ -1604,18 +1720,118 @@ def test_the_claims_token_is_in_no_log_record_of_a_call(caplog: pytest.LogCaptur
         assert claim.state.token not in record.getMessage()
 
 
-def test_a_cut_answer_counts_its_reservation_and_is_released_as_it_came() -> None:
-    cut = API_STREAM.split(b"event: message_delta")[0]
+@pytest.mark.parametrize(
+    ("data", "broken"),
+    [
+        pytest.param(BEFORE_DELTA, False, id="before-delta"),
+        pytest.param(AFTER_DELTA, False, id="after-delta"),
+        pytest.param(IN_TEXT + STREAM_ERROR, False, id="error"),
+        pytest.param(ERROR_THEN_STOP, False, id="error-then-stop"),
+        pytest.param(IN_TEXT, True, id="transport"),
+        pytest.param(PLAIN[:-1], True, id="stop-without-its-end"),
+        pytest.param(STOP_IN_A_PING, False, id="stop-in-a-ping"),
+    ],
+)
+def test_a_broken_answer_is_recorded_and_held_back(
+    data: bytes, broken: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+    caplog.set_level(logging.INFO, logger=model_proxy.log.name)
 
     async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(Upstream(streamed(cut)))
+        claim = a_claim(Upstream(streamed(data, broken=broken)))
         return claim, await ask(claim, raw(a_body(max_tokens=100)))
 
     claim, answered = in_loop(scenario)
-    assert answered.body == cut
+    assert answered.status == 200
+    assert answered.body == b""
+    assert not answered.completed
+    assert answered.closes == 1 and answered.disconnected
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
-    assert recorded["cut"] is True
-    assert recorded["tokens"] == bound_of(a_body()) + 100
+    assert recorded["withheld"] is True
+    assert recorded["content"] == a_message()["content"]
+    if STREAM_ERROR in data:
+        assert recorded["error_type"] == "api_error"
+    cut = data not in (ERROR_THEN_STOP, PLAIN[:-1], STOP_IN_A_PING)
+    tokens = bound_of(a_body()) + 100 if cut else 190
+    assert recorded["cut"] is cut
+    assert recorded["tokens"] == claim.writer.tokens_added == tokens
+    (line,) = [r for r in caplog.records if r.name == model_proxy.log.name]
+    logged = json.loads(JsonFormatter().format(line))
+    del logged["time"]
+    assert logged == {
+        "logger": model_proxy.log.name,
+        "level": "warning",
+        "message": "model answer held back",
+        "job_id": str(JOB),
+        "request": 1,
+        "tokens": tokens,
+    }
+
+
+def test_a_transport_error_after_message_stop_leaves_the_answer_whole() -> None:
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(PLAIN, broken=True)))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.body == PLAIN
+    assert answered.completed and not answered.closes
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert "withheld" not in recorded
+    assert recorded["tokens"] == 190
+
+
+def test_the_next_call_counts_the_held_answer_once() -> None:
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(BEFORE_DELTA)))
+        body = raw(a_body(max_tokens=100))
+        first = await ask(claim, body)
+        assert first.closes == 1
+        second = await ask(claim, body)
+        assert second.body == PLAIN
+        await settle(claim)
+        return claim
+
+    claim = in_loop(scenario)
+    _, retry = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert (retry["tokens_used"], retry["reserved"]) == (bound_of(a_body()) + 100, 0)
+    assert (claim.state.reserved, claim.state.unrecorded, claim.state.in_flight) == (0, 0, 0)
+
+
+def test_a_broken_answer_is_recorded_after_the_client_leaves(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    async def scenario() -> Claim:
+        gate, gone = asyncio.Event(), asyncio.Event()
+        claim = a_claim(Upstream(streamed(BEFORE_DELTA, gate)))
+        sent: list[dict[str, Any]] = []
+        asking = asyncio.create_task(ask(claim, raw(a_body()), gone=gone, sent=sent))
+        await until(lambda: bool(sent))
+        gone.set()
+        answered = await asking
+        gate.set()
+        await settle(claim)
+        assert answered.closes == 0
+        return claim
+
+    claim = in_loop(scenario)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["withheld"] is True
+    assert not [r for r in caplog.records if r.levelno >= logging.ERROR]
+
+
+def test_the_wait_for_a_silent_provider_is_the_official_sdks() -> None:
+    client = ModelProxy(PROVIDER, checks=checks()).client
+    assert client.timeout.read == anthropic.DEFAULT_TIMEOUT.read
+
+
+def test_agent_env_sets_how_the_coding_agent_retries() -> None:
+    env = model_proxy.agent_env("token", ipaddress.IPv4Address("127.0.0.1"), 8081, MODEL)
+    assert [item for item in env if item.startswith("CLAUDE_CODE_")] == [
+        "CLAUDE_CODE_RETRY_WATCHDOG=1",
+        "CLAUDE_CODE_MAX_RETRIES=10",
+        "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1",
+    ]
 
 
 def test_an_answer_whose_content_cannot_be_stored_keeps_its_tokens() -> None:

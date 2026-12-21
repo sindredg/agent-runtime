@@ -16,8 +16,9 @@ fit is refused, and the claim ends with the job failed.
 Every call is a fenced `model_request` step and a fenced `model_response`
 step. The upstream call runs in a task the claim owns, so a client that
 goes away does not lose the record. A 200 answer is held: the client gets
-the status and a `ping` event every 10 s, and the answer's events only
-once its step is committed. Any other status waits for upstream's own and
+the status and a `ping` event every 10 s, and a whole answer's events only
+once its step is committed. A broken answer closes the connection.
+Any other status waits for upstream's own and
 is passed on. Every call the proxy refuses itself logs one line with its
 job, status and error type, and nothing of the request.
 """
@@ -39,7 +40,7 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from ipaddress import IPv4Address
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, TypeIs
+from typing import TYPE_CHECKING, Any, NamedTuple, TypeIs
 from urllib.parse import parse_qsl
 from uuid import UUID
 
@@ -50,7 +51,7 @@ from uvicorn.protocols.utils import get_remote_addr
 
 from runtime.config import MODEL_PROXY_SHUTDOWN_SECONDS, ProviderConfig
 from runtime.failpoints import Failpoints
-from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH
+from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH, SPEND_CAP
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
@@ -64,6 +65,7 @@ if TYPE_CHECKING:
 log = logging.getLogger("runtime.worker")
 
 ROUTE = "/v1/messages"
+CLOSE_CONNECTION = "close_connection"
 MIB = 1024 * 1024
 # The largest request body, and the seconds it may take to arrive.
 MAX_BODY = 32 * MIB
@@ -159,6 +161,8 @@ HEADER_SECONDS = 10.0
 KEEP_ALIVE_SECONDS = 75
 # The coding agent drops a stream it gets no byte of for this long.
 STREAM_IDLE_MS = 30 * 60 * 1000
+# How often the coding agent repeats a call that failed, 429 and 529 aside: its own default.
+AGENT_RETRIES = 10
 # Request headers passed upstream, besides the proxy's own `x-api-key`,
 # `content-type` and `accept-encoding`. Any other is dropped.
 FORWARDED_HEADERS = frozenset(
@@ -171,9 +175,9 @@ FORWARDED_HEADERS = frozenset(
     }
 )
 FORWARDED_PREFIX = "x-stainless-"
-# Feature names observed from CLI 2.1.354 (ADR 0062). It sends the
-# per-turn-control name only for a model it knows, and then a message with its
-# own `output_config`. The provider refuses that message without the name.
+# The filter of ADR 0062, with the feature names CLI 2.1.354 sent in recorded
+# calls. Under the names of real models these held per-turn-control and a message
+# with its own `output_config`, which the provider refuses without that name.
 FORWARDED_BETAS = frozenset(
     {
         "claude-code-20250219",
@@ -201,9 +205,10 @@ SESSION_HEADER = "x-claude-code-session-id"
 # Transport errors that show the request never reached the provider: such a
 # call costs nothing. After any other, the provider may have taken it.
 UNSENT_ERRORS = (httpx2.ConnectError, httpx2.ConnectTimeout, httpx2.PoolTimeout)
-# Seconds to connect upstream and to send the body. Reading has no limit of
-# its own: the call is bounded by the job's deadline, halt and stop.
-UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=None)
+# Seconds to connect upstream and to send the body, and seconds without a byte
+# of the answer, as in the official SDK. A provider that goes silent without
+# closing would else hold the call until the job's deadline.
+UPSTREAM_TIMEOUT = httpx2.Timeout(30.0, read=600.0)
 
 # The refusals. Their text avoids the words the coding agent reads as a
 # reason to retry with other values (max_tokens, context length, prompt is
@@ -526,7 +531,9 @@ USAGE_FIELDS = (
 # Usage fields the provider may leave out or send as null: read as 0.
 _CACHE_FIELDS = frozenset({"cache_creation_input_tokens", "cache_read_input_tokens"})
 _KEPT_BLOCKS = frozenset({"text", "tool_use", "thinking", "redacted_thinking"})
-_EVENT_END = re.compile(rb"\r?\n\r?\n")
+# Two line ends. The atomic group keeps the two bytes of a CRLF one of them.
+_EVENT_END = re.compile(rb"(?>\r\n|\r|\n){2}")
+_LINE_MARK = re.compile("(?:^|[\\r\\n])\\ufeff")
 
 
 @dataclass
@@ -537,6 +544,8 @@ class Parsed:
     content: list[dict[str, Any]] = field(default_factory=list)
     # Blocks of a type not kept, and events that were not JSON.
     unparsed: int = 0
+    # A client reads a `message_stop`, and nothing that makes it raise.
+    whole: bool = False
     # A `message_stop` arrived, after a `message_delta` with the output count.
     complete: bool = False
     stop_reason: str | None = None
@@ -556,20 +565,65 @@ class Parsed:
         return max(sum(self.usage[name] for name in USAGE_FIELDS), self.usage.get("iterations", 0))
 
 
-def _events(data: bytes) -> Iterator[dict[str, Any] | None]:
-    """The JSON data of each server-sent event. None for one whose data is not JSON."""
-    for raw in _EVENT_END.split(data):
-        lines = [
-            line[5:].removeprefix(b" ") for line in raw.splitlines() if line.startswith(b"data:")
-        ]
-        if not lines:
-            continue
+def _frames(data: bytes) -> Iterator[tuple[bytes, bool]]:
+    """The bytes of each server-sent event, one at a time, and whether its end arrived."""
+    start = 0
+    for end in _EVENT_END.finditer(data):
+        yield data[start : end.start()], True
+        start = end.end()
+    yield data[start:], False
+
+
+def _is_text(raw: bytes) -> bool:
+    """UTF-8 without a byte order mark at a line's start, which the SDKs read differently."""
+    try:
+        return _LINE_MARK.search(raw.decode()) is None
+    except UnicodeDecodeError:
+        return False
+
+
+class _Event(NamedTuple):
+    # Its JSON object, or None for data that is none.
+    body: dict[str, Any] | None
+    # The official SDKs raise on it, for Python or for JavaScript.
+    raises: bool
+    # A client reads it as the answer's `message_stop`.
+    stops: bool
+
+
+def _events(data: bytes) -> Iterator[_Event]:
+    """Each server-sent event that has data or raises, as the official SDKs read it.
+
+    They raise on an event named `error`, and on data that is not JSON under any
+    name but `ping`. They skip an event without a name, data or its end. The SDK
+    for Python also raises on a line that is not UTF-8. Stricter here: data has to
+    be an object, no name may be empty, an error's type counts under any name, and
+    a stop's only under its own.
+    """
+    for raw, ended in _frames(data):
+        name: bytes | None = None
+        lines = []
+        for line in raw.splitlines():
+            key, _, value = line.partition(b":")
+            if key == b"event":
+                name = value.removeprefix(b" ")
+            elif key == b"data":
+                lines.append(value.removeprefix(b" "))
+        text = b"\n".join(lines)
         try:
-            event = json.loads(b"\n".join(lines))
+            # As text: read as bytes, UTF-16 and a byte order mark would pass.
+            found = json.loads(text.decode(), parse_constant=_no_constant)
         except ValueError, RecursionError:
-            yield None
-            continue
-        yield event if isinstance(event, dict) else None
+            found = None
+        body = found if isinstance(found, dict) else None
+        kind = body.get("type") if body is not None else None
+        read = ended and name is not None and name != b"ping"
+        # An empty name can carry over to the next event, which then has one.
+        failed = name in (b"error", b"") or (bool(text) and body is None)
+        raises = not _is_text(raw) or (ended and kind == "error") or (read and failed)
+        if lines or raises:
+            stops = read and name == b"message_stop" and kind == "message_stop"
+            yield _Event(body, raises, stops)
 
 
 def _counts(raw: Any) -> dict[str, int] | None:
@@ -620,9 +674,12 @@ def parse_stream(data: bytes) -> Parsed:
     raw_usage: dict[str, Any] = {}
     # The answer's output count is in its last `message_delta` only.
     counted = False
+    stopped = failed = False
     blocks: dict[int, dict[str, Any]] = {}
     partial: dict[int, list[str]] = {}
-    for event in _events(data):
+    for event, raises, stops in _events(data):
+        failed = failed or raises
+        stopped = stopped or stops
         if event is None:
             parsed.unparsed += 1
             continue
@@ -665,6 +722,7 @@ def parse_stream(data: bytes) -> Parsed:
         elif kind == "error":
             error = event.get("error")
             parsed.error_type = _short(error.get("type")) if isinstance(error, dict) else None
+    parsed.whole = stopped and not failed
     for index, block in blocks.items():
         if block.get("type") == "tool_use" and partial[index]:
             text = "".join(partial[index])
@@ -733,13 +791,14 @@ def unanswered(steps: list[Step]) -> int:
 class Reply:
     """What the client gets, unless the answer is a held 200.
 
-    For a held 200, only `body`: the events, or None when they are not
-    released.
+    For a held 200, `close` ends the connection with the response unfinished.
+    Otherwise `body` holds the events, or None for the proxy's own refusal.
     """
 
     status: int
     headers: tuple[tuple[str, str], ...] = ()
     body: bytes | None = b""
+    close: bool = False
 
 
 @dataclass(eq=False)
@@ -1103,13 +1162,21 @@ async def watching[T](work: Callable[[], Coroutine[Any, Any, T]], state: ClaimSt
 
 
 def agent_env(token: str, address: IPv4Address, port: int, model: str) -> list[str]:
-    """The container's model settings: the proxy's address, the claim's token, the held
-    stream's idle limit, and the job's model for the coding agent's side calls."""
+    """The container's proxy, token, retries, stream idle limit and model for side calls.
+
+    The watchdog retries 429 and 529 until the job's deadline: such an answer costs no
+    tokens. It would also raise the other retries from 10 to 300, and a broken answer can
+    count its whole reservation, so their number is set. The fallback to a call without
+    streaming is off: the proxy refuses that call.
+    """
     return [
         f"ANTHROPIC_BASE_URL=http://{address}:{port}",
         f"ANTHROPIC_API_KEY={token}",
         f"CLAUDE_STREAM_IDLE_TIMEOUT_MS={STREAM_IDLE_MS}",
-        # The coding agent's model for background work (2.1.354 reads both).
+        "CLAUDE_CODE_RETRY_WATCHDOG=1",
+        f"CLAUDE_CODE_MAX_RETRIES={AGENT_RETRIES}",
+        "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1",
+        # The coding agent's model for background work: the new name and the old one.
         f"ANTHROPIC_DEFAULT_HAIKU_MODEL={model}",
         f"ANTHROPIC_SMALL_FAST_MODEL={model}",
     ]
@@ -1126,7 +1193,7 @@ def _error_body(kind: str, message: str) -> bytes:
 
 
 def _stream_error(message: str) -> bytes:
-    """An `error` event: the stream ends with no answer, and the coding agent may retry."""
+    """An `error` event: the stream ends with no answer. The coding agent does not ask again."""
     data = json.dumps({"type": "error", "error": {"type": "api_error", "message": message}})
     return f"event: error\ndata: {data}\n\n".encode()
 
@@ -1363,6 +1430,9 @@ class ModelProxy:
             gone = asyncio.ensure_future(_until_gone(receive))
             try:
                 await asyncio.wait({answering, gone}, return_when=asyncio.FIRST_COMPLETED)
+                if not gone.done() and call.reply.done() and call.reply.result().close:
+                    scope["state"][CLOSE_CONNECTION]()
+                    await gone
             finally:
                 # A client that went away stops only the relay. Its call's
                 # task, once made, belongs to the claim and goes on.
@@ -1586,7 +1656,10 @@ class ModelProxy:
             done, _ = await asyncio.wait({call.reply}, timeout=self.ping_seconds)
             if not done:
                 await send({"type": "http.response.body", "body": PING, "more_body": True})
-        body = call.reply.result().body
+        reply = call.reply.result()
+        if reply.close:
+            return
+        body = reply.body
         if body is None:
             body = _stream_error("the answer could not be recorded")
         await send({"type": "http.response.body", "body": body, "more_body": False})
@@ -1797,11 +1870,14 @@ class ModelProxy:
                     state.refused()
                 # The provider's text stays in the worker, as it may name the
                 # account, but for PASSED_MESSAGE.
-                passed = tuple(
-                    (name, value)
+                passed = {
+                    name.lower(): value
                     for name, value in response.headers.items()
                     if name.lower() in PASSED_HEADERS
-                )
+                }
+                if status == 429 and _error_code(body) == SPEND_CAP:
+                    # The agent does not see the code, and waits out any other 429.
+                    passed["x-should-retry"] = "false"
                 text = f"the provider refused the call (status {status})"
                 message = _error_message(body)
                 if (
@@ -1811,7 +1887,8 @@ class ModelProxy:
                 ):
                     text = message
                 body = _error_body(_short(kind) or "api_error", text)
-                call.answer(Reply(status, (("content-type", "application/json"), *passed), body))
+                head = (("content-type", "application/json"), *passed.items())
+                call.answer(Reply(status, head, body))
                 return
             content_type = response.headers.get("content-type", "")
             if content_type.split(";", 1)[0].strip().lower() != "text/event-stream":
@@ -1838,7 +1915,7 @@ class ModelProxy:
                         call.withhold()
                         return
             except httpx2.HTTPError:
-                # Cut: what arrived is recorded, at the reservation's tokens.
+                # Cut or silent. It may already have reached message_stop.
                 pass
             data = bytes(answer)
             parsed, storable_content = await asyncio.to_thread(_parsed_and_stored, data)
@@ -1860,16 +1937,20 @@ class ModelProxy:
                 payload["content"] = parsed.content
             else:
                 payload["content_dropped"] = True
+            if not parsed.whole:
+                payload["withheld"] = True
             await self._write(state, call, StepKind.MODEL_RESPONSE, payload, payload["tokens"])
-            log.info(
-                "model call answered",
-                extra={
-                    "job_id": state.running.job.id,
-                    "request": request_seq,
-                    "tokens": payload["tokens"],
-                },
-            )
-            call.answer(Reply(200, body=data))
+            extra = {
+                "job_id": state.running.job.id,
+                "request": request_seq,
+                "tokens": payload["tokens"],
+            }
+            if parsed.whole:
+                log.info("model call answered", extra=extra)
+                call.answer(Reply(200, body=data))
+            else:
+                log.warning("model answer held back", extra=extra)
+                call.answer(Reply(200, close=True))
         finally:
             await response.aclose()
 
@@ -1917,23 +1998,27 @@ async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
     return bytes(body[:limit])
 
 
-def _error_message(body: bytes) -> str | None:
+def _error(body: bytes) -> dict[str, Any]:
     try:
         parsed = json.loads(body)
     except ValueError, RecursionError:
-        return None
+        return {}
     error = parsed.get("error") if isinstance(parsed, dict) else None
-    message = error.get("message") if isinstance(error, dict) else None
+    return error if isinstance(error, dict) else {}
+
+
+def _error_message(body: bytes) -> str | None:
+    message = _error(body).get("message")
     return message if isinstance(message, str) else None
 
 
 def _error_type(body: bytes) -> str | None:
-    try:
-        parsed = json.loads(body)
-    except ValueError, RecursionError:
-        return None
-    error = parsed.get("error") if isinstance(parsed, dict) else None
-    return error.get("type") if isinstance(error, dict) else None
+    return _error(body).get("type")
+
+
+def _error_code(body: bytes) -> str | None:
+    details = _error(body).get("details")
+    return details.get("error_code") if isinstance(details, dict) else None
 
 
 # The server
@@ -1966,6 +2051,7 @@ class Connection(H11Protocol):
             transport.close()
             return
         super().connection_made(transport)  # type: ignore[arg-type]
+        self.app_state = {**self.app_state, CLOSE_CONNECTION: transport.close}
         self._arm()
 
     def connection_lost(self, exc: Exception | None) -> None:

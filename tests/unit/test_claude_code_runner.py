@@ -432,7 +432,7 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     assert body["Image"] == "claude-code:test"
     assert body["User"] == "10001:10001"
     assert body["WorkingDir"] == "/workspace"
-    *fixed, key, idle, haiku, small = body["Env"]
+    *fixed, key, idle, watchdog, retries, fallback, haiku, small = body["Env"]
     assert fixed == [
         "HOME=/workspace/.home",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
@@ -443,6 +443,9 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     # The claim's own token, 32 random bytes.
     assert re.fullmatch(r"ANTHROPIC_API_KEY=[A-Za-z0-9_-]{43}", key)
     assert idle == "CLAUDE_STREAM_IDLE_TIMEOUT_MS=1800000"
+    assert watchdog == "CLAUDE_CODE_RETRY_WATCHDOG=1"
+    assert retries == "CLAUDE_CODE_MAX_RETRIES=10"
+    assert fallback == "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1"
     assert (haiku, small) == (
         "ANTHROPIC_DEFAULT_HAIKU_MODEL=opus-ish",
         "ANTHROPIC_SMALL_FAST_MODEL=opus-ish",

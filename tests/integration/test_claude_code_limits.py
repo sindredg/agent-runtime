@@ -14,10 +14,13 @@ so a list that finds nothing cannot pass.
 """
 
 import asyncio
+import json
 import time
+import uuid
 from collections.abc import Iterator
 from typing import Any
 
+import httpx2
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -44,9 +47,17 @@ from runtime.sandbox.runner import JOB_LABEL, LABEL
 from runtime.store.jobs import DEADLINE_ERROR, Job, cancel_job
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.worker import model_proxy
 from runtime.worker.budget import BUDGET_FAILURE
 
 from .conftest import database_now
+from .test_claude_code_image import Ran, Real, on_docker, reach_the_fake
+from .test_claude_code_image import fake_network as fake_network
+from .test_claude_code_image import real as real
+from .test_claude_code_job import model_worker as model_worker
+from .test_claude_code_job import worker_path as worker_path
+from .test_sandbox import docker_cli
+from .test_sandbox import workspace_volume as workspace_volume
 
 RUNS = 5
 PROMPT = "Do the task."
@@ -274,3 +285,130 @@ def test_an_answer_held_past_the_watchdog_ends_the_turn_with_one_request(
         (ended,) = ran.of(StepKind.CONTAINER_ENDED)
         assert ended.payload["is_error"] is False
         assert len(ran.requests) == 1
+
+
+HELLO = "claude-code-hello"
+
+
+def in_a_job(
+    workers: Workers, route: str, trouble: dict[str, Any], deadline_in: float
+) -> tuple[Run, float]:
+    """One job on the fake in `trouble`, and the seconds left to its deadline at its end."""
+
+    async def body(engine: AsyncEngine, docker: Docker) -> tuple[Run, float]:
+        job = await submit(engine, PROMPT, HELLO, LARGE_BUDGET, deadline_in)
+        try:
+            await until_final(engine, job.id, deadline_in + 30)
+            async with engine.connect() as conn:
+                left = (job.deadline - await database_now(conn)).total_seconds()
+            return await finish(workers, engine, job.id), left
+        finally:
+            await cancel_and_clear(engine, job.id)
+
+    url = f"{workers.fake_provider_url}/_fake/{route}"
+    assert httpx2.put(url, json={"model": HELLO, **trouble}, timeout=10).status_code == 204
+    try:
+        return on_workers(workers, body)
+    finally:
+        httpx2.delete(url, timeout=10).raise_for_status()
+
+
+@pytest.mark.parametrize(
+    ("kind", "count"), [("stream_error", 1), ("broken_stream", 2), ("no_stop_reason", 1)]
+)
+def test_the_job_retries_a_broken_answer_with_streaming(
+    workers: Workers, kind: str, count: int
+) -> None:
+    fault = {"kind": kind, "count": count}
+    if kind == "stream_error":
+        fault["error"] = "api_error"
+    ran, _ = in_a_job(workers, "fault", fault, 180)
+    assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
+    broken = [at for at, r in enumerate(ran.requests) if r.get("fault") == kind]
+    assert len(broken) == count
+    for at in broken:
+        # The same call again: nothing of the broken answer is in it.
+        again, before = ran.requests[at + 1]["body"], ran.requests[at]["body"]
+        assert again["messages"] == before["messages"]
+    assert all(r["body"]["stream"] is True for r in ran.requests)
+    responses = ran.of(StepKind.MODEL_RESPONSE)
+    assert sum(s.payload.get("withheld") is True for s in responses) == count
+    assert not [
+        line
+        for line in workers.log()
+        if line.get("job_id") == str(ran.job.id) and line.get("message") == model_proxy.REFUSED_LINE
+    ]
+
+
+def test_a_provider_busy_past_the_deadline_ends_the_job_there(workers: Workers) -> None:
+    busy = {"status": 529, "seconds": 120, "retry_after": 1}
+    ran, left = in_a_job(workers, "busy", busy, DEADLINE_IN)
+    assert (ran.job.status, ran.job.error) == (JobStatus.FAILED, DEADLINE_ERROR)
+    assert left >= -GONE_WITHIN
+    assert len(ran.requests) >= 3 and {r["status"] for r in ran.requests} == {529}
+    assert len(ran.of(StepKind.CONTAINER_STARTED)) == 1
+    assert ran.job.tokens_used == 0
+
+
+def test_a_spend_cap_ends_the_job_long_before_its_deadline(workers: Workers) -> None:
+    """Waiting does not lift it, so the agent is told not to retry this 429."""
+    ran, left = in_a_job(workers, "fault", {"kind": "spend_cap", "count": 1000}, 120)
+    assert ran.job.status is JobStatus.FAILED
+    assert ran.job.error != DEADLINE_ERROR and left >= 60, (ran.job.error, left)
+    assert {r["fault"] for r in ran.requests} == {"spend_cap"}
+    assert len(ran.requests) <= 3
+    assert ran.job.tokens_used == 0
+
+
+def in_trouble(
+    real: Real, fake_network: str, route: str, trouble: dict[str, Any]
+) -> tuple[Ran, list[dict[str, Any]]]:
+    """One session on the fake in `trouble`, and the calls it got.
+
+    The settings are the worker's, with one retry in place of its ten.
+    """
+
+    def change(body: dict[str, Any]) -> None:
+        reach_the_fake(fake_network)(body)
+        path = real.worker_path
+        env = model_proxy.agent_env("not-a-key", path.address, path.port, HELLO)
+        ten = f"CLAUDE_CODE_MAX_RETRIES={model_proxy.AGENT_RETRIES}"
+        assert ten in env
+        env[env.index(ten)] = "CLAUDE_CODE_MAX_RETRIES=1"
+        body["Env"] += [item for item in env if item.startswith("CLAUDE_")]
+
+    url = "http://localhost:8000/_fake"
+    put = (
+        "import urllib.request as r\n"
+        f"req = r.Request('{url}/{route}', data={json.dumps(trouble).encode()!r}, method='PUT')\n"
+        "req.add_header('Content-Type', 'application/json')\n"
+        "r.urlopen(req).close()"
+    )
+    docker_cli("exec", fake_network, "python", "-c", put)
+    ran = on_docker(
+        lambda docker: real.start(
+            docker, real.workspace(), uuid.uuid4(), PROMPT,
+            model=HELLO, change=change, seconds=45, within=50,
+        )
+    )  # fmt: skip
+    read = f"import urllib.request as r; print(r.urlopen('{url}/requests').read().decode())"
+    return ran, json.loads(docker_cli("exec", fake_network, "python", "-c", read))
+
+
+def test_the_watchdog_retries_a_busy_provider_past_one_retry(real: Real, fake_network: str) -> None:
+    busy = {"status": 529, "seconds": 15, "retry_after": 1}
+    ran, sent = in_trouble(real, fake_network, "busy", busy)
+    assert sum(r["status"] == 529 for r in sent) >= 2
+    assert ran.result is not None and ran.result["is_error"] is False, ran.stderr
+    assert ran.exit_code == 0
+
+
+def test_a_connection_lost_in_each_answer_ends_the_session_after_the_set_retries(
+    real: Real, fake_network: str
+) -> None:
+    """What the proxy makes of a broken answer: retried as often as set, under the
+    watchdog too, and never with a call that asks for no stream."""
+    trouble = {"model": HELLO, "count": 20, "kind": "broken_stream"}
+    ran, sent = in_trouble(real, fake_network, "fault", trouble)
+    assert [(r["fault"], r["body"]["stream"]) for r in sent] == [("broken_stream", True)] * 2
+    assert ran.result is not None and ran.result["is_error"] is True, ran.stderr

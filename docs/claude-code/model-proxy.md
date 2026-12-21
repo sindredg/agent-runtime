@@ -7,14 +7,15 @@ and [ADR 0048](../adr/0048-serve-a-claude-code-jobs-model-calls-from-its-worker.
 
 ![The coding agent posts a call. The proxy checks the token, the body and the budget, writes model_request, and calls the provider. On a 200 the agent gets the status and pings. The proxy reads the whole answer, writes model_response, then sends the events.](../diagrams/model-proxy-call.svg)
 
-[All components](../../README.md#how-it-works) · [Full-size diagram](../diagrams/model-proxy-call.svg)
+[All components](../../README.md#how-it-works) · [Full-size diagram](../diagrams/model-proxy-call.svg) · [Results on the real CLI](../results/claude-code-limits.md)
 
 ## The container's settings
 
-`agent_env` sets the proxy's address, the claim's token as the key (32
-random bytes, never logged), the job's model for side calls, and the CLI's
-highest stream idle limit. The token is known from just before the container
-is made until the claim's calls end. The real key is in no part of its body.
+`agent_env` sets the proxy's address, the job's model for side calls and the CLI's highest stream idle limit.
+The CLI repeats a call to a busy provider (429, 529) until the deadline, unless told not to. A call that fails in another way it retries at most 10 times, or not at all.
+
+The key is the claim's token: 32 random bytes, never logged, known from just before the container is made
+until the claim's calls end.
 
 ## One call, in order
 
@@ -26,7 +27,7 @@ is made until the claim's calls end. The real key is in no part of its body.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
 5. In a task the claim owns: the `model_request` step, then the provider.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
-   answer read (up to 64 MiB), the `model_response` step, then the events.
+   answer read (up to 64 MiB), the `model_response` step, then the events of a [whole answer](#a-broken-answer).
 
 A body is refused (400) for:
 
@@ -47,16 +48,23 @@ A header value outside printable ASCII or tab is a counted 400. The proxy forwar
 
 For `anthropic-beta`, only known names of the last such field pass, in order. An empty result omits the header.
 A call sent on without a name it had there is logged, once per claim and never with the name. CI compares the
-list with a session's first calls from the pinned CLI, under two model names. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
+list with a session's first calls from the pinned CLI, under three model names. See [ADR 0062](../adr/0062-filter-model-beta-features.md).
+
+## A broken answer
+
+![The provider's stream breaks. The proxy records the call, releases nothing and closes the connection. The coding agent sends the same call again and gets a whole answer.](../diagrams/proxy-broken-answer.svg)
+
+A 200 with an event stream is whole when the official SDKs read its `message_stop` and do not raise. Another is
+recorded with `withheld: true` and logged once. No event of it is sent: the connection closes, and the CLI repeats the call.
+A whole answer without usage is released. See [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md).
+
+Ten minutes without a byte cut the call: before a status a CLI that still waits gets 502, else what arrived decides.
+An answer over 64 MiB, or one whose step cannot be written, ends [otherwise](#the-steps).
 
 ## The server
 
-| Limit | Value |
-|---|---|
-| Open connections | 8 from one address, 32 in all. A new one is closed at once. |
-| Request headers complete | 10 s from the connection's start, or from a later request's first byte |
-| An idle connection between requests | 75 s |
-| An answer sent before the body was read | Closes the connection |
+It holds 8 connections from one address and 32 in all, and closes a new one at once. Request headers have 10 s,
+an idle connection 75 s. An answer sent before the body was read closes the connection.
 
 ## The budget
 
@@ -72,13 +80,12 @@ reserved = bound + max_tokens of each call in flight
 ```
 
 - `IMAGE_BOUND` is 4784, the most tokens one image costs on the current models.
-- The bound assumes the provider's rendering adds at most one token per
-  separator. Not verified against the provider.
+- The bound assumes the provider's rendering adds at most one token per separator. Not verified against
+  the provider. It is a few times the real input, so a budget is spent early.
 - A call's tokens are `input + cache_creation + cache_read + output`, or the
   sum over its `usage.iterations` when that is larger.
-- `max_tokens` is lowered to what fits. A call that fits only once a call in
-  flight settles waits for it. With nothing in flight it is refused.
-- When `max_tokens` was lowered, a `thinking.budget_tokens` not below it waits the same way.
+- `max_tokens` is lowered to what fits, above a `thinking.budget_tokens`. A call that fits only once
+  a call in flight settles waits for it. With nothing in flight it is refused.
 - Unanswered: a `model_request` with no `model_response` naming it, counted
   at its bound and `max_tokens`. The agent may send that call again itself.
 - Unrecorded: a call of this claim whose `model_response` was not written.
@@ -97,7 +104,7 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
 | 503 | The worker stops, cannot hand the body to a check process or record the call, or the container ended. The agent may retry. | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
-| Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `x-should-retry`, `request-id` | 4xx but 429 |
+| Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `request-id`, `x-should-retry` (`false` for a spend cap) | 4xx but 429 |
 
 The 100th counted refusal fails the job. Model and [tool](runtime-tools.md#refusals) refusal logs share 100 lines per claim,
 then one suppression notice. `model call refused` gives job, status and error type.
@@ -112,39 +119,32 @@ Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that te
 | Step | Fields |
 |---|---|
 | `model_request` | `request`, `model`, `max_tokens_asked`, `max_tokens`, `input_bound`, `tokens_used`, `reserved`, `body_bytes`, `body_sha256`, `session_id`. Not the body. |
-| `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`. |
+| `model_response` | `request` (its request's seq), `status`, `tokens`. A 200 adds `id`, `model`, `stop_reason`, `usage`, `unparsed`, `content`, `cut`, and `withheld` if broken. |
 
 - `session_id` is the container's own `x-claude-code-session-id` header, kept if printable and at most 256 characters.
-- An error answer, or a call that never reached the provider, is recorded with `error_type` and 0 tokens.
-- Any other transport error, a 200 not an event stream, a cut answer or
-  unknown usage (no final output count) counts the reservation, `cut: true`.
+- A status other than 200, or a call that never reached the provider, is recorded with `error_type` and 0 tokens.
+- Any other call that ends before a status, a 200 not an event stream, or unknown usage (no final output count) counts the reservation, `cut: true`.
 - Content that cannot be stored at its depth in the step is replaced by `content_dropped: true`. Its usage still counts.
 - An answer over 64 MiB, or a write that fails, releases nothing: the stream
   ends with an `error` event, and the reservation counts as unrecorded.
 
 ## The claim's end
 
-- When the container has ended, the claim's calls get 10 s, then are cut.
-  A cut call is recorded at its reservation while the lease holds.
+- When the container has ended, the claim's calls get 10 s, then are cut and recorded at their reservation while the lease holds.
 - A call that fails the job or drops it ends the claim: the container is
   removed and `container_ended` says `proxy`. A lost lease writes nothing.
-- A worker stop cuts the calls. The server then gets 5 s for open
-  connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
-
-## End to end
-
-[Real-image results](../results/claude-code-limits.md) cover the budget, deadline, cancellation,
-worker loss during a call and an answer held past the CLI watchdog.
+- A worker stop cuts the calls. The server then gets 5 s for open connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
 
 ## Limits
 
 - Four addresses can hold the server's 32 connections. A new one, from a later claim's container too, is closed.
 - A container whose removal failed reaches the port, and can hold 8 connections, until the next
   claim or the sweep removes it. The worker goes on claiming. Its token is gone: 401 before any body.
-- A claim's checks can delay another claim's by their run time.
 - No request rate per claim: its budget, the refusal cap and two calls in flight bound it.
-- The provider's 429 and 5xx pass through uncounted, and the CLI retries them, up to the deadline.
-- The bound is a few times the real input: a budget is spent early.
-- A stream held past the CLI's 30 min idle cap fails. Not tried.
-- CI runs whole sessions of the real CLI under the fake's model names only. Under two real names it sees the first calls.
+- All claims share the 4 check processes. One claim's checks can delay another's, and a process that dies
+  refuses every check that was waiting ([issue 413](https://github.com/sindredg/agent-runtime/issues/413)).
+- The provider's 429 and 5xx pass through uncounted. One that stays away, or fails otherwise than with 429
+  or 529, for longer than the CLI's retries fails the job: about 3 minutes in one probe.
+- CI runs whole sessions of the real CLI under the fake's model names only. Under three real names it sees the first calls.
+- One check passed on the Claude API ([run 48140097443](https://github.com/sindredg/agent-runtime/actions/runs/48140097443), `3019b1e`). The proxy has changed since.
 - The proxy is a listening surface in the worker, reached only through the [guard](claude-code-jobs.md#the-network).
