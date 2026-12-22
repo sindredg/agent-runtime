@@ -599,11 +599,12 @@ def test_delivery_uploads_the_sealed_copy_of_a_run_that_was_cut(provider: str) -
     assert "retention-days: 7" in upload
 
 
-def test_a_failed_free_run_before_the_paid_one_leaves_its_files() -> None:
+def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
     job = claude_job()
     assert "id: free_delivery\n" in step_text(job, FREE_DELIVERY)
-    upload = step_text(job, "Files of a failed free delivery run")
-    assert "if: always() && steps.free_delivery.outcome == 'failure'\n" in upload
+    upload = step_text(job, "Files of a free delivery run that failed or was cut")
+    ended = [f"steps.free_delivery.outcome == '{end}'" for end in ("failure", "cancelled")]
+    assert f"if: always() && ({' || '.join(ended)})\n" in upload
     assert "uses: actions/upload-artifact@" in upload
     assert "name: claude-code-delivery-fake\n" in upload
     folders = upload.split("path: |\n")[1].split("          include-hidden-files")[0]
@@ -657,17 +658,21 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     job = claude_job()
     paid = minutes(step_text(job, PAID_DELIVERY))
     wait, set_up = delivery.WAIT_SECONDS["claude"], delivery.SUBMIT_WITHIN_SECONDS
-    # Five minutes are left to read the repository and to write the evidence.
-    assert submission.timeout_seconds < wait <= (paid - 5) * 60 - set_up
+    # 15 minutes are left to read the repository and to write the evidence. A job that
+    # succeeds leaves 20: every read of Docker and Gitea can then take its longest.
+    assert submission.timeout_seconds < wait <= (paid - 15) * 60 - set_up
+    assert submission.timeout_seconds <= (paid - 20) * 60 - set_up
     # In the free run, two.
     free = minutes(step_text(job, FREE_DELIVERY))
     assert delivery.WAIT_SECONDS["fake"] <= (free - 2) * 60 - set_up
-    assert (free, paid, minutes(job.split("    steps:")[0])) == (15, 75, 120)
+    assert (free, paid) == (15, 85)
+    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 150 || 120 }}\n"
+    assert whole in job.split("    steps:")[0]
     # A slow set-up or free run cannot take the paid step's time.
     start = minutes(step_text(job, "Start the stack for the claude-code check"))
     build = minutes(step_text(job, "Build the coding agent's image"))
     assert (start, build) == (12, 12)
-    assert start + build + free + paid < 120
+    assert start + build + free + paid <= 150 - 25
 
 
 CHECK = "claude-code-check-claude"

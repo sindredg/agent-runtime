@@ -16,7 +16,7 @@ flowchart LR
     G[claude-api environment secret,<br/>Manual runs workflow] --> KC & LJ & CC & DR
     LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds compose/docker-compose.claude.yml| LA[long-job harness on the Claude API]
     CC[make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=...] -->|adds tests/claude_code_keyed/compose.claude.yml| CA[one claude_code job on the Claude API]
-    DR[make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6] -->|adds tests/claude_code_delivery/compose.delivery.yml| DA[one delivered app on the Claude API]
+    DR[make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6] -->|adds tests/claude_code_delivery/compose.delivery.yml<br/>and tests/claude_code_keyed/compose.claude.yml| DA[one delivered app on the Claude API]
 ```
 
 - The stack reads `CLAUDE_API_KEY` through `compose/docker-compose.claude.yml` only, so it can stay in `.env`.

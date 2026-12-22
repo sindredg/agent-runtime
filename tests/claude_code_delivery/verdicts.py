@@ -1,6 +1,6 @@
 """The delivery checks, from the record alone."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from claude_code_keyed.verdicts import complete, recomputed
 
@@ -14,14 +14,17 @@ def _uncertain(call: Call) -> bool:
     return call["cut"] or not call["answered"]
 
 
+def _priced(usage: Mapping[str, int]) -> float:
+    rates = settings.USD_PER_MILLION
+    counts = {name: usage.get(name, 0) for name in rates}
+    # The iterations can hold more tokens than the four counts. Of which kind is not stored.
+    more = max(0, usage.get("iterations", 0) - sum(counts.values()))
+    return sum(counts[name] * rate for name, rate in rates.items()) + more * max(rates.values())
+
+
 def cost(calls: Sequence[Call], stopped: bool) -> Cost:
     rates = settings.USD_PER_MILLION
-    reported = sum(
-        c["usage"].get(name, 0) * rate
-        for c in calls
-        if not _uncertain(c)
-        for name, rate in rates.items()
-    )
+    reported = sum(_priced(c["usage"]) for c in calls if not _uncertain(c))
     # The most expensive input is a one-hour cache write.
     uncertain = sum(
         c["input_bound"] * rates["cache_creation_input_tokens"]
@@ -57,6 +60,8 @@ def takeover(record: Record) -> list[str]:
         kill
         and kill["count"] == 1
         and kill.get("limits_kept")
+        and kill["report_bytes"] > 0
+        and kill["session_bytes"] > 0
         and 0 < kill["answered_seq"] < kill["request_seq"]
         and any(c["seq"] == kill["request_seq"] and c["epoch"] == epoch for c in calls)
     ):

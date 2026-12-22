@@ -157,11 +157,11 @@
 <rect x="135.5" y="272" width="128" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="199.5" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Submit, once</text>
 <rect x="313" y="320" width="147" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="386.5" y="336" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Claim, epoch 1</text>
+<text x="386.5" y="336" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Claim, epoch N</text>
 <rect x="172" y="368" width="242" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="293" y="384" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >SIGKILL, before any push</text>
-<rect x="406.5" y="416" width="147" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="480" y="432" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Claim, epoch 2</text>
+<rect x="397" y="416" width="166" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="480" y="432" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Claim, epoch N+1</text>
 <rect x="682.25" y="464" width="156.5" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="760.5" y="480" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Push the commit</text>
 <rect x="653.75" y="512" width="213.5" height="21" fill="#091928" stroke="none" stroke-width="1" rx="0" />

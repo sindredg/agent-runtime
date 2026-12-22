@@ -27,7 +27,7 @@ come first, then one submission. The kill waits for recorded progress, not for a
 the repository in Gitea, not Gitea's log.
 
 A scanned record and the delivered commits leave the runner. The raw files leave it only encrypted. They
-are sealed once a minute and when the job ends, so a run that is cut stays readable.
+are sealed about once a minute and when the job ends. A run that is cut after the first copy stays readable.
 
 ## Consequences
 

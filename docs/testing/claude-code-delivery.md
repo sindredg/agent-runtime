@@ -48,7 +48,8 @@ before the kill in the first request after it, unchanged. The Claude API shows n
   the last whole bundle as it was.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
 - From a run that is cut or cannot encrypt its files at the end: the last encrypted copy of the steps and
-  session files. One is made each minute and at the job's end, with a line of counts in the log.
+  session files, if one was made. The harness tries about once a minute and at the job's end, with a line of
+  counts in the log.
 
 ## Cost
 
@@ -56,9 +57,14 @@ The run cancels its job at $8.50 of reported usage, or at $15 with the uncertain
 `settings.py`. An uncertain call was cut or has no answer. It counts at its reservation, the most it can cost.
 Both are stops, not a cap on the bill: a call in flight can still add to the reported usage.
 
+While the harness cannot read the job, only the job's own token budget and deadline hold.
+
 ## Limits
 
 - One run is one job, one model and one kill, on one host.
+- The kill can come too late: the job asks for its push before the harness sees the progress. The `takeover`
+  line then fails.
+- The push is dated by its text in the session file: `pushed 4 files to`. The same text from another command counts too.
 - A change of a file by a shell command after the last test is not seen: `sed -i`, a heredoc or `cp`.
 - The `skills` and `tests` lines rest on the session file, which the job itself can write.
 - The scan does not see a secret in hex, in compressed files or in other encodings.

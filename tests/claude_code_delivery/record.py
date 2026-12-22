@@ -107,14 +107,14 @@ class Operation(TypedDict):  # one operation id: all its `tool_intent` steps and
 class End(TypedDict):
     status: str
     takeovers: int
-    before_deadline: bool
+    before_deadline: bool  # its last step was stored before the first deadline
     limits_kept: bool  # budget and deadline equal those of the submission
     tokens_used: int
     token_budget: int
     exit_code: int | None
     is_error: bool | None
     oom_killed: bool | None
-    seconds: float  # from the submission
+    seconds: float  # from the submission to its last step
     containers_left: int  # GONE_SECONDS after the end, or later if that count failed
 
 

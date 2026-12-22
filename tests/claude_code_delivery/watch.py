@@ -51,6 +51,8 @@ def read(parts, contents):
                 return ""
             if not contents:
                 return info.st_size
+            if info.st_size > 32 * 1024 * 1024:  # The job sets the size. The last copy stays.
+                return ""
             with open(fd, "rb", closefd=False) as source:
                 return base64.b64encode(source.read()).decode("ascii")
         finally:
@@ -93,7 +95,7 @@ def tried[**P, T](ask: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
         try:
             return ask(*args, **kwargs)
         except Exception:
-            if time.monotonic() >= until:
+            if time.monotonic() + settings.TRY_PAUSE_SECONDS >= until:
                 raise
         time.sleep(settings.TRY_PAUSE_SECONDS)
     return ask(*args, **kwargs)
@@ -180,10 +182,10 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
 
 
 def names_pull(answer: str, number: int | None) -> bool:
-    """Whether one line of the answer names the pull request, as text, in bold or as a link."""
+    """Whether the answer names the pull request: by its number in one line, or by its address."""
     # Possessive: a long run of `*` or `_` would else be split in every way, for seconds.
     marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
-    name = rf"\b(?:pull request|PR){marks}{number}\b"
+    name = rf"\b(?:pull request|PR){marks}{number}\b|/pulls/{number}\b"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
 
@@ -509,6 +511,11 @@ class Run:
                 job, self.steps = await self.read(api, first.id)
                 limits_kept &= same_limits(job, first)
                 over = job.status in FINAL_STATUSES
+                # Nobody else cancels it: a cancel whose answer was lost shows here only.
+                self.stopped |= job.status == JobStatus.CANCELLED
+                if over and "kill" in self.record and not self.killed:
+                    with self.look():
+                        await self.confirm()
                 with self.look():
                     self.after_kill(job, first)
                 with self.look():
@@ -532,18 +539,19 @@ class Run:
                         ),
                         {},
                     )
-                    now = datetime.now(UTC)
+                    # A look can come late. The last step's time does not depend on it.
+                    ended_at = self.steps[-1].created_at if self.steps else datetime.now(UTC)
                     end = r.End(
                         status=job.status.value,
                         takeovers=job.takeovers,
-                        before_deadline=now < first.deadline,
+                        before_deadline=ended_at < first.deadline,
                         limits_kept=limits_kept,
                         tokens_used=job.tokens_used,
                         token_budget=job.token_budget,
                         exit_code=ended.get("exit_code"),
                         is_error=ended.get("is_error"),
                         oom_killed=ended.get("oom_killed"),
-                        seconds=(now - first.created_at).total_seconds(),
+                        seconds=(ended_at - first.created_at).total_seconds(),
                         containers_left=-1,
                     )
                     self.record["end"] = end

@@ -7,7 +7,8 @@ path through the harness.
 
 On the Claude API the limits nest: the job's deadline (`job.json`), the test's
 wait, then the workflow's step and its job. After a slow set-up nothing is
-submitted, so the wait ends minutes before the step does. The free run's step
+submitted, so the wait ends 15 minutes before the step does, and a job that
+succeeds at its deadline leaves 20 for the evidence. The free run's step
 is shorter than the job's deadline, so its wait is too. A step that is cut
 before the evidence is written leaves only the last sealed copy in `partial`.
 """
