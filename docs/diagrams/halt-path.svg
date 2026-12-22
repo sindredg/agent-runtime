@@ -116,7 +116,7 @@
 <rect x="482.3" y="126" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="497.5" y="141" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >no</text>
 <text x="670" y="145.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >cancelled at once</text>
-<text x="670" y="168.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >In the same statement</text>
+<text x="670" y="168.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Unless the database refuses it</text>
 <rect x="372" y="197" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="378" y="212" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes: cancel_requested</text>
 <text x="120" y="418" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Deadline</text>
