@@ -812,7 +812,9 @@ def test_a_run_below_both_cost_stops_is_not_cancelled(monkeypatch: pytest.Monkey
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(settings, "COST_STOP_USD", 0.00011)
     monkeypatch.setattr(settings, "COST_STOP_TOTAL_USD", 0.00073)
-    post = AsyncMock()
+    # The first look has all calls: 108.2 millionths, and 728.2 with the uncertain ones.
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=[(job(), steps()), (WON, steps())]))
+    post = AsyncMock(return_value=Mock())
     asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, time.monotonic() + 5))
     assert run.record["end"]["status"] == "succeeded"
     assert not post.called and not run.record["cost"]["stopped"]
@@ -835,6 +837,21 @@ def test_a_refused_cancel_is_asked_again_and_an_accepted_one_is_not(
     observe.assert_awaited_once()  # The job runs on until the cancel is accepted.
     assert run.record["cost"]["stopped"] and run.record["end"]["status"] == "cancelled"
     assert run.record["failed_looks"] == {"ValueError": 1}
+
+
+def test_an_accepted_cancel_is_in_the_record_when_every_later_look_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, _ = stage(monkeypatch)
+    states = itertools.chain([(job(), steps())], itertools.repeat(ConnectionResetError()))
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=states))
+    monkeypatch.setattr(settings, "COST_STOP_USD", 0.0001)
+    monkeypatch.setattr(watch, "time", Mock(monotonic=Mock(side_effect=itertools.count())))
+    post = AsyncMock(return_value=Mock())
+    with pytest.raises(TimeoutError):
+        asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, 9))
+    post.assert_awaited_once()
+    assert run.record["cost"]["stopped"] and "end" not in run.record
 
 
 def test_a_cancel_whose_answer_was_lost_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:

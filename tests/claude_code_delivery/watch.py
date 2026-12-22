@@ -564,7 +564,8 @@ class Run:
                     )
                     if spent and not (over or self.stopped):
                         (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
-                        self.stopped = True
+                        # Also in the record: every later look can fail.
+                        self.stopped = cost["stopped"] = True
                 if over:
                     ended = next(
                         (
