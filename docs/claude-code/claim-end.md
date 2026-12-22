@@ -39,7 +39,7 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
   A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens. Without that record, as after a
   lost lease, the next claim counts its reservation.
 - A model call cut at the provider is recorded at its reservation, but not after a lost lease. An answer or a result that
-  is complete in the moment the lease is lost is still sent, and so is a record that waits for its turn by then. The
+  is complete at the moment the lease is lost is still sent, and so is a record that waits for its turn by then. The
   database takes each only while the job runs under this claim.
 - The tool runs so that the next claim finds a result. If its intent alone takes the 10 s, no tool runs, and the next claim
   asks [the tool's check](runtime-tools.md#the-same-call-again).
