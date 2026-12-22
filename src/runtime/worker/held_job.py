@@ -196,7 +196,12 @@ async def read_log(engine: AsyncEngine, job_id: UUID) -> list[Step]:
 
 
 async def race[T](
-    work: Awaitable[T], *, lease: Lease, halt: Halt, stop: asyncio.Event | None = None
+    work: Awaitable[T],
+    *,
+    lease: Lease,
+    halt: Halt,
+    stop: asyncio.Event | None = None,
+    failed: Callable[[BaseException], None] | None = None,
 ) -> tuple[bool, T | None]:
     """Await `work` unless the job is halted, the lease is lost or over, or `stop` is set first.
 
@@ -206,7 +211,19 @@ async def race[T](
     Halted when one of those came first: LeaseLost also once the lease's
     deadline passed (ADR 0057). Unless it completed, `work` is cancelled and
     waited for: a sandboxed call removes its containers then.
+
+    An error of a watch for one of these is raised once `work` has ended. `failed`
+    gets it before that, in the step in which the watch fails.
     """
+
+    async def watched(wait: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            await wait()
+        except Exception as error:
+            if failed is not None:
+                failed(error)
+            raise
+
     if lease.remaining() <= 0 or halt.reason is not None:
         # Nothing is started for a job that is already halted or dropped.
         if inspect.iscoroutine(work):
@@ -215,12 +232,10 @@ async def race[T](
             raise LeaseLost(lease.job_id, lease.epoch)
         halt.check()
     task = asyncio.ensure_future(work)
-    watchers: list[asyncio.Future[Any]] = [
-        asyncio.ensure_future(lease.wait_lost()),
-        asyncio.ensure_future(halt.wait()),
-    ]
+    waits: list[Callable[[], Awaitable[Any]]] = [lease.wait_lost, halt.wait]
     if stop is not None:
-        watchers.append(asyncio.ensure_future(stop.wait()))
+        waits.append(stop.wait)
+    watchers = [asyncio.ensure_future(watched(wait)) for wait in waits]
     try:
         await asyncio.wait({task, *watchers}, return_when=asyncio.FIRST_COMPLETED)
     finally:

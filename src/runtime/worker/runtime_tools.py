@@ -621,5 +621,8 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
             )
             return ToolResult(FAILED_TEXT, is_error=True)
 
-    _, result = await race(asyncio.to_thread(attempt), lease=running.lease, halt=running.halt)
+    # A watch that fails ends the claim there: no other call is admitted in between.
+    _, result = await race(
+        asyncio.to_thread(attempt), lease=running.lease, halt=running.halt, failed=state.fail
+    )
     return usable(result)

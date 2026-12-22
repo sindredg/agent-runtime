@@ -18,6 +18,7 @@ import json
 import time
 import uuid
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Any
 
 import httpx2
@@ -264,6 +265,8 @@ def test_a_call_unanswered_when_its_worker_is_killed_counts_in_the_next_claim(
 HELD_MODEL = "claude-code-held"
 HELD_SECONDS = 330
 BUSY_SECONDS = 220
+# The agent's ten default retries end before this: 159.5 s of waits, each up to 25 % longer.
+DEFAULT_RETRIES_END = 200
 HELLO = "claude-code-hello"
 
 
@@ -302,6 +305,8 @@ def test_a_held_answer_and_a_busy_provider_end_no_job(workers: Workers) -> None:
     refused = len(busy.requests) - answered
     assert refused
     assert [r["status"] for r in busy.requests] == [529] * refused + [200] * answered
+    first, taken = (datetime.fromisoformat(busy.requests[n]["received_at"]) for n in (0, refused))
+    assert (taken - first).total_seconds() > DEFAULT_RETRIES_END
 
 
 def in_a_job(

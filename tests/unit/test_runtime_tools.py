@@ -55,6 +55,7 @@ from runtime.worker.model_proxy import (
     REFUSAL_CAP_TEXT,
     UNLOGGED_LINE,
     ModelProxy,
+    Refused,
 )
 from runtime.worker.model_proxy import REFUSED_LINE as MODEL_REFUSED_LINE
 from runtime.worker.runtime_tools import (
@@ -1339,14 +1340,16 @@ def test_a_watch_that_fails_while_the_tool_runs_gives_it_up_and_ends_the_claim(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """At once, without the time that a tool has after another failure: the watch would
-    not end it any more."""
+    not end it any more. Another call that is ready then is not admitted."""
     fake = Fake(gate=threading.Event())
+    next_turn: list[Refused | None] = []
 
     async def scenario() -> tuple[Claim, Answered]:
         fails = asyncio.Event()
 
         async def wait_lost(self: Lease) -> None:
             await fails.wait()
+            asyncio.get_running_loop().call_soon(lambda: next_turn.append(claim.state.ended()))
             raise RuntimeError("no timer")
 
         monkeypatch.setattr(Lease, "wait_lost", wait_lost)
@@ -1365,6 +1368,9 @@ def test_a_watch_that_fails_while_the_tool_runs_gives_it_up_and_ends_the_claim(
     assert answered.status == 503
     assert str(claim.state.failure()) == "no timer"
     assert claim.writer.of(StepKind.TOOL_RESULT) == []
+    (ended,) = next_turn
+    assert ended is not None
+    assert ended.status == 503
 
 
 def test_a_claim_that_ends_while_the_tool_runs_drops_its_result_and_the_next_claim_checks(
