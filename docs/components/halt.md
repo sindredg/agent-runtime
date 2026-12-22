@@ -7,18 +7,9 @@ middle of a model call or a tool command
 
 ## One halt path
 
-```mermaid
-flowchart TD
-    CR[POST /jobs/id/cancel] --> H{Does a worker hold<br/>the job under a live lease?}
-    H -->|no| CN[cancelled, in the same statement]
-    H -->|yes| F[cancel_requested is set]
-    F -->|the worker reads it every second| S[halt signal]
-    DL[the deadline passes] -->|the worker's timer| S
-    S --> G[Give up the model call, the tool's check or the name lookup.<br/>Kill a running sandboxed command.<br/>Start nothing more.]
-    G --> E{Why?}
-    E -->|cancel| C2[cancelled, by a fenced write]
-    E -->|deadline| F2[failed with an error step, by a fenced write]
-```
+![A cancel ends an open job at once if no live lease holds it. Otherwise, as at the deadline, its worker gives up what is in flight, though a tool in its process runs on, and ends the job. If the worker loses or releases it, the next claim or deadline pass ends it. A job may finish first, and the database may refuse.](../diagrams/halt-path.svg)
+
+[Full-size diagram](../diagrams/halt-path.svg)
 
 The code is `worker/halt.py`.
 
@@ -26,8 +17,8 @@ The code is `worker/halt.py`.
   from the database clock, and keeps a timer.
 - On a halt the worker checks once more right before a tool's intent, so no
   new call starts.
-- Killing a sandboxed command removes its containers. A halt removes a
-  `claude_code` job's container the same way.
+- To stop a sandboxed command the worker asks Docker to kill and remove its
+  containers. It stops a `claude_code` job's container the same way.
 - A summary request is a model call, and a halt gives it up the same way.
 - A tool in the worker process runs on in its thread. Its result is dropped.
 
@@ -62,8 +53,8 @@ from the loss ([results](../results/database-cut.md)).
   `fail_overdue` ends a job with, the job stays as it was and is passed over ([durability](durability.md#a-write-the-database-refuses)).
 - The cancel reads the database clock at most once. A reading taken before
   it waits for the row is kept, so a lease that runs out during the wait can
-  count as live: the cancel sets `cancel_requested`, and the next claim ends
-  the job.
+  count as live: the cancel sets `cancel_requested`, and the next claim or
+  deadline pass ends the job.
 - A job that waits for a person is failed at its deadline the same way: no
   answer is a no.
 
@@ -72,7 +63,7 @@ from the loss ([results](../results/database-cut.md)).
 | Answer | When |
 |---|---|
 | 200, the job `cancelled` | No worker held it, or it was cancelled already |
-| 202, the job still `running` | Its worker will stop it within seconds |
+| 202, the job still `running` | Its worker normally stops it within seconds, unless the job ends first. If the worker loses or releases the job, the next claim or deadline pass ends it. |
 | 409 | The job succeeded or failed, or the database [refused the cancel step](../adr/0060-explain-a-refused-cancel.md) |
 | 404 | No such job |
 
@@ -88,13 +79,9 @@ by [its proxy](../claude-code/model-proxy.md#the-budget).
 The provider counts a call's input, and the count arrives with the answer.
 So the worker bounds the input before it sends the call (`worker/budget.py`).
 
-```mermaid
-flowchart TD
-    B[Bound of the next call's input] --> Q{tokens_used + bound + 1<br/>fits token_budget?}
-    Q -->|no| X[The job fails without the call]
-    Q -->|yes| M[max_tokens is cut to what is left<br/>after the bound, then the call is sent]
-    M --> U[tokens_used grows by the usage<br/>of the response]
-```
+![In an agent job, if the tokens used and the bound of the next input leave room in the budget, the call is sent with max_tokens of at most what is left. If they do not, the job fails without the call.](../diagrams/token-budget.svg)
+
+[Full-size diagram](../diagrams/token-budget.svg)
 
 The bound is the sum of:
 
