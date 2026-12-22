@@ -738,6 +738,7 @@ def test_the_files_are_staged_beside_their_folder(
 ) -> None:
     work, checked, partial = (tmp_path / name for name in ("work", "checked", "partial"))
     work.mkdir()
+    partial.mkdir()
     (work / "record.json").write_text("{}")
     monkeypatch.setattr(export, "seal", lambda raw, certificate, out: out.write_bytes(b"sealed"))
     # The system's own folder can be on another file system, and no rename crosses that.
@@ -745,6 +746,23 @@ def test_the_files_are_staged_beside_their_folder(
     assert export.publish(work, checked, ["record.json"], [secrets.token_hex(20)]) == 0
     export.partial({"steps.json": b"[]"}, tmp_path / "test.crt", partial)
     assert (partial / "raw.cms").read_bytes() == b"sealed"
+
+
+def test_a_copy_that_comes_after_the_folder_was_withheld_does_not_land(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run leaves a copy behind that hangs. It can end after the last scan."""
+    partial = tmp_path / "partial"
+    partial.mkdir()
+
+    def late(raw: Path, certificate: Path, out: Path) -> None:
+        out.write_bytes(b"sealed")
+        export.withhold(partial)
+
+    monkeypatch.setattr(export, "seal", late)
+    with pytest.raises(FileNotFoundError):
+        export.partial({"steps.json": b"[]"}, tmp_path / "test.crt", partial)
+    assert not list(tmp_path.iterdir())
 
 
 def openssl(folder: Path, *args: str) -> bytes:
@@ -800,7 +818,7 @@ def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
 def test_a_partial_copy_is_sealed_and_replaced_whole(tmp_path: Path) -> None:
     keys, run = tmp_path / "keys", tmp_path / "run"
     keys.mkdir()
-    run.mkdir()
+    (run / "partial").mkdir(parents=True)
     cert = certificate(keys)
     for data in (b"first", b"second"):
         export.partial({"steps.json": data}, cert, run / "partial")

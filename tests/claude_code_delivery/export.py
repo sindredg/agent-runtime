@@ -96,14 +96,16 @@ def seal(raw: Path, certificate: Path, out: Path) -> None:
 
 
 def partial(files: Mapping[str, bytes], certificate: Path, folder: Path) -> None:
-    """Seal these files as `folder`/raw.cms. An earlier one is replaced whole or not at all."""
+    """Seal these files as `folder`/raw.cms. An earlier one is replaced whole or not at all.
+
+    A folder that is gone was withheld: a copy that comes late fails, and does not make it again.
+    """
     with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
         raw, sealed = Path(temp) / "raw", Path(temp) / "raw.cms"
         raw.mkdir()
         for name, data in files.items():
             (raw / name).write_bytes(data)
         seal(raw, certificate, sealed)
-        folder.mkdir(exist_ok=True)
         sealed.replace(folder / sealed.name)
 
 

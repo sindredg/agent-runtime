@@ -161,6 +161,7 @@ def test_delivery(delivery: Run) -> None:
         if folder.exists():
             folder.rename(folder.with_name(f"{delivery.provider}-{uuid4()}"))
         work.mkdir(mode=0o700, parents=True)
+        (folder / "partial").mkdir(mode=0o700)
         delivery.partial = folder / "partial"
     wait = settings.WAIT_SECONDS[delivery.provider]
     end = delivery.began + settings.SUBMIT_WITHIN_SECONDS + wait + settings.EVIDENCE_SECONDS

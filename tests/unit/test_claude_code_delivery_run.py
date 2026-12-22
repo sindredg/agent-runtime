@@ -1209,7 +1209,12 @@ def test_the_job_runs_with_a_folder_for_its_partial_copy(
     run, _ = ready_run(monkeypatch)
     folders = []
     monkeypatch.setattr(settings, "RECORDS", tmp_path)
-    monkeypatch.setattr(test_delivery, "run_job", lambda run: folders.append(run.partial))
+
+    def run_job(run: watch.Run) -> None:
+        assert run.partial and run.partial.is_dir()  # A copy does not make it.
+        folders.append(run.partial)
+
+    monkeypatch.setattr(test_delivery, "run_job", run_job)
     monkeypatch.setattr(run, "finish", lambda work: None)
     monkeypatch.setattr(test_delivery, "finish", lambda run, work: run.record.update(good()))
     test_delivery.test_delivery(run)
