@@ -668,7 +668,8 @@ def test_a_raw_file_that_cannot_be_written_costs_no_other(
         run.refusals = [bad]
     elif failed == "workers.json":
         run.logs = [bad]
-    test_delivery.save(run, tmp_path)
+    whole = test_delivery.save(run, tmp_path)
+    assert whole is (failed in ("refusals.json", "workers.json"))  # the partial copy lacks them
     assert run.record["errors"] == [(label, "TypeError")]
     left = {path.name for path in (tmp_path / "raw").iterdir() if path.stat().st_size}
     names = ("steps.json", "session-0.jsonl", "session-1.jsonl", "refusals.json", "workers.json")
@@ -749,12 +750,26 @@ def test_a_secret_in_any_raw_file_withholds_all_but_the_record(
     assert printed[:10] == [*lines, json.dumps(record, sort_keys=True)]
 
 
+def save_and_fail(run: watch.Run, work: Path) -> bool:
+    save(run, work)
+    raise TypeError(MARKER)
+
+
+save = test_delivery.save
+
+
 @pytest.mark.parametrize(
     ("case", "files", "kept"),
     [
         ("whole", {"record.json", "raw.cms", "SHA256SUMS"}, False),
         # Without the final raw files it is the only copy of them that leaves the runner.
         ("no seal", {"record.json", "SHA256SUMS"}, True),
+        # The sealed files lack one, or nothing says that they are whole.
+        ("steps file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
+        ("session file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
+        ("raw", {"record.json", "raw.cms", "SHA256SUMS"}, True),
+        ("refusals", {"record.json", "raw.cms", "SHA256SUMS"}, False),
+        ("session file and hit", {"record.json", "SHA256SUMS"}, False),
         ("no publish", None, True),
         ("no hits", None, True),  # Nothing says that the files are clean, or that they are not.
         # A hit withholds the sealed raw files, this copy of them too.
@@ -770,7 +785,17 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
 ) -> None:
     run, _ = ready_run(monkeypatch)
     run.record = good()
-    if case == "hit":
+    run.steps, run.sessions = steps(), {"one": b"x"}
+    bad: Any = object()  # neither JSON nor bytes
+    if case == "steps file":
+        run.steps = [bad]
+    elif case.startswith("session file"):
+        run.sessions["two"] = bad
+    elif case == "refusals":
+        run.refusals = [bad]
+    elif case == "raw":
+        monkeypatch.setattr(test_delivery, "save", save_and_fail)
+    if case.endswith("hit"):
         run.refusals = [run.workers.env["CLAUDE_API_KEY"]]
     if case.startswith("no "):
         failing = Mock(side_effect=subprocess.TimeoutExpired("openssl", 90))
@@ -784,7 +809,10 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
         "no publish": ["publish"],
         "no hits": ["scan", "publish", "partial"],
     }
-    assert run.record["errors"] == [(label, "TimeoutExpired") for label in failed.get(case, [])]
+    errors = [(label, "TimeoutExpired") for label in failed.get(case, [])]
+    if case not in ("whole", "hit", *failed):
+        errors = [(case.removesuffix(" and hit"), "TypeError")]
+    assert run.record["errors"] == errors
 
 
 @pytest.mark.parametrize("which", ["key", "token"])
