@@ -38,6 +38,9 @@ A test that did not pass counts as a change: only a later pass makes up for it.
 Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
 before its first model call: the kill then waits for the next claim.
 
+The fake provider logs what each request held. On it, the `takeover` line also needs every thinking block from
+before the kill in the first request after it, unchanged. The Claude API shows no requests, so that run is not judged by this.
+
 ## What leaves the runner
 
 - The record, the delivered files and a Git bundle of every branch, after a scan for the key and the tokens.

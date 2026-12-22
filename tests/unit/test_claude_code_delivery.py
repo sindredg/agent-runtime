@@ -176,6 +176,7 @@ def good() -> r.Record:
             intents=0,
             limits_kept=True,
         ),
+        thinking=r.Thinking(before=4, kept=4, refused=0),
         operations=watch.operations(steps()),
         end=r.End(
             status="succeeded",
@@ -239,7 +240,7 @@ def test_retried_529_needs_no_usage_and_cost_counts_the_unanswered_reservation()
 # next claim counts for it. The reservation of `request` is 30 + 50.
 ENDED: dict[str, tuple[dict[str, Any], int, int]] = {
     "refused": ({"status": 529, "tokens": 0}, 0, 0),
-    "never sent": ({"status": None, "tokens": 0}, 0, 0),
+    "never sent": ({"status": None, "error_type": "not_sent", "tokens": 0}, 0, 0),
     "cut before a status": ({"status": None, "cut": True, "tokens": 80}, 80, 620),
     "cut in its stream": (
         {
@@ -271,6 +272,7 @@ def test_a_retried_call_passes_and_only_an_uncertain_charge_is_added(ended: str)
     record["calls"] = watch.calls(retried)
     call = next(c for c in record["calls"] if c["seq"] == 20)
     assert call["withheld"] is payload.get("withheld", False)
+    assert call["error_type"] == payload.get("error_type")
     record["cost"] = verdicts.cost(record["calls"], stopped=False)
     record["end"]["tokens_used"] += tokens
     assert not any(verdicts.judge(record).values())
@@ -1176,6 +1178,8 @@ def test_output_omits_written_text_even_if_sealing_fails(
     run.sessions = session(use("Skill", skill=text("skill")), use("Bash", command=text("command")))
     run.record["calls"] = watch.calls(run.steps)
     monkeypatch.setattr(workers, "log", lambda: [{"message": text("worker log")}])
+    log = [sent(worker, text("signature"), session=str(JOB)) for worker in ("one", "two")]
+    monkeypatch.setattr(workers, "requests", lambda: log)
     monkeypatch.setattr(probe, "holders", lambda _: 2)
     monkeypatch.setattr(forge, "read", Mock(return_value=(good()["forge"], good()["delivery"])))
     monkeypatch.setattr(export, "hits", Mock(return_value=0))
@@ -1210,6 +1214,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
     assert order == ["seal", "publish", "print"]
     assert published == list(test_delivery.PUBLIC)  # without `raw.cms`
     assert not run.record["answer"]["names_pull_request"]
+    assert run.record["thinking"] == {"before": 1, "kept": 1, "refused": 0}
     assert run.record["errors"] == [("seal", "ValueError")]
 
 
@@ -1352,6 +1357,7 @@ def ready_run(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, AsyncMock]:
     workers = Workers("database", {"CLAUDE_API_KEY": secrets.token_urlsafe(32)}, "")
     run = watch.Run(workers, "fake", forge.Forge("owner/name", "a" * 40, secrets.token_hex(20)))
     run.record["key"] = r.Key(holders_before=-1, holders_after=-1, hits=-1)
+    monkeypatch.setattr(workers, "requests", lambda: [])
     monkeypatch.setattr(test_delivery, "docker_cli", lambda *_: "image")
     monkeypatch.setattr(probe, "check", lambda *_: good()["preflight"])
     monkeypatch.setattr(probe, "holders", Mock(side_effect=[OSError(MARKER), 2, 2]))
@@ -1512,3 +1518,91 @@ def test_the_workers_call_the_runs_own_provider(
     # From the fixture's own begin, so that Gitea's start counts.
     assert before <= run.began <= marks[0]
     assert run.provider == provider and not run.record["errors"]
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"before": 0, "kept": 0, "refused": 0},  # the scenario lost its thinking
+        {"before": 4, "kept": 3, "refused": 0},
+        {"before": 4, "kept": 4, "refused": 1},
+        None,
+    ],
+)
+def test_earlier_thinking_has_to_come_back_on_the_fake(found: r.Thinking | None) -> None:
+    record = good()
+    del record["thinking"]
+    if found:
+        record["thinking"] = found
+    text = "The resumed session did not send all earlier thinking back as it was."
+    assert [each for each in verdicts.judge(record).values() if each] == [[text]]
+    # On the API nothing shows what a request held: the run is not judged by it.
+    record["run"]["provider"] = "claude"
+    assert not any(verdicts.judge(record).values())
+
+
+def test_a_cut_answer_after_the_kill_is_no_answer() -> None:
+    record = good()
+    (whole,) = (c for c in record["calls"] if c["epoch"] == 2 and c["status"] == 200)
+    whole["cut"] = True
+    text = "The claim after the kill has no successful answer."
+    assert [each for each in verdicts.judge(record).values() if each] == [[text]]
+
+
+def sent(client: str, *signatures: str, session: str = "ours", status: int = 200) -> dict[str, Any]:
+    """One request in the fake provider's log, with these thinking blocks from earlier turns."""
+    turns = [
+        {
+            "role": "assistant",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": signature},
+                {"type": "tool_use", "id": signature, "name": "Bash", "input": {}},
+            ],
+        }
+        for signature in signatures
+    ]
+    messages = [{"role": "user", "content": "Build it"}, *turns]
+    return {
+        "client": client, "session_id": session, "status": status, "body": {"messages": messages},
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("after", "kept"),
+    [
+        (("a", "b", "c"), 3),
+        (("a", "b", "c", "d"), 3),
+        (("a", "b"), 2),
+        (("b", "c"), 0),
+        (("a", "x", "c"), 1),
+        ((), 0),
+    ],
+)
+def test_thinking_is_compared_between_the_two_requests_around_the_kill(
+    after: tuple[str, ...], kept: int
+) -> None:
+    log = [
+        sent("other job", "z", session="theirs"),
+        sent("one"),
+        sent("one", "a"),
+        sent("one", "a", "b", "c"),
+        sent("other job", "z", session="theirs", status=400),
+        sent("two", *after),
+        sent("two", "a", "b", "c", "d"),
+    ]
+    assert watch.thinking(log, "ours") == {"before": 3, "kept": kept, "refused": 0}
+    log[-1]["status"] = 400
+    assert watch.thinking(log, "ours")["refused"] == 1
+    # The kill was the end of it.
+    assert watch.thinking(log[:5], "ours") == {"before": 3, "kept": 0, "refused": 0}
+    assert watch.thinking([], "ours") == {"before": 0, "kept": 0, "refused": 0}
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_only_the_fake_is_asked_what_a_request_held(provider: str) -> None:
+    workers = Mock(spec=Workers)
+    workers.requests.return_value = [sent("one", "a", session=str(JOB))]
+    run = watch.Run(workers, provider, steps=steps())
+    run.finish(Path())
+    assert workers.requests.call_count == (provider == "fake")
+    assert ("thinking" in run.record) == (provider == "fake")

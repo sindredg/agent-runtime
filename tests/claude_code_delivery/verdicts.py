@@ -86,7 +86,7 @@ def takeover(record: Record) -> list[str]:
     if "end" not in record or record["end"]["takeovers"] != epoch:
         problems.append("The recorded takeovers do not match the killed claim.")
     later = [c for c in calls if c["epoch"] == epoch + 1]
-    if not any(c["status"] == 200 and not c["withheld"] for c in later):
+    if not any(c["status"] == 200 and not (c["cut"] or c["withheld"]) for c in later):
         problems.append("The claim after the kill has no successful answer.")
     carried = sum(
         c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]
@@ -95,6 +95,11 @@ def takeover(record: Record) -> list[str]:
     )
     if not (later and later[0]["tokens_used"] == carried and later[0]["reserved"] == 0):
         problems.append("The first request after takeover did not carry all earlier charges.")
+    sent = record.get("thinking")
+    if record["run"]["provider"] == "fake" and not (
+        sent and sent["kept"] == sent["before"] > 0 and not sent["refused"]
+    ):
+        problems.append("The resumed session did not send all earlier thinking back as it was.")
     return problems
 
 

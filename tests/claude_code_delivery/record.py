@@ -66,7 +66,7 @@ class Call(TypedDict):  # one `model_request` step and its answer
     reserved: int
     tokens_used: int
     answered: bool  # something was stored for it: an answer, a refusal or a cut
-    status: int | None  # None: no answer, or it ended before its status
+    status: int | None  # None: not sent, no answer, or it ended before its status
     stop_reason: str | None
     error_type: str | None
     tokens: int  # as stored: 0 for a refusal, the full reservation for a cut answer
@@ -87,6 +87,12 @@ class Kill(TypedDict):  # written before the kill is sent
     in_flight: NotRequired[bool]  # that request had no stored answer
     intents: NotRequired[int]  # `tool_intent` steps of the killed epoch
     limits_kept: NotRequired[bool]  # budget and deadline equal those of the submission
+
+
+class Thinking(TypedDict):  # only on the fake provider, which logs what each request held
+    before: int  # thinking blocks in the killed worker's last request
+    kept: int  # how many of them the other worker's first request begins with, unchanged
+    refused: int  # requests that were refused for a thinking block or anything else
 
 
 class Operation(TypedDict):  # one operation id: all its `tool_intent` steps and results
@@ -190,6 +196,7 @@ class Record(TypedDict):
     starts: NotRequired[list[Start]]  # all of them: those before the killed one are not judged
     calls: NotRequired[list[Call]]
     kill: NotRequired[Kill]
+    thinking: NotRequired[Thinking]
     operations: NotRequired[list[Operation]]
     end: NotRequired[End]
     tests: NotRequired[Tests]

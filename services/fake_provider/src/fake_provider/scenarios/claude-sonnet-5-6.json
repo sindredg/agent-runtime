@@ -4,11 +4,13 @@
   "turns": [
     {
       "content": [
+        {"type": "thinking"},
         {"type": "tool_use", "name": "Skill", "input": {"skill": "app-builder"}}
       ]
     },
     {
       "content": [
+        {"type": "thinking"},
         {
           "type": "tool_use",
           "name": "Write",
@@ -21,6 +23,7 @@
     },
     {
       "content": [
+        {"type": "thinking"},
         {
           "type": "tool_use",
           "name": "Write",
@@ -33,6 +36,7 @@
     },
     {
       "content": [
+        {"type": "thinking"},
         {
           "type": "tool_use",
           "name": "Write",
@@ -46,11 +50,13 @@
     {
       "delay_seconds": 8,
       "content": [
+        {"type": "thinking"},
         {"type": "tool_use", "name": "Bash", "input": {"command": "perl test.pl", "description": "Check the job counts"}}
       ]
     },
     {
       "content": [
+        {"type": "thinking"},
         {
           "type": "tool_use",
           "name": "Bash",
@@ -64,6 +70,7 @@
     {
       "delay_seconds": 3,
       "content": [
+        {"type": "thinking"},
         {
           "type": "tool_use",
           "name": "Bash",
@@ -76,7 +83,7 @@
     },
     {
       "delay_seconds": 3,
-      "content": [{"type": "text", "text": "Pull request 1 adds the job report. The sample test passed."}]
+      "content": [{"type": "thinking"}, {"type": "text", "text": "Pull request 1 adds the job report. The sample test passed."}]
     }
   ]
 }

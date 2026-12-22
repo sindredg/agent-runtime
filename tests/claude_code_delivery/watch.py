@@ -12,6 +12,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
+from itertools import takewhile
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -209,7 +210,7 @@ def calls(steps: list[Step]) -> list[r.Call]:
                 answered=bool(answer),
                 status=answer.get("status"),
                 stop_reason=stop if stop in STOPS else None,
-                error_type=error if error in REFUSALS else None,
+                error_type=error if error in (*REFUSALS, "not_sent") else None,
                 tokens=answer.get("tokens", 0),
                 cut=answer.get("cut", False),
                 withheld=answer.get("withheld", False),
@@ -250,6 +251,33 @@ def operations(steps: list[Step]) -> list[r.Operation]:
             ok=sum(each["is_error"] is False for each in results) == 1,
         )
     return list(found.values())
+
+
+def thinking(requests: list[dict[str, Any]], session: str) -> r.Thinking:
+    """What the fake provider's log says of the thinking that a resumed session sends back.
+
+    The fake refuses a block when what came before it has changed, as the API does. It
+    cannot tell that a block was left out: the two requests around the kill show that.
+    """
+    sent = [q for q in requests if q["session_id"] == session]
+    killed = [q for q in sent if q["client"] == sent[0]["client"]]
+    before, after = (
+        [
+            block["signature"]
+            for q in around
+            for message in q["body"]["messages"]
+            if isinstance(message["content"], list)
+            for block in message["content"]
+            if block["type"] == "thinking"
+        ]
+        for around in (killed[-1:], sent[len(killed) :][:1])
+    )
+    same = takewhile(lambda pair: pair[0] == pair[1], zip(before, after, strict=False))
+    return r.Thinking(
+        before=len(before),
+        kept=len(list(same)),
+        refused=sum(q.get("status") == 400 for q in sent),
+    )
 
 
 def can_kill(job: Job, steps: list[Step], report: int, session: bytes) -> bool:
@@ -628,6 +656,10 @@ class Run:
                 if s.kind == StepKind.CONTAINER_STARTED
             ]
             record["operations"] = operations(self.steps)
+        if self.provider == "fake":
+            with attempt(record, "thinking"):
+                session = record["starts"][-1]["session"]
+                record["thinking"] = thinking(self.workers.requests(), session)
         with attempt(record, "sessions"):
             record["tests"], used = activity(self.sessions)
             record["skills"] = r.Skills(
