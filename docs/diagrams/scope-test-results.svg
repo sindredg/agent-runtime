@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="510" viewBox="0 0 960 510" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · What a scoped command reached</title><desc id="desc">The escape tests with a scope, case by case. A run_shell command tries to reach an address and a port, and the rules of the call's guard decide. The target in the job's scope answered. A target outside the scope was blocked, with 3 packets counted. A port the scope does not list was blocked. The metadata address and Docker's DNS were blocked, also when a scope listed them.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="510" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="510" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="482" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 496L19 496" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 491L14 501" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 496L485 496" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 491L480 501" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 496L951 496" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 491L946 501" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–48   /   WHAT A SCOPED COMMAND REACHED</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 446L925 446" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M174 252L268 252" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M392 252L470 252" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M470 252L470 138L479 129L548 129" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="548" y="92" width="378" height="74" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path d="M470 252L470 224L479 215L548 215" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="548" y="178" width="378" height="74" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M470 252L470 292L479 301L548 301" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="548" y="264" width="378" height="74" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M470 252L470 378L479 387L548 387" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="548" y="350" width="378" height="74" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path transform="translate(268 252) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="174" cy="252" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="392" cy="252" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(548 129) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(548 215) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(548 301) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(548 387) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(112 252) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<g transform="translate(330 252) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20C-14 13 -27 3 -27 -13V-35Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.4" />
+<path d="M-11 -15L-3 -6L12 -25" fill="none" stroke="#ff9354" stroke-width="3" />
+</g>
+<circle cx="577" cy="129" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(577 129) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="577" cy="215" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(577 215) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="577" cy="301" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(577 301) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="577" cy="387" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(577 387) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="112" y="320" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The command</text>
+<text x="112" y="343" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >run_shell, with a scope</text>
+<text x="330" y="320" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The guard</text>
+<text x="330" y="343" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >The call's firewall rules</text>
+<rect x="191.9" y="228" width="58.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="221" y="243" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >sends</text>
+<text x="600" y="124.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The target in scope</text>
+<text x="600" y="147.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Answered</text>
+<text x="600" y="210.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >A target outside the scope</text>
+<text x="600" y="233.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Blocked, 3 packets counted</text>
+<text x="600" y="296.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >A port the scope does not list</text>
+<text x="600" y="319.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Blocked</text>
+<text x="600" y="382.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The metadata address, Docker's DNS</text>
+<text x="600" y="405.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Blocked, also when a scope lists them</text>
+<text x="38" y="478" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >ESCAPE TESTS</text>
+<text x="920" y="478" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >With a guard that sets no rules, all 7 scope tests failed.</text>
+</svg>
