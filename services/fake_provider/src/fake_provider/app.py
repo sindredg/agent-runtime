@@ -16,8 +16,12 @@ of what the provider was really asked.
 with 429 `rate_limit_error` or 529 `overloaded_error` for a number of seconds,
 the way the Claude API does when it is rate limited or overloaded.
 
-`PUT /_fake/fault` makes the next N requests for one model fail in one named
-way (`fake_provider.faults`). Each stays in the log with what it was answered.
+`PUT /_fake/fault` makes a number of requests for one model fail in one named
+way, from the next one or after some that it lets through (`fake_provider.faults`).
+Each stays in the log with what it was answered.
+
+A thinking block that a request sends back is checked as the API checks it
+(`fake_provider.thinking`).
 """
 
 import asyncio
@@ -49,6 +53,7 @@ from fake_provider.requests import (
 )
 from fake_provider.scenario import Scenario, load_scenarios
 from fake_provider.summary import build_summary, place
+from fake_provider.thinking import refused_block, sign, signatures
 
 # The log keeps the newest entries and drops older ones. The cap is on the
 # number of requests, not on their size.
@@ -163,20 +168,46 @@ def create_app(
     counter = iter(range(1, 2**62))
     # The busy window: its settings, and when it ends on the monotonic clock.
     busy: list[tuple[Busy, float]] = []
-    # The faults still to answer with, per model: the fault and how many are left.
+    # The faults still to answer with, per model: the fault and how many requests are left,
+    # those it lets through first among them.
     pending_faults: dict[str, tuple[Fault, int]] = {}
+    # The thinking blocks a `stale_thinking` fault refused: session, model and signature of
+    # each, as jobs with the same words hold blocks with the same signature. Requests that
+    # name no session count as one. Kept until the fake signs such a block for another answer
+    # there, or the faults are cleared, as a test does at its end.
+    stale: set[tuple[str | None, str, str]] = set()
 
-    def next_fault(body: Any) -> Fault | None:
-        """The fault this request gets, counted off. None for a request without one."""
-        model = body.get("model") if isinstance(body, dict) else None
+    def next_fault(model: Any, stale_thinking: bool = False) -> Fault | None:
+        """The fault this request gets, counted off. None for a request without one.
+
+        A `stale_thinking` fault is not taken here in place of an answer, but by the check
+        on thinking blocks, which asks for it alone."""
         if not isinstance(model, str) or model not in pending_faults:
             return None
         fault, left = pending_faults[model]
+        if (fault.kind == "stale_thinking") != stale_thinking:
+            return None
         if left > 1:
             pending_faults[model] = (fault, left - 1)
         else:
             del pending_faults[model]
-        return fault
+        return fault if left <= fault.count else None
+
+    def refused_thinking(body: dict[str, Any], entry: dict[str, Any]) -> str | None:
+        """The text of the 400 for the request's thinking blocks, or None.
+
+        A request that holds such blocks and passes the check takes a `stale_thinking`
+        fault: its blocks are stale from then on."""
+        held = signatures(body)
+        if not held:
+            return None
+        session, model = entry["session_id"], body["model"]
+        text = refused_block(body, {sent for sent in held if (session, model, sent) in stale})
+        if text is None and (fault := next_fault(model, stale_thinking=True)) is not None:
+            entry["fault"] = fault.kind
+            stale.update((session, model, sent) for sent in held)
+            text = refused_block(body, held)
+        return text
 
     def busy_now(body: Any) -> Busy | None:
         """The busy window this request falls into, or None."""
@@ -204,7 +235,7 @@ def create_app(
             status,
         )
 
-    async def answer_fault(fault: Fault, entry: dict[str, Any], model: str) -> Response:
+    async def answer_fault(fault: Fault, entry: dict[str, Any], body: dict[str, Any]) -> Response:
         """The faulted answer. The log entry says what was answered before it is sent."""
         request_id, seq = entry["request_id"], entry["seq"]
         status, kind = fault.answered()
@@ -223,7 +254,7 @@ def create_app(
             return refused
         if fault.kind == "not_a_stream":
             return Response(faults.NOT_A_STREAM, media_type="text/html", headers=headers)
-        parts = faults.stream_parts(fault, model, seq)
+        parts = faults.stream_parts(fault, body["model"], seq)
 
         async def events() -> AsyncIterator[bytes]:
             for part in parts:
@@ -239,9 +270,9 @@ def create_app(
         """The scenario name, what to log, the message and the delay, or RequestError.
 
         The input estimate goes into the log entry as soon as it is known, so
-        a request refused after it is measured (over the window, past the
-        script, an unexpected summary request) keeps it too. A faulted or busy
-        answer comes before this, so its entry has no `input_estimate`.
+        a request refused after it is measured (a thinking block, over the window,
+        past the script, an unexpected summary request) keeps it too. A busy answer and
+        every fault but `stale_thinking` come before this: no `input_estimate`.
         """
         if "x-api-key" not in headers and "authorization" not in headers:
             raise RequestError(401, "authentication_error", "x-api-key header is required")
@@ -257,6 +288,8 @@ def create_app(
         # The same estimate the answer reports as `input_tokens`.
         estimate = estimate_tokens(prompt)
         entry["input_estimate"] = estimate
+        if (text := refused_thinking(body, entry)) is not None:
+            raise RequestError(400, "invalid_request_error", text)
         window = scenario.context_window
         if window is not None and estimate > window:
             # The fake's copy of the API's wording for a prompt over the window.
@@ -313,6 +346,10 @@ def create_app(
             input_tokens=estimate,
             max_tokens=body["max_tokens"],
         )
+        # A block signed again is a new one, so the fault no longer covers it. That is
+        # decided here, also for an answer that its client does not wait for.
+        signed = sign(body, message["content"])
+        stale.difference_update((entry["session_id"], name, each) for each in signed)
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")
@@ -357,8 +394,8 @@ def create_app(
         }
         log.append(entry)
         # Before the busy window, so that a count of faults stays exact.
-        if (fault := next_fault(body)) is not None:
-            return await answer_fault(fault, entry, body["model"])
+        if (fault := next_fault(body.get("model") if isinstance(body, dict) else None)) is not None:
+            return await answer_fault(fault, entry, body)
         if (window := busy_now(body)) is not None:
             kind = BUSY_ERRORS[window.status]
             entry.update(status=window.status, error=kind, retry_after=window.retry_after)
@@ -417,12 +454,15 @@ def create_app(
 
     @app.put("/_fake/fault", status_code=204)
     async def set_fault(fault: Annotated[Fault, Body()]) -> None:
-        """Answer the next `count` requests for `model` with this fault. Replaces its last one."""
-        pending_faults[fault.model] = (fault, fault.count)
+        """Answer `count` requests for `model` with this fault, once it has let `after` of them
+        through. Replaces the model's last fault. `FaultKind` says which requests leave a
+        `stale_thinking` fault: these count for neither number."""
+        pending_faults[fault.model] = (fault, fault.after + fault.count)
 
     @app.delete("/_fake/fault", status_code=204)
     async def clear_faults() -> None:
         pending_faults.clear()
+        stale.clear()
 
     return app
 
