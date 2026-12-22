@@ -1,0 +1,44 @@
+# When a claim ends
+
+A worker runs a `claude_code` job under a claim, and the claim can end while calls of the job's container are under way.
+This page says what becomes of them, for [model calls](model-proxy.md) and [runtime tool calls](runtime-tools.md).
+
+![A call waits, its step gets its turn in the step log, then the provider is called or the tool starts. The claim is asked on each way. Any end stops the call there, except on the way to the tool: only a halt or a lost lease does.](../diagrams/claim-end.svg)
+
+[Full-size diagram](../diagrams/claim-end.svg)
+
+## The six ends
+
+| End | When |
+|---|---|
+| Lost | The lease ran out, or the database refused a write under it |
+| Halted | The job's deadline, or a cancel |
+| Stopped | The worker stops |
+| Budget | A model call did not fit in what is left of the token budget |
+| Failed | A call's step could not be written, or a call was the 100th counted refusal |
+| Container gone | The coding agent ended, or its container was removed |
+
+After any of them no call starts. [The refusal](model-proxy.md#refusals) differs by the end.
+
+## A call under way
+
+| Where the call is | Lost, halted | Stopped | Budget, failed, container gone |
+|---|---|---|---|
+| It waits: for its body, the body's check, room in the budget, or the end of an [interrupted run](runtime-tools.md#the-same-call-again) | Refused at once | Refused at once | Refused at once. The budget alone: see below. |
+| Its `model_request` or `tool_intent` waits for its turn | Not written | Not written | Not written |
+| That step's turn has come | No provider call, no tool | No provider call. The tool runs. | No provider call. The tool runs. |
+| At the provider | Cut | Cut | 10 s, then cut |
+| In the tool, or in its check | Given up | 10 s, then given up | 10 s, then given up |
+
+- The 10 s start once the container is gone, and hold for all that is left of the call.
+- A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.
+  A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens.
+- A cut model call is recorded at its reservation. After a lost lease nothing is written.
+- The tool runs so that the next claim finds a result. If its intent alone takes the 10 s, no tool runs, and the next claim
+  asks [the tool's check](runtime-tools.md#the-same-call-again).
+- A tool that is given up runs on in its thread and can still finish its change outside. Its result is dropped, and the next
+  claim asks the check.
+- A check of a body that already runs ends in its own process. A model call keeps its slot until then.
+- A repeat of a tool call in flight waits for that call, and ends with it.
+- The budget alone cuts no wait until the container is gone. What the wait brings is refused. Up to five such model calls
+  are still checked, for [the log](model-proxy.md#refusals).

@@ -20,12 +20,12 @@ until the claim's calls end.
 ## One call, in order
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
-2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s. The claim's end cuts every wait until the `model_request` step has [its turn](#the-claims-end).
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
 3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
    build the bytes sent upstream. The slot is held until the check ends, client and claim gone or not.
    The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.
 4. Reserve the call's tokens, or wait for a call in flight, or refuse.
-5. In a task the claim owns: the `model_request` step, then the provider.
+5. In a task the claim owns: the `model_request` step, then the provider. [When a claim ends](claim-end.md) tells how far a call still gets.
 6. A 200 event stream: 200 to the agent at once, a ping every 10 s, the whole
    answer read (up to 64 MiB), the `model_response` step, then the events of a [whole answer](#a-broken-answer).
 
@@ -59,7 +59,7 @@ stricter rules of [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md). An
 and logged once. The connection closes with no event sent, and the CLI repeats the call. Missing usage alone breaks nothing.
 
 Ten minutes without a byte cut the call: before a status a CLI that still waits gets 502, else what arrived decides.
-An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](#the-claims-end), even during that write, end [otherwise](#the-steps).
+An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](claim-end.md), even during that write, end [otherwise](#the-steps).
 
 ## The server
 
@@ -102,7 +102,7 @@ else ends the claim at that moment, the budget decides, unless the lease or stor
 | 400 | A body check, the budget, the deadline, a cancel | Yes |
 | 413, 408 | Body over 32 MiB, or not read within 30 s | Yes |
 | 429 | More than 2 calls in flight, with `retry-after: 1` | Yes |
-| 503 | The worker stops, cannot hand the body to a check process or record the call, or the container ended. The agent may retry. | No |
+| 503 | The worker stops, another call failed the claim, or the container ended. Or the body reached no check process, or the call's step was not written. | No |
 | 502 | A transport error, or the provider's 200 not an event stream | No |
 | Upstream's | Any status but 200: its error type, a fixed text, `retry-after`, `request-id`, `x-should-retry` (`false` for a spend cap) | 4xx but 429 |
 
@@ -130,10 +130,9 @@ Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that te
 
 ## The claim's end
 
-- When the container has ended, the claim's calls get 10 s, then are cut and recorded at their reservation while the lease holds.
-- A call that fails the job or drops it ends the claim: the container is removed and `container_ended` says `proxy`. A lost lease writes nothing.
-- A step on its way to the database is not cut: it commits, or the fence refuses it. A `model_request` still waiting behind one is not written.
-- A worker stop cuts the calls. The server then gets 5 s for open connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
+- [When a claim ends](claim-end.md) says what becomes of each call.
+- A call that fails the job or drops it ends the claim: the container is removed and `container_ended` says `proxy`.
+- After a worker stop the server gets 5 s for open connections. [The stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
 
 ## Limits
 
