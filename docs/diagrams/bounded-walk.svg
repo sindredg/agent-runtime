@@ -1,0 +1,95 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="476" viewBox="0 0 960 476" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · When is a workspace over its limit?</title><desc id="desc">For a sandboxed call the worker walks the workspace. If the workspace is over its size or over 100,000 entries, deeper than 256 levels or unreadable, or the walk takes longer than 3 seconds, the command does not start, or is stopped if it runs already. Within these bounds the command runs, and the worker walks the workspace again every interval.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="476" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="476" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="448" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 462L19 462" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 457L14 467" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 462L485 462" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 457L480 467" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 462L951 462" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 457L946 467" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–69   /   WHEN IS A WORKSPACE OVER ITS LIMIT?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 412L925 412" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M156 214L272 214" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M384 200L460 200L470 190L470 162L480 152L600 152" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M384 226L460 226L470 236L470 302L480 312L600 312" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="600" y="92" width="324" height="130" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="600" y="272" width="324" height="110" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path d="M600 356L340 356L330 346L330 300" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path transform="translate(272 214) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="156" cy="214" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(600 152) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="384" cy="200" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(600 312) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="384" cy="226" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<path transform="translate(330 300) rotate(-90)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="600" cy="356" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(100 214) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<g transform="translate(330 214) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<circle cx="629" cy="157" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(629 157) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="629" cy="327" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(629 327) scale(0.923)">
+<path d="M5.2 -2.6A5.8 5.8 0 1 0 5.6 2.2" fill="none" stroke="#80e6bc" stroke-width="2.1" />
+<path d="M7.6 -6.4V-.6H1.8Z" fill="#80e6bc"/>
+</g>
+<text x="100" y="282" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Sandboxed call</text>
+<text x="330" y="282" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Walk the workspace</text>
+<rect x="505.5" y="128" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="530" y="143" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >over</text>
+<rect x="496.3" y="288" width="67.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="530" y="303" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >within</text>
+<text x="652" y="132.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >No command, or stop it</text>
+<text x="652" y="155.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >over size, over 100,000 entries,</text>
+<text x="652" y="175.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >deeper than 256, unreadable,</text>
+<text x="652" y="195.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >longer than 3 s</text>
+<text x="652" y="333.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Run the command</text>
+<rect x="342.6" y="332" width="242.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="464" y="347" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >walk again every interval</text>
+<text x="38" y="444" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SANDBOXED CALL</text>
+<text x="920" y="444" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The first walk comes before the command starts.</text>
+</svg>

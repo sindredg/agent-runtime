@@ -2,15 +2,9 @@
 
 Status: accepted, 2026-11-21. Written after the fact: the choice dates from the first worker.
 
-```mermaid
-flowchart LR
-    L[(step log)] --> R[replay:<br/>every step, as stored]
-    R --> B{the input's upper bound<br/>fits the budget?}
-    B -->|no| F1[failed:<br/>the budget does not<br/>cover the next call]
-    B -->|yes| M[model call with the<br/>whole conversation]
-    M -->|too long for the model| F2[failed:<br/>the provider's error]
-    M -->|answered| L
-```
+![The worker replays the step log and sends the whole conversation with every model call. The job fails when its budget does not cover the next call, or when the conversation is too long for the model.](../diagrams/replay-and-budget.svg)
+
+[Full-size diagram](../diagrams/replay-and-budget.svg)
 
 ## Context
 

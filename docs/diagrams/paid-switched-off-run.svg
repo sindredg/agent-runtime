@@ -1,0 +1,149 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="834" viewBox="0 0 960 834" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · A switched-off run on the Claude API</title><desc id="desc">A person starts Manual runs with the suite switched-off, an entry, a provider and a model. On the fake provider the job has no secrets and refuses an entry of the Claude API. On the Claude API the run is refused without a key when the environment does not admit the branch or no reviewer approves. It stops before the step with the key when it is not from main or the provider or model is not the entry's. Otherwise one step gets the key, edits the checkout, starts the kills stack and runs the entry's jobs and no more. The test's result and the run's own record give the verdict. PASS: every changed block was refused, and enough of them. FINDING: one was answered, or a job failed another way. INCONCLUSIVE: too few, void or no record.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="834" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="834" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="806" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 820L19 820" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 815L14 825" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 820L485 820" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 815L480 825" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 820L951 820" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 815L946 825" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–74   /   A SWITCHED-OFF RUN ON THE CLAUDE API</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 770L925 770" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M372 158L372 200" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 212L640 212" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M372 223L372 292" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 304L640 304" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 315L372 366" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 378L640 378" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 389L372 452" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 464L640 464" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="640" y="170" width="286" height="84" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="640" y="274" width="286" height="134" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="640" y="428" width="286" height="72" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M372 475L372 528" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="36" y="528" width="890" height="66" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path d="M480 594L480 668" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M480 642L189 642L179 652L179 668" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M480 642L773 642L783 652L783 668" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="36" y="668" width="286" height="88" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<rect x="338" y="668" width="286" height="88" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="640" y="668" width="286" height="88" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path transform="translate(372 200) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="158" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M372 201L383 212L372 223L361 212Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 212) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 292) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 293L383 304L372 315L361 304Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 304) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 366) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 367L383 378L372 389L361 378Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 378) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 452) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 453L383 464L372 475L361 464Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 464) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 528) rotate(90)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(480 668) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="480" cy="594" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(179 668) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(783 668) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(372 122) scale(0.8)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-17 4V-12C-17 -22 -9 -27 0 -27C9 -27 17 -22 17 -12V4C17 9 9 13 0 13C-9 13 -17 9 -17 4Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-8 -2V8M8 -2V8" fill="none" stroke="#94c7e2" stroke-width="1.5" />
+<circle cx="0" cy="-37" r="10.5" fill="#193f59" stroke="#d8eff9" stroke-width="2"/>
+<path d="M-4 -38.5a4.6 4.6 0 0 1 8 0" fill="none" stroke="#ff9354" stroke-width="2.2" />
+</g>
+<circle cx="669" cy="341" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 341) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="669" cy="464" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 464) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="65" cy="561" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(65 561) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="65" cy="712" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(65 712) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="367" cy="712" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(367 712) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="669" cy="712" r="12" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(669 712) scale(0.923)">
+<path d="M-3.6 -3.2a3.7 3.7 0 1 1 5.4 3.3c-1.4 .8 -1.8 1.4 -1.8 2.9" fill="none" stroke="#94c7e2" stroke-width="2.1" />
+<circle cx="0" cy="6.2" r="1.4" fill="#94c7e2" stroke="none" stroke-width="1"/>
+</g>
+<text x="432" y="112" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Manual runs, suite switched-off</text>
+<text x="432" y="136" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >started with an entry, a provider and a model</text>
+<text x="346" y="218" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Which provider?</text>
+<rect x="488.5" y="188" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="203" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >fake</text>
+<rect x="378" y="251.5" width="67.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="266.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >claude</text>
+<text x="346" y="299" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Does the environment</text>
+<text x="346" y="321" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >admit the branch?</text>
+<rect x="497.8" y="280" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="295" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="334.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="349.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="346" y="384" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Does a reviewer approve?</text>
+<rect x="497.8" y="354" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="369" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="414.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="429.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="346" y="459" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >From main, with the entry's</text>
+<text x="346" y="481" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >provider and model?</text>
+<rect x="497.8" y="440" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="455" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<text x="656" y="197.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Job without secrets</text>
+<text x="656" y="220.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >refuses an entry of</text>
+<text x="656" y="240.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the Claude API</text>
+<text x="692" y="336.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="692" y="359.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >no key</text>
+<text x="692" y="459.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Stops</text>
+<text x="692" y="482.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >before the step with the key</text>
+<rect x="378" y="492" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="507" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="88" y="556.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The key, to one step</text>
+<text x="88" y="579.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >edit the checkout, start the kills stack, run the entry's jobs and no more</text>
+<rect x="212.7" y="609" width="261.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="468" y="624" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >judged by the test's result</text>
+<rect x="486" y="609" width="233.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="492" y="624" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >and the run's own record</text>
+<text x="88" y="697.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >PASS</text>
+<text x="88" y="720.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >every changed block</text>
+<text x="88" y="740.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >refused, enough of them</text>
+<text x="390" y="697.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >FINDING</text>
+<text x="390" y="720.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >one answered, or a job</text>
+<text x="390" y="740.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >failed another way</text>
+<text x="692" y="697.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >INCONCLUSIVE</text>
+<text x="692" y="720.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >too few, void,</text>
+<text x="692" y="740.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >or no record</text>
+<text x="38" y="802" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >THE ENTRY</text>
+<text x="920" y="802" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >It is on main and names its provider, model, stack and number of jobs.</text>
+</svg>

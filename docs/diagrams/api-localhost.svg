@@ -1,0 +1,126 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="670" viewBox="0 0 960 670" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · Who can reach the API?</title><desc id="desc">A program on the host, such as the CLI or a script, reaches the API on 127.0.0.1. A page of another site, open in a browser on the host, sends a Host or an Origin that is not the API's, and is refused with 400 or 403. Another machine has no route: the port is not published to it.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="670" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="670" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="642" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 656L19 656" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 651L14 661" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 656L485 656" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 651L480 661" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 656L951 656" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 651L946 661" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–78   /   WHO CAN REACH THE API?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="88" width="892" height="348" fill="rgba(25,63,89,.30)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M35 606L925 606" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M202 176L716 176" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M202 326L640 326" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="640" y="292" width="268" height="68" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M202 506L640 506" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="640" y="472" width="268" height="68" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path transform="translate(716 176) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="202" cy="176" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<path transform="translate(640 326) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="202" cy="326" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(640 506) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="202" cy="506" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(146 176) scale(1.03)">
+<g transform="translate(0 7) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<g transform="translate(774 176) scale(1.03)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(146 326) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<circle cx="669" cy="326" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 326) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(146 506) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<ellipse cx="0" cy="-14" rx="29" ry="29" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-14" rx="12" ry="29" fill="none" stroke="#94c7e2" stroke-width="1.6" />
+<path d="M-29 -14H29M-25 -28H25M-25 0H25" fill="none" stroke="#94c7e2" stroke-width="1.5" />
+<circle cx="0" cy="-14" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="669" cy="506" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 506) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="48" y="111" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >the host</text>
+<text x="146" y="244" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >A program</text>
+<text x="146" y="267" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >the CLI, a script</text>
+<rect x="406.8" y="152" width="104.3" height="20" fill="#0e2235" stroke="none" stroke-width="1" rx="0" />
+<text x="459" y="167" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >reaches it</text>
+<text x="774" y="244" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >API</text>
+<text x="774" y="267" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >on 127.0.0.1</text>
+<text x="146" y="394" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >A page of another site</text>
+<text x="146" y="417" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >in a browser on the host</text>
+<rect x="271.9" y="302" width="298.2" height="20" fill="#0e2235" stroke="none" stroke-width="1" rx="0" />
+<text x="421" y="317" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Host or Origin is not the API's</text>
+<text x="692" y="321.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="692" y="344.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >400 or 403</text>
+<text x="146" y="574" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Another machine</text>
+<rect x="271.9" y="482" width="298.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="421" y="497" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >the port is not published to it</text>
+<text x="692" y="512.66" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >No route</text>
+<text x="38" y="638" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >NO AUTHENTICATION</text>
+<text x="920" y="638" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Every user and process of the host can submit, cancel, approve and deny.</text>
+</svg>

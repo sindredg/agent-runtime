@@ -2,24 +2,9 @@
 
 Status: accepted, 2026-11-17. Not built.
 
-```mermaid
-sequenceDiagram
-    participant W as worker
-    participant V as job workspace
-    participant C as tool container
-    W->>V: measure before the call
-    alt already over the limit
-        Note over W: error result, the command does not start
-    else under the limit
-        W->>C: start the command
-        loop every poll interval
-            W->>V: measure
-        end
-        C->>V: writes past the limit
-        W->>C: kill
-        Note over W: error result: the workspace is over its limit
-    end
-```
+![The worker measures the workspace before a call and again at every poll interval. Over the limit before the call, the command does not start. Over the limit during the call, the container is killed. Both give an error result.](../diagrams/workspace-watcher.svg)
+
+[Full-size diagram](../diagrams/workspace-watcher.svg)
 
 ## Context
 

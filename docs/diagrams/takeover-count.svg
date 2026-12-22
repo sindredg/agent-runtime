@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="602" viewBox="0 0 960 602" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · Which claims count as takeovers?</title><desc id="desc">What a claim does depends on what it finds. A queued job: lease_epoch goes up by one, takeovers stays unchanged. A running job with an expired lease and fewer than 5 takeovers: lease_epoch and takeovers both go up by one. A running job with an expired lease and 5 takeovers already: the job is failed, with the reason. A worker that receives SIGTERM releases its job: running to queued, with the lease cleared, so the next claim finds a queued job.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="602" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="602" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="574" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 588L19 588" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 583L14 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 588L485 588" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 583L480 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 588L951 588" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 583L946 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–59   /   WHICH CLAIMS COUNT AS TAKEOVERS?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 538L925 538" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M136 138L246 138" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="246" y="100" width="300" height="76" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M396 176L396 244" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="36" y="244" width="400" height="78" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M436 283L556 283" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="556" y="244" width="368" height="78" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<rect x="36" y="344" width="400" height="78" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M436 383L556 383" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="556" y="344" width="368" height="78" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<rect x="36" y="444" width="400" height="78" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M436 483L556 483" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="556" y="444" width="368" height="78" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path transform="translate(246 138) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="136" cy="138" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(396 244) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="396" cy="176" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(556 283) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="436" cy="283" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(556 383) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="436" cy="383" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(556 483) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="436" cy="483" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(92 138) scale(0.8)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<circle cx="585" cy="283" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(585 283) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="585" cy="383" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(585 383) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="585" cy="483" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(585 483) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<rect x="152.7" y="114" width="76.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="191" y="129" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >SIGTERM</text>
+<text x="262" y="123.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The worker releases the job</text>
+<text x="262" y="146.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >running to queued,</text>
+<text x="262" y="166.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the lease is cleared</text>
+<text x="36" y="226" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >A claim finds</text>
+<text x="556" y="226" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >What it does</text>
+<text x="52" y="289.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >a queued job</text>
+<text x="608" y="278.91999999999996" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_epoch + 1</text>
+<text x="608" y="298.91999999999996" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >takeovers unchanged</text>
+<text x="52" y="378.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >a running job, lease expired</text>
+<text x="52" y="401.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >takeovers below 5</text>
+<text x="608" y="378.91999999999996" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_epoch + 1</text>
+<text x="608" y="398.91999999999996" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >takeovers + 1</text>
+<text x="52" y="478.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >a running job, lease expired</text>
+<text x="52" y="501.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >takeovers already 5</text>
+<text x="608" y="478.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >failed</text>
+<text x="608" y="501.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >with the reason</text>
+<text x="38" y="570" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >LIMIT</text>
+<text x="920" y="570" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A job that has been taken over 5 times already is not handed out again.</text>
+</svg>

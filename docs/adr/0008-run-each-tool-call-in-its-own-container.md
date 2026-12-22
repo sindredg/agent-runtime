@@ -2,16 +2,9 @@
 
 Status: accepted, 2026-11-14
 
-```mermaid
-flowchart LR
-    W[worker] -->|Docker socket| D[Docker]
-    D --> C1[container of call 1]
-    D --> C2[container of call 2]
-    C1 --> WS[/the job's directory<br/>of the workspace volume/]
-    C2 --> WS
-    C1 -.-x N((network, unless<br/>the job has a scope))
-    L[labels: job id, lease epoch] --- C1
-```
+![The worker reaches Docker through its socket. Each tool call gets a container of its own, labelled with the job id and the lease epoch. The containers share the job’s workspace directory and have no network unless the job has a scope.](../diagrams/container-per-call.svg)
+
+[Full-size diagram](../diagrams/container-per-call.svg)
 
 ## Context
 

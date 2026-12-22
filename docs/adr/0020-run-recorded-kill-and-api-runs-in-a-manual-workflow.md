@@ -2,19 +2,9 @@
 
 Status: accepted, 2026-11-19.
 
-```mermaid
-flowchart TD
-    D[Manual runs workflow,<br/>started by hand:<br/>suite, provider, model] --> P{provider}
-    P -->|fake| F[job on the fake provider]
-    P -->|claude| E[job names the<br/>claude-api environment]
-    E --> B{branch is main<br/>or must-fail/*?}
-    B -->|no| X[refused, no key]
-    B -->|yes| R{a reviewer approves?}
-    R -->|no| X
-    R -->|yes| K[the key, to one step only]
-    F --> L[results in the run log]
-    K --> L
-```
+![A manual run on the fake provider needs no key. A run on the Claude API is refused unless its branch is main or must-fail/* and a reviewer approves. Then one step gets the key. Both leave their results in the run log.](../diagrams/manual-run-key.svg)
+
+[Full-size diagram](../diagrams/manual-run-key.svg)
 
 ## Context
 

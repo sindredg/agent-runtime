@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · What can runtime_app do to the chain?</title><desc id="desc">The role runtime_app inserts into steps, and the trigger function steps_chain runs as the owner. It refuses a table other than public.steps, a step whose job does not exist yet, and a seq above the head that is taken. Otherwise it writes the hash and the new head. Two other paths of runtime_app are refused: a trigger with this function on its own temporary table, because the role has no EXECUTE, and an UPDATE of jobs.id.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="640" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="640" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="612" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 626L19 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 621L14 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 626L485 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 621L480 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 626L951 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 621L946 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–67   /   WHAT CAN RUNTIME_APP DO TO THE CHAIN?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 576L925 576" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M178 112L684 112" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M178 146L684 146" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M178 180L362 180L372 190L372 244" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="236" y="244" width="272" height="58" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M372 302L372 338" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 350L684 350" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 361L372 402" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 414L684 414" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 425L372 466" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 478L684 478" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 489L372 531L381 540L684 540" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="684" y="90" width="240" height="412" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="684" y="514" width="240" height="52" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path transform="translate(684 112) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="178" cy="112" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(684 146) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="178" cy="146" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(372 244) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="178" cy="180" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(372 338) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="302" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M372 339L383 350L372 361L361 350Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(684 350) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 402) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 403L383 414L372 425L361 414Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(684 414) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 466) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 467L383 478L372 489L361 478Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(684 478) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(684 540) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(104 126) scale(0.8)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-24 5L4 -11" fill="none" stroke="#d8eff9" stroke-width="5" />
+<path d="M-24 5l5 3M-15 0l5 3" fill="none" stroke="#d8eff9" stroke-width="4" />
+<ellipse cx="13" cy="-16" rx="12" ry="9" fill="#122f45" stroke="#d8eff9" stroke-width="3" />
+<circle cx="13" cy="-16" r="3.2" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="713" cy="296" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(713 296) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="713" cy="540" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(713 540) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<text x="104" y="176" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >runtime_app</text>
+<rect x="369.4" y="88" width="141.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="440" y="103" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >UPDATE jobs.id</text>
+<rect x="206.4" y="122" width="455.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="434" y="137" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >CREATE TRIGGER on its own temp table: no EXECUTE</text>
+<rect x="190.5" y="156" width="168.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="275" y="171" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >INSERT into steps</text>
+<text x="372" y="268.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >steps_chain</text>
+<text x="372" y="291.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >runs as the owner</text>
+<text x="346" y="356" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is the table public.steps?</text>
+<rect x="519.8" y="326" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="535" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="375.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="390.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="346" y="420" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Does the job exist yet?</text>
+<rect x="519.8" y="390" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="535" y="405" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="439.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="454.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="346" y="484" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is a seq above the head taken?</text>
+<rect x="515.2" y="454" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="535" y="469" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<rect x="519.8" y="516" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="535" y="531" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<text x="736" y="302.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="736" y="546.6600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Hash, new head</text>
+<text x="38" y="608" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >STEPS_CHAIN</text>
+<text x="920" y="608" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The insert trigger's function. It runs with the owner's rights.</text>
+</svg>

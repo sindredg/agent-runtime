@@ -1,0 +1,114 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · The whole conversation, every call</title><desc id="desc">The worker replays the step log: every step, as stored. It checks whether an upper bound of the input fits the budget. If not, the job fails: the budget does not cover the next call. If it fits, the model call sends the whole conversation. The answer goes into the step log, and the next call starts from there. If the conversation is too long for the model, the job fails with the provider's error.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="560" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="560" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="532" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 546L19 546" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 541L14 551" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 546L485 546" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 541L480 551" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 546L951 546" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 541L946 551" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–79   /   THE WHOLE CONVERSATION, EVERY CALL</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 496L925 496" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M156 236L226 236" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="226" y="194" width="146" height="84" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M372 236L482 236" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M505 236L628 236" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M688 178L688 120L678 110L110 110L100 120L100 176" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M494 247L494 388" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="340" y="388" width="270" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M744 236L870 236L880 246L880 388" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="654" y="388" width="270" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path transform="translate(226 236) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="156" cy="236" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(482 236) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="236" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M494 225L505 236L494 247L483 236Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(628 236) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(100 176) rotate(90)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="688" cy="178" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<path transform="translate(494 388) rotate(90)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(880 388) rotate(90)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="744" cy="236" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(100 236) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<g transform="translate(688 236) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="369" cy="430" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(369 430) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="683" cy="430" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(683 430) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="100" y="304" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Step log</text>
+<text x="242" y="221.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Replay</text>
+<text x="242" y="244.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >every step,</text>
+<text x="242" y="264.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >as stored</text>
+<text x="494" y="180" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Does the input's upper</text>
+<text x="494" y="202" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >bound fit the budget?</text>
+<rect x="546.7" y="212" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="566.5" y="227" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<text x="688" y="304" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Model call</text>
+<text x="688" y="327" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >with the whole</text>
+<text x="688" y="347" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >conversation</text>
+<rect x="348.1" y="86" width="85.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="391" y="101" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >answered</text>
+<rect x="500" y="309" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="506" y="324" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >no</text>
+<text x="392" y="415.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Failed</text>
+<text x="392" y="438.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the budget does not</text>
+<text x="392" y="458.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >cover the next call</text>
+<rect x="751.2" y="285" width="122.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="868" y="300" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="end" letter-spacing="-0.4" >too long for</text>
+<rect x="778.9" y="305" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="868" y="320" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="end" letter-spacing="-0.4" >the model</text>
+<text x="706" y="425.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Failed</text>
+<text x="706" y="448.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the provider's error</text>
+<text x="38" y="528" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >NOTHING CUT</text>
+<text x="920" y="528" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Nothing in the conversation is cut or summarised.</text>
+</svg>

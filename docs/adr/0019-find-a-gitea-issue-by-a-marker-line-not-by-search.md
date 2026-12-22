@@ -2,21 +2,9 @@
 
 Status: accepted, 2026-11-18.
 
-```mermaid
-flowchart TD
-    C[check for operation id X] --> U0[ask Gitea whose token this is]
-    U0 -->|no clear name| U[unknown: a person is asked]
-    U0 --> L[list that user's issues,<br/>one page of 50]
-    L -->|not 200, no count,<br/>count changed, other author| U
-    L --> M{an issue whose body ends<br/>with the marker for X?}
-    M -->|yes| D[done: its number is the result]
-    M -->|no, page full| P{page cap reached?}
-    P -->|no| L
-    P -->|yes| U
-    M -->|no, last page| T{issues seen = count?}
-    T -->|yes| N[not done: the call may run]
-    T -->|no| U
-```
+![The check lists the issues of the token’s user, page by page. An issue that ends with the marker means done. A complete scan without it means not done. Anything unclear means unknown, and a person is asked.](../diagrams/marker-lookup.svg)
+
+[Full-size diagram](../diagrams/marker-lookup.svg)
 
 ## Context
 

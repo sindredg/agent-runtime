@@ -2,16 +2,9 @@
 
 Status: accepted, 2026-11-21. Written after the fact: the choice dates from the first commit.
 
-```mermaid
-flowchart LR
-    C[CLI<br/>httpx2] --> A[API<br/>FastAPI on uvicorn]
-    A --> S[store<br/>SQLAlchemy Core, asyncpg]
-    W[worker<br/>asyncio tasks] --> S
-    S --> P[(Postgres)]
-    W --> M[model<br/>the vendor's SDK]
-    W --> D[Docker<br/>httpx2 on the socket]
-    W --> T[tools that block<br/>in threads]
-```
+![The CLI calls the API with httpx2. The API, on FastAPI and uvicorn, and the worker, a set of asyncio tasks, share a store on SQLAlchemy Core and asyncpg. The worker reaches the model through the vendor’s SDK and Docker through httpx2.](../diagrams/runtime-libraries.svg)
+
+[Full-size diagram](../diagrams/runtime-libraries.svg)
 
 ## Context
 

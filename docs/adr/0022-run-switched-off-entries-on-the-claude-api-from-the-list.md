@@ -3,22 +3,9 @@
 Status: accepted, 2026-11-21. Extends [ADR 0021](0021-run-switched-off-runs-from-a-reviewed-list.md)
 and replaces one line of it: a keyed switched-off run no longer uses a `must-fail/*` branch.
 
-```mermaid
-flowchart TD
-    D[Manual runs, suite switched-off:<br/>entry, provider, model] --> P{provider}
-    P -->|fake| N[job without secrets:<br/>refuses an entry of the Claude API]
-    P -->|claude| B{the environment<br/>admits the branch?}
-    B -->|no| X[refused, no key]
-    B -->|yes| R{a reviewer approves?}
-    R -->|no| X
-    R -->|yes| C{from main, and provider<br/>and model are the entry's?}
-    C -->|no| S[stops before the step<br/>with the key]
-    C -->|yes| K[the key, to one step:<br/>edit, kills stack,<br/>the entry's jobs and no more]
-    K --> J{the test's result and<br/>the run's own record}
-    J -->|every changed block refused,<br/>enough of them| G[PASS]
-    J -->|one answered, or a job<br/>failed another way| F[FINDING]
-    J -->|too few, void,<br/>or no record| I[INCONCLUSIVE]
-```
+![A switched-off run on the Claude API gets the key only when the environment admits the branch, a reviewer approves, and the run is from main with the entry’s provider and model. Its record then gives PASS, FINDING or INCONCLUSIVE.](../diagrams/paid-switched-off-run.svg)
+
+[Full-size diagram](../diagrams/paid-switched-off-run.svg)
 
 ## Context
 

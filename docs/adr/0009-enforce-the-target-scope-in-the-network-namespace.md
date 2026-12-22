@@ -2,17 +2,9 @@
 
 Status: accepted, 2026-11-14
 
-```mermaid
-flowchart LR
-    subgraph NS[one network namespace per call]
-        G[guard container:<br/>NET_ADMIN, sets the firewall]
-        T[tool container:<br/>no capabilities, joins the namespace]
-    end
-    T --> R{the guard's rules}
-    R -->|the job's targets| OK[reached]
-    R -->|the deny list| X[dropped and counted]
-    R -->|everything else| X2[dropped and counted]
-```
+![A guard container sets the firewall in a network namespace, and the tool container joins it with no capabilities. The job’s targets are reached. The deny list and everything else are dropped and counted.](../diagrams/guarded-namespace.svg)
+
+[Full-size diagram](../diagrams/guarded-namespace.svg)
 
 ## Context
 

@@ -1,0 +1,164 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="882" viewBox="0 0 960 882" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · A person decides before the call</title><desc id="desc">For a call that needs approval, the worker writes approval_requested to Postgres before any tool_intent, and moves the job to needs_approval. Three things can follow. A person approves: approval_given is written, the job is queued, and the next worker writes the tool_intent and runs the call. A person denies: approval_denied is written, the job is queued, and the next worker stores an error result that says it was denied. Nobody answers: the job is failed at its deadline.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="882" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="882" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="854" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 868L19 868" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 863L14 873" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 868L485 868" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 863L480 873" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 868L951 868" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 863L946 873" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–63   /   A PERSON DECIDES BEFORE THE CALL</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="44" y="334" width="870" height="192" fill="rgba(25,63,89,.34)" stroke="#80e6bc" stroke-width="1.2" rx="0" />
+<rect x="44" y="544" width="870" height="150" fill="rgba(25,63,89,.34)" stroke="#ff9354" stroke-width="1.2" rx="0" />
+<rect x="44" y="712" width="870" height="80" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M124 204L124 808" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M361 204L361 808" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M597 204L597 808" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M834 204L834 808" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M35 818L925 818" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M124 260L361 260" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M124 308L361 308" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M597 416L361 416" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M834 464L361 464" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M597 626L361 626" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M834 674L361 674" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<circle cx="124" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="361" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="597" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="834" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(361 260) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="124" cy="260" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(361 308) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="124" cy="308" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(361 416) rotate(180)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="597" cy="416" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<path transform="translate(361 464) rotate(180)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="834" cy="464" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<rect x="761" y="486" width="146" height="34" fill="#122f45" stroke="#80e6bc" stroke-width="1.2" rx="0" />
+<path transform="translate(361 626) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="597" cy="626" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(361 674) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="834" cy="674" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<rect x="195.7" y="752" width="330.7" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path d="M44 334H130.4V350L120.4 360H44Z" fill="#122f45" stroke="#80e6bc" stroke-width="1.2" />
+<path d="M44 544H104.5V560L94.5 570H44Z" fill="#122f45" stroke="#ff9354" stroke-width="1.2" />
+<path d="M44 712H147.7V728L137.7 738H44Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
+<g transform="translate(124 120) scale(0.75)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(361 120) scale(0.75)">
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<g transform="translate(597 120) scale(0.75)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-17 4V-12C-17 -22 -9 -27 0 -27C9 -27 17 -22 17 -12V4C17 9 9 13 0 13C-9 13 -17 9 -17 4Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-8 -2V8M8 -2V8" fill="none" stroke="#94c7e2" stroke-width="1.5" />
+<circle cx="0" cy="-37" r="10.5" fill="#193f59" stroke="#d8eff9" stroke-width="2"/>
+<path d="M-4 -38.5a4.6 4.6 0 0 1 8 0" fill="none" stroke="#ff9354" stroke-width="2.2" />
+</g>
+<g transform="translate(834 120) scale(0.75)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<rect x="148.8" y="215" width="187.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="242.5" y="230" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >approval_requested,</text>
+<rect x="134.9" y="235" width="215.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="242.5" y="250" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >before any tool_intent</text>
+<rect x="139.6" y="283" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="242.5" y="298" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >job to needs_approval</text>
+<rect x="403.8" y="371" width="150.5" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="479" y="386" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >approval_given,</text>
+<rect x="413" y="391" width="132" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="479" y="406" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >job to queued</text>
+<rect x="661.2" y="439" width="113.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="718" y="454" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >tool_intent</text>
+<text x="834" y="507" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >runs the call</text>
+<text x="55" y="352" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#80e6bc" text-anchor="start" letter-spacing="-0.4" >approve</text>
+<rect x="399.1" y="581" width="159.7" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="479" y="596" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >approval_denied,</text>
+<rect x="413" y="601" width="132" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="479" y="616" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >job to queued</text>
+<rect x="613.7" y="649" width="196.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="712" y="664" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >error result: denied</text>
+<text x="55" y="562" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >deny</text>
+<text x="361" y="773" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >the job is failed at its deadline</text>
+<text x="55" y="730" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >no answer</text>
+<text x="124" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
+<text x="361" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<text x="597" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Person</text>
+<text x="834" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Next worker</text>
+<text x="38" y="850" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >GATED CALL</text>
+<text x="920" y="850" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Nothing of the call has run while the job waits in needs_approval.</text>
+</svg>
