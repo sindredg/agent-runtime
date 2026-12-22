@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
-from contextvars import ContextVar
+from contextvars import ContextVar, copy_context
 from threading import Thread
 
 _END: ContextVar[float] = ContextVar("end", default=math.inf)  # by the monotonic clock
@@ -40,14 +40,15 @@ def at_most(seconds: float) -> float:
 def whole[**P, T](seconds: float, call: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """The answer of `call`, or a TimeoutError after `seconds`.
 
-    For an HTTP request: its own timeout holds for each read, so a slow answer has no end. The
-    thread is left behind, and what it still gets is dropped.
+    For a call that its own timeout does not end: an HTTP timeout holds for each read, and
+    `asyncio.run` waits for threads. The call is left behind, and its answer is dropped.
     """
     answer: Future[T] = Future()
+    context = copy_context()  # The shared limit holds in the thread too.
 
     def run() -> None:
         try:
-            answer.set_result(call(*args, **kwargs))
+            answer.set_result(context.run(call, *args, **kwargs))
         except BaseException as error:
             answer.set_exception(error)
 

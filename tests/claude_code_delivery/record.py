@@ -50,7 +50,7 @@ class Submission(TypedDict):
 class Start(TypedDict):  # one `container_started` step
     seq: int
     epoch: int
-    owner: str  # the lease owner while this start ran
+    owner: str  # the hostname of the worker that held the lease while this start ran
     session: str
     resume: bool
     skills: dict[str, str]

@@ -485,7 +485,9 @@ def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(Workers, "compose", compose)
     monkeypatch.setattr(subprocess, "run", run)
-    assert a_worker().log() == [{"message": "worker-1"}, {"message": "worker-2"}]
+    assert a_worker().log() == [
+        {"message": name, "logged_by": name} for name in ("worker-1", "worker-2")
+    ]
     assert listed == [("ps", "--all", "--format", "{{.Names}}", "coding-worker")]
 
 

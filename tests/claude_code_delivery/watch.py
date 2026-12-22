@@ -767,7 +767,7 @@ class Run:
                 r.Start(
                     seq=s.seq,
                     epoch=s.lease_epoch,
-                    owner=self.owners.get(s.lease_epoch, ""),
+                    owner=self.owners.get(s.lease_epoch, "").rsplit("-", 1)[0],
                     session=s.payload["session_id"],
                     resume=s.payload["resume"],
                     skills=s.payload["skills"],
@@ -812,6 +812,17 @@ class Run:
             record["key"]["holders_after"] = tried(probe.holders, self.workers)
         with attempt(record, "worker logs"):
             self.logs = tried(self.workers.log)
+        with attempt(record, "owners"):
+            self.name_owners()
+
+    def name_owners(self) -> None:
+        """The owner of a claim that no look saw run, from the line its worker logged."""
+        for start in self.record.get("starts", []):
+            claim = ("job claimed", str(self.steps[0].job_id), start["epoch"])
+            for line in self.logs:
+                found = (line.get("message"), line.get("job_id"), line.get("lease_epoch"))
+                if not start["owner"] and found == claim:
+                    start["owner"] = tried(self.workers.hostname, line["logged_by"])
 
 
 def sample() -> bytes:

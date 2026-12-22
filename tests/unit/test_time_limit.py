@@ -63,6 +63,11 @@ def test_a_call_that_does_not_end_is_left_behind() -> None:
         whole(30, divmod, 1, 0)
 
 
+def test_a_call_with_an_end_keeps_the_shared_limit() -> None:
+    with within(5):
+        assert 0 < whole(30, at_most, 90) <= 5
+
+
 def test_a_page_that_arrives_byte_by_byte_ends_with_the_limit() -> None:
     """Each byte comes in time for the read timeout, and the page never ends."""
 

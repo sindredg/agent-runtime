@@ -15,6 +15,7 @@ from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
 from functools import partial
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import AsyncMock, Mock
 
@@ -33,7 +34,7 @@ from test_claude_code_delivery import (
     steps,
     use,
 )
-from test_claude_code_delivery_watch import sent
+from test_claude_code_delivery_watch import OTHER, sent
 
 import claude_code_project
 from claude_code_delivery import (
@@ -485,6 +486,28 @@ def test_a_watch_that_never_ends_is_cut_before_the_time_of_the_evidence(
     assert 0.2 <= time.monotonic() - begun < 10
 
 
+def test_a_thread_that_hangs_after_the_watch_does_not_hold_up_the_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`asyncio.run` waits five minutes for a thread, such as one that seals a copy."""
+    run, submit = ready_run(monkeypatch)
+    release = Event()
+
+    async def leaves_a_thread(_: bytes) -> None:
+        asyncio.get_running_loop().run_in_executor(None, release.wait, 30)
+
+    submit.side_effect = leaves_a_thread
+    monkeypatch.setitem(settings.WAIT_SECONDS, "fake", 0.1)
+    monkeypatch.setattr(settings, "READ_SECONDS", 0.2)
+    begun = time.monotonic()
+    try:
+        with pytest.raises(TimeoutError):
+            test_delivery.run_job(run)
+        assert time.monotonic() - begun < 10
+    finally:
+        release.set()
+
+
 @pytest.mark.parametrize("provider", ["fake", "claude"])
 def test_the_hard_end_of_the_watch_is_one_read_after_the_wait_of_its_provider(
     provider: str, monkeypatch: pytest.MonkeyPatch
@@ -498,7 +521,7 @@ def test_the_hard_end_of_the_watch_is_one_read_after_the_wait_of_its_provider(
 
 
 def test_the_watch_has_one_read_past_its_wait_and_leaves_the_evidence_its_time() -> None:
-    assert settings.READ_SECONDS < settings.EVIDENCE_SECONDS / 2
+    assert 2 * settings.READ_SECONDS < settings.EVIDENCE_SECONDS / 2
 
 
 # A part of the last read that fails, and the lines that fail with it.
@@ -623,6 +646,38 @@ def test_a_job_that_ended_without_an_answer_names_no_pull_request(
     run.finish(tmp_path)
     assert run.record["answer"] == {"characters": 0, "names_pull_request": False}
     assert not run.record["errors"] and "delivery" not in run.record
+
+
+def claimed(epoch: int, worker: str, job_id: str = str(JOB)) -> dict[str, Any]:
+    line = {"message": "job claimed", "job_id": job_id, "lease_epoch": epoch}
+    return {**line, "logged_by": f"worker-{worker}"}
+
+
+@pytest.mark.parametrize(
+    ("logs", "owner"),
+    [
+        ([claimed(1, "one"), claimed(2, "two")], "two"),
+        ([claimed(2, "one", str(OTHER)), claimed(1, "one")], ""),
+        ([{**claimed(2, "two"), "message": "step"}], ""),
+        ([claimed(1, "one"), claimed(2, "one")], "one"),
+    ],
+)
+def test_an_owner_that_no_look_saw_comes_from_its_workers_log(
+    logs: list[dict[str, Any]], owner: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The first look after the takeover can find the job at its end, without an owner."""
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    run.steps = steps()
+    run.owners = {1: "one-1"}
+    monkeypatch.setattr(run.workers, "log", lambda: logs)
+    monkeypatch.setattr(run.workers, "hostname", lambda name: name.removeprefix("worker-"))
+    monkeypatch.setattr(forge, "read", Mock(return_value=(good()["forge"], None)))
+    run.finish(tmp_path)
+    assert [start["owner"] for start in run.record["starts"]] == ["one", owner]
+    same = "Two different owners did not start and resume one session."
+    assert (same in verdicts.takeover(run.record)) is (owner != "two")
+    assert not run.record["errors"]
 
 
 def test_output_omits_written_text_even_if_sealing_fails(

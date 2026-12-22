@@ -11,7 +11,7 @@ from uuid import uuid4
 from claude_code_keyed.verdicts import show
 from claude_code_project import paths
 from claude_code_workers import IMAGE, docker_cli
-from time_limit import within
+from time_limit import whole, within
 
 from . import export, probe, settings, verdicts
 from .record import Key, Record
@@ -43,7 +43,9 @@ def run_job(run: Run) -> None:
         if time.monotonic() - run.began > settings.SUBMIT_WITHIN_SECONDS:
             record["errors"].append(("setup", "TooSlow"))
         elif record["key"]["holders_before"] == settings.WORKERS:
-            asyncio.run(followed(run))
+            # `asyncio.run` waits for threads after the hard end, one that seals a copy for example.
+            limit = settings.WAIT_SECONDS[run.provider] + 2 * settings.READ_SECONDS
+            whole(limit, asyncio.run, followed(run))
 
 
 async def followed(run: Run) -> None:

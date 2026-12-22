@@ -209,9 +209,12 @@ class Workers:
         container's hostname is the start of its id."""
         hostname = lease_owner.rsplit("-", 1)[0]
         for name in self.names():
-            if docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip() == hostname:
+            if self.hostname(name) == hostname:
                 return name
         raise AssertionError(f"no running worker has the id {lease_owner}")
+
+    def hostname(self, name: str) -> str:
+        return docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip()
 
     def addresses(self, name: str) -> set[str]:
         """The worker's address on each of its networks: a peer sees one of them."""
@@ -224,7 +227,7 @@ class Workers:
         return set(listed.split())
 
     def log(self) -> list[dict[str, Any]]:
-        """Every JSON line the workers logged, in the order of each worker."""
+        """Every JSON line the workers logged, in the order of each worker, with its container."""
         lines = []
         # Also a worker that exited: its log holds its part of the job.
         listed = self.names(include_exited=True)
@@ -247,7 +250,7 @@ class Workers:
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
-                    lines.append(entry)
+                    lines.append({**entry, "logged_by": name})
         return lines
 
     def load_skills(self, source: Path) -> None:
