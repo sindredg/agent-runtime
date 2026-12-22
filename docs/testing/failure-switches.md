@@ -5,7 +5,7 @@ The suites are on [Testing](README.md).
 
 ## How a kill run works
 
-![The test submits a job, kills the worker that holds it, if one does, and waits until the job has ended. If the kill came before the end, a worker takes the job over when the lease runs out. The test then compares the last conversation in the fake provider's log with that of a job nobody interrupted.](../diagrams/kill-run-steps.svg)
+![The test submits a job and, while the stack makes its calls, kills the worker that holds it, if one does. If the kill came before the end, a worker takes it over when the lease runs out. After the end, the last conversation has to be that of a job nobody interrupted, with at most one issue plus approved reruns.](../diagrams/kill-run-steps.svg)
 
 [Full-size diagram](../diagrams/kill-run-steps.svg)
 
