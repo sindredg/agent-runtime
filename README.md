@@ -12,8 +12,7 @@ and the shared workspace keeps the files.
 
 The default stack uses a local fake provider. The [Claude API](docs/guides/claude-api.md)
 is the only live provider. The worker uses the SDK for its default Python loop (`agent`)
-and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`).
-[Full-size diagram](docs/diagrams/runtime-overview.svg)
+and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`). [Full-size diagram](docs/diagrams/runtime-overview.svg)
 
 | Component | Role |
 |---|---|
@@ -102,7 +101,6 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 | Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) | None |
 | Lost database | [From 5 s into a cut until its end no new model call or container, and work in flight over within 60 s](docs/results/database-cut.md). 13 of 15 runs, then 3 of 3 and 5 of 5 | None |
 | Lost lease | [The old worker, unpaused, started no model call or container, and its command ended within 0.5 s of the takeover](docs/results/database-cut.md#times) in 4 of 4 runs | None |
-| Throughput as workers increase | Not measured | None |
 
 With [intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off),
 every run produced duplicates in five of five jobs, on the fake provider and on Haiku.
@@ -128,6 +126,24 @@ every run produced duplicates in five of five jobs, on the fake provider and on 
 | `make clean` | Delete the stack's volumes, including the lab's Gitea data |
 
 </details>
+
+## Repository layout
+
+```text
+agent-runtime/
+├── src/runtime/  The runtime: api/, worker/, store/, sandbox/, tools/, provider/, cli.py
+├── packages/     Libraries: forge tools, access review generator, host name check
+├── services/     Fakes: model provider, issue tracker, code forge, notification receiver
+├── images/       Dockerfiles: sandbox, network guard, coding agent
+├── skills/       Skills for claude_code jobs, such as app-builder
+├── migrations/   Database schema, one Alembic revision per change
+├── compose/      Additions to docker-compose.yml: Claude API, lab demo, test runs
+├── examples/     Jobs to submit with the CLI
+├── tests/        Unit, integration, contract, escape, chaos, kill, lab and long-job tests
+├── scripts/      Linters, backup and restore, runs with a mechanism switched off
+├── .github/      Workflows: CI, manual runs, check of pinned images
+└── docs/         Guides, components, tools, testing, results, security, decisions (adr/)
+```
 
 ## License
 
