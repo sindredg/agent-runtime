@@ -901,6 +901,24 @@ def _raise(refused: Refused | None) -> None:
         del refused
 
 
+async def _first_of(*waits: Coroutine[Any, Any, Any]) -> None:
+    """Return once one of `waits` is over, with the others ended.
+
+    Raises the error of a wait that failed: it says nothing about the claim, and
+    read as its end it would give up the claim's work for nothing.
+    """
+    waiting = [asyncio.ensure_future(wait) for wait in waits]
+    try:
+        await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        for wait in waiting:
+            wait.cancel()
+        await asyncio.gather(*waiting, return_exceptions=True)
+    for wait in waiting:
+        if not wait.cancelled():
+            wait.result()
+
+
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
@@ -935,7 +953,8 @@ class ClaimState:
         # Set by the first budget refusal, before its 400 is sent, with the
         # job's error: the run ends the claim and fails the job.
         self.over_budget: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-        self.closing = False
+        # Set once a call has failed the claim, or the run closes it: no call starts.
+        self.over = asyncio.Event()
         self._settled = asyncio.Event()
         # The runtime tools' part of the claim, on a proxy that serves them.
         self.tools: ToolClaim | None = None
@@ -946,8 +965,10 @@ class ClaimState:
         return job.tokens_used + writer.tokens_added + self.unanswered + self.unrecorded
 
     def fail(self, error: BaseException) -> None:
+        """End the claim with a call's error. The first one counts."""
         if not self.failed.done():
             self.failed.set_result(error)
+            self.over.set()
 
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
@@ -1026,9 +1047,12 @@ class ClaimState:
         if self.over_budget.done():
             # Refused for the budget: the claim is ending.
             return _invalid(BUDGET_TEXT)
-        if running.stop.is_set() or self.closing:
+        if self._stopping():
             return Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return None
+
+    def _stopping(self) -> bool:
+        return self.running.stop.is_set() or self.over.is_set()
 
     def check(self) -> None:
         """Raise the refusal of a claim that has ended."""
@@ -1037,8 +1061,7 @@ class ClaimState:
     def check_held(self) -> None:
         """`check`, except for a claim that is only ending for its budget: it still
         reads and checks its next calls (`out_of_budget`)."""
-        stopping = self.running.stop.is_set() or self.closing
-        if stopping or str(self.ended()) != BUDGET_TEXT:
+        if self._stopping() or str(self.ended()) != BUDGET_TEXT:
             self.check()
 
     def open(self) -> Call:
@@ -1081,35 +1104,18 @@ class ClaimState:
         self._settled = asyncio.Event()
 
     async def settled(self) -> None:
-        """Return once a call settles, the claim ends, or it is halted, stopped or lost."""
-        running = self.running
-        waits = [
-            asyncio.ensure_future(self._settled.wait()),
-            asyncio.ensure_future(running.halt.wait()),
-            asyncio.ensure_future(running.stop.wait()),
-            asyncio.ensure_future(running.lease.wait_lost()),
-        ]
-        try:
-            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for wait in waits:
-                wait.cancel()
-            await asyncio.gather(*waits, return_exceptions=True)
+        """Return once a call settles or the claim ends."""
+        await _first_of(self._settled.wait(), self.until_ended())
 
     async def until_ended(self) -> None:
-        """Return once the claim is halted, stopped or its lease is lost."""
+        """Return once the claim is cut (`until_cut`), a call has failed it, or it closes."""
+        await _first_of(self.over.wait(), self.until_cut())
+
+    async def until_cut(self) -> None:
+        """Return once the claim is halted, stopped or its lease is lost. A call to the
+        provider ends then. At the claim's other ends `close` gives it its time."""
         running = self.running
-        waits = [
-            asyncio.ensure_future(running.halt.wait()),
-            asyncio.ensure_future(running.stop.wait()),
-            asyncio.ensure_future(running.lease.wait_lost()),
-        ]
-        try:
-            await asyncio.wait(waits, return_when=asyncio.FIRST_COMPLETED)
-        finally:
-            for wait in waits:
-                wait.cancel()
-            await asyncio.gather(*waits, return_exceptions=True)
+        await _first_of(running.halt.wait(), running.stop.wait(), running.lease.wait_lost())
 
     def spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.ensure_future(work)
@@ -1128,8 +1134,7 @@ class ClaimState:
         A cancelled call records its reservation as its tokens, while the
         lease holds. No new call starts.
         """
-        self.closing = True
-        self._wake()
+        self.over.set()
         tasks = set(self.tasks)
         try:
             if tasks:
@@ -1299,12 +1304,11 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
 async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
     """The result of `work`, a call's wait that writes no step and calls nobody.
 
-    Once the claim is halted, stopped or its lease is lost, `work` is cancelled
-    and the claim's refusal is raised: the call is answered then, not when the
-    work ends. What comes as the claim ends is dropped, so nothing is started
-    with it. A claim that is only ending for its budget goes on
-    (`ClaimState.check_held`). What already runs in a check process or a thread
-    goes on there.
+    Once the claim ends, `work` is cancelled and the claim's refusal is raised:
+    the call is answered then, not when the work ends. What comes as the claim
+    ends is dropped, so nothing is started with it. A claim that is only ending
+    for its budget goes on (`ClaimState.check_held`). What already runs in a
+    check process or a thread goes on there.
     """
     try:
         state.check_held()
@@ -1321,6 +1325,9 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
                 part.cancel()
             await asyncio.gather(working, ending, return_exceptions=True)
         state.check_held()
+        if not ending.cancelled():
+            # Over with no end of the claim: the watch itself failed.
+            ending.result()
         if working.cancelled():
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return working.result()
@@ -1654,11 +1661,13 @@ class ModelProxy:
         """
         budget = state.running.job.token_budget
         while True:
-            if (refused := state.ended()) is not None:
+            try:
+                state.check()
+            except Refused as refused:
                 if str(refused) == BUDGET_TEXT:
                     # A call sent again after the refusal shows in the log.
                     state.ending(checked.rest_sha256, checked.max_tokens)
-                raise refused
+                raise
             used = state.used()
             others = state.reserved
             sent = max_tokens_within(budget, used + others, checked.bound, checked.max_tokens)
@@ -1823,24 +1832,29 @@ class ModelProxy:
         )
         state.running.lease.check()
         state.failpoints.hit("after_model_request", takeovers=state.running.job.takeovers)
-        if (refused := state.ended()) is not None:
-            await self._record_error(state, call, step.seq, None, "not_sent")
-            raise refused
         exchange = asyncio.ensure_future(
             self._exchange(state, call, step.seq, data, headers, query)
         )
-        ending = asyncio.ensure_future(state.until_ended())
+        ending = asyncio.ensure_future(state.until_cut())
         try:
-            await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
+            try:
+                await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                ending.cancel()
+                await asyncio.gather(ending, return_exceptions=True)
+                await _settled(exchange)
+            if exchange.cancelled():
+                # Halted, stopped or lost while upstream: the call is cut.
+                await self._cut(state, call)
+                if not ending.cancelled():
+                    # The watch's own error, if it failed.
+                    ending.result()
+                raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
+            exchange.result()
         finally:
-            ending.cancel()
-            await asyncio.gather(ending, return_exceptions=True)
-            await _settled(exchange)
-        if exchange.cancelled():
-            # Halted, stopped or lost while upstream: the call is cut.
-            await self._cut(state, call)
-            raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
-        exchange.result()
+            # An error raised here holds this frame, which would hold the exchange's
+            # own error, and with it the body.
+            del exchange
 
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.
@@ -1902,7 +1916,11 @@ class ModelProxy:
         headers: dict[str, str],
         query: str,
     ) -> None:
-        """Call upstream, record its answer, and hand the answer to the relay."""
+        """Call upstream, record its answer, and hand the answer to the relay.
+
+        The claim is asked for here, in the step that sends: an end that comes after
+        the call's task went on is still seen.
+        """
         params = {"beta": "true"} if ("beta", "true") in parse_qsl(query) else {}
         request = self.client.build_request(
             "POST",
@@ -1911,6 +1929,11 @@ class ModelProxy:
             headers=self._upstream_headers(state, headers),
             content=data,
         )
+        try:
+            state.check()
+        except Refused:
+            await self._record_error(state, call, request_seq, None, "not_sent")
+            raise
         try:
             response = await self.client.send(request, stream=True)
         except httpx2.HTTPError as error:

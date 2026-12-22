@@ -163,20 +163,12 @@ OffLoop = Callable[..., Awaitable[Any]]
 def _ending(state: ClaimState) -> Refused | None:
     """The refusal for a claim that starts no tool call, or None.
 
-    As for a model call, except that a claim refused for its budget, or failed by
-    one of its calls, gets 503, not counted: it is being torn down.
+    As for a model call, except that a claim refused for its budget gets 503, not
+    counted: it is being torn down.
     """
     if state.over_budget.done():
-        return _torn_down()
-    if (ended := state.ended()) is not None:
-        return ended
-    if state.failure() is not None:
-        return _torn_down()
-    return None
-
-
-def _torn_down() -> Refused:
-    return Refused(503, "api_error", "the worker is ending the claim", counted=False)
+        return Refused(503, "api_error", "the worker is ending the claim", counted=False)
+    return state.ended()
 
 
 def _answer(result: ToolResult) -> Reply:
@@ -268,7 +260,8 @@ class ToolClaim:
             raise Capped(REPLAY_TEXT, "replay_cap")
         self.replays += 1
 
-    def _admit(self) -> None:
+    def admit(self) -> None:
+        """Raise the refusal of a claim that starts no tool call (`_ending`)."""
         _raise(_ending(self.state))
 
     @asynccontextmanager
@@ -289,7 +282,7 @@ class ToolClaim:
 
         An intent whose turn comes after the claim's end is not written: `Refused` is raised.
         """
-        admit = self._admit if kind is StepKind.TOOL_INTENT else None
+        admit = self.admit if kind is StepKind.TOOL_INTENT else None
 
         async def append() -> Step:
             step = await self.state.running.writer.append(kind, payload, admit=admit)
@@ -352,9 +345,7 @@ class RuntimeTools:
         try:
             if claim is None:
                 raise Refused(404, "not_found_error", "no runtime tools here")
-            # A claim that is ending, or that a call has failed, starts no tool call.
-            if (ended := _ending(state)) is not None:
-                raise ended
+            claim.admit()
             if not all(_printable(value) for value in headers.values()):
                 raise _invalid("a request header holds a byte outside printable ASCII")
             if path == ROUTE:
@@ -485,6 +476,8 @@ class RuntimeTools:
         # database's time now, to check another system's clock by.
         before = time.monotonic()
         now = await _while_held(state, time_now())
+        # A claim ending for its budget is held above, but asks no check.
+        claim.admit()
         checked = dataclasses.replace(
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )
@@ -507,8 +500,7 @@ class RuntimeTools:
         log.info(CHECKED_LINE, extra=extra)
         if isinstance(found, Recovered):
             # The claim may have begun to end during the check.
-            if (ended := _ending(state)) is not None:
-                raise ended
+            claim.admit()
             try:
                 claim.take()
             except Capped:
@@ -542,8 +534,7 @@ class RuntimeTools:
         """Write the intent, run the tool, write the result."""
         running = state.running
         # A claim that is ending starts nothing: no intent is left behind.
-        if (ended := _ending(state)) is not None:
-            raise ended
+        claim.admit()
         claim.take()
         running.lease.check()
         # Read before the write: a takeover counts its wait from the intent.
@@ -621,5 +612,13 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
             return ToolResult(FAILED_TEXT, is_error=True)
 
     running = state.running
-    _, result = await race(asyncio.to_thread(attempt), lease=running.lease, halt=running.halt)
+
+    async def started() -> ToolResult:
+        # Asked in the step that starts the thread: an end that comes after the
+        # race began is still seen.
+        running.lease.check()
+        running.halt.check()
+        return await asyncio.to_thread(attempt)
+
+    _, result = await race(started(), lease=running.lease, halt=running.halt)
     return usable(result)

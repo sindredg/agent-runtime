@@ -306,6 +306,8 @@ class Claim:
     state: ClaimState
     writer: Writer
     running: HeldJob
+    # The claim's close, once `end` began it.
+    closing: asyncio.Future[None] | None = None
 
 
 _checks: list[ProcessPoolExecutor] = []
@@ -1607,20 +1609,27 @@ def test_a_transport_error_counts_the_reservation_unless_nothing_was_sent(
 def test_an_answer_over_its_limit_is_not_released_and_counts_its_reservation(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """Such an answer has no step and ends no claim: the next call counts it as used."""
     monkeypatch.setattr(model_proxy, "MAX_ANSWER", 100)
+    body = raw(a_body(max_tokens=500))
 
-    async def scenario() -> tuple[Claim, Answered]:
-        claim = a_claim(Upstream(streamed(sse(a_message()))))
-        answered = await ask(claim, raw(a_body(max_tokens=500)))
+    async def scenario() -> tuple[Claim, Answered, int]:
+        claim = a_claim(Upstream())
+        answered = await ask(claim, body)
         await settle(claim)
-        return claim, answered
+        unrecorded = claim.state.unrecorded
+        await ask(claim, body)
+        await settle(claim)
+        return claim, answered, unrecorded
 
-    claim, answered = in_loop(scenario)
+    claim, answered, unrecorded = in_loop(scenario)
     assert answered.status == 200
     assert b"event: error" in answered.body
     assert b"Done." not in answered.body
-    assert claim.writer.of(StepKind.MODEL_RESPONSE) == []
-    assert claim.state.unrecorded == bound_of(a_body()) + 500
+    assert (claim.writer.of(StepKind.MODEL_RESPONSE), claim.state.failure()) == ([], None)
+    assert unrecorded == bound_of(a_body()) + 500
+    requests = claim.writer.of(StepKind.MODEL_REQUEST)
+    assert [request["tokens_used"] for request in requests] == [0, unrecorded]
 
 
 def test_the_server_has_its_stated_limits() -> None:
@@ -2395,7 +2404,8 @@ def test_the_refusal_lines_of_a_claim_stop_at_the_cap_counted_or_not(
     # At the cap no line says so; past it, one line, once.
     assert at_cap == []
     assert unlogged_lines(caplog) == [(JOB, REFUSAL_CAP)]
-    assert claim.state.refusals == (calls if counted else 0)
+    # A counted one at the cap ends the claim: those after it get 503, not counted.
+    assert claim.state.refusals == (REFUSAL_CAP if counted else 0)
 
 
 def test_the_lines_of_answers_withheld_after_their_200_stop_at_the_cap(
@@ -2583,28 +2593,24 @@ def test_two_at_once_the_second_waits_for_the_first_and_then_goes() -> None:
     ]
 
 
-def test_a_call_whose_response_step_fails_counts_its_reservation_in_the_next() -> None:
+def test_a_call_whose_response_step_fails_keeps_its_reservation_and_ends_the_claim() -> None:
     body = a_body(max_tokens=500)
-    bound = bound_of(body)
 
-    async def scenario() -> tuple[Claim, Answered]:
+    async def scenario() -> tuple[Claim, Answered, Answered]:
         claim = a_claim(Upstream())
         claim.writer.fail[StepKind.MODEL_RESPONSE] = [StoreUnreachable("the store went away")]
         first = await ask(claim, raw(body))
         await settle(claim)
-        assert claim.state.unrecorded == bound + 500
-        await ask(claim, raw(body))
-        return claim, first
+        return claim, first, await ask(claim, raw(body))
 
-    claim, first = in_loop(scenario)
+    claim, first, second = in_loop(scenario)
     # The answer is not released: the stream ends with an error event.
     assert first.status == 200
     assert b"event: error" in first.body
     assert b"Done." not in first.body
     assert isinstance(claim.state.failure(), StoreUnreachable)
-    one, two = claim.writer.of(StepKind.MODEL_REQUEST)
-    assert one["tokens_used"] == 0
-    assert two["tokens_used"] == bound + 500
+    assert claim.state.used() == bound_of(body) + 500
+    assert (second.status, second.read, len(claim.upstream.sent)) == (503, False, 1)
 
 
 def test_a_response_step_refused_for_good_ends_the_claim_with_the_responses_tokens(
@@ -2726,10 +2732,28 @@ def test_a_halted_claims_call_is_refused_and_not_sent(reason: HaltReason, text: 
     assert claim.writer.steps == []
 
 
-@pytest.mark.parametrize(
-    ("how", "status"),
-    [("lost", 401), ("expired", 401), ("deadline", 400), ("cancelled", 400), ("stopped", 503)],
-)
+def end(claim: Claim, how: str) -> None:
+    """End the claim in one of the six ways a claim ends."""
+    if how == "lost":
+        claim.running.lease.mark_lost()
+    elif how == "stop":
+        claim.running.stop.set()
+    elif how == "failed":
+        claim.state.fail(StoreUnreachable("the store did not answer"))
+    elif how == "budget":
+        claim.state.out_of_budget("no tokens left")
+    elif how == "closed":
+        # As the run does once the container is gone. The client's connection stays.
+        claim.closing = asyncio.ensure_future(claim.state.close())
+    else:
+        claim.running.halt.set(HaltReason(how))
+
+
+ENDS = [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503)]
+CUTS = [*ENDS, ("closed", 503)]
+
+
+@pytest.mark.parametrize(("how", "status"), [*CUTS, ("expired", 401), ("cancelled", 400)])
 def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int) -> None:
     """Refused at the claim's end, not at READ_SECONDS, with the slot free and no task left."""
 
@@ -2744,12 +2768,8 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int) -> No
         # The first piece arrives, the rest never does.
         asking = asyncio.ensure_future(ask(claim, b"{", more=True))
         await until(lambda: claim.state.in_flight == 1)
-        if how == "lost":
-            claim.running.lease.mark_lost()
-        elif how == "stopped":
-            claim.running.stop.set()
-        elif how != "expired":
-            claim.running.halt.set(HaltReason(how))
+        if how != "expired":
+            end(claim, how)
         answered = await asyncio.wait_for(asking, model_proxy.READ_SECONDS / 3)
         return claim, answered, claim.state.in_flight, len(asyncio.all_tasks()) - before
 
@@ -2758,7 +2778,7 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int) -> No
     assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 
-@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400), ("stopped", 503)])
+@pytest.mark.parametrize(("how", "status"), CUTS)
 def test_a_claim_that_ends_cuts_the_wait_for_a_check(
     how: str, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2778,12 +2798,7 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_check(
         claim.proxy.checks = ThreadPoolExecutor(1)
         asking = asyncio.ensure_future(ask(claim, raw(a_body())))
         await until(running.is_set)
-        if how == "lost":
-            claim.running.lease.mark_lost()
-        elif how == "stopped":
-            claim.running.stop.set()
-        else:
-            claim.running.halt.set(HaltReason(how))
+        end(claim, how)
         try:
             answered = await asyncio.wait_for(asking, 10)
             held = claim.state.in_flight
@@ -2820,7 +2835,7 @@ def test_a_body_that_arrives_as_the_claim_ends_is_not_checked(
     assert (answered.read, checked.is_set(), claim.state.in_flight) == (True, False, 0)
 
 
-@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400)])
+@pytest.mark.parametrize(("how", "status"), CUTS)
 def test_a_claim_that_ends_cuts_the_wait_for_a_digest(
     how: str, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2838,12 +2853,10 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_digest(
         claim = a_claim(Upstream())
         asking = asyncio.ensure_future(ask(claim, raw(a_body())))
         await until(running.is_set)
-        if how == "lost":
-            claim.running.lease.mark_lost()
-        else:
-            claim.running.halt.set(HaltReason(how))
+        end(claim, how)
         try:
-            answered = await asyncio.wait_for(asking, 10)
+            # Under the 10 s a closing claim gives its calls.
+            answered = await asyncio.wait_for(asking, 5)
         finally:
             release.set()
         await settle(claim)
@@ -2854,20 +2867,7 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_digest(
     assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 
-def end(claim: Claim, how: str) -> None:
-    """End the claim: its lease, its job or its worker."""
-    if how == "lost":
-        claim.running.lease.mark_lost()
-    elif how == "stop":
-        claim.running.stop.set()
-    else:
-        claim.running.halt.set(HaltReason(how))
-
-
-ENDS = [("lost", 401), ("deadline", 400), ("stop", 503)]
-
-
-@pytest.mark.parametrize(("how", "status"), ENDS)
+@pytest.mark.parametrize(("how", "status"), [*ENDS, ("budget", 400)])
 def test_a_digest_that_is_done_as_the_claim_ends_writes_no_step(
     how: str, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2909,7 +2909,9 @@ def test_a_stop_after_the_budget_refusal_reads_no_further_call() -> None:
     assert (claim.state.in_flight, claim.writer.steps) == (0, [])
 
 
-@pytest.mark.parametrize(("how", "status"), [("deadline", 400), ("stop", 503)])
+@pytest.mark.parametrize(
+    ("how", "status"), [("deadline", 400), ("stop", 503), ("failed", 503), ("budget", 400)]
+)
 def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
     how: str, status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2952,6 +2954,143 @@ def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
     request, response = written
     assert (request["kind"], response["kind"]) == (StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE)
     assert (response["error_type"], response["tokens"]) == ("not_sent", 0)
+
+
+@pytest.mark.parametrize(("how", "status"), [*ENDS, ("budget", 400)])
+def test_a_claim_that_ends_as_a_call_is_handed_over_sends_nothing(how: str, status: int) -> None:
+    """The end comes after the call's task went on and before the step that sends."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        loop = asyncio.get_running_loop()
+
+        def crash() -> None:
+            # Before the first step of any task made after this.
+            loop.call_soon(end, claim, how)
+
+        claim = a_claim(Upstream(), failpoints=Failpoints("after_model_request", crash=crash))
+        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        # The record is still being written as the claim's end is seen.
+        await asyncio.sleep(0.02)
+        commit.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, claim.upstream.sent) == (status, [])
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["error_type"], recorded["tokens"]) == ("not_sent", 0)
+    left = (claim.state.in_flight, claim.state.reserved, claim.state.unrecorded)
+    assert left == (0, 0, 0)
+
+
+@pytest.mark.parametrize("by_the_cap", [False, True])
+def test_a_claim_that_a_call_failed_takes_no_new_call(by_the_cap: bool) -> None:
+    """The run ends such a claim, which takes until its container is gone."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        if by_the_cap:
+            for _ in range(REFUSAL_CAP):
+                claim.state.refused()
+        else:
+            end(claim, "failed")
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, answered.read) == (503, False)
+    assert answered.error["message"] == "the worker is ending the claim"
+    assert claim.state.refusals == (REFUSAL_CAP if by_the_cap else 0)
+    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
+
+
+@pytest.mark.parametrize(("how", "status"), CUTS)
+def test_a_claim_that_ends_cuts_the_wait_for_room_in_the_budget(how: str, status: int) -> None:
+    """A failed call or the container's end leaves the call upstream its time."""
+    gate = asyncio.Event()
+    body = raw(a_body(max_tokens=100))
+
+    async def scenario() -> tuple[Claim, Answered, Answered]:
+        budget = bound_of(a_body(max_tokens=100)) + 150
+        claim = a_claim(Upstream(streamed(sse(a_message()), gate)), budget=budget)
+        first = asyncio.ensure_future(ask(claim, body))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        waits, waiting = claim.state.settled, asyncio.Event()
+
+        async def settled() -> None:
+            waiting.set()
+            await waits()
+
+        claim.state.settled = settled  # type: ignore[method-assign]
+        second = asyncio.ensure_future(ask(claim, body))
+        await waiting.wait()
+        await asyncio.sleep(0.02)
+        end(claim, how)
+        refused = await asyncio.wait_for(second, 5)
+        gate.set()
+        return claim, await first, refused
+
+    claim, first, refused = in_loop(scenario)
+    assert (refused.status, len(claim.upstream.sent)) == (status, 1)
+    # A halt, a stop or a lost lease cuts the call upstream. The last writes nothing.
+    whole = how in ("failed", "closed")
+    assert first.body.startswith(b"event: error\n") == (not whole)
+    recorded = [each["cut"] for each in claim.writer.of(StepKind.MODEL_RESPONSE)]
+    assert recorded == ([] if how == "lost" else [not whole])
+
+
+def watch_that_fails(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
+    """The claim's watch of its lease fails once the event is set."""
+    now = asyncio.Event()
+
+    async def wait_lost(self: Lease) -> None:
+        await now.wait()
+        raise RuntimeError("no timer")
+
+    monkeypatch.setattr(Lease, "wait_lost", wait_lost)
+    return now
+
+
+def test_a_failed_watch_is_not_read_as_the_claims_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def scenario() -> Claim:
+        fails = watch_that_fails(monkeypatch)
+        claim = a_claim(Upstream())
+        asking = asyncio.ensure_future(ask(claim, b"{", more=True))
+        await until(lambda: claim.state.in_flight == 1)
+        fails.set()
+        with pytest.raises(RuntimeError, match="no timer"):
+            await asking
+        return claim
+
+    claim = in_loop(scenario)
+    assert (claim.state.in_flight, claim.upstream.sent, claim.writer.steps) == (0, [], [])
+
+
+def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The call is cut and charged, and the run gets the error."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        fails = watch_that_fails(monkeypatch)
+        claim = a_claim(Upstream(streamed(sse(a_message()), asyncio.Event())))
+        sent: list[dict[str, Any]] = []
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100)), sent=sent))
+        # The provider's 200 is passed on, and its stream never ends.
+        await until(lambda: bool(sent))
+        fails.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert str(claim.state.failure()) == "no timer"
+    assert (answered.status, answered.body.startswith(b"event: error\n")) == (200, True)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
+    assert claim.state.in_flight == 0
 
 
 def test_a_lost_lease_gets_401() -> None:
@@ -3742,8 +3881,41 @@ async def a_check_as_the_claim_ends(claim: Claim, monkeypatch: pytest.MonkeyPatc
         return checked
 
     monkeypatch.setattr(claim.proxy, "_check", check)
-    text = [{"role": "user", "content": "x" * (16 * MIB)}]
-    return await ask(claim, raw(a_body(messages=text)))
+    return await ask(claim, a_large_body())
+
+
+def a_large_body() -> bytes:
+    return raw(a_body(messages=[{"role": "user", "content": "x" * (16 * MIB)}]))
+
+
+async def a_call_after_the_budget_refusal(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """Read and checked for the log, then refused where it would reserve its tokens."""
+    end(claim, "budget")
+    return await ask(claim, a_large_body())
+
+
+async def a_request_written_as_the_job_is_halted(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """Refused in the task that would send it, which holds the bytes to send."""
+    return await a_request_written_as(claim, "deadline")
+
+
+async def a_request_written_as_a_call_fails(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """As above, with no wait cut: the refusal comes from the sending task itself."""
+    return await a_request_written_as(claim, "failed")
+
+
+async def a_request_written_as(claim: Claim, how: str) -> Answered:
+    failpoints = Failpoints("after_model_request", crash=lambda: end(claim, how))
+    claim.state.failpoints = failpoints
+    answered = await ask(claim, a_large_body())
+    assert (len(claim.writer.steps), claim.upstream.sent) == (2, [])
+    return answered
 
 
 @pytest.mark.parametrize(
@@ -3753,6 +3925,9 @@ async def a_check_as_the_claim_ends(claim: Claim, monkeypatch: pytest.MonkeyPatc
         (a_body_not_sent, 503),
         (a_body_as_the_claim_ends, 400),
         (a_check_as_the_claim_ends, 400),
+        (a_call_after_the_budget_refusal, 400),
+        (a_request_written_as_the_job_is_halted, 400),
+        (a_request_written_as_a_call_fails, 503),
     ],
 )
 def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
@@ -3766,11 +3941,13 @@ def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
     in_the_proxy = [tracemalloc.Filter(True, model_proxy.__file__)]
 
     async def scenario() -> tuple[Answered, int]:
-        claim = a_claim(Upstream(), own_checks=True)
+        claim = a_claim(Upstream(), own_checks=True, budget=100 * MIB)
         try:
             answered = await fails(claim, monkeypatch)
         finally:
             await claim.proxy.aclose()
+        # The loop holds what woke this task until its step ends, a wait's results among it.
+        await asyncio.sleep(0)
         held = tracemalloc.take_snapshot().filter_traces(in_the_proxy)
         return answered, sum(stat.size for stat in held.statistics("filename"))
 

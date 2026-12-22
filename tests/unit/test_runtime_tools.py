@@ -242,6 +242,8 @@ class Claim:
     state: Any
     writer: Writer
     running: HeldJob
+    # The claim's close, once `end` began it.
+    closing: asyncio.Future[None] | None = None
 
 
 def sse() -> bytes:
@@ -1612,9 +1614,10 @@ def test_a_stop_during_the_wait_ends_the_call_before_the_check(clock: Clock) -> 
 
 
 def test_a_call_cut_during_its_intent_write_still_writes_the_step(clock: Clock) -> None:
-    fake = Fake()
+    """Its time at the claim's end is over: no tool follows, and the next claim asks the check."""
+    fake = Fake(check_answer=ToolResult("noted, found"))
 
-    async def scenario() -> tuple[Claim, Answered]:
+    async def scenario() -> tuple[Claim, Answered, Answered]:
         claim = a_claim(clock, fake.tool())
         held = claim.writer.hold[StepKind.TOOL_INTENT] = asyncio.Event()
         asking = asyncio.ensure_future(ask(claim, INPUT))
@@ -1628,14 +1631,14 @@ def test_a_call_cut_during_its_intent_write_still_writes_the_step(clock: Clock) 
         answered = await asking
         for _ in range(10):
             await asyncio.sleep(0)
-        return claim, answered
+        after = a_claim(clock, fake.tool(), steps=claim.writer.steps)
+        return claim, answered, await ask(after, INPUT)
 
-    claim, answered = in_loop(scenario)
+    claim, answered, repeated = in_loop(scenario)
     assert answered.status == 503
-    assert claim.writer.of(StepKind.TOOL_INTENT) == [
-        {"operation_id": OPERATION, "name": "note", "input": INPUT, "ends_within": BOUND}
-    ]
-    assert fake.runs == []
+    assert [(step.kind, step.payload) for step in claim.writer.steps] == [intent()]
+    assert result_of(repeated) == ("noted, found", False)
+    assert (len(fake.checks), fake.runs) == (1, [])
 
 
 def test_a_tool_that_returns_no_result_gets_an_error_result(clock: Clock) -> None:
@@ -1682,7 +1685,27 @@ def test_a_claim_that_ends_while_the_body_is_read_starts_no_call(clock: Clock) -
     assert (fake.checks, claim.writer.steps, tasks) == ([], [], 0)
 
 
-@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400)])
+def end(claim: Claim, how: str) -> None:
+    """End the claim in one of the six ways a claim ends."""
+    if how == "lost":
+        claim.running.lease.mark_lost()
+    elif how == "stop":
+        claim.running.stop.set()
+    elif how == "failed":
+        claim.state.fail(StoreUnreachable("the store did not answer"))
+    elif how == "budget":
+        claim.state.out_of_budget("no tokens left")
+    elif how == "closed":
+        # As the run does once the container is gone. The client's connection stays.
+        claim.closing = asyncio.ensure_future(claim.state.close())
+    else:
+        claim.running.halt.set(HaltReason(how))
+
+
+CUTS = [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("closed", 503)]
+
+
+@pytest.mark.parametrize(("how", "status"), CUTS)
 def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int, clock: Clock) -> None:
     """Refused at the claim's end, not at READ_SECONDS, with the slot free."""
     fake = Fake()
@@ -1692,10 +1715,7 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int, clock
         # The body never arrives.
         asking = asyncio.ensure_future(ask(claim, INPUT, held=asyncio.Event()))
         await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
-        if how == "lost":
-            claim.running.lease.mark_lost()
-        else:
-            claim.running.halt.set(HaltReason.DEADLINE)
+        end(claim, how)
         return claim, await asyncio.wait_for(asking, model_proxy.READ_SECONDS / 3)
 
     claim, answered = in_loop(scenario)
@@ -1704,8 +1724,9 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int, clock
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
+@pytest.mark.parametrize(("how", "status"), CUTS)
 def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch
+    how: str, status: int, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     release = threading.Event()
     running = threading.Event()
@@ -1722,15 +1743,15 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
         claim = a_claim(clock, fake.tool())
         asking = asyncio.ensure_future(ask(claim, INPUT))
         await until(running.is_set)
-        claim.running.lease.mark_lost()
+        end(claim, how)
         try:
-            return claim, await asyncio.wait_for(asking, 10)
+            return claim, await asyncio.wait_for(asking, 5)
         finally:
             release.set()
 
     claim, answered = in_loop(scenario)
     assert claim.state.tools is not None
-    assert (answered.status, claim.state.tools.in_flight) == (401, 0)
+    assert (answered.status, claim.state.tools.in_flight) == (status, 0)
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
@@ -1787,19 +1808,10 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
 
 
-def end(claim: Claim, how: str) -> None:
-    """End the claim: its lease, its job, its worker, or its budget."""
-    if how == "lost":
-        claim.running.lease.mark_lost()
-    elif how == "stop":
-        claim.running.stop.set()
-    elif how == "budget":
-        claim.state.out_of_budget("no tokens left")
-    else:
-        claim.running.halt.set(HaltReason(how))
-
-
-@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400), ("stop", 503)])
+@pytest.mark.parametrize(
+    ("how", "status"),
+    [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("budget", 503)],
+)
 def test_a_clock_answer_that_comes_as_the_claim_ends_starts_no_check(
     how: str, status: int, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1821,11 +1833,13 @@ def test_a_clock_answer_that_comes_as_the_claim_ends_starts_no_check(
     assert claim.state.tools is not None
     assert (answered.status, claim.state.tools.in_flight) == (status, 0)
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
-    assert claim.state.failure() is None
+    # The refusal is the call's answer, and no error of the claim.
+    assert (claim.state.failure() is None) == (how != "failed")
 
 
 @pytest.mark.parametrize(
-    ("how", "status"), [("lost", 401), ("deadline", 400), ("stop", 503), ("budget", 503)]
+    ("how", "status"),
+    [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("budget", 503)],
 )
 def test_an_intent_whose_turn_comes_after_the_claims_end_is_not_written(
     how: str, status: int, clock: Clock
@@ -1852,7 +1866,13 @@ def test_an_intent_whose_turn_comes_after_the_claims_end_is_not_written(
 
 @pytest.mark.parametrize(
     ("how", "status", "runs"),
-    [("stop", 200, 1), ("budget", 200, 1), ("lost", 401, 0), ("deadline", 503, 0)],
+    [
+        ("stop", 200, 1),
+        ("budget", 200, 1),
+        ("failed", 200, 1),
+        ("lost", 401, 0),
+        ("deadline", 503, 0),
+    ],
 )
 def test_an_intent_on_its_way_at_the_claims_end_is_followed_by_its_tool(
     how: str, status: int, runs: int, clock: Clock
@@ -1876,6 +1896,30 @@ def test_an_intent_on_its_way_at_the_claims_end_is_followed_by_its_tool(
     assert (answered.status, len(fake.runs)) == (status, runs)
     kinds = [StepKind.TOOL_INTENT] + [StepKind.TOOL_RESULT] * runs
     assert [step.kind for step in claim.writer.steps] == kinds
+
+
+@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 503)])
+def test_a_claim_that_ends_as_the_tool_is_handed_to_its_thread_runs_no_tool(
+    how: str, status: int, clock: Clock
+) -> None:
+    """The end comes after the call's task went on and before the step that starts the thread."""
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        loop = asyncio.get_running_loop()
+
+        def crash() -> None:
+            # Before the first step of any task made after this.
+            loop.call_soon(end, claim, how)
+
+        claim = a_claim(clock, fake.tool(), failpoints=Failpoints("after_tool_intent", crash=crash))
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, fake.runs) == (status, [])
+    assert [step.kind for step in claim.writer.steps] == [StepKind.TOOL_INTENT]
 
 
 def test_a_claim_that_ends_with_the_wait_for_an_interrupted_call_asks_nothing(
