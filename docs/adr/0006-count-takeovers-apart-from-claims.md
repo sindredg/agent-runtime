@@ -2,14 +2,9 @@
 
 Status: accepted, 2026-11-13
 
-```mermaid
-flowchart TD
-    C{A claim finds} -->|a queued job| Q[lease_epoch + 1<br/>takeovers unchanged]
-    C -->|a running job with an expired lease,<br/>takeovers below 5| T[lease_epoch + 1<br/>takeovers + 1]
-    C -->|a running job with an expired lease,<br/>takeovers already 5| F[failed, with the reason]
-    S[SIGTERM] --> REL[The worker releases the job:<br/>running to queued, lease cleared]
-    REL --> Q
-```
+![Claiming a queued job leaves takeovers unchanged. Claiming a running job with an expired lease adds one, or fails the job at 5. A worker told to stop releases its job at the next step boundary, so the next claim is no takeover. If its tool outlasts the grace period, it is killed, which counts as one.](../diagrams/takeover-count.svg)
+
+[Full-size diagram](../diagrams/takeover-count.svg)
 
 ## Context
 

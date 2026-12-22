@@ -1,0 +1,109 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="660" viewBox="0 0 960 660" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · Which manual run gets the API key?</title><desc id="desc">The Manual runs workflow is started by hand with a suite, a provider and a model. A run on the fake provider needs no key. A run on the Claude API names the claude-api environment. If the branch is neither main nor must-fail/*, or no reviewer approves, the run is refused and gets no key. Otherwise the key goes to one step only. Both kinds of run leave their results in the run log.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="660" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="660" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="632" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 646L19 646" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 641L14 651" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 646L485 646" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 641L480 651" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 646L951 646" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 641L946 651" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–72   /   WHICH MANUAL RUN GETS THE API KEY?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 596L925 596" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M372 158L372 200" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 212L640 212" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M372 223L372 276" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="222" y="276" width="300" height="56" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M372 332L372 374" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 386L640 386" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 397L372 450" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M383 462L640 462" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 473L372 520" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="222" y="520" width="300" height="58" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<rect x="640" y="178" width="250" height="68" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="640" y="356" width="250" height="136" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="640" y="520" width="250" height="58" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M522 549L640 549" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M890 212L906 212L916 222L916 539L906 549L890 549" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(372 200) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="158" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M372 201L383 212L372 223L361 212Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 212) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 276) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 374) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="332" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M372 375L383 386L372 397L361 386Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 386) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 450) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M372 451L383 462L372 473L361 462Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 462) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(372 520) rotate(90)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(640 549) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="522" cy="549" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<path transform="translate(890 549) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="890" cy="212" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(372 122) scale(0.8)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-17 4V-12C-17 -22 -9 -27 0 -27C9 -27 17 -22 17 -12V4C17 9 9 13 0 13C-9 13 -17 9 -17 4Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-8 -2V8M8 -2V8" fill="none" stroke="#94c7e2" stroke-width="1.5" />
+<circle cx="0" cy="-37" r="10.5" fill="#193f59" stroke="#d8eff9" stroke-width="2"/>
+<path d="M-4 -38.5a4.6 4.6 0 0 1 8 0" fill="none" stroke="#ff9354" stroke-width="2.2" />
+</g>
+<circle cx="251" cy="549" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(251 549) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="669" cy="424" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 424) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="432" y="112" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Manual runs workflow</text>
+<text x="432" y="136" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >started by hand: suite, provider, model</text>
+<text x="346" y="218" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Which provider?</text>
+<rect x="488.5" y="188" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="203" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >fake</text>
+<rect x="378" y="239" width="67.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="254" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >claude</text>
+<text x="372" y="299.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The job names</text>
+<text x="372" y="322.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >the claude-api environment</text>
+<text x="346" y="381" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is the branch main</text>
+<text x="346" y="403" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >or must-fail/*?</text>
+<rect x="497.8" y="362" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="377" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="417.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="432.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="346" y="468" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Does a reviewer approve?</text>
+<rect x="497.8" y="438" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="513" y="453" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<rect x="378" y="486" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="384" y="501" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="start" letter-spacing="-0.4" >yes</text>
+<text x="274" y="544.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The key</text>
+<text x="274" y="567.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >to one step only</text>
+<text x="656" y="207.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Job</text>
+<text x="656" y="230.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >on the fake provider</text>
+<text x="692" y="419.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="692" y="442.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >no key</text>
+<text x="656" y="544.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Results</text>
+<text x="656" y="567.1600000000001" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >in the run log</text>
+<text x="38" y="628" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >THE KEY</text>
+<text x="920" y="628" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >It is a secret of the claude-api environment.</text>
+</svg>

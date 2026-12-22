@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="436" viewBox="0 0 960 436" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · Which jobs can a worker claim?</title><desc id="desc">A worker can claim a job in three states: queued, waiting once its not_before time has passed, and running once its lease has expired. The claim uses SKIP LOCKED. It leaves the job running under the claiming worker, sets lease_owner and lease_expires_at, and adds one to lease_epoch.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="436" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="436" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="408" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 422L19 422" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 417L14 427" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 422L485 422" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 417L480 427" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 422L951 422" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 417L946 427" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–55   /   WHICH JOBS CAN A WORKER CLAIM?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 372L925 372" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="36" y="96" width="270" height="68" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="36" y="188" width="270" height="68" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="36" y="280" width="270" height="68" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M306 130L340 130L354 144L354 222" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M306 314L340 314L354 300L354 222" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M306 222L420 222" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M528 222L640 222" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="640" y="148" width="284" height="148" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<circle cx="306" cy="130" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="306" cy="314" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(420 222) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="306" cy="222" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(640 222) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="528" cy="222" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(474 226) scale(1.03)">
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<circle cx="669" cy="222" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(669 222) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<text x="52" y="136.66" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >queued</text>
+<text x="52" y="217.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >waiting</text>
+<text x="52" y="240.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >and not_before has passed</text>
+<text x="52" y="309.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >running</text>
+<text x="52" y="332.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >and the lease has expired</text>
+<text x="474" y="294" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claim</text>
+<text x="474" y="317" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >with SKIP LOCKED</text>
+<text x="692" y="187.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >running</text>
+<text x="692" y="210.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >under the claiming worker</text>
+<text x="692" y="230.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >lease_owner is set</text>
+<text x="692" y="250.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >lease_expires_at is set</text>
+<text x="692" y="270.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >lease_epoch + 1</text>
+<text x="38" y="404" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SKIP LOCKED</text>
+<text x="920" y="404" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Many workers can claim at once without waiting on each other's row locks.</text>
+</svg>

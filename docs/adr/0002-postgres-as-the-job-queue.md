@@ -2,13 +2,9 @@
 
 Status: accepted, 2026-11-13
 
-```mermaid
-flowchart LR
-    Q[queued] --> C{claim with<br/>SKIP LOCKED}
-    W[waiting, and<br/>not_before has passed] --> C
-    R[running, and<br/>the lease has expired] --> C
-    C --> H[running under the claiming worker:<br/>lease_owner and lease_expires_at set,<br/>lease_epoch + 1]
-```
+![A worker can claim a job that is queued, waiting with its not_before time passed, or running with an expired lease. The claim uses SKIP LOCKED, sets the lease's owner and expiry, and adds one to lease_epoch.](../diagrams/claim-states.svg)
+
+[Full-size diagram](../diagrams/claim-states.svg)
 
 ## Context
 

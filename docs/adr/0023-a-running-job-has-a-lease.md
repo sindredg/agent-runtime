@@ -2,18 +2,9 @@
 
 Status: accepted, 2026-11-21. Follows [ADR 0004](0004-fence-writes-with-the-lease-epoch-and-a-row-lock.md). Nothing is built yet.
 
-```mermaid
-flowchart TD
-    B[running, no lease:<br/>found by the migration] -->|one UPDATE| E[running, lease over,<br/>owner names the migration]
-    E --> K[ADD CONSTRAINT<br/>jobs_running_has_lease]
-    E -->|the next claim| C{what the claim<br/>finds on the row}
-    C -->|cancel requested| CA[cancelled]
-    C -->|past its deadline, or<br/>taken over too often| FA[failed]
-    C -->|neither| TO[taken over,<br/>as after a stopped worker]
-    K -->|every write from then on| Q{leaves a row running<br/>without a lease?}
-    Q -->|yes| X[statement refused,<br/>the row stays as it was]
-    Q -->|no| OK[written]
-```
+![The migration gives a running job without a lease one that is over, and adds a constraint. From then on every write that would leave a row running without a lease is refused. The next claim cancels the job if a cancel was requested, fails it past its deadline or takeover limit, and otherwise takes it over.](../diagrams/lease-migration.svg)
+
+[Full-size diagram](../diagrams/lease-migration.svg)
 
 ## Context
 

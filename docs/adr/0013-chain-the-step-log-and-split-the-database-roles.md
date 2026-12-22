@@ -2,16 +2,9 @@
 
 Status: accepted, 2026-11-17. Not built.
 
-```mermaid
-flowchart LR
-    A[api and worker<br/>role: app] -->|INSERT step| T{insert trigger}
-    T -->|reads the head<br/>on the job row| H[hash = sha256 of<br/>the head and this row]
-    H --> S[(steps)]
-    H -->|new head| J[(jobs:<br/>head_seq, head_hash)]
-    X[UPDATE, DELETE,<br/>TRUNCATE] -->|refused| S
-    M[migrations<br/>role: owner] -.->|can disable a trigger| S
-    V[runtime verify] -->|recomputes in Python,<br/>compares with the head| S
-```
+![An insert trigger refuses a step that does not follow the head. It hashes the head, for step 1 the job id, with the row, and stores the hash in steps and the new head in jobs. UPDATE, DELETE and TRUNCATE on steps are refused, the owner can disable a trigger, and runtime verify recomputes the chain and compares it.](../diagrams/chained-insert.svg)
+
+[Full-size diagram](../diagrams/chained-insert.svg)
 
 ## Context
 

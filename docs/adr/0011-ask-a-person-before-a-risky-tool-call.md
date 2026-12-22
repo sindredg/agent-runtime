@@ -2,25 +2,9 @@
 
 Status: accepted, 2026-11-14
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker
-    participant D as postgres
-    participant P as person
-    participant W2 as next worker
-    W1->>D: approval_requested, before any tool_intent
-    W1->>D: job to needs_approval
-    alt approve
-        P->>D: approval_given, job to queued
-        W2->>D: tool_intent
-        W2->>W2: runs the call
-    else deny
-        P->>D: approval_denied, job to queued
-        W2->>D: error result that says it was denied
-    else no answer
-        Note over D: the job is failed at its deadline
-    end
-```
+![For a call that needs approval, the worker writes approval_requested before any tool_intent and parks the job. If a person approves, the next worker runs the call. If a person denies, it stores an error result. With no answer, the job is failed at its deadline.](../diagrams/approval-sequence.svg)
+
+[Full-size diagram](../diagrams/approval-sequence.svg)
 
 ## Context
 

@@ -2,12 +2,9 @@
 
 Status: accepted, 2026-11-21. Written after the fact: the choice dates from the first API.
 
-```mermaid
-flowchart LR
-    L[a program on the host:<br/>the CLI, a script] -->|reaches it| A[API on 127.0.0.1]
-    N[another machine] -->|the port is not<br/>published to it| X[no route]
-    B[a page of another site,<br/>in a browser on the host] -->|Host or Origin<br/>is not the API's| R[refused:<br/>400 or 403]
-```
+![A program on the host reaches the API, by default on 127.0.0.1. A page of another site in a browser on the host gets a 400 when its Host is not the API's, and a 403 for a change with a foreign Origin. Another machine has no route, because the port is not published to it.](../diagrams/api-localhost.svg)
+
+[Full-size diagram](../diagrams/api-localhost.svg)
 
 ## Context
 

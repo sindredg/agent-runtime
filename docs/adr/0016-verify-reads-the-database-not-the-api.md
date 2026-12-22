@@ -2,11 +2,9 @@
 
 Status: accepted, 2026-11-18. Built.
 
-```mermaid
-flowchart LR
-    C[runtime submit, logs, ...] -->|HTTP| A[api] --> D[(postgres)]
-    V[runtime verify] -->|read-only transaction,<br/>as runtime_app| D
-```
+![The other commands of the CLI reach Postgres through the API over HTTP. runtime verify connects to Postgres itself, in a read-only transaction, by default as runtime_app.](../diagrams/verify-path.svg)
+
+[Full-size diagram](../diagrams/verify-path.svg)
 
 ## Context
 
