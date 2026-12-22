@@ -138,9 +138,12 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
     """The tests that ran and the skills that opened, by the job's own session files."""
     skills: dict[str, str] = {}
     opened: set[str] = set()
-    runs: dict[str, int] = {}
+    runs: set[str] = set()
     plain: set[str] = set()  # runs without a `cd`: the line of the result names their folder
     passed: dict[str, int] = {}
+    edits: dict[str, str] = {}  # the paths of Write and Edit calls without a result so far
+    # The calls of one message are all written before the first result. So a change, a test and
+    # the push are each dated by their result.
     changes: dict[str, int] = {}
     push = None
     for index, (folder, block) in enumerate(session_blocks(sessions)):
@@ -149,14 +152,17 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
             call, error = block["tool_use_id"], block.get("is_error")
             text = json.dumps(block.get("content"))
             if call in plain and folder != "/workspace":
-                runs.pop(call, None)  # It tested the files of another folder.
+                runs.discard(call)  # It tested the files of another folder.
             if call in runs and error is False and MOVED not in text:
                 passed[call] = index
             elif call in runs:
-                changes[call] = runs[call]  # Only a later pass makes up for it.
-            elif error is True:
+                changes[call] = index  # Only a later pass makes up for it.
+            elif call in edits:
                 changes.pop(call, None)
-            elif call in skills:
+                # An earlier call of the message can have moved the shell to this folder.
+                if script(edits.pop(call), folder) and error is not True:
+                    changes[call] = index
+            elif call in skills and error is not True:
                 opened.add(skills[call])
             if push is None and PUSHED.search(text):
                 push = index
@@ -165,20 +171,22 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
         name, args, call = block["name"], block["input"], block["id"]
         if name == "Skill" and args.get("skill") in ("app-builder", "runtime-tools"):
             skills[call] = args["skill"]
-        if name in ("Write", "Edit") and script(args.get("file_path", ""), folder):
-            changes[call] = index
+        if name in ("Write", "Edit"):
+            edits[call] = args.get("file_path", "")
+            if script(edits[call], folder):
+                changes[call] = index  # It counts without a result too.
         # A command in the background answers at once, whatever its end.
         if (
             name == "Bash"
             and (test := TEST.fullmatch(args.get("command", "").strip()))
             and not args.get("run_in_background")
         ):
-            runs[call] = index
+            runs.add(call)
             if not test[1]:
                 plain.add(call)
     # A test that did not pass counts as a change. What changed after the push was not delivered.
     last_change = max((i for i in changes.values() if push is None or i < push), default=-1)
-    after = [end for call, end in passed.items() if last_change < runs[call] < end]
+    after = [end for end in passed.values() if last_change < end]
     return r.Tests(
         runs=len(runs),
         passed=len(passed),
@@ -187,11 +195,12 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
     ), sorted(opened)
 
 
-def names_pull(answer: str, number: int | None) -> bool:
+def names_pull(answer: str, number: int | None, repository: str) -> bool:
     """Whether the answer names the pull request: by its number in one line, or by its address."""
-    # Possessive: a long run of `*` or `_` would else be split in every way, for seconds.
+    # Possessive: there is one way only to match a long run of `*` or `_`.
     marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
-    name = rf"\b(?:pull request|PR){marks}{number}\b|/pulls/{number}\b"
+    address = rf"/{re.escape(repository)}/pulls/{number}\b"
+    name = rf"\b(?:pull request|PR){marks}{number}\b|{address}"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
 
@@ -731,7 +740,8 @@ class Run:
             found = record.get("forge")
             record["answer"] = r.Answer(
                 characters=len(answer),
-                names_pull_request=names_pull(answer, found["pull_number"] if found else None),
+                names_pull_request=found is not None
+                and names_pull(answer, found["pull_number"], found["repository"]),
             )
         with attempt(record, "holders"):
             record["key"]["holders_after"] = tried(probe.holders, self.workers)

@@ -72,7 +72,7 @@ class Call(TypedDict):  # one `model_request` step and its answer
     tokens: int  # as stored: 0 for a refusal, the full reservation for a cut answer
     cut: bool  # it broke off, so what the provider counted is not known
     withheld: bool  # a broken answer, which the coding agent never got
-    usage: dict[str, int]  # the four counts, or empty
+    usage: dict[str, int]  # the four counts and the iterations' total, as far as stored
     tools: list[str]  # the tools the answer calls, by name
 
 
@@ -136,7 +136,7 @@ class Skills(TypedDict):
     used: list[str]  # named skills that the Skill tool opened without an error
 
 
-class Answer(TypedDict):
+class Answer(TypedDict):  # as the runtime stores it: cut to 1,000 characters
     characters: int
     names_pull_request: bool
 

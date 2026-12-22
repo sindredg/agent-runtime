@@ -562,6 +562,15 @@ def test_a_failed_test_needs_a_later_pass() -> None:
     assert passes(*tested, *together(failed, wrote("x"), ran("u")), *PUSHED)
     # After the push it says nothing about the delivered commit.
     assert passes(*tested, *PUSHED, *failed)
+    assert passes(*tested, *together(PUSHED, failed))
+
+
+def test_calls_of_one_message_are_dated_by_their_results() -> None:
+    tested = [*wrote("w"), *ran("t")]
+    assert passes(*tested, *together(PUSHED, wrote("x")))
+    assert not passes(*tested, *together(wrote("x"), PUSHED))
+    assert passes(*together(wrote("w"), ran("t"), PUSHED))
+    assert not passes(*together(ran("t"), wrote("w"), PUSHED))
 
 
 def test_a_test_in_another_folder_says_nothing_about_the_workspace() -> None:
@@ -639,6 +648,11 @@ def test_only_a_change_of_a_workspace_script_needs_a_new_test(
 def test_a_relative_path_starts_in_the_folder_of_the_shell() -> None:
     assert not passes(*ran("t"), *in_copy(*wrote("w", "../report.pl")), *PUSHED)
     assert passes(*ran("t"), *in_copy(*wrote("w", "../../scratch/check.pl")), *PUSHED)
+    # A `cd` and the edit in one message: the shell moved after the line of the call.
+    call, end = wrote("w", "../report.pl")
+    assert not passes(*ran("t"), call, *in_copy(end), *PUSHED)
+    call, end = wrote("w", "report.pl")
+    assert passes(*ran("t"), call, {**end, "cwd": "/scratch"}, *PUSHED)
 
 
 def test_a_script_that_was_only_read_needs_no_new_test() -> None:
@@ -722,6 +736,11 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
         ("**PR:** #1", True),
         ("Opened [the PR](http://gitea:3000/owner/name/pulls/1).", True),
         ("Opened http://gitea:3000/owner/name/pulls/12", False),
+        # The same number in another repository.
+        ("Opened https://example.invalid/someone/other/pulls/1", False),
+        ("Opened http://gitea:3000/co-owner/name/pulls/1", False),
+        ("Opened http://gitea:3000/owner/name/other/pulls/1", False),
+        ("Opened /pulls/1", False),
         # The number of a list item on a later line is not the pull request's.
         ("## Pull request\n\n1. Adds report.pl", False),
         ("Pull request 12", False),
@@ -733,8 +752,14 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
     ],
 )
 def test_the_answer_names_the_pull_request_in_any_usual_form(answer: str, named: bool) -> None:
-    assert watch.names_pull(answer, 1) is named
-    assert not watch.names_pull(answer, None)
+    assert watch.names_pull(answer, 1, "owner/name") is named
+    assert not watch.names_pull(answer, None, "owner/name")
+
+
+def test_a_dot_in_the_repository_is_only_a_dot() -> None:
+    address = "http://gitea:3000/owner/{}/pulls/1"
+    assert watch.names_pull(address.format("na.me"), 1, "owner/na.me")
+    assert not watch.names_pull(address.format("naxme"), 1, "owner/na.me")
 
 
 @pytest.mark.parametrize("mark", ["*", "_"])
@@ -742,5 +767,5 @@ def test_a_long_run_of_marks_in_the_answer_is_read_at_once(mark: str) -> None:
     """The model writes the answer. A pattern that can split the run in many ways takes seconds."""
     answer = "Pull request" + mark * 4000 + " none"
     started = time.perf_counter()
-    assert not watch.names_pull(answer, 1)
+    assert not watch.names_pull(answer, 1, "owner/name")
     assert time.perf_counter() - started < 1
