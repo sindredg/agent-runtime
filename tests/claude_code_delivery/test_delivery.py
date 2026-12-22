@@ -93,7 +93,7 @@ def publish(run: Run, work: Path, checked: Path, names: Sequence[str]) -> int:
     try:
         return tried(export.publish, work, checked, names, secrets, record["key"]["hits"])
     except Exception as error:
-        if not export.set_aside(work):
+        if not export.set_aside(work, scanned=record["key"]["hits"] >= 0):
             raise
         record["errors"].append(("bundle", type(error).__name__))
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")

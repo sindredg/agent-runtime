@@ -113,13 +113,15 @@ def withhold(folder: Path) -> None:
         shutil.rmtree(folder)
 
 
-def set_aside(work: Path) -> bool:
-    """Move the bundle and its mirror out of `work`: what no scan could read does not leave.
+def set_aside(work: Path, *, scanned: bool) -> bool:
+    """Move the bundle and its mirror out of `work`: what cannot be checked does not leave.
 
-    Says whether there was one.
+    Without a scan of the mirror the diff goes too. It has the same files in another form, in
+    which a secret can be hidden from the scan. Says whether there was anything to move.
     """
     aside = work.parent / "unchecked"
-    found = [work / name for name in ("delivery.bundle", "mirror.git") if (work / name).exists()]
+    names = ("delivery.bundle", "mirror.git", *(() if scanned else ("delivery.diff",)))
+    found = [work / name for name in names if (work / name).exists()]
     for path in found:
         aside.mkdir(mode=0o700, exist_ok=True)
         path.rename(aside / path.name)

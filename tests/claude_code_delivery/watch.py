@@ -206,7 +206,8 @@ def names_pull(answer: str, number: int | None, repository: str) -> bool:
     marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
     # An address without a host, or on this run's Gitea. Another host in front is another forge.
     origins = "|".join(re.escape(each) for each in forge.ORIGINS)
-    address = rf"(?<![\w.:/\]-])(?:{origins})?/{re.escape(repository)}/pulls/{number}\b"
+    path = rf"/{re.escape(repository)}/pulls/{number}\b"
+    address = rf"(?<![\w./-])(?:{origins}){path}|(?<![\w.:/\]-]){path}"
     name = rf"\b(?:pull request|PR){marks}{number}\b|{address}"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 

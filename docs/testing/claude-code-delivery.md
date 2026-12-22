@@ -57,7 +57,8 @@ before the kill in the first request after it, unchanged. The Claude API shows n
 
 - The record, the delivered files and a Git bundle of every branch, after a scan for the key and the tokens.
   A hit withholds all but the record and the hashes, the encrypted files too. A failed read of Gitea leaves
-  the last whole bundle as it was. A bundle that cannot be checked stays behind, the rest leaves.
+  the last whole bundle as it was. A bundle that cannot be checked stays behind, and so does
+  the diff if no scan has read the repository.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
 - From a run that is cut, or that cannot write or encrypt all of them at the end: the last encrypted copy of
   the steps and session files, if one was made. The harness tries about once a minute and at the job's end,

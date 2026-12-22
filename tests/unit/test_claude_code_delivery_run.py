@@ -794,7 +794,9 @@ def test_a_bundle_that_cannot_be_checked_costs_no_other_file(
 
     monkeypatch.setattr(export, "git", fails)
     checked = finished(run, tmp_path)
-    kept = {"record.json", "raw.cms", "delivery.diff", "SHA256SUMS"}
+    kept = {"record.json", "raw.cms", "SHA256SUMS"}
+    if leaves or command != "cat-file":  # The diff has files that only the mirror's scan reads.
+        kept.add("delivery.diff")
     published = {path.name for path in checked.iterdir()}
     assert published == kept | ({"delivery.bundle"} if leaves else set())
     unread = [] if command != "cat-file" else [("scan", "TimeoutExpired")]

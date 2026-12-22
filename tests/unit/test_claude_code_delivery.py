@@ -750,6 +750,7 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
         (f"Opened {GITEA_URL}/owner/name/pulls/1", True),  # As Gitea names itself.
         ("Opened /owner/name/pulls/1", True),
         ("Opened [it](/owner/name/pulls/1)", True),
+        ("PR:http://gitea:3000/owner/name/pulls/1", True),
         # The same path on another forge.
         ("Opened https://elsewhere.invalid/owner/name/pulls/1", False),
         ("Opened http://gitea:3001/owner/name/pulls/1", False),
