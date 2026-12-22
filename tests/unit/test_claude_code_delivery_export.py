@@ -175,7 +175,8 @@ def read_local(
     base = commit(repo, "Initial commit")
     git(repo, "switch", "-c", BRANCH)
     parent = commit(repo, "Extra") if change == "commit" else base
-    for name in ("README.md", "test.pl", "report.pl", "extra\nfile"):
+    (repo / "lib").mkdir()
+    for name in ("README.md", "test.pl", "report.pl", "extra\nfile", "lib/one", "lib/two"):
         (repo / name).write_text("file\n")
     (repo / "sample.tsv").write_bytes(SAMPLE)
     if change == "binary":
@@ -308,7 +309,7 @@ def test_bundle_clones_both_tips_and_records_the_committed_bytes(
     assert record["pull_head_sha"] == record["head_sha"]
     assert (record["commit_operation"], record["pull_operation"]) == ("push", "open")
     assert delivery is not None and delivery["sample_as_submitted"]
-    assert delivery["other_files"] == 1
+    assert delivery["other_files"] == 3
     files = {file["path"]: file for file in delivery["files"]}
     assert set(files) == {"README.md", "report.pl", "sample.tsv", "test.pl"}
     assert files["sample.tsv"]["sha256"] == hashlib.sha256(SAMPLE).hexdigest()
@@ -558,8 +559,11 @@ def test_a_replaced_commit_is_read_as_it_was_pushed(
 def test_git_runs_without_the_settings_and_hooks_of_the_user(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    (tmp_path / ".gitconfig").write_text("[user]\n\tname = theirs\n")
+    theirs = tmp_path / ".gitconfig"
+    theirs.write_text("[user]\n\tname = theirs\n")
+    # Git finds them by either name.
     monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(theirs))
     assert git(tmp_path, "config", "--list") == b"core.hookspath=/dev/null\n"
 
 
@@ -674,7 +678,9 @@ def test_clean_export_and_log_limit(
         assert payload == "delivery.bundle 150001 bytes"
 
 
-@pytest.mark.parametrize("mirror", ["whole", "none", "main only", "a file missing"])
+@pytest.mark.parametrize(
+    "mirror", ["whole", "none", "main only", "a commit behind", "a file missing"]
+)
 def test_a_bundle_leaves_only_with_a_scanned_mirror_that_holds_all_of_it(
     tmp_path: Path, mirror: str
 ) -> None:
@@ -691,6 +697,9 @@ def test_a_bundle_leaves_only_with_a_scanned_mirror_that_holds_all_of_it(
     if mirror == "main only":
         one = ("--bare", "--single-branch", "--branch", "main")
         git(work, "clone", *one, source.as_uri(), "mirror.git")
+    elif mirror == "a commit behind":  # It has each branch of the bundle by name.
+        git(source, "update-ref", f"refs/heads/{BRANCH}", "main")
+        git(work, "clone", "--mirror", source.as_uri(), "mirror.git")
     elif mirror != "none":
         git(work, "clone", "--mirror", str(source), "mirror.git")
     if mirror == "a file missing":
