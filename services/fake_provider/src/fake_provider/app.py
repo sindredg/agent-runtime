@@ -169,8 +169,10 @@ def create_app(
     busy: list[tuple[Busy, float]] = []
     # The faults still to answer with, per model: the fault and how many are left.
     pending_faults: dict[str, tuple[Fault, int]] = {}
-    # The signatures of the thinking blocks a `stale_thinking` fault refused.
-    stale: set[str] = set()
+    # The signatures of the thinking blocks a `stale_thinking` fault refused, per session:
+    # two jobs with the same words hold blocks with the same signature. Requests that name
+    # no session share one set.
+    stale: dict[str | None, set[str]] = {}
 
     def next_fault(body: Any) -> Fault | None:
         """The fault this request gets, counted off. None for a request without one."""
@@ -223,8 +225,9 @@ def create_app(
             await asyncio.sleep(fault.seconds)
         text = "the fake provider's fault"
         if fault.kind == "stale_thinking":
-            stale.update(signatures(body))
-            text = refused_block(body, stale) or text
+            marked = stale.setdefault(entry["session_id"], set())
+            marked.update(signatures(body))
+            text = refused_block(body, marked) or text
         if fault.kind in ("status", "hold", "spend_cap", "stale_thinking"):
             assert kind is not None  # noqa: S101 - these kinds all have an error type
             details = SPEND_CAP_DETAILS if fault.kind == "spend_cap" else None
@@ -269,7 +272,8 @@ def create_app(
         # The same estimate the answer reports as `input_tokens`.
         estimate = estimate_tokens(prompt)
         entry["input_estimate"] = estimate
-        if (text := refused_block(body, stale)) is not None:
+        marked = stale.get(entry["session_id"], set())
+        if (text := refused_block(body, marked)) is not None:
             raise RequestError(400, "invalid_request_error", text)
         window = scenario.context_window
         if window is not None and estimate > window:
@@ -328,7 +332,7 @@ def create_app(
             max_tokens=body["max_tokens"],
         )
         # A block handed out again is a new one, so the fault no longer covers it.
-        stale.difference_update(sign(body, message["content"]))
+        marked.difference_update(sign(body, message["content"]))
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")

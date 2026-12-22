@@ -11,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from fake_provider.app import create_app
+from fake_provider.messages import estimate_tokens
 from fake_provider.scenario import Scenario, parse_scenario
 
 LOCAL = "http://localhost"
@@ -25,7 +26,10 @@ REFUSED = (
     " `anthropic-beta` header."
 )
 SYSTEM = [{"type": "text", "text": "Build apps."}]
-TOOLS = [{"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object"}}]
+TOOLS = [
+    {"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object"}},
+    {"name": "Read", "description": "Read a file.", "input_schema": {"type": "object"}},
+]
 type Body = dict[str, Any]
 
 
@@ -58,8 +62,9 @@ def body(messages: list[Body], **changes: Any) -> Body:
     return {**fields, "messages": messages, **changes}
 
 
-def post(fake: TestClient, sent: Body) -> httpx2.Response:
-    response: httpx2.Response = fake.post("/v1/messages", json=sent, headers=HEADERS)
+def post(fake: TestClient, sent: Body, session: str | None = None) -> httpx2.Response:
+    named = {} if session is None else {"x-claude-code-session-id": session}
+    response: httpx2.Response = fake.post("/v1/messages", json=sent, headers={**HEADERS, **named})
     return response
 
 
@@ -115,7 +120,7 @@ def refused_at(response: httpx2.Response) -> tuple[int, int]:
 # The wire format
 
 
-def test_a_thinking_block_streams_empty_and_then_its_signature() -> None:
+def test_a_thinking_block_streams_an_empty_text_and_then_its_signature() -> None:
     fake = client()
     sent = body([{"role": "user", "content": "Build it."}])
     whole = post(fake, sent).json()
@@ -129,11 +134,16 @@ def test_a_thinking_block_streams_empty_and_then_its_signature() -> None:
         "ping",
         "content_block_start",
     ]
-    assert events[2:6] == [
+    assert events[2:7] == [
         {
             "type": "content_block_start",
             "index": 0,
             "content_block": {"type": "thinking", "thinking": "", "signature": ""},
+        },
+        {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {"type": "thinking_delta", "thinking": ""},
         },
         {
             "type": "content_block_delta",
@@ -297,7 +307,7 @@ def test_a_change_the_api_does_not_count_passes(change: Callable[[Any], None]) -
         {"max_tokens": 900, "metadata": {"user_id": "u"}, "output_config": {"effort": "low"}},
         {"system": [{**SYSTEM[0], "cache_control": {"type": "ephemeral"}}]},
         {"system": "Build apps."},
-        {"tools": [{**TOOLS[0], "cache_control": {"type": "ephemeral"}}]},
+        {"tools": [TOOLS[0], {**TOOLS[1], "cache_control": {"type": "ephemeral"}}]},
         {"tools": [*TOOLS, {"name": "Later", "defer_loading": True}]},
     ],
     ids=["parameters", "system-mark", "system-string", "tool-mark", "deferred-tool"],
@@ -325,11 +335,12 @@ def test_the_oldest_the_newest_or_all_thinking_may_be_left_out(
     [
         {"system": [{"type": "text", "text": "Build apps. Today is Tuesday."}]},
         {"system": None},
-        {"tools": [{**TOOLS[0], "description": "Run one command."}]},
+        {"tools": [{**TOOLS[0], "description": "Run one command."}, TOOLS[1]]},
         {"tools": [*TOOLS, {"name": "New"}]},
+        {"tools": TOOLS[::-1]},
         {"tools": None},
     ],
-    ids=["system", "no-system", "tool", "new-tool", "no-tools"],
+    ids=["system", "no-system", "tool", "new-tool", "tool-order", "no-tools"],
 )
 def test_a_changed_system_prompt_or_tool_refuses_the_first_block(fields: Body) -> None:
     fake = client()
@@ -360,6 +371,10 @@ def middle_block(messages: Any) -> None:
     del messages[3]["content"][0]
 
 
+def middle_turn(messages: Any) -> None:
+    del messages[3]["content"][2], messages[3]["content"][0]
+
+
 def moved_block(messages: Any) -> None:
     content = messages[3]["content"]
     content[0], content[2] = content[2], content[0]
@@ -367,6 +382,11 @@ def moved_block(messages: Any) -> None:
 
 def made_up_signature(messages: Any) -> None:
     messages[5]["content"][0]["signature"] = "EqoBCkgIAR"
+
+
+def cut_signature(messages: Any) -> None:
+    block = messages[1]["content"][0]
+    block["signature"] = block["signature"][:40]
 
 
 def no_signature(messages: Any) -> None:
@@ -384,8 +404,10 @@ def no_signature(messages: Any) -> None:
         (inserted_message, (4, 0)),
         # What follows a block that is gone: the run has a gap.
         (middle_block, (3, 1)),
+        (middle_turn, (5, 0)),
         (moved_block, (3, 0)),
         (made_up_signature, (5, 0)),
+        (cut_signature, (1, 0)),
         (no_signature, (1, 0)),
     ],
 )
@@ -402,6 +424,14 @@ def test_a_block_sent_back_after_a_change_is_refused(
         if isinstance(message["content"], list):
             message["content"] = [b for b in message["content"] if b["type"] != "thinking"]
     assert post(fake, body(messages)).status_code == 200
+
+
+def test_a_request_refused_for_a_thinking_block_keeps_its_input_estimate() -> None:
+    fake = client()
+    sent = body(conversation(fake, turns=1), system="Build a game.")
+    assert refused_at(post(fake, sent)) == (1, 0)
+    size = estimate_tokens({key: sent[key] for key in ("system", "tools", "messages")})
+    assert fake.get("/_fake/requests").json()[-1]["input_estimate"] == size
 
 
 def test_the_role_of_an_earlier_message_counts() -> None:
@@ -470,13 +500,34 @@ def test_a_stale_fault_counts_the_requests_that_hold_thinking() -> None:
     ]
 
 
+def test_a_stale_block_after_a_good_one_is_refused() -> None:
+    fake = client()
+    messages = conversation(fake, turns=2)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    # The request that takes the fault leaves the oldest block out, so that one stays good.
+    assert refused_at(post(fake, body(without_thinking(messages, PLACES[:1])))) == (3, 0)
+    assert refused_at(post(fake, body(messages))) == (3, 0)
+
+
+def test_a_stale_fault_refuses_the_blocks_of_one_session_alone() -> None:
+    """Two jobs with the same words hold blocks with the same signature."""
+    fake = client()
+    messages = conversation(fake, turns=1)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    assert refused_at(post(fake, body(messages), "one")) == (1, 0)
+    assert post(fake, body(messages), "two").status_code == 200
+    # The other session is handed the block anew. That lifts nothing for the first.
+    assert post(fake, body(messages[:1]), "two").status_code == 200
+    assert refused_at(post(fake, body(messages), "one")) == (1, 0)
+
+
 def test_a_stale_block_is_good_again_once_handed_out_anew_or_the_faults_are_cleared() -> None:
     fake = client()
     messages = conversation(fake, turns=1)
     fault = {"model": MODEL, "count": 1, "kind": "stale_thinking"}
     fake.put("/_fake/fault", json=fault)
     refused_at(post(fake, body(messages)))
-    # Another job with the same words gets the same block, as a new one.
+    # The same first call gets the same block, as a new one.
     assert post(fake, body(conversation(fake, turns=1))).status_code == 200
 
     fake.put("/_fake/fault", json=fault)

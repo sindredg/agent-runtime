@@ -112,8 +112,8 @@ then one suppression notice. `model call refused` gives job, status and error ty
 A budget refusal and up to five retries also get budget diagnostics. Later unread retries go unlogged.
 
 The texts are fixed but for a quoted unknown body key ([ADR 0058](../adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
-None names `max_tokens` or the context length: the CLI would retry with changed values. It acts on two of upstream's:
-`prompt is too long` (400, 413) passes, a refused thinking block (400) becomes `capability_rejected: thinking_signature` ([ADR 0065](../adr/0065-name-a-refused-thinking-block-to-the-coding-agent.md)).
+None names `max_tokens` or the context length: the CLI would retry with new values. Two of upstream's reach it: one starting
+`prompt is too long` (400, 413), a refused thinking block (400) as `capability_rejected: thinking_signature` ([ADR 0065](../adr/0065-name-a-refused-thinking-block-to-the-coding-agent.md)).
 
 ## The steps
 

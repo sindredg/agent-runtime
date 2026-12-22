@@ -22,7 +22,7 @@ made every older block invalid, and the job failed after four 400s.
 | Keep the one fixed text | No change. One refused block ends the job. |
 | Pass the provider's text | The CLI knows it. The text can go on to say what changed, in words that are not fixed. |
 | Take the thinking out in the proxy | No refused call reaches the CLI. The proxy then rewrites conversations, and the CLI sends the block again each time. |
-| Answer with the CLI's token for it | Nothing of the provider's passes. The proxy has to know the refusal by its text. |
+| Answer with the CLI's token for it | Nothing of the provider's message passes. The proxy has to know the refusal by its text. |
 
 ## Decision
 
@@ -30,17 +30,26 @@ The [proxy](../../src/runtime/worker/model_proxy.py) answers such a 400 with `ca
 The CLI's documentation gives [this token](https://code.claude.com/docs/en/llm-gateway-protocol#automatic-retry-and-error-forwarding)
 to a gateway that rewrites error texts.
 
-The refusal has no error code. The proxy looks for two texts in the message of a 400, in any case:
+The refusal has no error code. The proxy looks for five texts in the message of a 400, in any case:
 
 - `bound to a different conversation`, the only part the provider says to match
 - ``Invalid `signature` in `thinking` block``, for a signature that was cut or changed
+- `.thinking.signature: Field required`, for one that is missing
+- `blocks in the latest assistant message cannot be modified`, for a block that was changed, moved or left out
+- ``Invalid `data` in `redacted_thinking` block``
+
+They come from the provider's [list of errors](https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting#errors)
+and the CLI's [own](https://code.claude.com/docs/en/errors#invalid-data-in-redacted-thinking-block). Each goes away with the
+earlier thinking. The CLI's documentation names only the first beside the token.
 
 The rest stays: the status, the passed headers, a counted refusal, and a step with the error type and 0 tokens.
 
 ## Consequences
 
 - The coding agent loses its earlier thinking for the rest of the session. Thinking after that is kept.
-- If the provider words both texts differently, the job fails as before.
+- If the provider words such a refusal differently, the job fails as before. So it does for a 400 of another kind, such as
+  one for a thinking block in a user message.
+- The fake provider's refusal holds the first two texts and is tested on the real CLI. The other three are tested at the proxy alone.
 - No text of the provider's is added to those of [0058](0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md).
 - The fake provider now signs thinking blocks and refuses one after a change. This refusal was not seen on the Claude API through the proxy.
 - The retry is the CLI's own behavior. Check it again when its version moves.

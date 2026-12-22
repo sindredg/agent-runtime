@@ -47,8 +47,8 @@ FaultKind = Literal[
     # The spend cap, as a 429 and as an event inside a stream.
     "spend_cap",
     "stream_spend_cap",
-    # A 400 for the request's thinking blocks, now and in every later request
-    # that holds one of them. A request without such a block does not take it.
+    # A 400 for the request's thinking blocks, now and in every later request of
+    # its session that holds one of them. A request without such a block does not take it.
     "stale_thinking",
 ]
 

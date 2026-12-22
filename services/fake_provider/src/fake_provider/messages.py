@@ -128,7 +128,11 @@ def stream_events(message: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]
             deltas = [{"type": "text_delta", "text": piece} for piece in _chunks(block["text"])]
         elif block["type"] == "thinking":
             start = {**block, "signature": ""}
-            deltas = [{"type": "signature_delta", "signature": block["signature"]}]
+            # An empty text, then the signature, as the API streams one with `omitted`.
+            deltas = [
+                {"type": "thinking_delta", "thinking": block["thinking"]},
+                {"type": "signature_delta", "signature": block["signature"]},
+            ]
         else:
             # A tool call's input arrives as pieces of its JSON text.
             start = {**block, "input": {}}

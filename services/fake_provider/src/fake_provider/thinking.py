@@ -6,18 +6,22 @@ A block sent back after a change there is refused, as the API's page on prefix c
 https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 The same request gets the same signature, so the fake's answers stay repeatable.
 
-Where the fake is more lenient than that page:
+Where the fake is more lenient than the API:
 - `cache_control` is left out at every depth, even as a key of a tool's input.
 - Only a message's role and content count. Neighbors of one role compare as one message,
   and a message that is empty or holds thinking alone compares as none.
 - A tool with `defer_loading` never counts. The API counts one that something refers to.
-- A block that another model signed is checked like any other. The API drops it.
+- At an end of the run, one of two thinking blocks side by side may be left out. The API
+  checks these together.
+- A thinking block in a user message, or one with `cache_control`, passes.
+- In the first thinking block sent, a change to the second half of the signature passes.
 
 Where it differs otherwise: it checks every model name, takes no `block_binding` setting,
-gives a cut or made-up signature this same text, and names a block's place as sent. The API
-counts a system message, or the second of two with one role, as part of the one before. A
-`redacted_thinking` or `compaction` block is content like any other here, and a file sent by
-URL counts by its URL.
+gives a cut, missing or made-up signature this same text, and names a block's place as sent.
+It checks a block that another model signed like any other. The API drops one that the new
+model cannot read. The API counts a system message, or the second of two with one role, as
+part of the one before. A `redacted_thinking` or `compaction` block is content like any other
+here, and a file sent by URL counts by its URL.
 """
 
 import hashlib
@@ -98,8 +102,9 @@ def refused_block(body: dict[str, Any], stale: set[str]) -> str | None:
     """The text of the 400 for the first block that is stale or fails the check, or None."""
     first = True
     for place, sent, fitting in _thinking(body):
-        # The oldest blocks may be left out, so what came before the first one is not compared.
-        fits = sent[:HASH] == fitting[:HASH] if first else sent == fitting
+        # The oldest blocks may be left out, so the block before the first one is not compared.
+        start_fits = len(sent) == len(fitting) and sent[:HASH] == fitting[:HASH]
+        fits = start_fits if first else sent == fitting
         if sent in stale or not fits:
             return f"{place}: {BOUND_TEXT}"
         first = False

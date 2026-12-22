@@ -1351,6 +1351,8 @@ def test_the_request_failpoint_fires_after_the_request_step_and_before_upstream(
 
 
 TOO_LONG = "prompt is too long: 210000 tokens > 200000 maximum"
+# Not at the start of the text: what stands before it may name the account.
+LATER = f"acct_private: {TOO_LONG}"
 CREDIT = "Your credit balance is too low to access the Anthropic API."
 
 
@@ -1361,6 +1363,7 @@ CREDIT = "Your credit balance is too low to access the Anthropic API."
         (400, "invalid_request_error", "Prompt Is Too Long", "Prompt Is Too Long"),
         (413, "request_too_large", TOO_LONG, TOO_LONG),
         (400, "invalid_request_error", CREDIT, "the provider refused the call (status 400)"),
+        (400, "invalid_request_error", LATER, "the provider refused the call (status 400)"),
         (413, "request_too_large", "too big", "the provider refused the call (status 413)"),
         (429, "rate_limit_error", TOO_LONG, "the provider refused the call (status 429)"),
         (529, "overloaded_error", "busy", "the provider refused the call (status 529)"),
@@ -1393,8 +1396,22 @@ BOUND = "The block is bound to a different conversation. acct_private changed `s
         SIGNATURE,
         BOUND.upper(),
         SIGNATURE.upper(),
+        "messages.1.content.0.thinking.signature: Field required",
+        "messages.1.content.0: Invalid `data` in `redacted_thinking` block",
+        "messages.1.content.0: `thinking` or `redacted_thinking` blocks in the latest assistant"
+        " message cannot be modified. These blocks must remain as they were in the original"
+        " response.",
     ],
-    ids=["both", "bound", "signature", "bound-upper", "signature-upper"],
+    ids=[
+        "both",
+        "bound",
+        "signature",
+        "bound-upper",
+        "signature-upper",
+        "no-signature",
+        "redacted",
+        "modified",
+    ],
 )
 def test_a_refused_thinking_block_is_named_by_the_proxys_own_text(sent: str) -> None:
     """The token the coding agent's documentation gives a gateway for this refusal."""
@@ -1434,7 +1451,7 @@ def test_a_refused_thinking_block_is_named_by_the_proxys_own_text(sent: str) -> 
     [
         *((code, f"{SIGNATURE}. {BOUND}") for code in (403, 413, 422, 429, 500, 529)),
         # Another 400 about a thinking block, and messages that are no text.
-        (400, "messages.1.content.0: `thinking` blocks cannot be modified"),
+        (400, "messages.1.content: thinking blocks may only be in `assistant` messages"),
         (400, None),
         (400, [SIGNATURE, BOUND]),
         (400, {"text": BOUND}),
