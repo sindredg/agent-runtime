@@ -4260,6 +4260,36 @@ def test_a_halt_while_a_broken_answer_is_recorded_ends_it_with_an_error_event(
     assert "model answer held back" not in [r.getMessage() for r in caplog.records]
 
 
+@pytest.mark.parametrize("turns", range(12))
+def test_a_call_that_is_cancelled_twice_is_recorded_once(turns: int) -> None:
+    """The run is cancelled just after its close gave the call up. The exchange ends with
+    the call: a later answer is not counted beside the cut."""
+    gate = asyncio.Event()
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(sse(a_message()), gate)))
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        (call,) = claim.state.tasks
+        closing = asyncio.ensure_future(claim.state.close(within=0.01))
+        while not call.cancelling():  # noqa: ASYNC110 - each step of the loop is counted
+            await asyncio.sleep(0)
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        closing.cancel()
+        await asyncio.gather(closing, return_exceptions=True)
+        gate.set()
+        await asking
+        await settle(claim)
+        await asyncio.sleep(0.02)
+        return claim
+
+    claim = in_loop(scenario)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded["cut"] is True
+    assert claim.writer.tokens_added == recorded["tokens"]
+
+
 def test_the_claims_end_waits_for_its_calls_then_cancels_them() -> None:
     gate = asyncio.Event()
 

@@ -1842,8 +1842,12 @@ class ModelProxy:
                 await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
             finally:
                 ending.cancel()
-                await asyncio.gather(ending, return_exceptions=True)
-                await _settled(exchange)
+                try:
+                    await asyncio.gather(ending, return_exceptions=True)
+                finally:
+                    # Also when the call is cancelled once more: its exchange never
+                    # outlives it, to record the same call again.
+                    await _settled(exchange)
             if exchange.cancelled():
                 # Halted, stopped or lost while upstream: the call is cut.
                 await self._cut(state, call)
