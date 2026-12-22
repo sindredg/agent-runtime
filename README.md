@@ -80,7 +80,7 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 
 | Mechanism | Recorded evidence | Real model |
 |---|---|---|
-| **Recovery** | What happened when a worker crashed, lost its lease or lost the database. | |
+| **Recovery** | What happened when a worker crashed, lost its lease or lost access to Postgres. | |
 | Worker recovery | [200 of 200 jobs succeeded](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs on three models, one test on a fourth](docs/results/kill-runs.md#runs) |
 | Interrupted issue creation | [No operation ID produced two issues in 206 runs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [No duplicate issues per operation ID in the baseline runs](docs/results/kill-runs.md#runs) |
 | Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | None |
