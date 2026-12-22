@@ -35,9 +35,9 @@ def _found(data: bytes, needles: set[bytes]) -> bool:
     return any(needle in data or needle in joined for needle in needles)
 
 
-def holds(text: str, secrets: Sequence[str]) -> bool:
-    """Whether a text holds a secret in one of the forms that `hits` looks for."""
-    return _found(text.encode(), _needles(secrets))
+def holds(data: bytes, secrets: Sequence[str]) -> bool:
+    """Whether the data hold a secret in one of the forms that `hits` looks for."""
+    return _found(data, _needles(secrets))
 
 
 def _objects(repo: Path) -> Iterator[bytes]:
@@ -113,14 +113,17 @@ def _mirrored(work: Path) -> None:
     git(work / "mirror.git", "rev-list", "--objects", "--quiet", *(h.split()[0] for h in heads))
 
 
-def publish(work: Path, checked: Path, names: Sequence[str], secrets: Sequence[str]) -> int:
+def publish(
+    work: Path, checked: Path, names: Sequence[str], secrets: Sequence[str], found: int = 0
+) -> int:
     """Copy the named files of `work` that exist to `checked`, and add SHA256SUMS.
 
-    Returns the scan's hits. With a hit only `record.json` and SHA256SUMS are
-    copied, so a finding leaves the hashes and no content. `checked` appears whole or not at all.
-    A bundle is refused without the scanned mirror that holds all of it.
+    Returns the scan's hits, or `found`, the hits of an earlier scan, if that is more. With a
+    hit only `record.json` and SHA256SUMS are copied, so a finding leaves the hashes and no
+    content. `checked` appears whole or not at all. A bundle is refused without the scanned
+    mirror that holds all of it.
     """
-    count = hits(work, secrets)
+    count = max(found, hits(work, secrets))
     if not count and "delivery.bundle" in names and (work / "delivery.bundle").is_file():
         _mirrored(work)
     with tempfile.TemporaryDirectory(dir=checked.parent) as temp:

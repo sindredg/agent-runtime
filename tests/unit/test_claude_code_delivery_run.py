@@ -618,7 +618,9 @@ def test_output_omits_written_text_even_if_sealing_fails(
         files.update(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*.json*"))
         raise ValueError(text("seal error"))
 
-    def publish(work: Path, checked: Path, names: tuple[str, ...], secrets: list[str]) -> int:
+    def publish(
+        work: Path, checked: Path, names: tuple[str, ...], secrets: list[str], found: int
+    ) -> int:
         order.append("publish")
         published.extend(names)
         return 0
@@ -774,6 +776,12 @@ save = test_delivery.save
         ("raw", {"record.json", "raw.cms", "SHA256SUMS"}, True),
         ("refusals", {"record.json", "raw.cms", "SHA256SUMS"}, False),
         ("session file and hit", {"record.json", "SHA256SUMS"}, False),
+        # The partial copy has what the last file lacks.
+        ("steps file with the key", {"record.json", "SHA256SUMS"}, False),
+        ("session file with the key", {"record.json", "SHA256SUMS"}, False),
+        # One look that saw the key is enough. Every later scan fails.
+        ("no hits and a session with the key", None, False),
+        ("no scan after a hit", None, False),
     ],
 )
 def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
@@ -785,33 +793,56 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
 ) -> None:
     run, _ = ready_run(monkeypatch)
     run.record = good()
-    run.steps, run.sessions = steps(), {"one": b"x"}
-    bad: Any = object()  # neither JSON nor bytes
-    if case == "steps file":
-        run.steps = [bad]
-    elif case.startswith("session file"):
-        run.sessions["two"] = bad
-    elif case == "refusals":
+    run.record["key"]["hits"] = -1
+    run.steps, run.sessions = steps(), {"one": b"x", "two": b"y"}
+    bad: Any = object()  # no JSON
+    key = run.workers.env["CLAUDE_API_KEY"]
+    if case == "refusals":
         run.refusals = [bad]
     elif case == "raw":
         monkeypatch.setattr(test_delivery, "save", save_and_fail)
-    if case.endswith("hit"):
-        run.refusals = [run.workers.env["CLAUDE_API_KEY"]]
-    if case.startswith("no "):
-        failing = Mock(side_effect=subprocess.TimeoutExpired("openssl", 90))
-        monkeypatch.setattr(export, case.removeprefix("no "), failing)
+    if case.endswith(" with the key"):
+        run.sessions["two"] = key.encode()
+        if case.startswith("steps"):
+            run.sessions["two"], run.steps = b"y", [step(1, StepKind.TOOL_RESULT, content=key)]
+    elif case.endswith("hit"):
+        run.refusals = [key]
+    unwritten = {"steps": "steps.json", "session": "session-1.jsonl"}.get(case.split(" file")[0])
+    write = Path.write_bytes
+
+    def write_bytes(path: Path, data: bytes) -> int:
+        if path.name == unwritten:
+            raise OSError(28, MARKER)
+        return write(path, data)
+
+    monkeypatch.setattr(Path, "write_bytes", write_bytes)
+    expired = subprocess.TimeoutExpired("openssl", 90)
+    if case == "no scan after a hit":
+        monkeypatch.setattr(export, "hits", Mock(side_effect=[1, expired, expired]))
+    elif case.startswith("no "):
+        failing = Mock(side_effect=expired)
+        monkeypatch.setattr(export, case.split()[1], failing)
     checked = finished(run, tmp_path)
     published = {path.name for path in checked.iterdir()} if checked.exists() else None
     assert published == files
     assert (tmp_path / "partial" / "raw.cms").exists() is kept
+    hit = case.endswith(("hit", " with the key"))
+    assert run.record["key"]["hits"] == (-1 if case == "no hits" else hit)
+    if published:
+        record = json.loads((checked / "record.json").read_text())
+        assert record["key"]["hits"] == hit
     failed = {
         "no seal": ["seal"],
         "no publish": ["publish"],
         "no hits": ["scan", "publish", "partial"],
+        "no hits and a session with the key": ["scan", "publish"],
+        "no scan after a hit": ["publish"],
     }
     errors = [(label, "TimeoutExpired") for label in failed.get(case, [])]
-    if case not in ("whole", "hit", *failed):
-        errors = [(case.removesuffix(" and hit"), "TypeError")]
+    if unwritten:
+        errors = [(case.split(" file")[0] + " file", "OSError")]
+    elif case in ("raw", "refusals"):
+        errors = [(case, "TypeError")]
     assert run.record["errors"] == errors
 
 

@@ -68,12 +68,28 @@ def save(run: Run, work: Path) -> bool:
     return whole
 
 
+def held_hits(run: Run, secrets: Sequence[str]) -> int:
+    """Hits in what the partial copy is made from, also when a file of it could not be written."""
+    found = 0
+    with attempt(run.record, "steps scan"):
+        found += export.holds(steps_file(run.steps), secrets)
+    for data in run.sessions.values():
+        with attempt(run.record, "session scan"):
+            found += export.holds(data, secrets)
+    return found
+
+
+def withhold(partial: Path) -> None:
+    if partial.exists():
+        shutil.rmtree(partial)
+
+
 def report(record: Record, secrets: Sequence[str]) -> None:
     """The verdicts are fixed text. The record follows only without a secret in it."""
     for line, problems in verdicts.judge(record).items():
         show(f"{line} {' '.join(problems) or 'PASS'}")
     text = json.dumps(record, sort_keys=True)
-    if export.holds(text, secrets):
+    if export.holds(text.encode(), secrets):
         raise ValueError("The record failed the scan.")
     show(text)
 
@@ -87,8 +103,12 @@ def finish(run: Run, work: Path) -> None:
     whole = False
     with attempt(record, "raw"):
         whole = save(run, work)
+    if found := held_hits(run, secrets):
+        record["key"]["hits"] = found
+        with attempt(record, "withhold"):
+            withhold(partial)
     with attempt(record, "scan"):
-        record["key"]["hits"] = export.hits(work, secrets)
+        record["key"]["hits"] = max(found, export.hits(work, secrets))
     with attempt(record, "record"):
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     names: tuple[str, ...] = PUBLIC
@@ -100,14 +120,15 @@ def finish(run: Run, work: Path) -> None:
         with attempt(record, "update record"):
             (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     with attempt(record, "publish"):
-        record["key"]["hits"] = export.publish(work, checked, names, secrets)
+        record["key"]["hits"] = export.publish(work, checked, names, secrets, found)
         published = True
     with attempt(record, "partial"):
         # It goes once its files are published whole, and when a hit withholds them.
         # Else it can be the only copy of them that leaves the runner.
         published_whole = whole and (checked / "raw.cms").is_file()
-        if partial.exists() and (published_whole or export.hits(work, secrets)):
-            shutil.rmtree(partial)
+        # A hit that was counted is enough: another scan could fail.
+        if published_whole or record["key"]["hits"] > 0 or export.hits(work, secrets):
+            withhold(partial)
     with attempt(record, "print"):
         report(record, secrets)
         if published:
