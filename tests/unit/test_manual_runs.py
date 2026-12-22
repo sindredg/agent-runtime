@@ -663,23 +663,24 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     assert submission.timeout_seconds < wait <= (paid - 15) * 60 - set_up
     assert submission.timeout_seconds <= (paid - 20) * 60 - set_up
     free = minutes(step_text(job, FREE_DELIVERY))
-    assert (free, paid) == (22, 85)
-    # The set-up, the wait, all reads and the export at their longest. The rest of the paid
-    # step is for the clean-up. In the free run a clean-up that is cut costs no evidence.
+    assert (free, paid) == (28, 85)
+    # The set-up, the wait, all reads and the export at their longest. The rest of each step is
+    # for what `make` does before the test, and for the clean-up. A free step that is cut, also
+    # in its clean-up, costs the paid run: the paid step then does not start.
     ends = {
         name: set_up + longest + delivery.EVIDENCE_SECONDS + delivery.EXPORT_SECONDS
         for name, longest in delivery.WAIT_SECONDS.items()
     }
     assert ends == {"fake": 21 * 60, "claude": 78 * 60}
-    assert ends["fake"] <= (free - 1) * 60 and ends["claude"] <= (paid - 7) * 60
-    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 160 || 120 }}\n"
+    assert ends["fake"] <= (free - 7) * 60 and ends["claude"] <= (paid - 7) * 60
+    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
     assert whole in job.split("    steps:")[0]
     # A slow set-up or free run cannot take the paid step's time.
     start = minutes(step_text(job, "Start the stack for the claude-code check"))
     build = minutes(step_text(job, "Build the coding agent's image"))
     assert (start, build) == (12, 12)
     steps = start + build + free + paid
-    assert steps <= 160 - 25
+    assert steps <= 162 - 25
     assert f"steps alone may take {steps} minutes" in job
 
 
