@@ -2778,7 +2778,7 @@ def judge_rehearsal(
 ) -> tuple[str, list[str]]:
     """REHEARSAL OK or REHEARSAL WRONG for an entry of the Claude API run on the fake provider.
 
-    The fake provider sends no `thinking` block, so the edit changes
+    The scenario of a rehearsal sends no `thinking` block, so the edit changes
     nothing. The one outcome that is right: the test passes, and the run's
     one record says no job sent a rebuilt block and none failed. Anything
     else is a fault in the run's steps, found before a run that costs money.

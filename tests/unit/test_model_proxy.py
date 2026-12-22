@@ -211,7 +211,7 @@ def streamed(data: bytes, gate: asyncio.Event | None = None, *, broken: bool = F
 
 
 def status(
-    code: int, kind: str, message: str = "upstream says no", details: Any = None, **headers: str
+    code: int, kind: str, message: Any = "upstream says no", details: Any = None, **headers: str
 ) -> Answer:
     async def answer(request: httpx2.Request) -> httpx2.Response:
         error = {"type": kind, "message": message}
@@ -1351,6 +1351,10 @@ def test_the_request_failpoint_fires_after_the_request_step_and_before_upstream(
 
 
 TOO_LONG = "prompt is too long: 210000 tokens > 200000 maximum"
+# Not at the start of the text: what stands before it may name the account.
+LATER = f"acct_private: {TOO_LONG}"
+# This text wins over that of a refused thinking block.
+BOTH = f"{TOO_LONG}. The block is bound to a different conversation."
 CREDIT = "Your credit balance is too low to access the Anthropic API."
 
 
@@ -1360,7 +1364,9 @@ CREDIT = "Your credit balance is too low to access the Anthropic API."
         (400, "invalid_request_error", TOO_LONG, TOO_LONG),
         (400, "invalid_request_error", "Prompt Is Too Long", "Prompt Is Too Long"),
         (413, "request_too_large", TOO_LONG, TOO_LONG),
+        (400, "invalid_request_error", BOTH, BOTH),
         (400, "invalid_request_error", CREDIT, "the provider refused the call (status 400)"),
+        (400, "invalid_request_error", LATER, "the provider refused the call (status 400)"),
         (413, "request_too_large", "too big", "the provider refused the call (status 413)"),
         (429, "rate_limit_error", TOO_LONG, "the provider refused the call (status 429)"),
         (529, "overloaded_error", "busy", "the provider refused the call (status 529)"),
@@ -1379,6 +1385,95 @@ def test_only_a_prompt_too_long_error_keeps_the_providers_message(
     assert answered.error == {"type": kind, "message": message}
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
     assert recorded == {"request": 1, "status": code, "error_type": kind, "tokens": 0}
+
+
+SIGNATURE = "messages.1.content.0: Invalid `signature` in `thinking` block"
+BOUND = "The block is bound to a different conversation. acct_private changed `system`."
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        f"{SIGNATURE}. {BOUND}",
+        f"messages.3.content.0: {BOUND}",
+        SIGNATURE,
+        BOUND.upper(),
+        SIGNATURE.upper(),
+        "messages.1.content.0.thinking.signature: Field required",
+        "messages.1.content.0: Invalid `data` in `redacted_thinking` block",
+        "messages.1.content.0: `thinking` or `redacted_thinking` blocks in the latest assistant"
+        " message cannot be modified. These blocks must remain as they were in the original"
+        " response.",
+        # Looked for anywhere in the message: the words around it can change.
+        f"messages.1: a block was refused ({BOUND})",
+    ],
+    ids=[
+        "both",
+        "bound",
+        "signature",
+        "bound-upper",
+        "signature-upper",
+        "no-signature",
+        "redacted",
+        "modified",
+        "in-other-words",
+    ],
+)
+def test_a_refused_thinking_block_is_named_by_the_proxys_own_text(sent: str) -> None:
+    """The token the coding agent's documentation gives a gateway for this refusal."""
+    answer = status(
+        400, "invalid_request_error", sent, **{"x-should-retry": "false", "request-id": "req_1"}
+    )
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(answer))
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 400
+    # The whole body: nothing of the provider's text is in it.
+    assert json.loads(answered.body) == {
+        "type": "error",
+        "error": {
+            "type": "invalid_request_error",
+            "message": "capability_rejected: thinking_signature",
+        },
+    }
+    assert answered.headers["x-should-retry"] == "false"
+    assert answered.headers["request-id"] == "req_1"
+    # Counted and recorded as any other 400.
+    assert claim.state.refusals == 1
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert recorded == {
+        "request": 1,
+        "status": 400,
+        "error_type": "invalid_request_error",
+        "tokens": 0,
+    }
+
+
+@pytest.mark.parametrize(
+    ("code", "sent"),
+    [
+        *((code, f"{SIGNATURE}. {BOUND}") for code in (403, 413, 422, 429, 500, 529)),
+        # Another 400 about a thinking block, and messages that are no text.
+        (400, "messages.1.content: thinking blocks may only be in `assistant` messages"),
+        (400, None),
+        (400, [SIGNATURE, BOUND]),
+        (400, {"text": BOUND}),
+    ],
+    ids=["403", "413", "422", "429", "500", "529", "another-400", "none", "list", "object"],
+)
+def test_any_other_refusal_keeps_the_fixed_text(code: int, sent: Any) -> None:
+    async def scenario() -> Answered:
+        return await ask(a_claim(Upstream(status(code, "an_error", sent))), raw(a_body()))
+
+    answered = in_loop(scenario)
+    assert answered.status == code
+    assert answered.error == {
+        "type": "an_error",
+        "message": f"the provider refused the call (status {code})",
+    }
 
 
 @pytest.mark.parametrize(
