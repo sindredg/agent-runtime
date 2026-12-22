@@ -967,6 +967,27 @@ def test_all_reads_share_one_limit_and_the_export_has_its_own(
         assert limit - 20 < found <= limit
 
 
+def test_reads_that_used_up_their_limit_take_none_of_the_exports(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.began = time.monotonic() - 5_000
+    left: list[float] = []
+    monkeypatch.setattr(settings, "RECORDS", tmp_path)
+    monkeypatch.setattr(test_delivery, "run_job", lambda _: left.append(rest()))
+    monkeypatch.setattr(run, "finish", lambda _: left.append(rest()))
+
+    def finish(run: watch.Run, work: Path) -> None:
+        left.append(rest())
+        run.record.update(good())
+
+    monkeypatch.setattr(test_delivery, "finish", finish)
+    test_delivery.test_delivery(run)
+    job, read, exported = left
+    assert max(job, read) < 0
+    assert 160 < exported <= 180
+
+
 def test_the_job_runs_with_a_folder_for_its_partial_copy(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
