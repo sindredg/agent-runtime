@@ -1004,7 +1004,10 @@ def test_the_job_runs_with_a_folder_for_its_partial_copy(
 
 
 @pytest.mark.parametrize("provider", ["fake", "claude"])
-def test_only_the_fake_is_asked_what_a_request_held(provider: str) -> None:
+def test_only_the_fake_is_asked_what_a_request_held(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(probe, "holders", lambda _: 2)  # The real one asks this host's Docker.
     workers = Mock(spec=Workers)
     workers.requests.return_value = [sent("one", "a", session=str(JOB))]
     run = watch.Run(workers, provider, steps=steps())
