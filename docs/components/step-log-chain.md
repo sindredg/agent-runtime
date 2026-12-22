@@ -5,18 +5,13 @@ makes the hash and refuses a change. A recomputation in Python finds a change ma
 role that switched the refusal off. The reasons are in [ADR 0013](../adr/0013-chain-the-step-log-and-split-the-database-roles.md)
 and [ADR 0015](../adr/0015-keep-the-chains-trigger-to-the-owner-and-the-steps-table.md).
 
-```mermaid
-flowchart LR
-    W[worker or api<br/>as runtime_app] -->|INSERT step| T{steps_chain trigger}
-    T -->|locks the job row,<br/>reads head_seq, head_hash| J[(jobs)]
-    T -->|seq not head_seq + 1| R[refused]
-    T -->|hash = step_hash of head and row| S[(steps)]
-    T -->|new head| J
-    X[UPDATE, DELETE, TRUNCATE] -->|steps_refuse trigger| R
-    V[runtime.store.chain.verify_job] -->|recomputes every hash,<br/>compares with the head| S
-```
+![The steps_chain trigger reads the head on the job row, sets the new step's hash and writes the new head. While the triggers are on, a change to a step and a seq out of order are refused. verify_job recomputes every hash and checks the head.](../diagrams/step-chain.svg)
+
+[Full-size diagram](../diagrams/step-chain.svg)
 
 ## What is hashed
+
+The database function `step_hash` hashes these fields:
 
 | Order | Field | Bytes |
 |---|---|---|
@@ -36,7 +31,7 @@ reads that text and does not print JSON itself.
 | Change | `runtime_app` | Owner, triggers on | Owner, triggers off |
 |---|---|---|---|
 | UPDATE, DELETE, TRUNCATE a step | No right | Refused by `steps_refuse` | Found by the recomputation |
-| Insert a step out of order | Refused by `steps_chain` | Refused by `steps_chain` | Found |
+| Insert a step that leaves a gap | Refused by `steps_chain` | Refused by `steps_chain` | Found |
 | Cut the last steps | No right | Refused | Found at the head, unless the head is set back too |
 | Write the head on the job row | No right | Allowed | Found |
 

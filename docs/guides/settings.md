@@ -1,19 +1,15 @@
 # Settings
 
 Every service reads its settings from environment variables
-(`src/runtime/config.py`). The compose file sets them for the stack, and
-`.env` overrides only those drawn below. Copy `.env.example` to start.
+(`src/runtime/config.py`). `docker-compose.yml` sets them for the stack and
+takes only those drawn below from `.env`. The files in `compose/` read more
+from it. Copy `.env.example` to start.
 
 ## From `.env` to a service
 
-```mermaid
-flowchart LR
-    E[.env] --> C[docker-compose.yml]
-    C -->|LEASE_SECONDS, HEARTBEAT_SECONDS, TRACKER_URL, NOTIFY_URL| W[worker]
-    C -->|SANDBOX_TIMEOUT_SECONDS, STOP_GRACE_SECONDS, DOCKER_GID| W
-    C -->|API_PORT, POSTGRES_PORT, FAKE_*_PORT| H[host ports on 127.0.0.1]
-    C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
-```
+![docker-compose.yml uses these variables from .env: six settings of the worker and DOCKER_GID, its extra group, except under make; six host ports; POSTGRES_PASSWORD for Postgres and migrate; APP_DATABASE_PASSWORD for migrate, the API and the worker.](../diagrams/env-settings.svg)
+
+[Full-size diagram](../diagrams/env-settings.svg)
 
 - `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
 - The stack publishes the API on 8000, Postgres on 5432, and the fakes on 8001 to 8004, all on `127.0.0.1` only.
