@@ -481,9 +481,11 @@ def test_a_prompt_of_another_shape_is_answered_and_counts(part: str, shape: Any)
     answer = answered.json()
     messages = [*first, {"role": "assistant", "content": answer["content"]}, results(answer)]
     assert post(fake, body(messages, **{part: shape})).status_code == 200
-    # Another value is a change, and so is none.
-    assert refused_at(post(fake, body(messages))) == (1, 0)
-    assert refused_at(post(fake, body(messages, **{part: None}))) == (1, 0)
+    # Another value is a change, and so is none, sent as null or left out.
+    left_out = body(messages)
+    del left_out[part]
+    for changed in (body(messages), body(messages, **{part: None}), left_out):
+        assert refused_at(post(fake, changed)) == (1, 0)
 
 
 def test_the_role_of_an_earlier_message_counts() -> None:

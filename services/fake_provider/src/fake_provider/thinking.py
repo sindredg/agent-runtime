@@ -97,7 +97,9 @@ def _thinking(body: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
 
 
 def sign(body: dict[str, Any], content: list[dict[str, Any]]) -> set[str]:
-    """Sign the thinking blocks of an answer to `body`, in place. Returns their signatures."""
+    """Sign the thinking blocks of an answer to `body`, in place. Returns their signatures.
+
+    The request is read again for each block, as an answer here holds one or two."""
     signed = set()
     for position, block in enumerate(content):
         if block["type"] == "thinking":

@@ -124,9 +124,9 @@ The names come from `main`'s list, and no job of that start holds a secret.
   from the next one or after some that it lets through.
 - A turn can hold a thinking block. The fake signs it and, as the API does, answers 400 when one comes back after a change to
   what was before it. [Its module](../../services/fake_provider/src/fake_provider/thinking.py) lists where it differs from the API.
-- The fault `stale_thinking` refuses the thinking blocks of a request that would pass this check, also in later requests of
-  that session to that model. It ends when the fake signs such a block for another answer, also one that its client does not
-  wait for, or when the faults are cleared.
+- The fault `stale_thinking` refuses the thinking blocks of a request that would pass this check, even one over the window. They
+  stay refused in that session and for that model until the fake signs them for another answer, also one that its client does not
+  wait for, or until the faults are cleared.
 - The fake tracker stores up to 100,000 issues in memory and never merges
   two. `FAKE_TRACKER_FIRST_ISSUE` sets its first number ([Settings](../guides/settings.md#api-cli-and-the-fakes)).
 

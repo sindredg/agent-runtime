@@ -406,7 +406,7 @@ def test_a_refused_thinking_block_costs_the_job_one_call_without_tokens(workers:
     assert len(set(stale)) == 3
     # The same call again, less the refused blocks and nothing else.
     assert thinking(again) == []
-    assert again["body"]["messages"] == without_thinking(refused)
+    assert again["body"] == {**refused["body"], "messages": without_thinking(refused)}
     # Thinking since then is sent back, and the refused blocks stay out.
     assert [len(thinking(r)) for r in later] == [1, 2]
     assert not set(stale) & set(thinking(later[-1]))

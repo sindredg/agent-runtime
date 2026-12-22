@@ -17,7 +17,8 @@ with 429 `rate_limit_error` or 529 `overloaded_error` for a number of seconds,
 the way the Claude API does when it is rate limited or overloaded.
 
 `PUT /_fake/fault` makes a number of requests for one model fail in one named
-way (`fake_provider.faults`). Each stays in the log with what it was answered.
+way, from the next one or after some that it lets through (`fake_provider.faults`).
+Each stays in the log with what it was answered.
 
 A thinking block that a request sends back is checked as the API checks it
 (`fake_provider.thinking`).
@@ -170,11 +171,11 @@ def create_app(
     # The faults still to answer with, per model: the fault and how many requests are left,
     # those it lets through first among them.
     pending_faults: dict[str, tuple[Fault, int]] = {}
-    # The signatures of the thinking blocks a `stale_thinking` fault refused, by session and
-    # model: jobs with the same words hold blocks with the same signature. Requests that name
-    # no session count as one. Kept until the fake signs such a block for another answer
-    # there, or the faults are cleared.
-    stale: dict[tuple[str | None, str], set[str]] = {}
+    # The thinking blocks a `stale_thinking` fault refused: session, model and signature of
+    # each, as jobs with the same words hold blocks with the same signature. Requests that
+    # name no session count as one. Kept until the fake signs such a block for another answer
+    # there, or the faults are cleared, as a test does at its end.
+    stale: set[tuple[str | None, str, str]] = set()
 
     def next_fault(model: Any, stale_thinking: bool = False) -> Fault | None:
         """The fault this request gets, counted off. None for a request without one.
@@ -201,10 +202,10 @@ def create_app(
         if not held:
             return None
         session, model = entry["session_id"], body["model"]
-        text = refused_block(body, stale.get((session, model), set()))
+        text = refused_block(body, {sent for sent in held if (session, model, sent) in stale})
         if text is None and (fault := next_fault(model, stale_thinking=True)) is not None:
             entry["fault"] = fault.kind
-            stale.setdefault((session, model), set()).update(held)
+            stale.update((session, model, sent) for sent in held)
             text = refused_block(body, held)
         return text
 
@@ -348,7 +349,7 @@ def create_app(
         # A block signed again is a new one, so the fault no longer covers it. That is
         # decided here, also for an answer that its client does not wait for.
         signed = sign(body, message["content"])
-        stale.get((entry["session_id"], name), set()).difference_update(signed)
+        stale.difference_update((entry["session_id"], name, each) for each in signed)
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")

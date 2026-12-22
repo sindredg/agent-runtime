@@ -785,6 +785,7 @@ def test_a_fault_can_be_cleared_and_replaced() -> None:
         {"model": "two", "kind": "status", "status": 500},
         {"model": "two", "count": 0, "kind": "status", "status": 500},
         {"model": "two", "count": 1, "after": -1, "kind": "status", "status": 500},
+        {"model": "two", "count": 1, "after": 1001, "kind": "status", "status": 500},
         {"model": "two", "count": 1, "kind": "status"},
         {"model": "two", "count": 1, "kind": "status", "status": 418},
         {"model": "two", "count": 1, "kind": "status", "status": 529},
