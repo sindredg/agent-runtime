@@ -40,6 +40,7 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 - A tool that is given up runs on in its thread and can still finish its change outside. Its result is dropped, and the next
   claim asks the check.
 - A check of a body that already runs ends in its own process. A model call keeps its slot until then.
+  The digest of a request and the reading of an answer end in their threads, and are dropped.
 - A repeat of a tool call in flight waits for that call, and ends with it.
 - The budget alone cuts no wait until the container is gone. What the wait brings is refused. Up to five such model calls
   are still checked, for [the log](model-proxy.md#refusals).

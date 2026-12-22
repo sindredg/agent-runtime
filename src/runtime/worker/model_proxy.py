@@ -1896,16 +1896,14 @@ class ModelProxy:
             await self._cut(state, call)
             _raise(_error_of(ending))
             raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
-        try:
-            exchange.result()
-        except Refused:
+        if isinstance(_error_of(exchange), Refused):
             if not call.at_provider:
                 # Written here and not in the exchange, which the claim's end cuts:
                 # an error of this write ends the claim.
                 await self._record_error(state, call, step.seq, None, "not_sent")
-            raise
-        # The watch's own error, if it failed as the call ended.
-        _raise(_error_of(ending))
+            # A refusal answers this call alone. The error of a watch ends the claim.
+            _raise(_error_of(ending))
+        _raise(_error_of(exchange) or _error_of(ending))
 
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.

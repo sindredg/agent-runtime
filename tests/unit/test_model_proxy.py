@@ -3200,8 +3200,9 @@ def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_err
 
 
 @pytest.mark.parametrize("turns", range(8))
+@pytest.mark.parametrize("refused", [False, True], ids=["answered", "refused"])
 def test_a_watch_that_fails_as_a_call_ends_ends_the_claim_with_its_error(
-    turns: int, monkeypatch: pytest.MonkeyPatch
+    refused: bool, turns: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The answer is recorded once, whichever of the two comes first."""
     failed: list[bool] = []
@@ -3215,10 +3216,13 @@ def test_a_watch_that_fails_as_a_call_ends_ends_the_claim_with_its_error(
             raise RuntimeError("no timer")
 
         monkeypatch.setattr(ClaimState, "until_cut", until_cut)
-        claim = a_claim(Upstream())
+        claim = a_claim(Upstream(streamed(BEFORE_DELTA)) if refused else Upstream())
         commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
         asking = asyncio.ensure_future(ask(claim, raw(a_body())))
         await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        if refused:
+            # A broken answer whose claim is over by now.
+            end(claim, "budget")
         commit.set()
         for _ in range(turns):
             await asyncio.sleep(0)
