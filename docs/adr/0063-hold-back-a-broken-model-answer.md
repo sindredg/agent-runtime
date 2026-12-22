@@ -58,7 +58,8 @@ not see the code that tells it from other 429s.
   reservation counts, `max_tokens` included. If every answer to one call breaks, the CLI gives up after at most 11 tries,
   earlier at the job's budget or deadline.
 - Data that is not JSON, such as `NaN` or a byte order mark in it, is left out of the usage. The reservation counts when no
-  usable final output count is left. Events with lone CR line ends are now read, and one that the SDKs skip, such as a `ping`,
-  still counts. The provider is not known to send usage in any of these.
+  usable final output count is left. Events with lone CR line ends are now read.
+- An event that the SDKs skip, such as a `ping` or one cut before its end, still counts for the usage, a `message_stop` too.
+  The provider is not known to send usage in any of these ways.
 - A job on a busy provider holds its place in the worker until the provider answers or refuses a retry, or until its deadline.
 - The retry is the CLI's own behavior. Check these rules again when its version moves.

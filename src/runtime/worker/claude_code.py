@@ -700,10 +700,17 @@ class ClaudeCode:
             self._unconfirmed.discard(name)
         return removed
 
-    async def _kill_all(self, made: list[tuple[str, asyncio.Future[None]]]) -> None:
-        """Remove what the claim made, the last made first: the container, then its guard."""
+    async def _kill_all(
+        self, made: list[tuple[str, asyncio.Future[None]]], over: asyncio.Event
+    ) -> None:
+        """Remove what the claim made, the last made first: the container, then its guard.
+
+        `over` is set after the container's: its guard's can take a while, and no call
+        starts in it.
+        """
         for name, creating in reversed(made):
             await self._kill(name, creating)
+            over.set()
 
     async def _container(
         self,
@@ -761,7 +768,7 @@ class ClaudeCode:
         finally:
             # Nothing was sent for these: nothing can be left of them.
             self._unconfirmed -= {guard, name} - {made_name for made_name, _ in made}
-            removal = asyncio.ensure_future(self._kill_all(made))
+            removal = asyncio.ensure_future(self._kill_all(made, state.over))
             # Waited for through every cancel, also one that lands after a
             # run that ended by itself: the workspace may go once this ends.
             cancelled = False
@@ -770,7 +777,6 @@ class ClaudeCode:
                     await asyncio.wait({removal})
                 except asyncio.CancelledError:
                     cancelled = True
-            state.over.set()
             if cancelled:
                 if not removal.cancelled():
                     # Read, so asyncio does not report it.

@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any, ClassVar
+from typing import Any
 
 import pytest
 from pydantic import ValidationError
@@ -1441,32 +1441,26 @@ def test_no_call_of_the_claim_starts_once_the_coding_agent_has_ended(
     assert [ended and ended.status for ended in seen] == [503]
 
 
-class Seen(ClaudeCode):
-    """Notes whether the claim takes calls at the end of its container's run."""
-
-    ended: ClassVar[list[Refused | None]] = []
-
-    async def _container(self, *args: Any) -> tuple[int, bool]:
-        (state,) = self.proxy.claims.values()
-        try:
-            return await super()._container(*args)
-        finally:
-            self.ended.append(state.ended())
-
-
 def test_no_call_of_the_claim_starts_once_its_container_is_removed(
     tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The worker removes it for the workspace's size: no other end comes first."""
-    monkeypatch.setattr(Seen, "ended", [])
+    """The worker removes it for the workspace's size: no other end comes first. Asked as each
+    removal starts: its guard's comes after the container's, and can take a while."""
     monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, []))
     config = limits(measure_within=0.2, watch_interval=0.05)
-    run = a_run(tmp_path, events, kind=Seen, runs=True, config=config)
+    run = a_run(tmp_path, events, runs=True, config=config)
+    remove, seen = run.docker.remove, []
 
+    async def removed(name: str) -> None:
+        ended = claim_of(run).ended()
+        seen.append((name, ended and ended.status))
+        await remove(name)
+
+    run.docker.remove = removed  # type: ignore[method-assign]
     with pytest.raises(JobFailed, match="cannot be measured"):
         run.go()
 
-    assert [ended and ended.status for ended in Seen.ended] == [503]
+    assert seen == [(NAME, None), (GUARD, 503)]
 
 
 def test_a_model_call_that_fails_the_job_hands_its_tokens_to_the_failure(
