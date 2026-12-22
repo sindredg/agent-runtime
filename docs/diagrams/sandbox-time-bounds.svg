@@ -54,10 +54,10 @@
 <text x="595" y="122" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Command</text>
 <text x="595" y="145" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >30 s timeout + 2 s margin</text>
 <text x="847" y="122" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Remove</text>
-<rect x="80" y="247" width="442.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="80" y="247" width="487.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="86" y="261" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >ends_within 60 s:</text>
 <text x="251.9" y="261" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the command's container has ended</text>
-<rect x="80" y="293" width="540.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="80" y="293" width="602.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="86" y="307" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >call_within 70 s:</text>
 <text x="251.9" y="307" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the call has returned, if its intent was written in time</text>
 <text x="76" y="370.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Counted from the stop signal: STOP_GRACE_SECONDS, 75 s</text>

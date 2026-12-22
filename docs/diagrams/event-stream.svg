@@ -1,21 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="735" viewBox="0 0 960 735" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="755" viewBox="0 0 960 755" role="img" aria-labelledby="title desc">
 <title id="title">agent-runtime · Following a job's events</title><desc id="desc">A client opens GET /jobs/{id}/events. The API reads the job's status and its newer steps from Postgres in one statement, and sends each step as a step event whose id is the step's seq. After a full page it reads on at once, without a look at the status. After any other page it goes on in this order. If the job is final, it sends an end event with the final status and stops. If the job waits for approval and this stream has not told of that stop, it sends one status event, and the stream stays open. If the page had no step and a 15-second timer has run out, it sends a keep-alive comment. The timer starts again after such a comment and after a page with steps that was not full. Then it waits half a second.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
-<rect x="0" y="0" width="960" height="735" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<rect x="0" y="0" width="960" height="735" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
-<rect x="14" y="14" width="932" height="707" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="755" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="755" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="727" fill="none" stroke="#416178" stroke-width="1" rx="0" />
 <path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M9 721L19 721" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M14 716L14 726" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 741L19 741" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 736L14 746" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M475 721L485 721" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M480 716L480 726" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 741L485 741" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 736L480 746" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M941 721L951 721" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M946 716L946 726" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 741L951 741" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 736L946 746" fill="none" stroke="#94c7e2" stroke-width="1" />
 <g transform="translate(36 30) scale(0.9)">
 <path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 <path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
@@ -24,17 +24,17 @@
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
 <text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–26   /   FOLLOWING A JOB'S EVENTS</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
-<rect x="44" y="276" width="872" height="308" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
-<path d="M106 204L106 656" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M480 204L480 656" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M854 204L854 656" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M35 671L925 671" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="44" y="276" width="872" height="328" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M106 204L106 676" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M480 204L480 676" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M854 204L854 676" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M35 691L925 691" fill="none" stroke="#416178" stroke-width="1" />
 <path d="M106 250L480 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
 <path d="M480 336L854 336" fill="none" stroke="#94c7e2" stroke-width="2.2" />
 <path d="M480 384L106 384" fill="none" stroke="#ff9354" stroke-width="2.2" stroke-dasharray="6 5"/>
 <path d="M480 480L106 480" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
-<path d="M480 528L106 528" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
-<path d="M480 632L106 632" fill="none" stroke="#ff9354" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path d="M480 548L106 548" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path d="M480 652L106 652" fill="none" stroke="#ff9354" stroke-width="2.2" stroke-dasharray="6 5"/>
 <circle cx="106" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <circle cx="480" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <circle cx="854" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
@@ -47,11 +47,11 @@
 <rect x="305.4" y="400" width="349.1" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
 <path transform="translate(106 480) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="480" cy="480" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<path transform="translate(106 528) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="480" cy="528" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<rect x="416.2" y="544" width="127.6" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
-<path transform="translate(106 632) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="480" cy="632" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(106 548) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="480" cy="548" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<rect x="416.2" y="564" width="127.6" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path transform="translate(106 652) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="480" cy="652" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <path d="M44 276H458.3V292L448.3 302H44Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
 <g transform="translate(106 120) scale(0.75)">
 <g transform="translate(0 7) scale(1)">
@@ -105,15 +105,17 @@
 <text x="480" y="421" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >After a full page: reads on at once</text>
 <rect x="120.8" y="455" width="344.4" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
 <text x="293" y="470" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >status: stop for approval, told once</text>
-<rect x="130.1" y="503" width="325.9" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
-<text x="293" y="518" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >keep-alive: no step, timer at 15 s</text>
-<text x="480" y="565" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits 0.5 s</text>
+<rect x="199.3" y="503" width="187.4" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="293" y="518" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >keep-alive comment:</text>
+<rect x="185.4" y="523" width="215.1" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="293" y="538" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >no step, timer at 15 s</text>
+<text x="480" y="585" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits 0.5 s</text>
 <text x="55" y="294" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >until the job is final and every step is sent</text>
-<rect x="190.1" y="607" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="293" y="622" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >end: the final status</text>
+<rect x="190.1" y="627" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="293" y="642" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >end: the final status</text>
 <text x="106" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Client</text>
 <text x="480" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >API</text>
 <text x="854" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
-<text x="38" y="703" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >EVENT STREAM</text>
-<text x="920" y="703" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A client that lost the connection continues with Last-Event-ID or ?after=.</text>
+<text x="38" y="723" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >EVENT STREAM</text>
+<text x="920" y="723" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A client that lost the connection continues with Last-Event-ID or ?after=.</text>
 </svg>

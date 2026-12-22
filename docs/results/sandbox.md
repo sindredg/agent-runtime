@@ -25,7 +25,7 @@ Without a scope, 12 escape attempts, each as a `run_shell` call:
 
 With a scope, against two targets on the guards' network:
 
-![What a scoped command reached through the guard's rules. The target in scope answered. A target outside it was blocked, with 3 packets counted. A port the scope does not list was blocked. So were the metadata address and Docker's DNS, also when a scope listed them.](../diagrams/scope-test-results.svg)
+![What a scoped command reached through the guard's rules. The target in scope answered. A target outside it was blocked, with 3 packets counted. A port outside the scope's ports was blocked. So were the metadata address and Docker's DNS, also when a scope listed them.](../diagrams/scope-test-results.svg)
 
 [Full-size diagram](../diagrams/scope-test-results.svg)
 
