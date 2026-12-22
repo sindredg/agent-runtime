@@ -12,12 +12,9 @@ Some tests must still pass when the change cannot affect them.
 
 ## Full run on main at `f712da4`
 
-```mermaid
-flowchart LR
-    S[one start,<br/>suite switched-off-all] --> N[62 entries of the<br/>fake provider, from main]
-    N --> J[one job each:<br/>edit, stack, tests]
-    J --> V[183 tests judged:<br/>179 failed on their assertion,<br/>4 passed as listed]
-```
+![One start ran the 62 entries of the fake provider from main, one job each. A job edits the code, starts a stack if its entry needs one and runs the tests. Of 183 tests, 179 failed on the assertion the list names, and 4 passed as listed.](../diagrams/switched-off-full-run.svg)
+
+[Full-size diagram](../diagrams/switched-off-full-run.svg)
 
 | | |
 |---|---|

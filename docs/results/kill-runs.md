@@ -3,15 +3,9 @@
 The recorded kill runs, on the fake provider and on the Claude API. How a
 run works and what each job is judged by: [Kill runs](../testing/kill-runs.md).
 
-```mermaid
-flowchart LR
-    D[gh workflow run<br/>manual-runs.yml] --> P{provider}
-    P -->|fake| K[make kills]
-    P -->|claude| R[a reviewer of the<br/>claude-api environment approves]
-    R --> KC[make kills-claude]
-    K --> L[results.jsonl lines<br/>in the run's log]
-    KC --> L
-```
+![A person starts the Manual runs workflow. On the fake provider it runs make kills. On the Claude API a reviewer of the claude-api environment approves first, then it runs make kills-claude. Both print the lines of results.jsonl into the run's log.](../diagrams/recorded-kill-run.svg)
+
+[Full-size diagram](../diagrams/recorded-kill-run.svg)
 
 ## Runs
 

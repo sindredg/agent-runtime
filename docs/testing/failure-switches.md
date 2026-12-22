@@ -5,19 +5,9 @@ The suites are on [Testing](README.md).
 
 ## How a kill run works
 
-```mermaid
-sequenceDiagram
-    participant T as test
-    participant S as stack (3 workers)
-    participant F as fake provider and fake tracker
-    T->>S: submit a job
-    T->>S: docker kill the worker that holds it, at a time from the seed
-    S->>S: another worker takes the job over when the lease runs out
-    S->>F: model calls and create_issue
-    T->>S: wait for the job to end
-    T->>F: read the request log and the list of issues
-    Note over T: compare with a job nobody interrupted
-```
+![The test submits a job and kills the worker that holds it with docker kill. A worker takes the job over when the lease runs out. The test waits for the end, reads the request log and the issues of the two fakes, and compares them with a job nobody interrupted.](../diagrams/kill-run-steps.svg)
+
+[Full-size diagram](../diagrams/kill-run-steps.svg)
 
 What happened outside a job is read from records other than the job's step
 log. See [Testing](README.md#records-a-test-trusts).

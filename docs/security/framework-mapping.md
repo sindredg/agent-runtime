@@ -4,14 +4,9 @@ This maps the runtime's layer to three external frameworks and to three
 design posts. It is not a conformance claim. The security standard the
 runtime is measured against is [OWASP APTS](apts.md); it is not repeated here.
 
-```mermaid
-flowchart LR
-    A[OWASP Agentic Top 10] --> S[scope, sandbox,<br/>approval gate]
-    F[12-Factor Agents] --> L[step log,<br/>worker loop]
-    R[AWS Reliability] --> D[leases, takeover,<br/>backoff, limits]
-    P[design posts] --> L
-    P --> S
-```
+![The main parts each source is mapped to. OWASP Agentic: scope, sandbox and approval gate. 12-Factor Agents: step log and worker loop. AWS reliability: leases, takeover, backoff and limits. The three design posts: the first two groups.](../diagrams/framework-map.svg)
+
+[Full-size diagram](../diagrams/framework-map.svg)
 
 Sources, read on 2026-11-21:
 

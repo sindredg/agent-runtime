@@ -18,14 +18,9 @@ ANTHROPIC_API_KEY=<key> CONTRACT_MODEL=<id> uv run --frozen pytest -v --tb=short
 
 It sends nine small requests to the API, one of which is refused on purpose.
 
-```mermaid
-flowchart LR
-    F[fake provider] -->|same two-turn exchange| X[raw JSON of each]
-    A[Claude API] -->|same two-turn exchange| X
-    X --> D1[check: everything the fake returns<br/>is in the API's answer]
-    X --> D2[check: everything only the API returns<br/>is declared below]
-    X --> R[.contract/time/:<br/>fake.json, api.json, api-only.txt]
-```
+![The test sends the same two turns to the fake provider and to the Claude API. The fields and block types of the fake have to be in the API's answer. Those that only the API returns have to be declared on this page. Both answers and what only the API sent are saved.](../diagrams/contract-test.svg)
+
+[Full-size diagram](../diagrams/contract-test.svg)
 
 ## The summary request
 

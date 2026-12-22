@@ -25,14 +25,9 @@ Without a scope, 12 escape attempts, each as a `run_shell` call:
 
 With a scope, against two targets on the guards' network:
 
-```mermaid
-flowchart LR
-    C[run_shell command] --> G{the guard's rules}
-    G -->|answered| T1[the target in scope]
-    G -->|blocked, 3 packets counted| T2[the target outside the scope]
-    G -->|blocked| P[a port outside the scope's ports]
-    G -->|blocked, also when a scope lists them| M[the metadata address<br/>and Docker's DNS]
-```
+![What a scoped command reached through the guard's rules. The target in scope answered. A target outside it was blocked, with 3 packets counted. A port the scope does not list was blocked. So were the metadata address and Docker's DNS, also when a scope listed them.](../diagrams/scope-test-results.svg)
+
+[Full-size diagram](../diagrams/scope-test-results.svg)
 
 - The target in scope answered. The one outside was blocked, its packets
   counted (3) and reported to the model.

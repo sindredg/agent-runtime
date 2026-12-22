@@ -6,22 +6,9 @@ the evidence for a guarantee: that is in [Results](README.md).
 
 The last job of the table, drawn:
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker
-    participant D as postgres
-    participant A as Claude API
-    participant W2 as worker, started again
-    W1->>A: request 1
-    A-->>W1: thinking, text, tool_use
-    W1->>D: steps 2 to 4: the response, the tool call, its result
-    W1->>A: request 2
-    Note over W1: killed
-    W2->>D: takes the job over and reads the steps
-    W2->>A: request 2 again, with the thinking block from the log
-    A-->>W2: the answer
-    W2->>D: job succeeded, 1 takeover
-```
+![The Claude API answers request 1 with thinking, text and tool_use, and the worker stores the steps. It is killed while it waits for request 2. Started again, it reads the steps and sends request 2 again with the thinking block. The API answers and the job succeeds.](../diagrams/api-takeover.svg)
+
+[Full-size diagram](../diagrams/api-takeover.svg)
 
 ## The runs
 

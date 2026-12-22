@@ -8,20 +8,9 @@ What a job may reach is on [Scope and sandbox](sandbox.md).
 The budget, approval and tool-output checks around one round of a job. The
 backoff and the repeat stop have their own sections:
 
-```mermaid
-flowchart LR
-    B{next call fits<br/>the budget?} -->|no| F[job failed]
-    B -->|yes| M[model call]
-    M --> A{tool call needs<br/>approval?}
-    A -->|no| T[tool runs]
-    A -->|yes| P[wait for a person]
-    P -->|approved| T
-    P -->|denied| N[call not run]
-    P -->|the deadline| F
-    T --> C[output cut to 64 KiB]
-    C --> B
-    N --> B
-```
+![If the next model call does not fit the budget, the job fails. A tool call that needs approval waits for a person. Approved, it runs. Denied, it does not, and the job goes on. Without an answer, the job fails at its deadline. A tool's output is cut to 64 KiB before the next round.](../diagrams/job-controls.svg)
+
+[Full-size diagram](../diagrams/job-controls.svg)
 
 ## Budget, deadline and cancel
 

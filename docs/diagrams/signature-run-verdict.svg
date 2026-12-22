@@ -1,0 +1,129 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="632" viewBox="0 0 960 632" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · How the signature run is judged</title><desc id="desc">How the run of the entry thinking-signature-changed is judged from its one record, in this order. A record that is missing, incomplete or void makes it INCONCLUSIVE. If the API answered a job that sent a changed block, or a job failed another way, it is a FINDING. If fewer than 3 jobs sent a changed block, it is INCONCLUSIVE. If the test did not end as the list says, it is a FINDING. Otherwise it is a PASS: at least 3 jobs sent a changed block, each was refused, and every other job passed.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="632" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="632" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="604" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 618L19 618" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 613L14 623" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 618L485 618" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 613L480 623" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 618L951 618" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 613L946 623" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–53   /   HOW THE SIGNATURE RUN IS JUDGED</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 568L925 568" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M420 152L420 196" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M431 208L640 208" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M420 219L420 276" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M431 288L640 288" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M420 299L420 356" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M431 368L640 368" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M420 379L420 436" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M431 448L640 448" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M420 459L420 515L429 524L640 524" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="640" y="179" width="286" height="58" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="640" y="259" width="286" height="58" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="640" y="339" width="286" height="58" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="640" y="419" width="286" height="58" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="640" y="495" width="286" height="58" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path transform="translate(420 196) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="420" cy="152" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M420 197L431 208L420 219L409 208Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 208) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(420 276) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M420 277L431 288L420 299L409 288Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 288) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(420 356) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M420 357L431 368L420 379L409 368Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 368) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(420 436) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M420 437L431 448L420 459L409 448Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(640 448) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(640 524) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(420 118) scale(0.8)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<circle cx="669" cy="208" r="12" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(669 208) scale(0.923)">
+<path d="M-3.6 -3.2a3.7 3.7 0 1 1 5.4 3.3c-1.4 .8 -1.8 1.4 -1.8 2.9" fill="none" stroke="#94c7e2" stroke-width="2.1" />
+<circle cx="0" cy="6.2" r="1.4" fill="#94c7e2" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="669" cy="288" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 288) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="669" cy="368" r="12" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(669 368) scale(0.923)">
+<path d="M-3.6 -3.2a3.7 3.7 0 1 1 5.4 3.3c-1.4 .8 -1.8 1.4 -1.8 2.9" fill="none" stroke="#94c7e2" stroke-width="2.1" />
+<circle cx="0" cy="6.2" r="1.4" fill="#94c7e2" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="669" cy="448" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(669 448) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="669" cy="524" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(669 524) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<text x="480" y="112" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The run's one record</text>
+<text x="480" y="136" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >5 jobs, each stored signature changed</text>
+<text x="394" y="203" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is the record missing,</text>
+<text x="394" y="225" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >incomplete or void?</text>
+<rect x="517.2" y="184" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="537" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<rect x="426" y="241.5" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="432" y="256.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >no</text>
+<text x="394" y="283" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Was a changed block answered, or</text>
+<text x="394" y="305" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >did a job fail another way?</text>
+<rect x="517.2" y="264" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="537" y="279" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<rect x="426" y="321.5" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="432" y="336.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >no</text>
+<text x="394" y="363" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Did fewer than 3 jobs</text>
+<text x="394" y="385" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >send a changed block?</text>
+<rect x="517.2" y="344" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="537" y="359" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<rect x="426" y="401.5" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="432" y="416.5" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >no</text>
+<text x="394" y="443" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Did the test end otherwise</text>
+<text x="394" y="465" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >than the list says?</text>
+<rect x="517.2" y="424" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="537" y="439" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >yes</text>
+<rect x="521.8" y="500" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="537" y="515" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >no</text>
+<text x="692" y="214.66" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >INCONCLUSIVE</text>
+<text x="692" y="294.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >FINDING</text>
+<text x="692" y="374.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >INCONCLUSIVE</text>
+<text x="692" y="454.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >FINDING</text>
+<text x="692" y="519.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >PASS</text>
+<text x="692" y="542.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Each was refused</text>
+<text x="38" y="600" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >VERDICT</text>
+<text x="920" y="600" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Only PASS is a pass. A finding is recorded and never rerun to pass.</text>
+</svg>
