@@ -17,7 +17,8 @@ A scenario with a `context_window` refuses a request whose input is over it,
 so a job can be played that outgrows its window.
 
 A turn may hold thinking blocks. The fake signs them, and refuses one that is
-sent back after a change to what came before it (`fake_provider.thinking`).
+sent back after a change to what came before it. `fake_provider.thinking` says
+where that differs from the API.
 
 A turn may report prompt-cache tokens. They come out of the request's input
 estimate, so a request whose turn has more than that is refused.

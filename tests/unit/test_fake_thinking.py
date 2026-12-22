@@ -241,6 +241,15 @@ def test_an_answer_cut_at_max_tokens_holds_no_thinking() -> None:
     assert [block["type"] for block in cut["content"]] == ["text"]
 
 
+def test_a_signature_counts_toward_the_answers_tokens() -> None:
+    fake, messages = client(), [{"role": "user", "content": "Build it."}]
+    whole = post(fake, body(messages)).json()
+    tokens = whole["usage"]["output_tokens"]
+    assert tokens == estimate_tokens(whole["content"])
+    assert post(fake, body(messages, max_tokens=tokens)).json() == whole
+    assert post(fake, body(messages, max_tokens=tokens - 1)).json()["stop_reason"] == "max_tokens"
+
+
 # The check
 
 
@@ -280,6 +289,10 @@ def with_an_answer_in_two_messages(messages: Any) -> None:
     ]
 
 
+def with_text_in_a_block(messages: Any) -> None:
+    messages[3]["content"][2]["thinking"] = "Two follows one."
+
+
 def with_a_message_at_the_end(messages: Any) -> None:
     messages.append({"role": "system", "content": "It is midnight."})
 
@@ -291,6 +304,7 @@ def with_a_message_at_the_end(messages: Any) -> None:
         with_marks,
         with_other_key_order,
         with_an_answer_in_two_messages,
+        with_text_in_a_block,
         with_a_message_at_the_end,
     ],
 )
@@ -500,6 +514,36 @@ def test_a_stale_fault_counts_the_requests_that_hold_thinking() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    "change", [first_prompt, middle_block, made_up_signature, cut_signature, no_signature]
+)
+def test_a_request_that_is_refused_anyway_leaves_the_fault(change: Callable[[Any], None]) -> None:
+    fake = client()
+    messages = conversation(fake)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    changed = copy(messages)
+    change(changed)
+    refused_at(post(fake, body(changed)))
+    # Taken by the next one, whose blocks would pass.
+    refused_at(post(fake, body(messages)))
+    log = fake.get("/_fake/requests").json()
+    assert [entry.get("fault") for entry in log[-2:]] == [None, "stale_thinking"]
+
+
+def test_a_request_with_a_stale_block_leaves_the_next_fault() -> None:
+    fake = client()
+    messages = conversation(fake, turns=1)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 2, "kind": "stale_thinking"})
+    refused_at(post(fake, body(messages)))
+    refused_at(post(fake, body(messages)))
+    # New thinking, since the stale block is left out.
+    later = turn(fake, without_thinking(messages, PLACES[:1]))
+    refused_at(post(fake, body(later)))
+    log = fake.get("/_fake/requests").json()
+    faults = [entry.get("fault") for entry in log[-4:]]
+    assert faults == ["stale_thinking", None, None, "stale_thinking"]
+
+
 def test_a_stale_block_after_a_good_one_is_refused() -> None:
     fake = client()
     messages = conversation(fake, turns=2)
@@ -519,6 +563,17 @@ def test_a_stale_fault_refuses_the_blocks_of_one_session_alone() -> None:
     # The other session is handed the block anew. That lifts nothing for the first.
     assert post(fake, body(messages[:1]), "two").status_code == 200
     assert refused_at(post(fake, body(messages), "one")) == (1, 0)
+
+
+def test_a_stale_fault_refuses_the_blocks_for_one_model_alone() -> None:
+    fake = TestClient(create_app({MODEL: TURNS, "thinks-too": TURNS}), base_url=LOCAL)
+    messages = conversation(fake, turns=1)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    assert refused_at(post(fake, body(messages))) == (1, 0)
+    assert post(fake, body(messages, model="thinks-too")).status_code == 200
+    # The other model hands the same block out. That lifts nothing for the first.
+    assert post(fake, body(messages[:1], model="thinks-too")).status_code == 200
+    assert refused_at(post(fake, body(messages))) == (1, 0)
 
 
 def test_a_stale_block_is_good_again_once_handed_out_anew_or_the_faults_are_cleared() -> None:

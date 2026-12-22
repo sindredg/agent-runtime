@@ -5,6 +5,8 @@ the content of the earlier messages, and apart from these the thinking block bef
 A block sent back after a change there is refused, as the API's page on prefix checks says:
 https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 The same request gets the same signature, so the fake's answers stay repeatable.
+The text inside a block never counts: the fake sends none, and the API ignores text that is
+added to an empty block.
 
 Where the fake is more lenient than the API:
 - `cache_control` is left out at every depth, even as a key of a tool's input.
@@ -41,6 +43,8 @@ BOUND_TEXT = (
 # A signature is two hashes of this length: the content before the block, then the
 # signature of the thinking block before it.
 HASH = 32
+# What a block holds until it is signed: as long as a signature, so an estimate counts it.
+UNSIGNED = "0" * (2 * HASH)
 
 
 def _compared(value: Any) -> bytes:
@@ -89,11 +93,14 @@ def sign(body: dict[str, Any], content: list[dict[str, Any]]) -> set[str]:
     return signed
 
 
-def signatures(body: Any) -> set[str]:
-    """The signatures of the thinking blocks a request holds. None if the request is not valid."""
+def signatures(body: Any, stale: set[str]) -> set[str]:
+    """The signatures of the thinking blocks a request holds. None for a request that is
+    refused anyway: it is not valid, or one of its blocks is stale or fails the check."""
     try:
         check_request(body)
     except RequestError:
+        return set()
+    if refused_block(body, stale) is not None:
         return set()
     return {sent for _, sent, _ in _thinking(body)}
 

@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from fake_provider.scenario import Scenario, TextBlock, ThinkingBlock
+from fake_provider.thinking import UNSIGNED
 
 # Characters per streamed delta. Small, so even a short text arrives in several pieces.
 CHUNK_SIZE = 16
@@ -49,7 +50,7 @@ def build_message(
             content.append({"type": "text", "text": block.text})
         elif isinstance(block, ThinkingBlock):
             # Signed later, with the request it answers (`fake_provider.thinking`).
-            content.append({"type": "thinking", "thinking": "", "signature": ""})
+            content.append({"type": "thinking", "thinking": "", "signature": UNSIGNED})
         else:
             content.append(
                 {

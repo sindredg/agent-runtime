@@ -1401,6 +1401,8 @@ BOUND = "The block is bound to a different conversation. acct_private changed `s
         "messages.1.content.0: `thinking` or `redacted_thinking` blocks in the latest assistant"
         " message cannot be modified. These blocks must remain as they were in the original"
         " response.",
+        # Looked for anywhere in the message: the words around it can change.
+        f"messages.1: a block was refused ({BOUND})",
     ],
     ids=[
         "both",
@@ -1411,6 +1413,7 @@ BOUND = "The block is bound to a different conversation. acct_private changed `s
         "no-signature",
         "redacted",
         "modified",
+        "in-other-words",
     ],
 )
 def test_a_refused_thinking_block_is_named_by_the_proxys_own_text(sent: str) -> None:

@@ -87,8 +87,7 @@ reserved = bound + max_tokens of each call in flight
   sum over its `usage.iterations` when that is larger.
 - `max_tokens` is lowered to what fits, above a `thinking.budget_tokens`. A call that fits only once
   a call in flight settles waits for it. With nothing in flight it is refused.
-- Unanswered: a `model_request` with no `model_response` naming it, counted
-  at its bound and `max_tokens`. The agent may send that call again itself.
+- Unanswered: a `model_request` with no `model_response` naming it, counted at its bound and `max_tokens`. The agent may send that call again.
 - Unrecorded: a call of this claim that was sent and whose `model_response` was not written.
 
 A budget refusal ends the claim: every later call is refused, the container goes,
@@ -111,9 +110,11 @@ The 100th counted refusal fails the job. Model and [tool](runtime-tools.md#refus
 then one suppression notice. `model call refused` gives job, status and error type.
 A budget refusal and up to five retries also get budget diagnostics. Later unread retries go unlogged.
 
-The texts are fixed but for a quoted unknown body key ([ADR 0058](../adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
-None names `max_tokens` or the context length: the CLI would retry with new values. Two of upstream's reach it: one starting
-`prompt is too long` (400, 413), a refused thinking block (400) as `capability_rejected: thinking_signature` ([ADR 0065](../adr/0065-name-a-refused-thinking-block-to-the-coding-agent.md)).
+The texts are fixed but for an unknown body key, quoted if printable and at most 256 characters ([ADR 0058](../adr/0058-name-the-model-proxys-refusals-among-the-runtimes-text-in-a-conversation.md)).
+None names `max_tokens` or the context length: the CLI would retry such a call with changed values.
+
+The CLI acts on two refusals of upstream's. A 400 or 413 whose text starts `prompt is too long` keeps that text. A 400 for a
+refused thinking block says `capability_rejected: thinking_signature` ([ADR 0065](../adr/0065-name-a-refused-thinking-block-to-the-coding-agent.md)).
 
 ## The steps
 
@@ -126,8 +127,7 @@ None names `max_tokens` or the context length: the CLI would retry with new valu
 - A status other than 200, or a call that never reached the provider, is recorded with `error_type` and 0 tokens.
 - Any other call that ends before a status, a 200 not an event stream, or unknown usage (no final output count) counts the reservation, `cut: true`.
 - Content that cannot be stored at its depth in the step is replaced by `content_dropped: true`. Its usage still counts.
-- An answer over 64 MiB, or a write that fails, releases nothing: the stream
-  ends with an `error` event, and the reservation counts as unrecorded.
+- An answer over 64 MiB, or a write that fails, releases nothing: the stream ends with an `error` event, and the reservation counts as unrecorded.
 
 ## The claim's end
 
