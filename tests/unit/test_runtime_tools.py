@@ -41,7 +41,7 @@ from runtime.tools.sandboxed import SandboxTool
 from runtime.tools.trackers import FakeTracker
 from runtime.worker import model_proxy, runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
+from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable, race
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     DEADLINE_TEXT,
@@ -1592,27 +1592,6 @@ def test_a_header_outside_printable_ascii_gets_400_counted_and_nothing_is_read(
     assert (claim.writer.steps, fake.runs, claim.state.refusals) == ([], [], 1)
 
 
-def test_a_stop_during_the_wait_ends_the_call_before_the_check(clock: Clock) -> None:
-    fake = Fake()
-
-    async def scenario() -> tuple[Claim, Answered | None]:
-        # Recorded with a bound of an hour: only the stop can end the wait.
-        claim = a_claim(clock, fake.tool(), steps=earlier(intent(bound=3600), age=0))
-        asking = asyncio.ensure_future(ask(claim, INPUT))
-        await until(lambda: len(clock.asked) == 1)
-        claim.running.stop.set()
-        await asyncio.wait({asking}, timeout=5)
-        if not asking.done():
-            asking.cancel()
-            return claim, None
-        return claim, asking.result()
-
-    claim, answered = in_loop(scenario)
-    assert answered is not None, "the call still waits after the stop"
-    assert answered.status == 503
-    assert (fake.checks, fake.runs, claim.writer.steps, claim.state.refusals) == ([], [], [], 0)
-
-
 def test_a_call_cut_during_its_intent_write_still_writes_the_step(clock: Clock) -> None:
     """Its time at the claim's end is over: no tool follows, and the next claim asks the check."""
     fake = Fake(check_answer=ToolResult("noted, found"))
@@ -1703,6 +1682,8 @@ def end(claim: Claim, how: str) -> None:
 
 
 CUTS = [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("closed", 503)]
+# The ends that show in the step that brings them: `end` starts a task for "closed".
+AT_ONCE = [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("budget", 503)]
 
 
 @pytest.mark.parametrize(("how", "status"), CUTS)
@@ -1779,6 +1760,30 @@ def test_an_input_that_arrives_as_the_claim_ends_is_not_checked(
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
+@pytest.mark.parametrize(("how", "status"), CUTS)
+def test_a_claim_that_ends_cuts_a_repeats_wait_for_the_end_of_the_first_call(
+    how: str, status: int, clock: Clock
+) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        # Recorded with a bound of an hour: only the claim's end can end the wait.
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent(bound=3600), age=0))
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: len(clock.asked) == 1)
+        end(claim, how)
+        answered = await asyncio.wait_for(asking, 5)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (status, 0)
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+    # The refusal is the call's answer, and no error of the claim.
+    assert (claim.state.failure() is None) == (how != "failed")
+
+
 def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1808,10 +1813,7 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
 
 
-@pytest.mark.parametrize(
-    ("how", "status"),
-    [("lost", 401), ("deadline", 400), ("stop", 503), ("failed", 503), ("budget", 503)],
-)
+@pytest.mark.parametrize(("how", "status"), AT_ONCE)
 def test_a_clock_answer_that_comes_as_the_claim_ends_starts_no_check(
     how: str, status: int, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1835,6 +1837,31 @@ def test_a_clock_answer_that_comes_as_the_claim_ends_starts_no_check(
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
     # The refusal is the call's answer, and no error of the claim.
     assert (claim.state.failure() is None) == (how != "failed")
+
+
+@pytest.mark.parametrize(("how", "status"), AT_ONCE)
+def test_a_claim_that_ends_as_the_check_is_handed_to_its_thread_asks_no_check(
+    how: str, status: int, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The end comes after the clock's answer and before the step that starts the thread."""
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+
+        async def handed(work: Awaitable[Any], **watched: Any) -> tuple[bool, Any]:
+            # Before the first step of any task made after this.
+            asyncio.get_running_loop().call_soon(end, claim, how)
+            return await race(work, **watched)
+
+        monkeypatch.setattr(runtime_tools, "race", handed)
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, fake.checks) == (status, [])
+    assert (fake.runs, claim.writer.steps) == ([], [])
 
 
 @pytest.mark.parametrize(

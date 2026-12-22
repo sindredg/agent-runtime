@@ -68,7 +68,7 @@ from runtime.worker.model_proxy import (
     _walk,
     _while_held,
 )
-from runtime.worker.recovery import Ask, Recovered, decide
+from runtime.worker.recovery import Ask, Decision, Recovered, decide
 from runtime.worker.tool_calls import bound, usable, wait_out
 
 log = logging.getLogger("runtime.worker")
@@ -469,24 +469,26 @@ class RuntimeTools:
         async def time_now() -> datetime:
             return await stored(database_now(running.writer.engine), write=False)
 
-        if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
-            raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
-        running.lease.check()
+        # At any end of the claim this raises its refusal, a stop included.
+        await _while_held(
+            state, wait_out(left_now, running.stop, running.lease, running.halt, running.job.id)
+        )
         # The check asks about the latest run: the time of its intent, and the
         # database's time now, to check another system's clock by.
         before = time.monotonic()
         now = await _while_held(state, time_now())
-        # A claim ending for its budget is held above, but asks no check.
-        claim.admit()
         checked = dataclasses.replace(
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )
+
+        async def asked() -> Decision:
+            # The claim is asked in the step that starts the thread, also one that ends
+            # for its budget alone, which the waits above go on for.
+            claim.admit()
+            return await asyncio.to_thread(decide, tool, checked, approved=False)
+
         # The check runs on in its thread after a halt; it only asks.
-        _, found = await race(
-            asyncio.to_thread(decide, tool, checked, approved=False),
-            lease=running.lease,
-            halt=running.halt,
-        )
+        _, found = await race(asked(), lease=running.lease, halt=running.halt)
         assert found is not None  # noqa: S101 - race returns the result when it completed
         extra: dict[str, Any] = {
             "job_id": running.job.id,
