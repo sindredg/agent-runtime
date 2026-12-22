@@ -473,17 +473,41 @@ def test_a_watch_that_never_ends_is_cut_before_the_time_of_the_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     run, submit = ready_run(monkeypatch)
+    ended = []
 
     async def hang(_: bytes) -> None:
-        await asyncio.sleep(30)
+        try:
+            await asyncio.sleep(30)
+        except asyncio.CancelledError:
+            ended.append("cancelled")
+            raise
 
     submit.side_effect = hang
     monkeypatch.setitem(settings.WAIT_SECONDS, "fake", 0.1)
-    monkeypatch.setattr(settings, "READ_SECONDS", 0.1)
+    monkeypatch.setattr(settings, "READ_SECONDS", 1)
     begun = time.monotonic()
     with pytest.raises(TimeoutError):
         test_delivery.run_job(run)
-    assert 0.2 <= time.monotonic() - begun < 10
+    assert 1.1 <= time.monotonic() - begun < 10
+    # A watch that went on would change the record beside the last reads.
+    assert ended == ["cancelled"]
+
+
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_what_the_watch_leaves_behind_gets_one_read_more(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.provider = provider
+    limits = []
+
+    def whole(seconds: float, call: Any, *args: Any) -> Any:
+        limits.append(seconds)
+        return call(*args)
+
+    monkeypatch.setattr(test_delivery, "whole", whole)
+    test_delivery.run_job(run)
+    assert limits == [settings.WAIT_SECONDS[provider] + 2 * settings.READ_SECONDS]
 
 
 def test_a_thread_that_hangs_after_the_watch_does_not_hold_up_the_evidence(
@@ -660,6 +684,7 @@ def claimed(epoch: int, worker: str, job_id: str = str(JOB)) -> dict[str, Any]:
         ([claimed(2, "one", str(OTHER)), claimed(1, "one")], ""),
         ([{**claimed(2, "two"), "message": "step"}], ""),
         ([claimed(1, "one"), claimed(2, "one")], "one"),
+        ([claimed(1, "two"), claimed(2, "two")], "two"),  # What a look saw stays.
     ],
 )
 def test_an_owner_that_no_look_saw_comes_from_its_workers_log(
@@ -678,6 +703,21 @@ def test_an_owner_that_no_look_saw_comes_from_its_workers_log(
     same = "Two different owners did not start and resume one session."
     assert (same in verdicts.takeover(run.record)) is (owner != "two")
     assert not run.record["errors"]
+
+
+@pytest.mark.parametrize("failures", [2, 3])
+def test_a_workers_hostname_is_read_up_to_three_times(
+    failures: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record, run.steps = good(), steps()
+    run.record["starts"][1]["owner"] = ""
+    run.logs = [claimed(2, "two")]
+    failed = [subprocess.TimeoutExpired("docker", 60)] * failures
+    monkeypatch.setattr(run.workers, "hostname", Mock(side_effect=[*failed, "two"]))
+    with pytest.raises(subprocess.TimeoutExpired) if failures == settings.TRIES else nullcontext():
+        run.name_owners()
+    assert run.record["starts"][1]["owner"] == ("" if failures == settings.TRIES else "two")
 
 
 def test_output_omits_written_text_even_if_sealing_fails(

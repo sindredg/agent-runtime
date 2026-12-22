@@ -3,10 +3,11 @@
 import asyncio
 import math
 import subprocess
+import sys
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
-from threading import Event
+from threading import Event, current_thread
 from typing import Any
 from unittest.mock import Mock
 
@@ -61,11 +62,43 @@ def test_a_call_that_does_not_end_is_left_behind() -> None:
     assert whole(30, max, 1, 2) == 2
     with pytest.raises(ZeroDivisionError):
         whole(30, divmod, 1, 0)
+    with pytest.raises(SystemExit):  # Every end counts, or the caller waits for the limit.
+        whole(30, sys.exit, 1)
+
+
+def test_a_call_that_was_left_behind_does_not_keep_the_process() -> None:
+    assert whole(30, lambda: current_thread().daemon)
 
 
 def test_a_call_with_an_end_keeps_the_shared_limit() -> None:
     with within(5):
         assert 0 < whole(30, at_most, 90) <= 5
+
+
+def test_the_fakes_log_ends_with_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(httpx2, "get", lambda *_, **__: Event().wait(30))
+    begun = time.monotonic()
+    with within(0.2), pytest.raises(TimeoutError):
+        workers().requests()
+    assert time.monotonic() - begun < 10
+
+
+def test_each_page_of_gitea_gets_what_is_left_by_then(monkeypatch: pytest.MonkeyPatch) -> None:
+    ends, reads = [], []
+
+    def respond(request: httpx2.Request) -> httpx2.Response:
+        reads.append(request.extensions["timeout"]["read"])
+        return httpx2.Response(200, json=[{}], headers={"X-Total-Count": "2"})
+
+    def ended(seconds: float, call: Any, *args: Any, **kwargs: Any) -> Any:
+        ends.append(seconds)
+        return call(*args, **kwargs)
+
+    monkeypatch.setattr(forge, "at_most", Mock(side_effect=[9, 4]))
+    monkeypatch.setattr(forge, "whole", ended)
+    with httpx2.Client(base_url="http://gitea", transport=httpx2.MockTransport(respond)) as api:
+        assert forge._listed(api, "/tags") == [{}, {}]
+    assert ends == reads == [9, 4]
 
 
 def test_a_page_that_arrives_byte_by_byte_ends_with_the_limit() -> None:

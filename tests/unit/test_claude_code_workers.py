@@ -473,6 +473,21 @@ def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) ->
     ]
 
 
+def test_a_worker_is_found_by_the_hostname_in_its_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    hostnames = {"worker-1": "aa-1", "worker-2": "bb"}
+
+    def docker_cli(*args: str) -> str:
+        assert args[:-1] == ("inspect", "--format", "{{.Config.Hostname}}")
+        return hostnames[args[-1]] + "\n"
+
+    monkeypatch.setattr(claude_code_workers, "docker_cli", docker_cli)
+    monkeypatch.setattr(Workers, "names", lambda _: list(hostnames))
+    assert {name: a_worker().hostname(name) for name in hostnames} == hostnames
+    assert a_worker().holding("aa-1-7") == "worker-1"
+    with pytest.raises(AssertionError, match="no running worker"):
+        a_worker().holding("aa-7")
+
+
 def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.MonkeyPatch) -> None:
     listed: list[tuple[str, ...]] = []
 
