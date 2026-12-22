@@ -2,13 +2,9 @@
 
 Status: accepted, 2026-11-13
 
-```mermaid
-flowchart LR
-    W[worker] --> I[Provider interface] --> S[official SDK,<br/>retries off]
-    S -->|base URL| F[fake provider:<br/>scenario files,<br/>a log of every request]
-    S -.->|base URL| A[Claude API]
-    T[tests] -->|read what was really sent| F
-```
+![The worker calls the model through a Provider interface and the official SDK, with the SDK's retries off. The base URL points it at the fake provider or at the Claude API. Tests read from the fake what was really sent.](../diagrams/provider-base-url.svg)
+
+[Full-size diagram](../diagrams/provider-base-url.svg)
 
 ## Context
 

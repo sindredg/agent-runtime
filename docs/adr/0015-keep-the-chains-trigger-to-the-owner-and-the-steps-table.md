@@ -2,16 +2,9 @@
 
 Status: accepted, 2026-11-17. Built in migration 0007.
 
-```mermaid
-flowchart LR
-    A[runtime_app] -->|INSERT into steps| T{steps_chain<br/>runs as the owner}
-    A -.->|CREATE TRIGGER on its own<br/>temp table: no EXECUTE| X[refused]
-    A -.->|UPDATE jobs.id| X
-    T -->|not public.steps| X
-    T -->|job does not exist yet| X
-    T -->|seq above the head is taken| X
-    T -->|otherwise| H[hash, new head]
-```
+![An insert by runtime_app runs steps_chain as the owner. It refuses a wrong table, a missing job, a step that does not follow the head and a taken seq above the head. Otherwise it writes the hash and the new head. runtime_app may not update jobs.id or hang the trigger on another table.](../diagrams/chain-trigger-checks.svg)
+
+[Full-size diagram](../diagrams/chain-trigger-checks.svg)
 
 ## Context
 

@@ -2,17 +2,9 @@
 
 Status: accepted, 2026-11-14
 
-```mermaid
-flowchart LR
-    subgraph NS[one network namespace per call]
-        G[guard container:<br/>NET_ADMIN, sets the firewall]
-        T[tool container:<br/>no capabilities, joins the namespace]
-    end
-    T --> R{the guard's rules}
-    R -->|the job's targets| OK[reached]
-    R -->|the deny list| X[dropped and counted]
-    R -->|everything else| X2[dropped and counted]
-```
+![In a job with a scope, a guard container sets the firewall in a sandboxed call's network namespace, and the tool container joins it with no capabilities. The deny list is dropped and counted first, and no scope can open it. Then the job's targets are reached. Everything else is dropped and counted.](../diagrams/guarded-namespace.svg)
+
+[Full-size diagram](../diagrams/guarded-namespace.svg)
 
 ## Context
 

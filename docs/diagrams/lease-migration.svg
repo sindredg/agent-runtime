@@ -1,0 +1,92 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="620" viewBox="0 0 960 620" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · A running job without a lease</title><desc id="desc">The migration finds jobs that are running and have no lease. One UPDATE gives them a lease that is over, with an owner that names the migration. Then ADD CONSTRAINT adds jobs_running_has_lease. From then on a write that would leave a row running without a lease is refused, and the row stays as it was. Every other write passes this constraint. The next claim decides about the repaired row: cancelled if a cancel was requested, failed if the job is past its deadline or was taken over too often, and otherwise taken over, as after a stopped worker.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="620" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="620" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="592" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 606L19 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 601L14 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 606L485 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 601L480 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 606L951 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 601L946 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–75   /   A RUNNING JOB WITHOUT A LEASE</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="220" width="436" height="322" fill="rgba(25,63,89,.30)" stroke="#416178" stroke-width="1.2" rx="0" />
+<rect x="490" y="220" width="436" height="322" fill="rgba(25,63,89,.30)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M35 556L925 556" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="36" y="92" width="324" height="70" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M360 127L600 127" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="600" y="92" width="324" height="70" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M660 162L660 180L650 190L262 190L252 200L252 220" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M790 162L790 220" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M226 299L288 299" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="288" y="262" width="166" height="74" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M226 387L288 387" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="288" y="350" width="166" height="74" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M226 475L288 475" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="288" y="438" width="166" height="74" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path d="M676 354L738 354" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="738" y="306" width="172" height="96" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M676 468L738 468" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="738" y="420" width="172" height="96" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<path transform="translate(600 127) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="360" cy="127" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(252 220) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="660" cy="162" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(790 220) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="790" cy="162" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(288 299) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(288 387) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(288 475) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(738 354) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(738 468) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="65" cy="127" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(65 127) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="629" cy="127" r="12" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(629 127) scale(0.923)">
+<path d="M0 -6V0L4.4 3" fill="none" stroke="#94c7e2" stroke-width="2.1" />
+</g>
+<text x="88" y="122.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >running, no lease</text>
+<text x="88" y="145.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >found by the migration</text>
+<rect x="427.8" y="103" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="480" y="118" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >one UPDATE</text>
+<text x="652" y="122.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >running, lease over</text>
+<text x="652" y="145.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >owner names the migration</text>
+<text x="48" y="243" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >the next claim finds</text>
+<text x="504" y="243" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >ADD CONSTRAINT jobs_running_has_lease</text>
+<text x="54" y="304" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >a cancel request</text>
+<text x="304" y="305.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >cancelled</text>
+<text x="54" y="381" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >a passed deadline, or</text>
+<text x="54" y="403" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >too many takeovers</text>
+<text x="304" y="393.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >failed</text>
+<text x="54" y="480" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >neither</text>
+<text x="304" y="460.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >taken over</text>
+<text x="304" y="483.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >as after a</text>
+<text x="304" y="503.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >stopped worker</text>
+<text x="508" y="284" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Every write from then on</text>
+<text x="508" y="348" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >leaves a row running</text>
+<text x="508" y="370" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >without a lease</text>
+<text x="754" y="339.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="754" y="362.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the row stays</text>
+<text x="754" y="382.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >as it was</text>
+<text x="508" y="473" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >does not</text>
+<text x="754" y="463.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Passes</text>
+<text x="754" y="486.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >this constraint</text>
+<text x="38" y="588" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MIGRATION</text>
+<text x="920" y="588" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >It ends no job itself. The next claim decides, on its tested path.</text>
+</svg>
