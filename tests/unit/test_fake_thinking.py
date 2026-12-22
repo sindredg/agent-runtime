@@ -30,6 +30,7 @@ TOOLS = [
     {"name": "Bash", "description": "Run a command.", "input_schema": {"type": "object"}},
     {"name": "Read", "description": "Read a file.", "input_schema": {"type": "object"}},
 ]
+TOOL_HINT = [{"type": "text", "text": "Use Bash."}]
 type Body = dict[str, Any]
 
 
@@ -448,6 +449,25 @@ def test_a_request_refused_for_a_thinking_block_keeps_its_input_estimate() -> No
     assert fake.get("/_fake/requests").json()[-1]["input_estimate"] == size
 
 
+def attributed(mark: str, *others: Body) -> list[Body]:
+    """The CLI's first `system` block, with a mark made from the conversation, then others."""
+    text = f"x-anthropic-billing-header: cc_version=2.1.354.{mark}; cc_entrypoint=sdk-cli;"
+    return [{"type": "text", "text": text}, *others]
+
+
+def test_the_clis_attribution_never_counts_where_it_comes_first() -> None:
+    fake = client()
+    start = {"system": attributed("086", *SYSTEM)}
+    first = [{"role": "user", "content": "Build it."}]
+    answer = post(fake, body(first, **start)).json()
+    messages = [*first, {"role": "assistant", "content": answer["content"]}, results(answer)]
+    for system in (start["system"], attributed("1f4", *SYSTEM), SYSTEM):
+        assert post(fake, body(messages, system=system)).status_code == 200
+    # Behind another block it is text of the prompt, and so is what stands after it.
+    for system in ([*SYSTEM, *attributed("086")], attributed("086"), attributed("086", *TOOL_HINT)):
+        assert refused_at(post(fake, body(messages, system=system))) == (1, 0)
+
+
 def test_the_role_of_an_earlier_message_counts() -> None:
     fake = client()
     start = [{"role": "user", "content": "Build it."}, {"role": "user", "content": "Be quick."}]
@@ -489,7 +509,7 @@ def test_a_stale_fault_refuses_the_blocks_of_one_request_for_good_and_no_later_o
         (200, None),
         (400, None),
     ]
-    assert log[1]["error"] == "invalid_request_error"
+    assert log[1]["error"] == log[2]["error"] == f"messages.1.content.0: {REFUSED}"
 
 
 def test_a_stale_fault_counts_the_requests_that_hold_thinking() -> None:
@@ -525,6 +545,40 @@ def test_a_request_that_is_refused_anyway_leaves_the_fault(change: Callable[[Any
     change(changed)
     refused_at(post(fake, body(changed)))
     # Taken by the next one, whose blocks would pass.
+    refused_at(post(fake, body(messages)))
+    log = fake.get("/_fake/requests").json()
+    assert [entry.get("fault") for entry in log[-2:]] == [None, "stale_thinking"]
+
+
+def without_its_version(headers: dict[str, str]) -> dict[str, str]:
+    return {name: value for name, value in headers.items() if name != "anthropic-version"}
+
+
+def without_its_key(headers: dict[str, str]) -> dict[str, str]:
+    return {name: value for name, value in headers.items() if name != "x-api-key"}
+
+
+@pytest.mark.parametrize(("change", "status"), [(without_its_version, 400), (without_its_key, 401)])
+def test_a_request_refused_for_its_headers_leaves_the_fault_and_its_blocks(
+    change: Callable[[dict[str, str]], dict[str, str]], status: int
+) -> None:
+    fake = client()
+    messages = conversation(fake)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    refused = fake.post("/v1/messages", json=body(messages), headers=change(HEADERS))
+    assert (refused.status_code, "signature" in refused.text) == (status, False)
+    refused_at(post(fake, body(messages)))
+    log = fake.get("/_fake/requests").json()
+    assert [entry.get("fault") for entry in log[-2:]] == [None, "stale_thinking"]
+
+
+def test_a_request_in_a_busy_window_leaves_the_fault() -> None:
+    fake = client()
+    messages = conversation(fake)
+    fake.put("/_fake/fault", json={"model": MODEL, "count": 1, "kind": "stale_thinking"})
+    fake.put("/_fake/busy", json={"seconds": 60, "status": 529})
+    assert post(fake, body(messages)).status_code == 529
+    fake.delete("/_fake/busy")
     refused_at(post(fake, body(messages)))
     log = fake.get("/_fake/requests").json()
     assert [entry.get("fault") for entry in log[-2:]] == [None, "stale_thinking"]

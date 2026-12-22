@@ -1353,6 +1353,8 @@ def test_the_request_failpoint_fires_after_the_request_step_and_before_upstream(
 TOO_LONG = "prompt is too long: 210000 tokens > 200000 maximum"
 # Not at the start of the text: what stands before it may name the account.
 LATER = f"acct_private: {TOO_LONG}"
+# This text wins over that of a refused thinking block.
+BOTH = f"{TOO_LONG}. The block is bound to a different conversation."
 CREDIT = "Your credit balance is too low to access the Anthropic API."
 
 
@@ -1362,6 +1364,7 @@ CREDIT = "Your credit balance is too low to access the Anthropic API."
         (400, "invalid_request_error", TOO_LONG, TOO_LONG),
         (400, "invalid_request_error", "Prompt Is Too Long", "Prompt Is Too Long"),
         (413, "request_too_large", TOO_LONG, TOO_LONG),
+        (400, "invalid_request_error", BOTH, BOTH),
         (400, "invalid_request_error", CREDIT, "the provider refused the call (status 400)"),
         (400, "invalid_request_error", LATER, "the provider refused the call (status 400)"),
         (413, "request_too_large", "too big", "the provider refused the call (status 413)"),

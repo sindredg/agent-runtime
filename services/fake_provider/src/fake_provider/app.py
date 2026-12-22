@@ -171,26 +171,42 @@ def create_app(
     pending_faults: dict[str, tuple[Fault, int]] = {}
     # The signatures of the thinking blocks a `stale_thinking` fault refused, each with its
     # request's session and model: jobs with the same words hold blocks with the same
-    # signature. Requests that name no session count as one. Kept until the fake hands such
-    # a block out again there, or the faults are cleared.
+    # signature. Requests that name no session count as one. Kept until the fake signs such
+    # a block for another answer there, or the faults are cleared.
     stale: set[tuple[str | None, str, str]] = set()
 
     def stale_in(session: str | None, model: str) -> set[str]:
         return {signature for s, m, signature in stale if (s, m) == (session, model)}
 
-    def next_fault(body: Any, session: str | None) -> Fault | None:
-        """The fault this request gets, counted off. None for a request without one."""
-        model = body.get("model") if isinstance(body, dict) else None
+    def next_fault(model: Any, stale_thinking: bool = False) -> Fault | None:
+        """The fault this request gets, counted off. None for a request without one.
+
+        A `stale_thinking` fault is not taken here in place of an answer, but by the check
+        on thinking blocks, which asks for it alone."""
         if not isinstance(model, str) or model not in pending_faults:
             return None
         fault, left = pending_faults[model]
-        if fault.kind == "stale_thinking" and not signatures(body, stale_in(session, model)):
+        if (fault.kind == "stale_thinking") != stale_thinking:
             return None
         if left > 1:
             pending_faults[model] = (fault, left - 1)
         else:
             del pending_faults[model]
         return fault
+
+    def refused_thinking(body: dict[str, Any], entry: dict[str, Any]) -> str | None:
+        """The text of the 400 for the request's thinking blocks, or None.
+
+        A request that holds such blocks and passes the check takes a `stale_thinking`
+        fault: its blocks are stale from then on."""
+        session, model = entry["session_id"], body["model"]
+        text = refused_block(body, stale_in(session, model))
+        held = signatures(body)
+        if text is None and held and (fault := next_fault(model, stale_thinking=True)) is not None:
+            entry["fault"] = fault.kind
+            stale.update((session, model, signature) for signature in held)
+            text = refused_block(body, held)
+        return text
 
     def busy_now(body: Any) -> Busy | None:
         """The busy window this request falls into, or None."""
@@ -227,16 +243,10 @@ def create_app(
         if fault.kind == "hold":
             assert fault.seconds is not None  # noqa: S101 - the validator requires it
             await asyncio.sleep(fault.seconds)
-        text = "the fake provider's fault"
-        if fault.kind == "stale_thinking":
-            session, model = entry["session_id"], body["model"]
-            found = signatures(body, stale_in(session, model))
-            stale.update((session, model, signature) for signature in found)
-            text = refused_block(body, found) or text
-        if fault.kind in ("status", "hold", "spend_cap", "stale_thinking"):
+        if fault.kind in ("status", "hold", "spend_cap"):
             assert kind is not None  # noqa: S101 - these kinds all have an error type
             details = SPEND_CAP_DETAILS if fault.kind == "spend_cap" else None
-            refused = error(status, kind, text, request_id, details)
+            refused = error(status, kind, "the fake provider's fault", request_id, details)
             refused.headers.update(headers)
             if fault.retry_after is not None:
                 refused.headers["retry-after"] = str(fault.retry_after)
@@ -277,8 +287,7 @@ def create_app(
         # The same estimate the answer reports as `input_tokens`.
         estimate = estimate_tokens(prompt)
         entry["input_estimate"] = estimate
-        session = entry["session_id"]
-        if (text := refused_block(body, stale_in(session, name))) is not None:
+        if (text := refused_thinking(body, entry)) is not None:
             raise RequestError(400, "invalid_request_error", text)
         window = scenario.context_window
         if window is not None and estimate > window:
@@ -336,10 +345,10 @@ def create_app(
             input_tokens=estimate,
             max_tokens=body["max_tokens"],
         )
-        # A block handed out again is a new one, so the fault no longer covers it. That is
+        # A block signed again is a new one, so the fault no longer covers it. That is
         # decided here, also for an answer that its client does not wait for.
         signed = sign(body, message["content"])
-        stale.difference_update((session, name, signature) for signature in signed)
+        stale.difference_update((entry["session_id"], name, each) for each in signed)
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")
@@ -384,7 +393,7 @@ def create_app(
         }
         log.append(entry)
         # Before the busy window, so that a count of faults stays exact.
-        if (fault := next_fault(body, entry["session_id"])) is not None:
+        if (fault := next_fault(body.get("model") if isinstance(body, dict) else None)) is not None:
             return await answer_fault(fault, entry, body)
         if (window := busy_now(body)) is not None:
             kind = BUSY_ERRORS[window.status]

@@ -6,7 +6,9 @@ A block sent back after a change there is refused, as the API's page on prefix c
 https://platform.claude.com/docs/en/build-with-claude/preserved-thinking/prefix-checks
 The same request gets the same signature, so the fake's answers stay repeatable.
 The text inside a block never counts: the fake sends none, and the API ignores text that is
-added to an empty block.
+added to an empty block. A first `system` block that starts with the CLI's attribution never
+counts either: the API takes it out before it reads the prompt.
+https://code.claude.com/docs/en/llm-gateway-protocol#system-prompt-attribution-block
 
 Where the fake is more lenient than the API:
 - `cache_control` is left out at every depth, even as a key of a tool's input.
@@ -31,8 +33,6 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
-from fake_provider.requests import RequestError, check_request
-
 # The API's text for a request that names no beta header, after the block's place.
 BOUND_TEXT = (
     "Invalid `signature` in `thinking` block. The block is bound to a different conversation."
@@ -43,6 +43,8 @@ BOUND_TEXT = (
 # A signature is two hashes of this length: the content before the block, then the
 # signature of the thinking block before it.
 HASH = 32
+# How the CLI's attribution begins: its version and a mark made from the conversation.
+ATTRIBUTION = "x-anthropic-billing-header:"
 # What a block holds until it is signed: as long as a signature, so an estimate counts it.
 UNSIGNED = "0" * (2 * HASH)
 
@@ -63,12 +65,20 @@ def _blocks(content: Any) -> Any:
     return [{"type": "text", "text": content}] if isinstance(content, str) else content or []
 
 
+def _system(value: Any) -> Any:
+    """The blocks of `system`, without the CLI's attribution where it comes first."""
+    blocks = _blocks(value)
+    first = blocks[0].get("text") if blocks else None
+    attributed = isinstance(first, str) and first.startswith(ATTRIBUTION)
+    return blocks[1:] if attributed else blocks
+
+
 def _thinking(body: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
     """Each thinking block of a checked request: its place, its signature, and the one that fits."""
     tools = body.get("tools") or []
     if isinstance(tools, list):
         tools = [t for t in tools if not (isinstance(t, dict) and t.get("defer_loading"))]
-    before = hashlib.sha256(_compared([_blocks(body.get("system")), tools]))
+    before = hashlib.sha256(_compared([_system(body.get("system")), tools]))
     last = ""
     for i, message in enumerate(body["messages"]):
         for j, block in enumerate(_blocks(message.get("content"))):
@@ -93,15 +103,8 @@ def sign(body: dict[str, Any], content: list[dict[str, Any]]) -> set[str]:
     return signed
 
 
-def signatures(body: Any, stale: set[str]) -> set[str]:
-    """The signatures of the thinking blocks a request holds. None for a request that is
-    refused anyway: it is not valid, or one of its blocks is stale or fails the check."""
-    try:
-        check_request(body)
-    except RequestError:
-        return set()
-    if refused_block(body, stale) is not None:
-        return set()
+def signatures(body: dict[str, Any]) -> set[str]:
+    """The signatures of the thinking blocks a checked request holds."""
     return {sent for _, sent, _ in _thinking(body)}
 
 
