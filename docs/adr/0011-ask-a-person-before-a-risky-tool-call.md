@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-14
 
-![The worker writes approval_requested before any tool_intent and parks the job. If a person approves, the next worker runs the call. If a person denies, it stores an error result. With no answer, the job is failed at its deadline.](../diagrams/approval-sequence.svg)
+![For a call that needs approval, the worker writes approval_requested before any tool_intent and parks the job. If a person approves, the next worker runs the call. If a person denies, it stores an error result. With no answer, the job is failed at its deadline.](../diagrams/approval-sequence.svg)
 
 [Full-size diagram](../diagrams/approval-sequence.svg)
 

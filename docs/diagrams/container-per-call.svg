@@ -150,9 +150,13 @@
 <text x="484" y="111" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >one per call</text>
 <text x="574" y="254" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Call 1</text>
 <text x="574" y="422" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Call 2</text>
+<rect x="695.5" y="164" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="720" y="179" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >both</text>
 <text x="826" y="254" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Network</text>
 <text x="826" y="277" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >only if the job</text>
 <text x="826" y="297" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >has a scope</text>
+<rect x="695.5" y="332" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="720" y="347" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >both</text>
 <text x="826" y="422" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The job's directory</text>
 <text x="826" y="445" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >of the workspace</text>
 <text x="826" y="465" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >volume</text>

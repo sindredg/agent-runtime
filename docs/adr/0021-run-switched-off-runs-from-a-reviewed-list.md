@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-20. Extends [ADR 0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md).
 
-![A switched-off run starts only from main. It makes the listed edits, starts the stack with the fake provider and runs the listed tests. It is green if each test ended as the list says, and red if not.](../diagrams/switched-off-list.svg)
+![A switched-off run from the list is refused unless it is started from main. It makes the listed edits, starts the stack with the fake provider and runs the listed tests. It is green if each test ended as the list says, and red if not.](../diagrams/switched-off-list.svg)
 
 [Full-size diagram](../diagrams/switched-off-list.svg)
 

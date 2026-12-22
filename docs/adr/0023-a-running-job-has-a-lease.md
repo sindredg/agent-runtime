@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-21. Follows [ADR 0004](0004-fence-writes-with-the-lease-epoch-and-a-row-lock.md). Nothing is built yet.
 
-![The migration gives a running job without a lease one that is over. The next claim then cancels it, fails it or takes it over. After that a constraint refuses every write that would leave a row running without a lease.](../diagrams/lease-migration.svg)
+![The migration gives a running job without a lease one that is over, and adds a constraint. From then on every write that would leave a row running without a lease is refused. The next claim cancels the job, fails it or takes it over.](../diagrams/lease-migration.svg)
 
 [Full-size diagram](../diagrams/lease-migration.svg)
 

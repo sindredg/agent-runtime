@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-17. Not built.
 
-![An insert trigger hashes the chain’s head and the new row, and stores the hash in steps and the new head on the job row. UPDATE, DELETE and TRUNCATE are refused, the owner can disable a trigger, and runtime verify recomputes the chain.](../diagrams/chained-insert.svg)
+![An insert trigger hashes the chain’s head and the new row, and stores the hash in steps and the new head on the job row. UPDATE, DELETE and TRUNCATE on steps are refused, the owner can disable a trigger, and runtime verify recomputes the chain.](../diagrams/chained-insert.svg)
 
 [Full-size diagram](../diagrams/chained-insert.svg)
 

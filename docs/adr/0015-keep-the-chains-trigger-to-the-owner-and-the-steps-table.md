@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-17. Built in migration 0007.
 
-![An insert by runtime_app runs steps_chain as the owner, which refuses a wrong table, a missing job or a taken seq, and otherwise writes the hash and the new head. Updating jobs.id and hanging the trigger on another table are refused.](../diagrams/chain-trigger-checks.svg)
+![An insert by runtime_app runs steps_chain as the owner, which refuses a wrong table, a missing job or a taken seq above the head, and otherwise writes the hash and the new head. Updating jobs.id and hanging the trigger on another table are refused.](../diagrams/chain-trigger-checks.svg)
 
 [Full-size diagram](../diagrams/chain-trigger-checks.svg)
 

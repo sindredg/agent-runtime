@@ -3,7 +3,7 @@
 Status: accepted, 2026-11-21. Extends [ADR 0021](0021-run-switched-off-runs-from-a-reviewed-list.md)
 and replaces one line of it: a keyed switched-off run no longer uses a `must-fail/*` branch.
 
-![A switched-off run on the Claude API gets the key only when the environment admits the branch, a reviewer approves, and the run is from main with the entry’s provider and model. Its record then gives PASS, FINDING or INCONCLUSIVE.](../diagrams/paid-switched-off-run.svg)
+![A switched-off run on the Claude API gets the key only when the environment admits the branch, a reviewer approves, and the run is from main with the entry’s provider and model. The test's result and its record then give PASS, FINDING or INCONCLUSIVE.](../diagrams/paid-switched-off-run.svg)
 
 [Full-size diagram](../diagrams/paid-switched-off-run.svg)
 

@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-13
 
-![An interrupted call runs again if the tool is idempotent, its check answers not done, or a person approves. If the check answers done, its result is stored as recovered. If it is unknown, fails or is missing, a person is asked.](../diagrams/rerun-or-ask.svg)
+![An interrupted call runs again if the tool is idempotent. If it is not, its check decides: not done runs the call again, and done stores the check's result as recovered. If the check is unknown, fails or is missing, a person is asked, and an approval runs the call again.](../diagrams/rerun-or-ask.svg)
 
 [Full-size diagram](../diagrams/rerun-or-ask.svg)
 
