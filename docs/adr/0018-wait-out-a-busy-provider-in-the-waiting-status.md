@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-18.
 
-![A 429 or an overload moves the job from running to waiting, with not_before set to the database clock plus a delay. A claim after not_before makes it running again. A cancel or its deadline ends the waiting job.](../diagrams/waiting-status.svg)
+![A rate limit (429) or an overload moves the job from running to waiting, with not_before set to the database clock plus a delay. A claim after not_before makes it running again. A cancel or its deadline ends the waiting job.](../diagrams/waiting-status.svg)
 
 [Full-size diagram](../diagrams/waiting-status.svg)
 

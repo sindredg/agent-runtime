@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-14
 
-![A stop, a lost lease, a cancel and a passed deadline all give up a model call in flight through one halt signal. The job is then released, dropped, cancelled or failed, in that order.](../diagrams/halt-reasons.svg)
+![A stop, a lost lease, a cancel and a passed deadline all give up a model call in flight through one halt signal. A stop releases the job, a lost lease drops it, a cancel makes it cancelled, and the deadline fails it with an error step.](../diagrams/halt-reasons.svg)
 
 [Full-size diagram](../diagrams/halt-reasons.svg)
 

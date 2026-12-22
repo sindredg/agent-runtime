@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-21. Written after the fact: the choice dates from the first API.
 
-![A program on the host reaches the API on 127.0.0.1. A page of another site in a browser on the host is refused with 400 or 403. Another machine has no route, because the port is not published to it.](../diagrams/api-localhost.svg)
+![A program on the host reaches the API on 127.0.0.1. A page of another site in a browser on the host is refused: 400 for a Host that is not the API's, 403 for a change with a foreign Origin. Another machine has no route, because the port is not published to it.](../diagrams/api-localhost.svg)
 
 [Full-size diagram](../diagrams/api-localhost.svg)
 

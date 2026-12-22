@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-14
 
-![The worker reaches Docker through its socket. Each tool call gets a container of its own, labelled with the job id and the lease epoch. The containers share the job’s workspace directory and have no network unless the job has a scope.](../diagrams/container-per-call.svg)
+![The worker reaches Docker through its socket. Each sandboxed tool call gets a container of its own, labelled with the job id and the lease epoch. The containers share the job’s workspace directory and have no network unless the job has a scope.](../diagrams/container-per-call.svg)
 
 [Full-size diagram](../diagrams/container-per-call.svg)
 
