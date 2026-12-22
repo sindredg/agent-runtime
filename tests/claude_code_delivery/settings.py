@@ -47,7 +47,8 @@ WAIT_SECONDS = {"fake": 480, "claude": 3_900}
 EVIDENCE_SECONDS = 300
 # Then, for the scan, the sealing and the files that leave the run.
 EXPORT_SECONDS = 180
-# Between two looks at the job, before the kill and after it.
+# Between two looks at the job. The slow one is from the kill to the first answer of
+# the forge.
 POLL_SECONDS = 0.2
 SLOW_POLL_SECONDS = 1.0
 # One look's database read, and then its commands together. Without an answer by then

@@ -371,6 +371,22 @@ def test_looks_slow_down_after_the_kill_and_containers_get_five_seconds_to_go(
     assert order == [0.2, "one", 1.0, 1.0, 1.0, 5, JOB]
 
 
+def test_looks_are_fast_again_once_the_forge_has_answered(monkeypatch: pytest.MonkeyPatch) -> None:
+    pauses = (settings.POLL_SECONDS, settings.SLOW_POLL_SECONDS)
+    run, _ = stage(monkeypatch)
+    for name, value in zip(PAUSES, pauses, strict=False):
+        monkeypatch.setattr(settings, name, value)
+    asleep = AsyncMock()
+    monkeypatch.setattr(asyncio, "sleep", asleep)
+    second = replace(job(), lease_owner="two", lease_epoch=2)
+    # The look with the kill reads twice. Then the push is asked for, and answered.
+    seen = [steps()[:4], steps()[:4], steps()[:10], steps()[:11], steps()[:12]]
+    states = [*[(job(), each) for each in seen[:2]], *[(second, each) for each in seen[2:]]]
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=[*states, (WON, steps())]))
+    watched(run)
+    assert [each.args[0] for each in asleep.await_args_list] == [1.0, 1.0, 0.2, 0.2, 0]
+
+
 def test_a_job_that_never_ends_is_a_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(watch, "read", AsyncMock(side_effect=ValueError(MARKER)))
@@ -639,7 +655,7 @@ def test_the_kill_follows_the_job_past_a_claim_without_a_request(
     workers.kill_one.assert_called_once_with("two")
     assert running == {"one"}
     snapshot: Any = watch.snapshot
-    assert [call.args[0] for call in snapshot.call_args_list] == ["two", "one", "one"]
+    assert [call.args[0] for call in snapshot.call_args_list] == ["two", "one", "one", "one"]
     assert run.record["kill"] == {**KILL, "epoch": 2, "answered_seq": 13, "request_seq": 14}
 
 
@@ -719,6 +735,50 @@ def test_the_last_copy_of_the_newest_session_that_is_not_empty_stays(
     monkeypatch.setattr(watch, "snapshot", lambda *_: next(copies))
     watched(run)
     assert run.sessions == {str(JOB): b"xy"}
+
+
+@pytest.mark.parametrize("last", ["whole", "empty", "failed"])
+def test_the_session_is_copied_once_more_when_the_job_has_ended(
+    last: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, running = stage(monkeypatch)
+    run.partial = tmp_path / "partial"
+    sealed = Mock()
+    monkeypatch.setattr(export, "partial", sealed)
+    ended: list[tuple[str, float]] = []
+
+    async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
+        if "one" in running:
+            return job(), steps()[:4]
+        ended.clear()
+        return WON, steps()  # The job ends before the first look after the kill.
+
+    def snapshot(worker: str, job_id: UUID, session: str) -> tuple[int, bytes]:
+        assert (job_id, session) == (JOB, str(JOB))
+        if "one" in running:
+            return 7, b"x"
+        ended.append((worker, rest()))
+        if last == "failed":
+            raise subprocess.TimeoutExpired("docker", 60)
+        return 0, b"xy" if last == "whole" else b""
+
+    monkeypatch.setattr(watch, "read", read)
+    monkeypatch.setattr(watch, "snapshot", snapshot)
+    watched(run)
+    ((worker, left),) = ended
+    assert worker == "two" and left <= settings.READ_SECONDS
+    kept = b"xy" if last == "whole" else b"x"
+    assert run.sessions == {str(JOB): kept}
+    assert sealed.call_args.args[0]["session-0.jsonl"] == kept  # also in the last sealed copy
+    assert run.record["failed_looks"] == ({"TimeoutExpired": 1} if last == "failed" else {})
+
+
+def test_a_job_that_nobody_was_seen_to_hold_is_not_copied(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = stage(monkeypatch)
+    monkeypatch.setattr(watch, "read", AsyncMock(return_value=(WON, steps())))
+    watched(run)
+    snapshot: Any = watch.snapshot
+    assert not snapshot.called and not run.sessions and not run.record["failed_looks"]
 
 
 # `steps` reports 108.2 millionths of a dollar and leaves 620 uncertain.
@@ -948,8 +1008,8 @@ def test_a_slow_seal_holds_up_nothing_and_only_the_last_waits_for_it(
     assert sealed == [(True, True, 4), (True, True, len(steps()))]
 
 
-def here(monkeypatch: pytest.MonkeyPatch, workspaces: Path) -> None:
-    """The worker's read of a workspace runs in this process's place, on this folder."""
+def here(monkeypatch: pytest.MonkeyPatch, workspaces: Path, before: str = "") -> None:
+    """The worker's read of a workspace runs here, on this folder and after the code `before`."""
 
     def docker_cli(command: str, worker: str, _python: str, *args: str) -> str:
         assert (command, worker) == ("exec", "reader")
@@ -958,7 +1018,8 @@ def here(monkeypatch: pytest.MonkeyPatch, workspaces: Path) -> None:
         ).stdout
 
     monkeypatch.setattr(watch, "docker_cli", docker_cli)
-    monkeypatch.setattr(watch, "FILES", watch.FILES.replace("/workspaces", str(workspaces)))
+    files = before + watch.FILES.replace("/workspaces", str(workspaces))
+    monkeypatch.setattr(watch, "FILES", files)
 
 
 @pytest.mark.parametrize(
@@ -1016,6 +1077,30 @@ def test_a_session_file_over_32_mib_is_not_read(
     here(monkeypatch, tmp_path)
     report, data = watch.snapshot("reader", JOB, str(OTHER))
     assert (report, len(data)) == (0, 0 if over else size)
+
+
+def test_a_session_file_that_grows_during_the_read_is_not_read_whole(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    session = tmp_path / str(JOB) / ".home/.claude/projects/-workspace" / f"{OTHER}.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("{}\n")
+    # Small when the reader looks at it, then 8 GiB without a block on the disk. Half a GiB
+    # of memory is enough for what the reader may take, and not for the file.
+    grows = f"""
+import os, resource
+resource.setrlimit(resource.RLIMIT_AS, (512 * 1024 * 1024,) * 2)
+fstat = os.fstat
+def grown(fd):
+    info = fstat(fd)
+    os.truncate({str(session)!r}, 8 * 1024 ** 3)
+    return info
+os.fstat = grown
+"""
+    here(monkeypatch, tmp_path, grows)
+    assert watch.snapshot("reader", JOB, str(OTHER)) == (0, b"")
+    assert session.stat().st_size == 8 * 1024**3
+    session.unlink()
 
 
 def test_exited_containers_of_the_job_are_left_containers_too(

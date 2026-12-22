@@ -38,6 +38,8 @@ from . import record as r
 FILES = """
 import base64, json, os, stat, sys
 
+LIMIT = 32 * 1024 * 1024
+
 def read(parts, contents):
     directory = os.open("/workspaces", os.O_DIRECTORY)
     try:
@@ -52,10 +54,10 @@ def read(parts, contents):
                 return ""
             if not contents:
                 return info.st_size
-            if info.st_size > 32 * 1024 * 1024:  # The job sets the size. The last copy stays.
-                return ""
+            # The job can write on while this reads. Over the limit the last copy stays.
             with open(fd, "rb", closefd=False) as source:
-                return base64.b64encode(source.read()).decode("ascii")
+                data = source.read(LIMIT + 1)
+            return "" if len(data) > LIMIT else base64.b64encode(data).decode("ascii")
         finally:
             os.close(fd)
     except (FileNotFoundError, NotADirectoryError):
@@ -445,6 +447,17 @@ class Run:
         with self.look():
             await to_thread(seal_so_far, self.steps, {**self.sessions}, folder)
 
+    async def copy(self, job: UUID) -> tuple[int, bytes]:
+        """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
+        starts = [s for s in self.steps if s.kind == StepKind.CONTAINER_STARTED]
+        if not (starts and self.reader):
+            return 0, b""
+        session = starts[-1].payload["session_id"]
+        report, data = await to_thread(snapshot, self.reader, job, session)
+        if data:
+            self.sessions[session] = data
+        return report, data
+
     async def confirm(self) -> None:
         """The kill counts once its worker no longer runs, whatever the kill itself answered."""
         if self.holder not in await to_thread(self.workers.names):
@@ -474,10 +487,9 @@ class Run:
             changed = ("owner", "Changed")  # within one claim, which a lease rules out
             if owner != job.lease_owner and changed not in self.record["errors"]:
                 self.record["errors"].append(changed)
-        starts = [s for s in self.steps if s.kind == StepKind.CONTAINER_STARTED]
-        if not starts or not job.lease_owner or job.status != JobStatus.RUNNING:
+        started = any(s.kind == StepKind.CONTAINER_STARTED for s in self.steps)
+        if not started or not job.lease_owner or job.status != JobStatus.RUNNING:
             return
-        session = starts[-1].payload["session_id"]
         sent = "kill" in self.record
         if sent and not self.killed:
             await self.confirm()
@@ -487,9 +499,7 @@ class Run:
             # The last worker still reads, but is never killed.
             self.reader = next((name for name in names if name != self.holder), self.holder)
             self.epoch = job.lease_epoch
-        report, data = await to_thread(snapshot, self.reader, job.id, session)
-        if data:
-            self.sessions[session] = data
+        report, data = await self.copy(job.id)
         if self.killed or self.holder == self.reader or not can_kill(job, self.steps, report, data):
             return
         current, steps = await self.read(api, job.id)
@@ -534,6 +544,10 @@ class Run:
                 over = job.status in FINAL_STATUSES
                 # Nobody else cancels it: a cancel whose answer was lost shows here only.
                 self.stopped |= job.status == JobStatus.CANCELLED
+                if over:
+                    # The job can end between two looks. Its last lines hold the push.
+                    with self.look(), within(settings.READ_SECONDS):
+                        await self.copy(job.id)
                 if over and "kill" in self.record and not self.killed:
                     with self.look(), within(settings.READ_SECONDS):
                         await self.confirm()
@@ -589,9 +603,10 @@ class Run:
                 if not self.stopped:
                     with within(settings.READ_SECONDS):
                         await self.observe(api, job)
-            await asyncio.sleep(
-                settings.SLOW_POLL_SECONDS if self.killed else settings.POLL_SECONDS
-            )
+            # Fast again once the forge has answered: the job's end is near.
+            delivers = any(s.kind == StepKind.TOOL_RESULT for s in self.steps)
+            slow = self.killed and not delivers
+            await asyncio.sleep(settings.SLOW_POLL_SECONDS if slow else settings.POLL_SECONDS)
         raise TimeoutError
 
     async def find(
