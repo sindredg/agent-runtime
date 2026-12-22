@@ -1781,6 +1781,35 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
+@pytest.mark.parametrize("then", ["closed", "stop"])
+@pytest.mark.parametrize("wait", ["its body", "the first run's end"])
+def test_a_call_that_waits_on_a_claim_refused_for_its_budget_gets_503_at_the_next_end(
+    wait: str, then: str, clock: Clock
+) -> None:
+    """The refusal of a call that comes then, not the model call's: 400, counted."""
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        ran = [] if wait == "its body" else earlier(intent(bound=3600), age=0)
+        claim = a_claim(clock, fake.tool(), steps=ran)
+        body = asyncio.Event() if wait == "its body" else None
+        asking = asyncio.ensure_future(ask(claim, INPUT, held=body))
+        await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
+        if ran:
+            await until(lambda: len(clock.asked) == 1)
+        end(claim, "budget")
+        await asyncio.sleep(0.02)
+        assert not asking.done()
+        end(claim, then)
+        answered = await asyncio.wait_for(asking, 5)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, claim.state.refusals) == (503, 0)
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+
+
 def test_an_input_that_arrives_as_the_claim_ends_is_not_checked(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

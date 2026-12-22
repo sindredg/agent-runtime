@@ -158,6 +158,9 @@ END_WAIT_SECONDS = 10.0
 PEER_CONNECTIONS = 8
 CONNECTIONS = 32
 HEADER_SECONDS = 10.0
+# Bytes taken from a connection in one turn of the worker's event loop. A body in chunks of
+# one byte costs the most to parse, and nothing else of the worker runs meanwhile.
+READ_SIZE = 16 * 1024
 # The coding agent keeps a connection across tool steps, so an idle one
 # stays open this long.
 KEEP_ALIVE_SECONDS = 75
@@ -1326,18 +1329,24 @@ def _over(digits: str, limit: int) -> bool:
     return int(significant or "0") > limit
 
 
+def _too_large(limit: int) -> Refused:
+    return Refused(413, "request_too_large", f"the request body is over {_size(limit)}")
+
+
 async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX_BODY) -> bytes:
     """The request body, up to `limit` bytes, within READ_SECONDS. Raises Refused or _Gone.
 
     A `content-length` over the limit is refused before any byte is read.
+    An error raised here holds this frame, and with it what was read. The frame
+    may not name the error, nor the error lead back to the task: the body would
+    stay until the cyclic collector runs.
     """
-    too_large = Refused(413, "request_too_large", f"the request body is over {_size(limit)}")
     length = headers.get("content-length", "")
     # isascii: `isdigit` alone is true of digits such as `²`, which `int()` refuses.
     if length.isascii() and length.isdigit() and _over(length, limit):
-        raise too_large
+        raise _too_large(limit)
     body = bytearray()
-    try:
+    with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(READ_SECONDS):
             while True:
                 message = await receive()
@@ -1345,13 +1354,11 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
                     raise _Gone
                 body += message.get("body", b"")
                 if len(body) > limit:
-                    raise too_large
+                    raise _too_large(limit)
                 if not message.get("more_body", False):
                     return bytes(body)
-    except TimeoutError:
-        raise Refused(
-            408, "timeout_error", f"the request body took over {READ_SECONDS:g} s"
-        ) from None
+    # Not from the timeout's error, which holds the task.
+    raise Refused(408, "timeout_error", f"the request body took over {READ_SECONDS:g} s")
 
 
 async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
@@ -2212,6 +2219,7 @@ class Connection(H11Protocol):
             self.closed_at_start = True
             transport.close()
             return
+        transport.max_size = READ_SIZE  # type: ignore[attr-defined]
         super().connection_made(transport)  # type: ignore[arg-type]
         self.app_state = {**self.app_state, CLOSE_CONNECTION: transport.close}
         self._arm()

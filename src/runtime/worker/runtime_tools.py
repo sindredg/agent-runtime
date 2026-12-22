@@ -48,6 +48,7 @@ from runtime.tools.base import Tool, ToolCall, ToolResult
 from runtime.tools.registration import TOOL_NAME
 from runtime.worker.held_job import race, stored
 from runtime.worker.model_proxy import (
+    BUDGET_TEXT,
     ClaimState,
     Receive,
     Refused,
@@ -327,6 +328,9 @@ class RuntimeTools:
         return ToolClaim(state, workspace, failpoints)
 
     def _refuse(self, state: ClaimState, refused: Refused) -> Reply:
+        if str(refused) == BUDGET_TEXT:
+            # A model call's refusal, from a wait that a later end of the claim cut.
+            refused = _ending(state) or refused
         if refused.counted:
             state.refused()
         _log_refusal(state, refused.status, refused.kind)

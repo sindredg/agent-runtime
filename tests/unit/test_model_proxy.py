@@ -1681,6 +1681,7 @@ def test_the_server_has_its_stated_limits() -> None:
     assert config.http is model_proxy.Connection
     assert (model_proxy.PEER_CONNECTIONS, model_proxy.CONNECTIONS) == (8, 32)
     assert model_proxy.HEADER_SECONDS == 10.0
+    assert model_proxy.READ_SIZE == 16 * 1024
     assert (config.limit_concurrency, config.timeout_keep_alive) == (None, 75)
     assert config.timeout_graceful_shutdown == 5
     assert (config.access_log, config.proxy_headers, config.lifespan) == (False, False, "off")
@@ -1724,6 +1725,43 @@ def test_a_tokenless_malformed_request_logs_no_warning(caplog: pytest.LogCapture
     assert answers[0].startswith(b"HTTP/1.1 400")
     assert answers[1].startswith(b"HTTP/1.1 404")
     assert [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_one_turn_of_the_loop_takes_a_small_piece_of_a_body(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A piece is parsed in the turn that reads it: chunks of one byte make that slow, and
+    the calls and lease renewals of every other job wait for it."""
+    taken: list[int] = []
+    received = model_proxy.Connection.data_received
+
+    def data_received(self: model_proxy.Connection, data: bytes) -> None:
+        taken.append(len(data))
+        received(self, data)
+
+    monkeypatch.setattr(model_proxy.Connection, "data_received", data_received)
+
+    async def scenario() -> bytes:
+        claim = a_claim(Upstream())
+        server = claim.proxy.server()
+        sock = model_proxy.bind(ipaddress.IPv4Address("127.0.0.1"), 0)
+        serving = await model_proxy.start(server, sock)
+        try:
+            reader, writer = await asyncio.open_connection(*sock.getsockname())
+            head = f"POST /v1/messages HTTP/1.1\r\nhost: x\r\nx-api-key: {claim.state.token}\r\n"
+            body = b"1\r\n{\r\n" * 100_000 + b"0\r\n\r\n"
+            writer.write(f"{head}transfer-encoding: chunked\r\n\r\n".encode() + body)
+            answer = await reader.read(1000)
+            writer.close()
+            await writer.wait_closed()
+            return answer
+        finally:
+            await model_proxy.shut(server, serving)
+            sock.close()
+
+    assert in_loop(scenario).startswith(b"HTTP/1.1 400")
+    assert sum(taken) > 600_000
+    assert max(taken) == model_proxy.READ_SIZE
 
 
 class Kept(logging.Handler):
@@ -4117,6 +4155,17 @@ async def a_body_not_sent(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answ
     return await ask(claim, b"x" * (16 * MIB))
 
 
+async def a_body_that_stops(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """Its last piece never arrives: refused once the time is up."""
+    monkeypatch.setattr(model_proxy, "READ_SECONDS", 0.05)
+    return await ask(claim, b"x" * (16 * MIB), more=True)
+
+
+async def a_body_over_the_limit(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """No header gives its size: refused once too much has arrived."""
+    return await ask(claim, b"x" * (model_proxy.MAX_BODY + 1), more=True)
+
+
 async def a_body_as_the_claim_ends(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
     """The claim is halted as the body has arrived: the refusal drops it."""
     real = model_proxy._read_body
@@ -4284,6 +4333,8 @@ async def a_client_that_leaves_during_the_check(
     [
         (a_process_that_ends, 400),
         (a_body_not_sent, 503),
+        (a_body_that_stops, 408),
+        (a_body_over_the_limit, 413),
         (a_body_as_the_claim_ends, 400),
         (a_check_as_the_claim_ends, 400),
         (a_call_after_the_budget_refusal, 400),

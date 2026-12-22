@@ -64,8 +64,8 @@ recorded ends the stream with an `error` event instead.
 
 ## The server
 
-It holds 8 connections from one address and 32 in all, and closes a new one at once. Request headers have 10 s,
-an idle connection 75 s. An answer sent before the whole body arrived closes the connection.
+It holds 8 connections from one address and 32 in all, and closes a new one at once. Request headers have 10 s, an idle connection 75 s.
+It reads at most 16 KiB of a connection at a time, so a body in tiny chunks delays other jobs less. An answer sent before the whole body arrived closes the connection.
 
 ## The budget
 
