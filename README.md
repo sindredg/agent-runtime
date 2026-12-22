@@ -66,7 +66,7 @@ The [recorded runs](docs/results/README.md) do not measure throughput scaling.
 | Recorded run | Outcome |
 |---|---|
 | [Python agent](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded across 169 kill signals, with 143 jobs needing a takeover. |
-| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded, and each build's own file listing matched the expected one. |
+| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded, and each build's file listing in turn 6 matched the expected one. [Later changes are not checked](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping). |
 | [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API, fake issue tracker | All five Sonnet jobs recovered with one issue per operation ID. |
 
 <details>

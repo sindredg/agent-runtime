@@ -13,8 +13,9 @@ recorded. It prints no body, no header and no key.
   On the fake, the sum also equals what the fake answered. With no cache
   tokens anywhere, K2 is not exercised: a failure on the fake.
 - K3: the job is final by its deadline, and its container and guard were
-  listed, then gone within 5 s of its end. A job that reaches its deadline
-  gets the runtime's 5 s to end, as in the limits test.
+  listed, then gone within 5 s of the first look that finds the job ended.
+  A job that reaches its deadline gets the runtime's 5 s to end, as in the
+  limits test.
 
 The verdicts and the printed lines are in `verdicts.py`. K4 prints counts and
 the runner's fixed labels only: the job's error is shown as its length.

@@ -3,8 +3,7 @@
 CLAUDE_CODE_CHECK_PROVIDER is `fake` or `claude`. CLAUDE_CODE_CHECK_MODEL is
 the job's model. On the fake it is a scenario's name, and unset it is the
 check's own scenario. On the Claude API it must be set, and be one of the two
-models the check's cost is stated for. A refusal is a fixed sentence that
-quotes no value.
+allowed models. A refusal is a fixed sentence that quotes no value.
 """
 
 import re
@@ -12,7 +11,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 PROVIDERS = ("fake", "claude")
-# The models the check accepts (docs/guides/claude-api.md).
+# The models allowed on the Claude API (docs/guides/claude-api.md).
 MODELS = ("claude-haiku-5-5", "claude-sonnet-5-5")
 # The fake provider's scenario of the check.
 FAKE_MODEL = "claude-code-hello"

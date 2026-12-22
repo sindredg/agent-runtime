@@ -139,7 +139,8 @@ def k2(
 
 def k3(job: Job, checked: Checked) -> str:
     """Final by the deadline (5 s past it for a job that reaches it), and the
-    container and guard listed, then gone within 5 s of the job's end."""
+    container and guard listed, then gone within 5 s of the first look that
+    finds the job ended (`final_at`)."""
     problems = []
     if checked.final_at is None or checked.final_at > job.deadline + GONE_WITHIN:
         problems.append("the job was not final by its deadline")
@@ -150,7 +151,7 @@ def k3(job: Job, checked: Checked) -> str:
         or checked.seen.gone_at is None
         or checked.seen.gone_at > checked.final_at + GONE_WITHIN
     ):
-        problems.append("a container of the job was listed past the job's end")
+        problems.append("a container of the job was listed over 5 s after the job was found ended")
     return verdict(problems)
 
 
