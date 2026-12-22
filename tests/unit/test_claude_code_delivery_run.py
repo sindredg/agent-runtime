@@ -485,6 +485,18 @@ def test_a_watch_that_never_ends_is_cut_before_the_time_of_the_evidence(
     assert 0.2 <= time.monotonic() - begun < 10
 
 
+@pytest.mark.parametrize("provider", ["fake", "claude"])
+def test_the_hard_end_of_the_watch_is_one_read_after_the_wait_of_its_provider(
+    provider: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.provider = provider
+    timeout = Mock(side_effect=asyncio.timeout)
+    monkeypatch.setattr(asyncio, "timeout", timeout)
+    asyncio.run(test_delivery.followed(run))
+    timeout.assert_called_once_with(settings.WAIT_SECONDS[provider] + settings.READ_SECONDS)
+
+
 def test_the_watch_has_one_read_past_its_wait_and_leaves_the_evidence_its_time() -> None:
     assert settings.READ_SECONDS < settings.EVIDENCE_SECONDS / 2
 
@@ -809,6 +821,33 @@ def test_a_bundle_that_cannot_be_checked_costs_no_other_file(
     assert not (tmp_path / "partial").exists()
 
 
+@pytest.mark.parametrize("there", ["delivery.bundle", "mirror.git"])
+def test_a_bundle_or_a_mirror_alone_is_set_aside(there: str, tmp_path: Path) -> None:
+    work = tmp_path / "work"
+    (work / there).mkdir(parents=True)
+    assert export.set_aside(work, scanned=True)
+    assert not (work / there).exists() and (tmp_path / "unchecked" / there).exists()
+    assert not export.set_aside(work, scanned=True)
+
+
+def test_the_export_without_the_bundle_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    a_bundle(tmp_path / "work")
+    whole, left = export.publish, iter(range(settings.TRIES + 1))
+
+    def publish(*args: Any) -> int:
+        if next(left, None) is not None:
+            raise OSError(MARKER)
+        return whole(*args)
+
+    monkeypatch.setattr(export, "publish", publish)
+    checked = finished(run, tmp_path)
+    assert (checked / "delivery.diff").exists() and not (checked / "delivery.bundle").exists()
+
+
 def test_a_hit_counted_before_the_bundle_was_set_aside_still_withholds_the_files(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -823,15 +862,38 @@ def test_a_hit_counted_before_the_bundle_was_set_aside_still_withholds_the_files
     assert run.record["key"]["hits"] == 1
 
 
+@pytest.mark.parametrize("held", [0, 3])
 def test_a_secret_in_an_earlier_sealed_copy_counts_as_a_hit(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    held: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
+    """The copy itself was removed when the secret was found."""
     run, _ = ready_run(monkeypatch)
     run.record = good()
     run.leaked = True
-    checked = finished(run, tmp_path)
+    monkeypatch.setattr(test_delivery, "held_hits", Mock(return_value=held))
+    (tmp_path / "work").mkdir()
+    test_delivery.finish(run, tmp_path / "work")
+    checked = tmp_path / "checked"
     assert {path.name for path in checked.iterdir()} == {"record.json", "SHA256SUMS"}
-    assert json.loads((checked / "record.json").read_text())["key"]["hits"] == 1
+    assert json.loads((checked / "record.json").read_text())["key"]["hits"] == (held or 1)
+
+
+def test_a_sealed_copy_with_a_secret_goes_before_the_long_work_on_the_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The step can be cut during the scan. The workflow then uploads the copy that is there."""
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    monkeypatch.setattr(test_delivery, "held_hits", Mock(return_value=1))
+    there: list[bool] = []
+
+    def scan(*_: Any) -> int:
+        there.append((tmp_path / "partial").exists())
+        return 0
+
+    monkeypatch.setattr(export, "hits", scan)
+    finished(run, tmp_path)
+    assert there and not any(there)
 
 
 @pytest.mark.parametrize("place", ["steps", "sessions", "refusals", "worker log"])

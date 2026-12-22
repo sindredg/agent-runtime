@@ -97,7 +97,7 @@ def publish(run: Run, work: Path, checked: Path, names: Sequence[str]) -> int:
             raise
         record["errors"].append(("bundle", type(error).__name__))
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
-        return export.publish(work, checked, names, secrets, record["key"]["hits"])
+        return tried(export.publish, work, checked, names, secrets, record["key"]["hits"])
 
 
 def report(record: Record, secrets: Sequence[str]) -> None:

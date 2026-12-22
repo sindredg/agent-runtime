@@ -758,6 +758,11 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
         ("Opened http://elsewhere.invalid/http://gitea:3000/owner/name/pulls/1", False),
         ("Opened elsewhere/owner/name/pulls/1", False),
         ("Opened http://[::1]/owner/name/pulls/1", False),
+        ("Opened http://elsewhere./owner/name/pulls/1", False),
+        ("Opened http://elsewhere-/owner/name/pulls/1", False),
+        ("Opened http://elsewhere:/owner/name/pulls/1", False),
+        ("Opened http://gitea/owner/name/pulls/1", False),
+        ("Opened http://127x0.0.1:3000/owner/name/pulls/1", False),
         # The same number in another repository.
         ("Opened https://example.invalid/someone/other/pulls/1", False),
         ("Opened http://gitea:3000/co-owner/name/pulls/1", False),

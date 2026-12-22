@@ -7,6 +7,7 @@ import itertools
 import json
 import os
 import secrets
+import shutil
 import subprocess
 import sys
 import threading
@@ -292,6 +293,12 @@ NO_API = Api(Mock(), Mock())
 WON = replace(job(), status=JobStatus.SUCCEEDED, takeovers=1, lease_epoch=2)
 KEY = secrets.token_urlsafe(32)
 PAUSES = ("POLL_SECONDS", "SLOW_POLL_SECONDS", "GONE_SECONDS")
+
+
+def remove_fails(path: Path, ignore_errors: bool = False) -> None:
+    """`shutil.rmtree` of a folder that cannot be removed."""
+    if not ignore_errors:
+        raise OSError(MARKER)
 
 
 def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
@@ -978,6 +985,23 @@ def test_an_accepted_cancel_is_in_the_record_when_every_later_look_fails(
     assert run.record["cost"]["stopped"] and "end" not in run.record
 
 
+def test_a_cancel_has_the_time_of_a_whole_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = stage(monkeypatch)
+    states = [(job(), steps()), (WON, steps())]
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=states))
+    monkeypatch.setattr(settings, "COST_STOP_USD", 0.0001)
+    given: list[float | None] = []
+
+    async def post(_: str) -> Mock:
+        given.append(limits.call_args.args[0])
+        return Mock()
+
+    limits = Mock(side_effect=asyncio.timeout)
+    monkeypatch.setattr(asyncio, "timeout", limits)
+    asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, time.monotonic() + 20))
+    assert given == [settings.READ_SECONDS]
+
+
 def test_a_cancel_without_an_answer_does_not_hold_up_the_watch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1161,6 +1185,50 @@ def test_no_sealed_copy_with_a_secret_stays_and_none_follows(
 
     asyncio.run(follow())
     assert sealed == [False] and not run.record["failed_looks"]
+
+
+@pytest.mark.parametrize("place", ["steps", "first", "second"])
+def test_every_file_of_a_sealed_copy_is_scanned(
+    place: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    sealed = Mock()
+    monkeypatch.setattr(export, "partial", sealed)
+    seen = [step(1, StepKind.TOOL_RESULT, content=KEY if place == "steps" else "")]
+    sessions = {
+        each: base64.b64encode(KEY.encode() if place == each else b"x")
+        for each in ("first", "second")
+    }
+    assert watch.seal_so_far(seen, sessions, tmp_path / "partial", [KEY])
+    sealed.assert_not_called()
+
+
+def test_a_sealed_copy_that_cannot_be_removed_is_a_failed_look(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = stage(monkeypatch)
+    run.steps = [step(1, StepKind.TOOL_RESULT, content=KEY)]
+    folder = tmp_path / "partial"
+    folder.mkdir()
+    monkeypatch.setattr(shutil, "rmtree", Mock(side_effect=remove_fails))
+    asyncio.run(run.seal(folder, None))
+    assert run.record["failed_looks"] == {"OSError": 1}
+
+
+def test_no_copy_is_sealed_after_an_earlier_one_that_finds_a_secret(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = stage(monkeypatch)
+    sealed = Mock()
+    monkeypatch.setattr(export, "partial", sealed)
+
+    async def earlier() -> None:
+        run.leaked = True
+
+    async def follow() -> None:
+        await run.seal(tmp_path / "partial", asyncio.create_task(earlier()))
+
+    asyncio.run(follow())
+    sealed.assert_not_called()
 
 
 def test_a_scan_that_fails_makes_no_sealed_copy(
