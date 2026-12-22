@@ -29,18 +29,20 @@ set up, it submits nothing.
 | skills | Both starts had the repository's skills, and the session opened `app-builder`. |
 | forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
 | delivery | The four expected files are there, and the sample is unchanged. |
-| tests | `perl test.pl` passed in the workspace, after the last change of a script and before the push. |
+| tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The last answer names the pull request. |
 | after | The job's containers are gone, two workers held the key, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
+A test that did not pass counts as a change: only a later pass makes up for it.
 Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
 before its first model call: the kill then waits for the next claim.
 
 ## What leaves the runner
 
 - The record, the delivered files and a Git bundle of every branch, after a scan for the key and the tokens.
-  A hit withholds all but the record and the hashes, the encrypted files too.
+  A hit withholds all but the record and the hashes, the encrypted files too. A failed read of Gitea leaves
+  the last whole bundle as it was.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
 - From a run that is cut or cannot encrypt its files at the end: the last encrypted copy of the steps and
   session files. One is made each minute and at the job's end, with a line of counts in the log.

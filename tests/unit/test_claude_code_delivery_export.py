@@ -12,6 +12,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import Mock
 
 import httpx2
 import pytest
@@ -180,6 +181,8 @@ def read_local(
         rows["commits"][0]["author"] = {"login": ADMIN}
 
     def respond(request: httpx2.Request) -> httpx2.Response:
+        if change == "down":
+            return httpx2.Response(503)
         endpoint = request.url.path.removeprefix(f"/repos/{REPO}/")
         params = request.url.params
         if endpoint in ("issues", "pulls"):
@@ -263,45 +266,72 @@ def test_wrong_author_poster_and_head_are_visible(
     assert record["pull_head_sha"] != record["head_sha"]
 
 
-# What a try can leave. The lock is of a `git bundle` that was killed: it blocks the next one.
+# The files of a whole try, then those of one that was cut. The lock is of a `git bundle`
+# that was killed: it blocks the next one.
 LEFT = (
     "mirror.git/objects/half",
     "delivery.bundle",
-    "delivery.bundle.lock",
     "delivery.diff",
     "pull-request.md",
+    "fresh.git/objects/half",
+    "fresh.bundle",
+    "fresh.bundle.lock",
 )
 
 
-def leave(work: Path) -> None:
-    (work / "mirror.git" / "objects").mkdir(parents=True)
-    for name in LEFT:
-        (work / name).write_text("of an earlier try")
-
-
-def test_another_try_replaces_all_that_one_left(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("change", ["", "down"])
+def test_another_try_replaces_all_that_earlier_ones_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
     work = tmp_path / "work"
-    leave(work)
-    record, delivery = read_local(tmp_path, monkeypatch)
-    assert record["pull_number"] == 1 and delivery is not None
-    names = {path.name for path in work.iterdir()}
-    assert names == {"mirror.git", "delivery.bundle", "delivery.diff", "pull-request.md"}
+    for name in LEFT:
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_text("of an earlier try")
+    names = {"mirror.git", "delivery.bundle"}
+    if change:
+        # Gitea stops answering after the clone. No older diff or text stays beside the bundle.
+        with pytest.raises(httpx2.HTTPStatusError):
+            read_local(tmp_path, monkeypatch, change)
+    else:
+        record, delivery = read_local(tmp_path, monkeypatch)
+        assert record["pull_number"] == 1 and delivery is not None
+        names |= {"delivery.diff", "pull-request.md"}
+    assert {path.name for path in work.iterdir()} == names
     assert not (work / LEFT[0]).exists()
     assert not any(b"earlier try" in (work / name).read_bytes() for name in names - {"mirror.git"})
 
 
-def test_a_try_without_a_clone_leaves_nothing_of_an_earlier_one(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def contents(folder: Path) -> dict[str, bytes | None]:
+    """Every path below the folder, with the bytes of a file."""
+    return {
+        path.relative_to(folder).as_posix(): path.read_bytes() if path.is_file() else None
+        for path in folder.rglob("*")
+    }
+
+
+@pytest.mark.parametrize("whole", [True, False])
+@pytest.mark.parametrize("fails", ["clone", "bundle"])
+def test_a_failed_try_leaves_the_last_whole_one_and_nothing_of_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, fails: str, whole: bool
 ) -> None:
-    work = tmp_path / "work"
-    leave(work)
-    monkeypatch.setattr(forge, "GITEA_URL", (tmp_path / "gone").as_uri())
+    work, other = tmp_path / "work", tmp_path / "other"
+    before: dict[str, bytes | None] = {}
+    if whole:
+        read_local(tmp_path, monkeypatch)
+        before = contents(work)
+        assert {"mirror.git", "delivery.bundle", "delivery.diff", "pull-request.md"} <= {*before}
+    if fails == "bundle":
+        # It can be cloned. Git makes no bundle of a repository without a commit.
+        empty = other / f"{REPO}.git"
+        empty.mkdir(parents=True)
+        git(empty, "init", "--bare")
+    called = Mock(wraps=git)
+    monkeypatch.setattr(forge, "git", called)
+    monkeypatch.setattr(forge, "GITEA_URL", other.as_uri())
     with pytest.raises(RuntimeError):
         forge.read(Forge(REPO, "a" * 40, secrets.token_hex(20)), [], SAMPLE, work)
-    # A bundle that stayed would leave the runner unscanned: only its mirror can be read.
-    assert list(work.iterdir()) == []
+    assert called.call_args.args[1] == fails
+    assert contents(work) == before
 
 
 def test_short_ids_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

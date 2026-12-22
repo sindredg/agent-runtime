@@ -449,18 +449,30 @@ def test_kill_needs_every_condition() -> None:
 
 
 def session(*blocks: dict[str, Any]) -> dict[str, bytes]:
+    """One session file. A block with `cwd` stands on a line of that folder."""
     return {
         "one": b"".join(
             json.dumps(
                 {
                     "type": "user" if b["type"] == "tool_result" else "assistant",
-                    "message": {"content": [b]},
+                    "cwd": b.get("cwd", "/workspace"),
+                    "message": {"content": [{k: v for k, v in b.items() if k != "cwd"}]},
                 }
             ).encode()
             + b"\n"
             for b in blocks
         )
     }
+
+
+def in_copy(*blocks: dict[str, Any]) -> list[dict[str, Any]]:
+    """The blocks on lines of a folder below the workspace."""
+    return [{**b, "cwd": "/workspace/check"} for b in blocks]
+
+
+def together(*calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Calls of one message: the file has all of them before the first result."""
+    return [each[0] for each in calls] + [each[1] for each in calls]
 
 
 def use(name: str, call: str = "call", **args: Any) -> dict[str, Any]:
@@ -489,6 +501,13 @@ def wrote(
 # The runtime's answer, as a string and as the blocks the CLI can store.
 PUSHED = ran("push", "perl /skills/runtime-tool.pl push <<'EOF'", text="pushed 4 files to app/x")
 REFUSED = ran("refused", "perl /skills/runtime-tool.pl push", error=True, text="not pushed: a link")
+# The push and the pull request in one command, of which only the second failed.
+BOTH = ran(
+    "both",
+    "perl /skills/runtime-tool.pl push; perl /skills/runtime-tool.pl open_pull_request",
+    error=True,
+    text="Exit code 1\npushed 4 files to app/x\nnot opened: the forge answered 403",
+)
 
 
 def passes(*blocks: dict[str, Any]) -> bool:
@@ -507,6 +526,9 @@ def test_session_needs_a_success_between_the_last_change_and_the_push() -> None:
     # One pass before the change and one after the push do not make up for each other.
     assert not passes(*ran("t"), *wrote("w"), *PUSHED, *ran("u"))
     assert not passes(*PUSHED, *ran("t"))
+    # An edit after the push is not in the delivered commit. One before it still counts.
+    assert passes(*wrote("w"), *ran("t"), *PUSHED, *wrote("x"))
+    assert not passes(*ran("t"), *wrote("w"), *PUSHED, *wrote("x"))
     assert not passes(*ran("t"))
     assert not passes(*ran("t", error=True), *PUSHED)
     # Still running, or it only started: no result says that it passed.
@@ -516,6 +538,35 @@ def test_session_needs_a_success_between_the_last_change_and_the_push() -> None:
     )
     moved = "Command did not complete within its 120s timeout and was moved to the background"
     assert not passes(*ran("t", text=moved), *PUSHED)
+    assert not passes(*ran("t"), *ran("u", text=moved), *PUSHED)
+
+
+def test_a_failed_test_needs_a_later_pass() -> None:
+    tested = [*wrote("w"), *ran("t")]
+    failed = ran("f", error=True, text="Exit code 255\nReport failed")
+    # A change by a shell command is not seen. The test that failed after it is.
+    assert not passes(*tested, *failed, *PUSHED)
+    assert not passes(*tested, *together(failed, PUSHED))
+    assert passes(*tested, *failed, *ran("u"), *PUSHED)
+    assert passes(*tested, *together(failed, wrote("x"), ran("u")), *PUSHED)
+    # After the push it says nothing about the delivered commit.
+    assert passes(*tested, *PUSHED, *failed)
+
+
+def test_a_test_in_another_folder_says_nothing_about_the_workspace() -> None:
+    # The shell keeps its folder from one command to the next.
+    tested = [*wrote("w"), *ran("t")]
+    assert watch.activity(session(*in_copy(*ran("t"))))[0]["runs"] == 0
+    assert not passes(*wrote("w"), *in_copy(*ran("t")), *PUSHED)
+    assert passes(*tested, *in_copy(*ran("f", error=True)), *PUSHED)
+    # A `cd` and the test in one message: the shell moved after the line of the call.
+    call, end = ran("t")
+    assert not passes(*wrote("w"), call, *in_copy(end), *PUSHED)
+    # The command itself can go back to the workspace. The shell stays there only if it succeeds.
+    call, end = ran("t", "cd /workspace && perl test.pl")
+    assert passes(*wrote("w"), *in_copy(call), end, *PUSHED)
+    back = ran("f", "cd /workspace && perl test.pl", error=True)
+    assert not passes(*tested, *in_copy(*back), *PUSHED)
 
 
 TEXT = {"text": "pushed 4 files to app/x"}
@@ -549,9 +600,18 @@ def test_only_the_workspaces_own_test_counts(command: str, counts: bool) -> None
         ("/workspace/report.pl", False, True),
         ("/workspace/lib/../test.pl", None, True),
         ("/scratch/../workspace/test.pl", None, True),
+        ("//workspace/report.pl", None, True),
+        (" /workspace/report.pl\n", None, True),
+        ("report.pl", None, True),
         ("/workspace/report.pl", True, False),  # refused: nothing changed
         ("/workspace/../scratch/check.pl", None, False),
         ("/scratch/check.pl", None, False),
+        # A push leaves out these two folders at the top, and only these.
+        ("/workspace/.home/check.pl", None, False),
+        ("/workspace/lib/../.runtime/check.pl", None, False),
+        ("~/check.pl", None, False),  # the home folder is `.home`
+        ("/workspace/lib/.home/check.pl", None, True),
+        ("/workspace/.home.pl", None, True),
         ("/workspace/README.md", None, False),
     ],
 )
@@ -560,6 +620,11 @@ def test_only_a_change_of_a_workspace_script_needs_a_new_test(
     tool: str, path: str, error: bool | None, counts: bool
 ) -> None:
     assert passes(*ran("t"), *wrote("w", path, error, tool=tool), *PUSHED) is not counts
+
+
+def test_a_relative_path_starts_in_the_folder_of_the_shell() -> None:
+    assert not passes(*ran("t"), *in_copy(*wrote("w", "../report.pl")), *PUSHED)
+    assert passes(*ran("t"), *in_copy(*wrote("w", "../../scratch/check.pl")), *PUSHED)
 
 
 def test_a_change_without_a_result_still_needs_a_new_test() -> None:
@@ -576,9 +641,23 @@ def test_the_push_is_the_first_one_that_succeeded() -> None:
     # The runtime answers a repeated push from its log, with the same text.
     assert not passes(*PUSHED, *fixed, *PUSHED)
     assert not passes(*fixed, *REFUSED)
-    # A command that failed as a whole is no push, whatever it printed before.
+    # The tool prints this only after a real push. The error is of a later part of the command.
     chained = ran("chained", "perl /skills/runtime-tool.pl push; false", error=True, **TEXT)
-    assert not passes(*fixed, *chained)
+    assert passes(*fixed, *chained)
+
+
+def test_a_push_counts_when_only_the_pull_request_after_it_failed() -> None:
+    again = ran(
+        "again",
+        "perl /skills/runtime-tool.pl open_pull_request",
+        text="opened pull request 1: Report",
+    )
+    assert passes(*wrote("w"), *ran("t"), *BOTH, *again)
+
+
+def test_a_fix_after_a_push_in_a_failed_command_was_not_delivered() -> None:
+    # The same push again sends nothing. Its answer comes from the runtime's log.
+    assert not passes(*ran("t", error=True), *BOTH, *wrote("w"), *ran("u"), *PUSHED)
 
 
 @pytest.mark.parametrize("before", ["report.pl\ntest.pl\n", "\n", "listed\r\n", "\t", "ok "])
@@ -611,6 +690,12 @@ def test_a_skill_counts_once_it_opened() -> None:
         ("Pull request number 1, tested.", True),
         ("PR no. 1", True),
         ("PR `1`", True),
+        ("**Pull request:** #1", True),
+        ("**Pull request**: 1", True),
+        ("**Pull request** number 1", True),
+        ("**PR:** #1", True),
+        # The number of a list item on a later line is not the pull request's.
+        ("## Pull request\n\n1. Adds report.pl", False),
         ("Pull request 12", False),
         ("Pull request 2", False),
         ("I could not open a pull request. 1 test still fails.", False),
@@ -622,6 +707,15 @@ def test_a_skill_counts_once_it_opened() -> None:
 def test_the_answer_names_the_pull_request_in_any_usual_form(answer: str, named: bool) -> None:
     assert watch.names_pull(answer, 1) is named
     assert not watch.names_pull(answer, None)
+
+
+@pytest.mark.parametrize("mark", ["*", "_"])
+def test_a_long_run_of_marks_in_the_answer_is_read_at_once(mark: str) -> None:
+    """The model writes the answer. A pattern that can split the run in many ways takes seconds."""
+    answer = "Pull request" + mark * 4000 + " none"
+    started = time.perf_counter()
+    assert not watch.names_pull(answer, 1)
+    assert time.perf_counter() - started < 1
 
 
 @pytest.mark.parametrize("row", ["none", "matching", "different", "late"])

@@ -20,6 +20,7 @@ import httpx2
 
 from claude_code_keyed.verdicts import REFUSALS, show
 from claude_code_workers import SKILLS, Workers, docker_cli, read
+from forge_tools.snapshot import SKIPPED
 from integration.test_api import Api, serving
 from runtime.api.models import JobSubmission, JobView
 from runtime.sandbox.runner import JOB_LABEL, LABEL
@@ -63,9 +64,11 @@ print(json.dumps([read([job, "report.pl"], False) or 0,
     read([job, ".home", ".claude", "projects", "-workspace", session + ".jsonl"], True)]))
 """
 
-# The job starts in the workspace. A test in another folder says nothing about its files.
-TEST = re.compile(r"(?:cd /workspace/?\s*(?:&&|\n)\s*)?perl (?:\./)?test\.pl(?: 2>&1)?")
-# What `push` answers, on its run and from the log. A refused one names no number. No `\b`
+# The shell keeps its folder from one command to the next. A test in another folder says nothing
+# about the workspace's files: without the `cd`, the shell has to stand in the workspace.
+TEST = re.compile(r"(cd /workspace/?\s*(?:&&|\n)\s*)?perl (?:\./)?test\.pl(?: 2>&1)?")
+# What `push` answers, on its run and from the log, and only after a real push. An error flag
+# on the same result is of another part of the command. A refused push names no number. No `\b`
 # in front: the result is searched as JSON, where a line before it ends in a written `\n`.
 PUSHED = re.compile(r"pushed \d+ files to\b")
 # The CLI's words for a command that ran past its limit. It reports no error then.
@@ -95,7 +98,8 @@ def tried[**P, T](ask: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     return ask(*args, **kwargs)
 
 
-def session_blocks(sessions: dict[str, bytes]) -> Iterator[dict[str, Any]]:
+def session_blocks(sessions: dict[str, bytes]) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Each block, with the folder the shell stands in when its line is written."""
     for data in sessions.values():
         for line in data.splitlines():
             try:
@@ -106,13 +110,19 @@ def session_blocks(sessions: dict[str, bytes]) -> Iterator[dict[str, Any]]:
                 continue
             blocks = entry["message"]["content"]
             if isinstance(blocks, list):
-                yield from blocks
+                yield from ((entry.get("cwd", ""), block) for block in blocks)
 
 
-def script(path: str) -> bool:
-    """A `.pl` file of the workspace, however its path is written."""
-    whole = posixpath.normpath(posixpath.join("/workspace", path))
-    return whole.startswith("/workspace/") and whole.endswith(".pl")
+def script(path: str, folder: str) -> bool:
+    """A `.pl` file of the workspace that a push sends. The path is read as the CLI reads it."""
+    path = re.sub("^~/", "/workspace/.home/", path.strip())
+    # `normpath` keeps two slashes in front.
+    whole = "/" + posixpath.normpath(posixpath.join(folder, path)).lstrip("/")
+    return (
+        whole.startswith("/workspace/")
+        and whole.endswith(".pl")
+        and whole.split("/")[2] not in SKIPPED
+    )
 
 
 def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
@@ -120,37 +130,45 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
     skills: dict[str, str] = {}
     opened: set[str] = set()
     runs: dict[str, int] = {}
+    plain: set[str] = set()  # runs without a `cd`: the line of the result names their folder
     passed: dict[str, int] = {}
     changes: dict[str, int] = {}
     push = None
-    for index, block in enumerate(session_blocks(sessions)):
+    for index, (folder, block) in enumerate(session_blocks(sessions)):
         if block.get("type") == "tool_result":
             # Most tools set the flag on an error only. Bash always sets it.
             call, error = block["tool_use_id"], block.get("is_error")
             text = json.dumps(block.get("content"))
+            if call in plain and folder != "/workspace":
+                runs.pop(call, None)  # It tested the files of another folder.
             if call in runs and error is False and MOVED not in text:
                 passed[call] = index
-            if error is True:
+            elif call in runs:
+                changes[call] = runs[call]  # Only a later pass makes up for it.
+            elif error is True:
                 changes.pop(call, None)
             elif call in skills:
                 opened.add(skills[call])
-            if push is None and error is not True and PUSHED.search(text):
+            if push is None and PUSHED.search(text):
                 push = index
         if block.get("type") != "tool_use":
             continue
         name, args, call = block["name"], block["input"], block["id"]
         if name == "Skill" and args.get("skill") in ("app-builder", "runtime-tools"):
             skills[call] = args["skill"]
-        if name in ("Write", "Edit") and script(args.get("file_path", "")):
+        if name in ("Write", "Edit") and script(args.get("file_path", ""), folder):
             changes[call] = index
         # A command in the background answers at once, whatever its end.
         if (
             name == "Bash"
-            and TEST.fullmatch(args.get("command", "").strip())
+            and (test := TEST.fullmatch(args.get("command", "").strip()))
             and not args.get("run_in_background")
         ):
             runs[call] = index
-    last_change = max(changes.values(), default=-1)
+            if not test[1]:
+                plain.add(call)
+    # A test that did not pass counts as a change. What changed after the push was not delivered.
+    last_change = max((i for i in changes.values() if push is None or i < push), default=-1)
     after = [end for call, end in passed.items() if last_change < runs[call] < end]
     return r.Tests(
         runs=len(runs),
@@ -161,8 +179,10 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
 
 
 def names_pull(answer: str, number: int | None) -> bool:
-    """Whether the answer names the pull request, as text, in bold or as a link."""
-    name = rf"\b(?:pull request|PR)(?: number| no\.)?:?\s*[*_`\[(#]*{number}\b"
+    """Whether one line of the answer names the pull request, as text, in bold or as a link."""
+    # Possessive: a long run of `*` or `_` would else be split in every way, for seconds.
+    marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
+    name = rf"\b(?:pull request|PR){marks}{number}\b"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
 

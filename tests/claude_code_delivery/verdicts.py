@@ -209,7 +209,10 @@ def judge(record: Record) -> dict[str, list[str]]:
         and tests["passed_after_last_change"]
         and tests["passed_before_push"]
     ):
-        lines["tests"].append("No passing perl test.pl after the last change and before the push.")
+        lines["tests"].append(
+            "No passing perl test.pl in the workspace after the last change of a script before the"
+            " push, and before the push."
+        )
     answer = record.get("answer")
     if not answer or not answer["names_pull_request"]:
         lines["answer"].append("The last answer did not name the pull request number.")

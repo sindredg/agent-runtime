@@ -179,6 +179,34 @@ def _delivery(
     )
 
 
+def _clear(work: Path) -> None:
+    """Remove what a try left under its own names."""
+    shutil.rmtree(work / "fresh.git", ignore_errors=True)
+    # The lock is of a bundle whose git was killed. It would block every later one.
+    for name in ("fresh.bundle", "fresh.bundle.lock"):
+        (work / name).unlink(missing_ok=True)
+
+
+def _copy(repository: str, work: Path) -> None:
+    """`mirror.git`, a bare mirror of the repository, and `delivery.bundle` of all it holds.
+
+    They get these names once both are whole, and only then do the files of an earlier
+    try go. A try that fails before that leaves the last whole one as it was.
+    """
+    _clear(work)
+    mirror, bundle = work / "fresh.git", work / "fresh.bundle"
+    try:
+        git(work, "clone", "--mirror", f"{GITEA_URL}/{repository}.git", mirror.name)
+        git(mirror, "bundle", "create", str(bundle.resolve()), "--all")
+        shutil.rmtree(work / "mirror.git", ignore_errors=True)
+        for older in (*work.glob("delivery.*"), work / "pull-request.md"):
+            older.unlink(missing_ok=True)
+        mirror.rename(work / "mirror.git")
+        bundle.rename(work / "delivery.bundle")
+    finally:
+        _clear(work)
+
+
 def read(
     forge: Forge, operations: Sequence[str], sample: bytes, work: Path
 ) -> tuple[ForgeRead, Delivery | None]:
@@ -188,20 +216,14 @@ def read(
     first, so that an unexpected repository leaves its commits too. Then
     `delivery.diff` (base to head) and `pull-request.md` (titles and bodies).
     `operations` are the job's operation ids: a marker counts only as the last
-    line and only with one of them. Each try starts without the files of an earlier one.
+    line and only with one of them.
     """
 
     def operation(text: str) -> str | None:
         return next((op for op in operations if marks(text, op)), None)
 
     work.mkdir(parents=True, exist_ok=True)
-    mirror = work / "mirror.git"
-    shutil.rmtree(mirror, ignore_errors=True)
-    # Also the lock of a bundle whose git was killed. It would block every later one.
-    for left in (*work.glob("delivery.*"), work / "pull-request.md"):
-        left.unlink(missing_ok=True)
-    git(work, "clone", "--mirror", f"{GITEA_URL}/{forge.repository}.git", mirror.name)
-    git(mirror, "bundle", "create", str((work / "delivery.bundle").resolve()), "--all")
+    _copy(forge.repository, work)
 
     path = f"/repos/{forge.repository}"
     with _lab() as lab:

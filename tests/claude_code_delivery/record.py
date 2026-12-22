@@ -112,11 +112,12 @@ class End(TypedDict):
     containers_left: int  # GONE_SECONDS after the end, or later if that count failed
 
 
-class Tests(TypedDict):  # `perl test.pl` as a command of its own, from the session files
+class Tests(TypedDict):  # `perl test.pl` in the workspace, as a command of its own
     runs: int
     passed: int
-    # Of a `.pl` file in the workspace, by Write or Edit. A change by any shell command
-    # (`sed -i`, a heredoc, `cp`) after the last test is not seen.
+    # The last change before the push, by Write or Edit, of a `.pl` file that a push sends.
+    # A test that did not pass counts as one. A change by any shell command (`sed -i`,
+    # a heredoc, `cp`) after the last test is not seen.
     passed_after_last_change: bool
     passed_before_push: bool  # the first push that succeeded
 
