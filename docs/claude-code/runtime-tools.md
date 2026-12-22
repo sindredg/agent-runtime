@@ -52,6 +52,7 @@ the claim's token.
    `tool_intent` and each result from a check. A call past them gets a fixed error.
 8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The answer goes out once the result is
    committed. An intent still waiting behind another step at the claim's end is not written, and its tool does not run.
+   One already on its way is followed by its tool, so that the next claim finds a result. A halt or a lost lease still prevents that.
 
 A CLI that goes away loses the answer, not the steps: the same call again gets it.
 
@@ -145,5 +146,5 @@ What a tool's author is trusted with:
 - `create_issue` posts any text the job gives under the worker's tracker
   token: up to 100 issues per job, with no limit per worker. Its readers
   should treat that text as untrusted.
-- A tool still running at the claim's end runs on in its thread. Its result
-  is dropped; the next claim asks the check.
+- A tool runs on in its thread when the job is halted, the lease is lost, or the container has been gone for
+  10 s. It can finish its change outside. Its result is dropped; the next claim asks the check.

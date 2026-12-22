@@ -20,7 +20,7 @@ until the claim's calls end.
 ## One call, in order
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
-2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s. The claim's end cuts every wait up to the `model_request` step.
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s. The claim's end cuts every wait until the `model_request` step has [its turn](#the-claims-end).
 3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
    build the bytes sent upstream. The slot is held until the check ends, client and claim gone or not.
    The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.

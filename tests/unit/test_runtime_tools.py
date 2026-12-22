@@ -1850,6 +1850,34 @@ def test_an_intent_whose_turn_comes_after_the_claims_end_is_not_written(
     assert (fake.runs, claim.writer.steps, claim.state.tools.index) == ([], [], {})
 
 
+@pytest.mark.parametrize(
+    ("how", "status", "runs"),
+    [("stop", 200, 1), ("budget", 200, 1), ("lost", 401, 0), ("deadline", 503, 0)],
+)
+def test_an_intent_on_its_way_at_the_claims_end_is_followed_by_its_tool(
+    how: str, status: int, runs: int, clock: Clock
+) -> None:
+    """So the next claim finds a result. Not for a halted job or a lost lease."""
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        commit = claim.writer.hold[StepKind.TOOL_INTENT] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(claim.state.tasks))
+        await asyncio.sleep(0.02)
+        end(claim, how)
+        commit.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, len(fake.runs)) == (status, runs)
+    kinds = [StepKind.TOOL_INTENT] + [StepKind.TOOL_RESULT] * runs
+    assert [step.kind for step in claim.writer.steps] == kinds
+
+
 def test_a_claim_that_ends_with_the_wait_for_an_interrupted_call_asks_nothing(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
