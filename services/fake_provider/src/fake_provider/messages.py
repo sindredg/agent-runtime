@@ -4,7 +4,7 @@ import json
 from collections.abc import Iterator
 from typing import Any
 
-from fake_provider.scenario import Scenario, TextBlock
+from fake_provider.scenario import Scenario, TextBlock, ThinkingBlock
 
 # Characters per streamed delta. Small, so even a short text arrives in several pieces.
 CHUNK_SIZE = 16
@@ -16,7 +16,7 @@ def estimate_tokens(value: Any) -> int:
 
 
 def cut_to_max_tokens(content: list[dict[str, Any]], max_tokens: int) -> list[dict[str, Any]]:
-    """What is left of a message cut off at `max_tokens`: the start of its text, no tool calls.
+    """What is left of a message cut off at `max_tokens`: the start of its text, nothing else.
 
     The API stops writing at `max_tokens` and may stop in the middle of a
     block. The fake keeps it simple and stays within the count.
@@ -47,6 +47,9 @@ def build_message(
     for index, block in enumerate(turn.content):
         if isinstance(block, TextBlock):
             content.append({"type": "text", "text": block.text})
+        elif isinstance(block, ThinkingBlock):
+            # Signed later, with the request it answers (`fake_provider.thinking`).
+            content.append({"type": "thinking", "thinking": "", "signature": ""})
         else:
             content.append(
                 {
@@ -123,6 +126,9 @@ def stream_events(message: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]
         if block["type"] == "text":
             start = {"type": "text", "text": ""}
             deltas = [{"type": "text_delta", "text": piece} for piece in _chunks(block["text"])]
+        elif block["type"] == "thinking":
+            start = {**block, "signature": ""}
+            deltas = [{"type": "signature_delta", "signature": block["signature"]}]
         else:
             # A tool call's input arrives as pieces of its JSON text.
             start = {**block, "input": {}}

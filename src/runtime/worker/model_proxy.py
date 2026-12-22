@@ -206,6 +206,10 @@ PASSED_HEADERS = frozenset({"retry-after", "x-should-retry", "request-id"})
 # fixed text, as others may name the account's state.
 REQUEST_ERRORS = frozenset({400, 413})
 PASSED_MESSAGE = "prompt is too long"
+# What a 400 says of a refused thinking signature, and the text for the client
+# (ADR 0065): the coding agent then asks again without the earlier thinking.
+REFUSED_THINKING = ("bound to a different conversation", "invalid `signature` in `thinking` block")
+THINKING_MESSAGE = "capability_rejected: thinking_signature"
 SESSION_HEADER = "x-claude-code-session-id"
 # Transport errors that show the request never reached the provider: such a
 # call costs nothing. After any other, the provider may have taken it.
@@ -2045,13 +2049,11 @@ class ModelProxy:
                     # The agent does not see the code, and waits out any other 429.
                     passed["x-should-retry"] = "false"
                 text = f"the provider refused the call (status {status})"
-                message = _error_message(body)
-                if (
-                    status in REQUEST_ERRORS
-                    and message is not None
-                    and message.lower().startswith(PASSED_MESSAGE)
-                ):
+                message = _error_message(body) or ""
+                if status in REQUEST_ERRORS and message.lower().startswith(PASSED_MESSAGE):
                     text = message
+                elif status == 400 and any(told in message.lower() for told in REFUSED_THINKING):
+                    text = THINKING_MESSAGE
                 body = _error_body(_short(kind) or "api_error", text)
                 head = (("content-type", "application/json"), *passed.items())
                 call.answer(Reply(status, head, body))

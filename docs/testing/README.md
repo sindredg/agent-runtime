@@ -121,6 +121,8 @@ The names come from `main`'s list, and no job of that start holds a secret.
 - A turn's `cache_read_tokens` and `cache_creation_tokens` (default 0) are reported and taken off `input_tokens`. A request whose turn has more than its input estimate gets 400.
 - `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
   ([Backoff](../components/backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
+- A turn can hold a thinking block. The fake signs it and, as the API does, answers 400 when one comes back after a change to
+  what was before it. The fault `stale_thinking` refuses the blocks of the request that takes it, then and in later ones.
 - The fake tracker stores up to 100,000 issues in memory and never merges
   two. `FAKE_TRACKER_FIRST_ISSUE` sets its first number ([Settings](../guides/settings.md#api-cli-and-the-fakes)).
 

@@ -18,6 +18,9 @@ the way the Claude API does when it is rate limited or overloaded.
 
 `PUT /_fake/fault` makes the next N requests for one model fail in one named
 way (`fake_provider.faults`). Each stays in the log with what it was answered.
+
+A thinking block that a request sends back is checked as the API checks it
+(`fake_provider.thinking`).
 """
 
 import asyncio
@@ -49,6 +52,7 @@ from fake_provider.requests import (
 )
 from fake_provider.scenario import Scenario, load_scenarios
 from fake_provider.summary import build_summary, place
+from fake_provider.thinking import refused_block, sign, signatures
 
 # The log keeps the newest entries and drops older ones. The cap is on the
 # number of requests, not on their size.
@@ -165,6 +169,8 @@ def create_app(
     busy: list[tuple[Busy, float]] = []
     # The faults still to answer with, per model: the fault and how many are left.
     pending_faults: dict[str, tuple[Fault, int]] = {}
+    # The signatures of the thinking blocks a `stale_thinking` fault refused.
+    stale: set[str] = set()
 
     def next_fault(body: Any) -> Fault | None:
         """The fault this request gets, counted off. None for a request without one."""
@@ -172,6 +178,8 @@ def create_app(
         if not isinstance(model, str) or model not in pending_faults:
             return None
         fault, left = pending_faults[model]
+        if fault.kind == "stale_thinking" and not signatures(body):
+            return None
         if left > 1:
             pending_faults[model] = (fault, left - 1)
         else:
@@ -204,7 +212,7 @@ def create_app(
             status,
         )
 
-    async def answer_fault(fault: Fault, entry: dict[str, Any], model: str) -> Response:
+    async def answer_fault(fault: Fault, entry: dict[str, Any], body: dict[str, Any]) -> Response:
         """The faulted answer. The log entry says what was answered before it is sent."""
         request_id, seq = entry["request_id"], entry["seq"]
         status, kind = fault.answered()
@@ -213,17 +221,21 @@ def create_app(
         if fault.kind == "hold":
             assert fault.seconds is not None  # noqa: S101 - the validator requires it
             await asyncio.sleep(fault.seconds)
-        if fault.kind in ("status", "hold", "spend_cap"):
+        text = "the fake provider's fault"
+        if fault.kind == "stale_thinking":
+            stale.update(signatures(body))
+            text = refused_block(body, stale) or text
+        if fault.kind in ("status", "hold", "spend_cap", "stale_thinking"):
             assert kind is not None  # noqa: S101 - these kinds all have an error type
             details = SPEND_CAP_DETAILS if fault.kind == "spend_cap" else None
-            refused = error(status, kind, "the fake provider's fault", request_id, details)
+            refused = error(status, kind, text, request_id, details)
             refused.headers.update(headers)
             if fault.retry_after is not None:
                 refused.headers["retry-after"] = str(fault.retry_after)
             return refused
         if fault.kind == "not_a_stream":
             return Response(faults.NOT_A_STREAM, media_type="text/html", headers=headers)
-        parts = faults.stream_parts(fault, model, seq)
+        parts = faults.stream_parts(fault, body["model"], seq)
 
         async def events() -> AsyncIterator[bytes]:
             for part in parts:
@@ -239,8 +251,8 @@ def create_app(
         """The scenario name, what to log, the message and the delay, or RequestError.
 
         The input estimate goes into the log entry as soon as it is known, so
-        a request refused after it is measured (over the window, past the
-        script, an unexpected summary request) keeps it too. A faulted or busy
+        a request refused after it is measured (a thinking block, over the window,
+        past the script, an unexpected summary request) keeps it too. A faulted or busy
         answer comes before this, so its entry has no `input_estimate`.
         """
         if "x-api-key" not in headers and "authorization" not in headers:
@@ -257,6 +269,8 @@ def create_app(
         # The same estimate the answer reports as `input_tokens`.
         estimate = estimate_tokens(prompt)
         entry["input_estimate"] = estimate
+        if (text := refused_block(body, stale)) is not None:
+            raise RequestError(400, "invalid_request_error", text)
         window = scenario.context_window
         if window is not None and estimate > window:
             # The fake's copy of the API's wording for a prompt over the window.
@@ -313,6 +327,8 @@ def create_app(
             input_tokens=estimate,
             max_tokens=body["max_tokens"],
         )
+        # A block handed out again is a new one, so the fault no longer covers it.
+        stale.difference_update(sign(body, message["content"]))
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")
@@ -358,7 +374,7 @@ def create_app(
         log.append(entry)
         # Before the busy window, so that a count of faults stays exact.
         if (fault := next_fault(body)) is not None:
-            return await answer_fault(fault, entry, body["model"])
+            return await answer_fault(fault, entry, body)
         if (window := busy_now(body)) is not None:
             kind = BUSY_ERRORS[window.status]
             entry.update(status=window.status, error=kind, retry_after=window.retry_after)
@@ -423,6 +439,7 @@ def create_app(
     @app.delete("/_fake/fault", status_code=204)
     async def clear_faults() -> None:
         pending_faults.clear()
+        stale.clear()
 
     return app
 

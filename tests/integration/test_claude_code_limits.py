@@ -366,6 +366,74 @@ def test_the_job_retries_a_broken_answer_with_streaming(
     ]
 
 
+# A refused thinking block through the real command line
+#
+# Each answer of `claude-code-thinking` starts with a thinking block. The fault
+# hits the fourth call, which holds three: the fake refuses these from then on.
+THINKING_MODEL = "claude-code-thinking"
+
+
+def thinking(entry: dict[str, Any]) -> list[str]:
+    """The signature of each thinking block the call holds."""
+    return [
+        block["signature"]
+        for message in entry["body"]["messages"]
+        if isinstance(message["content"], list)
+        for block in message["content"]
+        if block["type"] == "thinking"
+    ]
+
+
+def without_thinking(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The call's messages, less their thinking blocks."""
+    return [
+        {**message, "content": [b for b in message["content"] if b["type"] != "thinking"]}
+        if isinstance(message["content"], list)
+        else message
+        for message in entry["body"]["messages"]
+    ]
+
+
+def test_a_refused_thinking_block_costs_the_job_one_call_without_tokens(workers: Workers) -> None:
+    fault = f"{workers.fake_provider_url}/_fake/fault"
+
+    async def body(engine: AsyncEngine, docker: Docker) -> Run:
+        job = await submit(engine, PROMPT, THINKING_MODEL, LARGE_BUDGET, 300)
+        try:
+            await until_steps(engine, job.id, calling, 120)
+            session = (await read(engine, job.id))[1][0].payload["session_id"]
+            async with asyncio.timeout(120):
+                # The fake has the third call, and holds its answer for 5 s.
+                while sum(r.get("session_id") == session for r in workers.requests()) < 3:  # noqa: ASYNC110
+                    await asyncio.sleep(0.2)
+            put = {"model": THINKING_MODEL, "count": 1, "kind": "stale_thinking"}
+            assert httpx2.put(fault, json=put, timeout=10).status_code == 204
+            await until_final(engine, job.id, 330)
+            return await finish(workers, engine, job.id)
+        finally:
+            await cancel_and_clear(engine, job.id)
+
+    try:
+        ran = on_workers(workers, body)
+    finally:
+        httpx2.delete(fault, timeout=10).raise_for_status()
+    assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
+    assert [r["status"] for r in ran.requests] == [200, 200, 200, 400, 200, 200, 200]
+    refused, again, *later = ran.requests[3:]
+    assert refused["fault"] == "stale_thinking"
+    stale = thinking(refused)
+    assert len(set(stale)) == 3
+    # The same call again, less the refused blocks and nothing else.
+    assert thinking(again) == []
+    assert again["body"]["messages"] == without_thinking(refused)
+    # Thinking since then is sent back, and the refused blocks stay out.
+    assert [len(thinking(r)) for r in later] == [1, 2]
+    assert not set(stale) & set(thinking(later[-1]))
+    # The refusal is recorded, at no tokens.
+    responses = [s.payload for s in ran.of(StepKind.MODEL_RESPONSE) if s.payload["status"] == 400]
+    assert [(r["error_type"], r["tokens"]) for r in responses] == [("invalid_request_error", 0)]
+
+
 def test_a_provider_busy_past_the_deadline_ends_the_job_there(workers: Workers) -> None:
     busy = {"status": 529, "seconds": 120, "retry_after": 1}
     ran, left = in_a_job(workers, "busy", busy, DEADLINE_IN)
