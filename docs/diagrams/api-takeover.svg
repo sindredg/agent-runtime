@@ -1,0 +1,172 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="823" viewBox="0 0 960 823" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · A takeover on the Claude API</title><desc id="desc">The last job of the table. The worker sends request 1. The answer of the Claude API holds a thinking block and a tool call. The worker stores the answer, the call and its result as steps and sends request 2. It is killed while it waits for the answer. Started again, the worker takes the job over, reads the steps from Postgres and sends request 2 again, with the thinking block from the log. The API answers. The job succeeds with one takeover.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="823" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="823" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="795" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 809L19 809" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 804L14 814" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 809L485 809" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 804L480 814" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 809L951 809" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 804L946 814" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–44   /   A TAKEOVER ON THE CLAUDE API</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M106 204L106 744" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M350 204L350 744" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M594 204L594 744" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M838 204L838 744" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M35 759L925 759" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M106 250L594 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M594 298L106 298" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path d="M106 366L350 366" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M106 414L594 414" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M838 556L350 556" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M838 624L594 624" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M594 672L838 672" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path d="M838 720L350 720" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<circle cx="106" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="350" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="594" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="838" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(594 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="106" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(106 298) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="594" cy="298" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(350 366) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="106" cy="366" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(594 414) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="106" cy="414" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(350 556) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="838" cy="556" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(594 624) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="838" cy="624" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(838 672) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="594" cy="672" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(350 720) rotate(180)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="838" cy="720" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<rect x="34" y="440" width="892" height="72" fill="#31272a" stroke="none" stroke-width="1" rx="0" />
+<path d="M34 440L926 440" fill="none" stroke="#ff9354" stroke-width="1.5" />
+<path d="M34 512L926 512" fill="none" stroke="#ff9354" stroke-width="1.5" />
+<circle cx="74" cy="476" r="15" fill="#31272a" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(74 476) scale(1.154)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(106 120) scale(0.75)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(350 120) scale(0.75)">
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<g transform="translate(594 120) scale(0.75)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(838 120) scale(0.75)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<rect x="302.5" y="225" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="350" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Request 1</text>
+<rect x="210.1" y="273" width="279.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="350" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >a thinking block, a tool call</text>
+<rect x="175.8" y="321" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="228" y="336" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >The steps:</text>
+<rect x="129.7" y="341" width="196.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="228" y="356" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >answer, call, result</text>
+<rect x="302.5" y="389" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="350" y="404" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Request 2</text>
+<text x="106" y="471" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="650" fill="#ff9354" text-anchor="start" letter-spacing="-0.25" >The worker is killed</text>
+<text x="106" y="496" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >It was waiting for the answer to request 2.</text>
+<rect x="435.7" y="531" width="316.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="594" y="546" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Take the job over, read the steps</text>
+<rect x="636.1" y="579" width="159.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="716" y="594" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Request 2 again,</text>
+<rect x="622.3" y="599" width="187.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="716" y="614" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >with thinking block</text>
+<rect x="663.8" y="647" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="716" y="662" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >The answer</text>
+<rect x="491.1" y="695" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="594" y="710" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >succeeded, 1 takeover</text>
+<text x="106" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
+<text x="350" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<text x="594" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claude API</text>
+<text x="838" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker, restarted</text>
+<text x="38" y="791" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >CLAUDE API</text>
+<text x="920" y="791" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The log gave the thinking block back, and the API accepted it.</text>
+</svg>

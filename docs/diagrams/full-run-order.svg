@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="596" viewBox="0 0 960 596" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · The order of the full run</title><desc id="desc">The recorded run at e2e5e97 in six steps, one after the other. First a clean stack with pre-commit, the unit tests and the integration tests. Then the escape tests and their two switches. Then the chaos tests with CHAOS_RUNS=200, and runtime verify over every job. Then the lab, then the long job, each followed by make up. Last the four switches that had no list entry.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="596" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="596" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="568" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 582L19 582" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 577L14 587" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 582L485 582" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 577L480 587" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 582L951 582" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 577L946 587" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–43   /   THE ORDER OF THE FULL RUN</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 532L925 532" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M228 142L247 142L260 155L386 155L399 142L418 142" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M542 142L561 142L574 155L696 155L709 142L728 142" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M228 394L247 394L260 407L386 407L399 394L418 394" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M542 394L561 394L574 407L696 407L709 394L728 394" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M852 142L898 142L908 152L908 298L898 308L176 308L166 318L166 338" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(418 142) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="228" cy="142" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(728 142) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="542" cy="142" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(418 394) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="228" cy="394" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(728 394) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="542" cy="394" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(166 338) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="852" cy="142" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<g transform="translate(166 142) scale(1.03)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="104" cy="104" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<g transform="translate(480 142) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<circle cx="418" cy="104" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<g transform="translate(790 142) scale(1.03)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<circle cx="728" cy="104" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<g transform="translate(166 394) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-20 1l24 -14a12 12 0 1 1 12 7L-8 10Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<circle cx="14" cy="-17" r="5" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-10" cy="3" r="3" fill="#94c7e2" stroke="none" stroke-width="1"/>
+</g>
+<circle cx="104" cy="356" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<g transform="translate(480 394) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<circle cx="418" cy="356" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<g transform="translate(790 394) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20C-14 13 -27 3 -27 -13V-35Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.4" />
+<path d="M-11 -15L-3 -6L12 -25" fill="none" stroke="#ff9354" stroke-width="3" />
+</g>
+<circle cx="728" cy="356" r="13" fill="#091928" stroke="#ff9354" stroke-width="1.8"/>
+<text x="166" y="210" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Clean stack</text>
+<text x="166" y="233" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >make clean, make up,</text>
+<text x="166" y="253" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >pre-commit,</text>
+<text x="166" y="273" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >unit, integration</text>
+<text x="104" y="109.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >1</text>
+<text x="480" y="210" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Escapes</text>
+<text x="480" y="233" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >make escape,</text>
+<text x="480" y="253" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >then its two switches</text>
+<text x="418" y="109.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >2</text>
+<text x="790" y="210" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Kills</text>
+<text x="790" y="233" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >CHAOS_RUNS=200</text>
+<text x="790" y="253" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >make chaos, then</text>
+<text x="790" y="273" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >runtime verify --all</text>
+<text x="728" y="109.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >3</text>
+<text x="166" y="462" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Lab</text>
+<text x="166" y="485" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >make lab, make up</text>
+<text x="104" y="361.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >4</text>
+<text x="480" y="462" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Long job</text>
+<text x="480" y="485" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >make long, make up</text>
+<text x="418" y="361.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >5</text>
+<text x="790" y="462" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Switched off</text>
+<text x="790" y="485" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >four switches that</text>
+<text x="790" y="505" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >had no list entry</text>
+<text x="728" y="361.5" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >6</text>
+<text x="38" y="564" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >FULL RUN</text>
+<text x="920" y="564" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >2026-11-29, 09:25 to 11:08 UTC, on one machine with no other test run.</text>
+</svg>

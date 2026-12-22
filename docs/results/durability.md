@@ -5,12 +5,9 @@ The evidence for the durability guarantees and the step log, from the run at
 a mechanism off are from `1f57ee4`, unless a line names another commit. The
 mechanisms are in [Durability](../components/durability.md) and [Hash chain](../components/step-log-chain.md).
 
-```mermaid
-pie showData title 200 kill runs, by what the kill hit
-    "Job taken over in the middle" : 143
-    "Kill sent, no takeover needed" : 26
-    "No worker held the job at the kill time" : 31
-```
+![Of 200 kill runs, 143 had the job taken over in the middle, 26 had a kill sent and no takeover needed, and in 31 no worker held the job at the kill time. All 200 jobs succeeded.](../diagrams/kill-outcomes.svg)
+
+[Full-size diagram](../diagrams/kill-outcomes.svg)
 
 ## A job survives a worker stopping
 

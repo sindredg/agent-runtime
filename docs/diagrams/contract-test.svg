@@ -1,0 +1,112 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="530" viewBox="0 0 960 530" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · The fake provider against the API</title><desc id="desc">The contract test sends the same exchange of two turns to the fake provider and to the Claude API and compares the raw JSON of both, in two directions. Every field and block type the fake returns has to be in the answers of the API, and both have to stop for the same reason. Every field, block type and stop reason that only the API returns has to be declared on this page. The report in .contract/&lt;time&gt;/ holds fake.json, api.json and api-only.txt.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="530" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="530" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="502" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 516L19 516" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 511L14 521" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 516L485 516" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 511L480 521" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 516L951 516" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 511L946 521" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–50   /   THE FAKE PROVIDER AGAINST THE API</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="92" width="226" height="354" fill="rgba(25,63,89,.30)" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<rect x="700" y="92" width="226" height="354" fill="rgba(25,63,89,.30)" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path d="M35 466L925 466" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M418 150L260 150" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M542 150L700 150" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="300" y="276" width="360" height="66" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M260 309L300 309" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M660 309L700 309" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="300" y="366" width="360" height="66" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M700 399L660 399" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M300 399L260 399" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(260 150) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="418" cy="150" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(700 150) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="542" cy="150" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(300 309) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(700 309) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(660 399) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(260 399) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(147 208) scale(1.03)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(813 208) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(480 150) scale(1.03)">
+<g transform="translate(0 7) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<text x="48" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >fake.json</text>
+<text x="714" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >api.json</text>
+<text x="147" y="276" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Fake provider</text>
+<text x="147" y="299" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >By default it stands in for</text>
+<text x="147" y="319" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >the API in the other suites</text>
+<text x="813" y="276" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claude API</text>
+<text x="813" y="299" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >The real answers,</text>
+<text x="813" y="319" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >from a paid run</text>
+<text x="480" y="218" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Contract test</text>
+<text x="480" y="241" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >The same two turns to both</text>
+<rect x="296.1" y="126" width="85.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="339" y="141" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >requests</text>
+<rect x="578.1" y="126" width="85.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="621" y="141" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >requests</text>
+<text x="480" y="304.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Fields and block types of the fake</text>
+<text x="480" y="327.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >have to be in the API's answer</text>
+<text x="480" y="394.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Those that only the API returns</text>
+<text x="480" y="417.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >have to be declared on this page</text>
+<text x="38" y="498" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >CONTRACT TEST</text>
+<text x="920" y="498" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Both answers and what only the API sent are saved in .contract/&lt;time&gt;/.</text>
+</svg>

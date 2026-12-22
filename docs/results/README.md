@@ -25,15 +25,9 @@ Jobs on a real model. The README's Recorded evidence column does not rest on the
 Most rows of the README's table are from one run of the suites below at
 `e2e5e97`, on one machine with no other test run, in this order:
 
-```mermaid
-flowchart LR
-    S1[make clean, make up,<br/>pre-commit,<br/>unit, integration] --> S2[make escape,<br/>then its two switches]
-    S2 --> S3[CHAOS_RUNS=200<br/>make chaos,<br/>runtime verify --all]
-    S3 --> S4[make lab,<br/>make up]
-    S4 --> S4b[make long]
-    S4b --> S5[make up]
-    S5 --> S6[four switches that<br/>had no list entry]
-```
+![The full run in six steps: a clean stack with pre-commit, unit and integration tests; the escape tests, then their two switches; the chaos tests with CHAOS_RUNS=200, then runtime verify; the lab; the long job; and the four switches that had no list entry.](../diagrams/full-run-order.svg)
+
+[Full-size diagram](../diagrams/full-run-order.svg)
 
 | | |
 |---|---|
