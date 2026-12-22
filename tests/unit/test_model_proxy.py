@@ -3070,8 +3070,10 @@ def test_a_failed_record_of_a_call_that_was_not_sent_ends_the_claim_uncharged(ho
     assert (claim.state.reserved, claim.state.used()) == (0, 0)
 
 
-def test_a_request_written_after_the_closes_time_is_recorded_as_not_sent() -> None:
-    """The close gives the call up while its `model_request` is still being written."""
+@pytest.mark.parametrize("cancels", [0, 1, 2])
+def test_a_request_written_after_the_closes_time_is_recorded_as_not_sent(cancels: int) -> None:
+    """The close gives the call up while its `model_request` is still being written. The run
+    can be cancelled then, too, and more than once: the close still waits for the record."""
 
     async def scenario() -> Claim:
         claim = a_claim(Upstream())
@@ -3080,9 +3082,14 @@ def test_a_request_written_after_the_closes_time_is_recorded_as_not_sent() -> No
         await until(lambda: StepKind.MODEL_REQUEST in claim.writer.begun)
         closing = asyncio.ensure_future(claim.state.close(within=0.05))
         await asyncio.sleep(0.15)
+        for _ in range(cancels):
+            closing.cancel()
+            await asyncio.sleep(0.01)
+        ended_early = closing.done()
         commit.set()
-        await closing
+        await asyncio.gather(closing, return_exceptions=True)
         await asking
+        assert (ended_early, closing.cancelled()) == (False, cancels > 0)
         return claim
 
     claim = in_loop(scenario)

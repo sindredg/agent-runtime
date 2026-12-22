@@ -1196,13 +1196,18 @@ def _wrapped[T](work: Future[T]) -> asyncio.Future[T]:
 
 
 async def _settled(task: asyncio.Future[Any]) -> None:
-    """Cancel `task` if it still runs, wait for its end, and read its error.
-
-    A cancel of this wait does not cut it short: it is raised once the task
-    has ended.
-    """
+    """Cancel `task` if it still runs, wait for its end, and read its error."""
     if not task.done():
         task.cancel()
+    await _ended(task)
+
+
+async def _ended(task: asyncio.Future[Any]) -> None:
+    """Wait for the end of `task`, and read its error.
+
+    A cancel of this wait does not cut it short, however often it comes: it is
+    raised once the task has ended.
+    """
     cancelled = False
     while not task.done():
         try:
@@ -1822,8 +1827,14 @@ class ModelProxy:
         try:
             await self._calling(state, call, checked, sent, used, others, headers, query)
         except asyncio.CancelledError:
-            await self._cut(state, call)
-            call.refuse(Refused(503, "api_error", "the worker ended the call", counted=False))
+            cutting = asyncio.ensure_future(self._cut(state, call))
+            try:
+                # Also when the call is cancelled once more: a request that is still
+                # being written gets its record.
+                await _ended(cutting)
+                cutting.result()
+            finally:
+                call.refuse(Refused(503, "api_error", "the worker ended the call", counted=False))
             raise
         except Refused as refused:
             # The task of a refused write keeps it: without its frames, and so no body.
