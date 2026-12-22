@@ -10,7 +10,7 @@ The [API](../../src/runtime/api/app.py) queues jobs and streams saved events.
 
 Keep the API on `127.0.0.1`. It checks `Host` but has no authentication.
 
-![A request without exactly one Host whose name is in API_ALLOWED_HOSTS gets 400. A write with an Origin that is not the API's own gets 403. Every other request goes on to its route.](../diagrams/request-checks.svg)
+![A request without exactly one Host whose name is in API_ALLOWED_HOSTS gets 400. A write with an Origin that is not the API's own gets 403. Every other request passes both checks.](../diagrams/request-checks.svg)
 
 [Full-size diagram](../diagrams/request-checks.svg)
 
@@ -116,12 +116,13 @@ suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and 
 
 ## The event stream
 
-![The API reads the status and the newer steps, half a second apart once it has caught up. It sends each step, a status event when the job stops for approval, a keep-alive after 15 seconds without a step, and an end event when the job is final and every step is sent.](../diagrams/event-stream.svg)
+![The API reads the status and the newer steps, and waits half a second unless the page was full. It sends each step, a status event when a read finds a new stop for approval, a keep-alive after 15 seconds without a step, and an end event once the job is final and every step is sent.](../diagrams/event-stream.svg)
 
 [Full-size diagram](../diagrams/event-stream.svg)
 
 - One statement reads status and steps. A final status covers all steps.
-- Each stop in `needs_approval` sends one status event and keeps the stream open.
+- A read that finds a new stop in `needs_approval` sends one status event and keeps the
+  stream open. A stop answered before the next read shows only in its steps.
   `notification_sent` sends only a step event.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given ([not tested](https://github.com/sindredg/agent-runtime/issues/506)).

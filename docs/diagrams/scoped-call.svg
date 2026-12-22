@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="797" viewBox="0 0 960 797" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · A scoped call from start to end</title><desc id="desc">The worker resolves the names in the scope and refuses what touches the deny list. It stores a tool_intent with the resolved addresses. It starts the guard on SANDBOX_NETWORK and waits for ready with the call's token. Then it starts the command in the guard's namespace, reads its output and exit status, and removes its container. If that worked within the call's bound, it sends the guard TERM and reads the count of dropped packets. It stores a tool_result, with dropped_packets if there is a count.</desc>
+<title id="title">agent-runtime · A scoped call from start to end</title><desc id="desc">The worker resolves the names in the scope and refuses what touches the deny list. It stores a tool_intent with the resolved addresses. It starts the guard on SANDBOX_NETWORK and waits for ready with the call's token. Then it starts the command in the guard's namespace, reads its output and exit status, and removes its container. If that worked, it sends the guard TERM and asks for the count of dropped packets, which can still be missing: the guard may not answer in time. It stores a tool_result, with dropped_packets if there is a count.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="797" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="797" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -136,14 +136,14 @@
 <text x="604.5" y="540" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Remove</text>
 <rect x="455.5" y="573" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="480" y="588" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >TERM</text>
-<rect x="404.8" y="621" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="480" y="636" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Dropped packets</text>
-<rect x="118.3" y="669" width="224.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="230.5" y="684" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >tool_result, with count</text>
+<rect x="363.2" y="621" width="233.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="480" y="636" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Count of dropped packets</text>
+<rect x="109.1" y="669" width="242.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="230.5" y="684" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >tool_result, count if any</text>
 <text x="106" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
 <text x="355" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
 <text x="605" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Guard</text>
 <text x="854" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Command</text>
 <text x="38" y="765" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SCOPED CALL</text>
-<text x="920" y="765" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The count is read once the command is removed. If it cannot be, there is none.</text>
+<text x="920" y="765" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Once the command is removed, the worker asks for the count. It can be missing.</text>
 </svg>

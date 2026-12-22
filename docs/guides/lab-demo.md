@@ -94,7 +94,7 @@ The cases then close their pull requests and delete their branches.
   still connected to the API and Postgres by address: the engine did not
   block traffic between the two networks.
 - The lab workers' deny list names both networks and `agent-runtime_models`,
-  so no scope of a sandboxed command can reach Gitea.
+  so no scope of a sandboxed command can reach Gitea's network.
 
 ![Two workers join both networks of the demo. Postgres, the API and four fakes are on one, Gitea on the other. On Docker Desktop, Gitea could still reach the first network by address.](../diagrams/lab-networks.svg)
 

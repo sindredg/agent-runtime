@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · Who connects as which role</title><desc id="desc">The migrate service connects to Postgres as runtime, the owner of the tables and a superuser. It creates the role runtime_app, grants its rights and sets its login. The API and the worker both connect as runtime_app, and at the start each checks that the role of its connection is limited. If it is, the service runs. If it is not, the service stops with RoleError.</desc>
+<title id="title">agent-runtime · Who connects as which role</title><desc id="desc">The migrate service connects to Postgres as runtime, the owner of the tables and a superuser. It creates the role runtime_app if it is missing, grants its rights and sets its login. The API and the worker both connect as runtime_app, and at the start each checks that the role of its connection is limited. If it is, the service runs. If it is not, the service stops with RoleError.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="560" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="560" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -111,10 +111,10 @@
 <path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
 </g>
 <text x="124" y="218" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >migrate</text>
-<text x="124" y="241" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >On every start</text>
+<text x="124" y="241" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >One-shot service</text>
 <rect x="280.9" y="125" width="298.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="430" y="140" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >as runtime: owner and superuser</text>
-<text x="430" y="176" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Creates runtime_app, grants its rights, sets its login</text>
+<text x="430" y="176" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Creates runtime_app if missing, grants its rights, sets its login</text>
 <text x="780" y="331" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
 <text x="780" y="354" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >jobs, steps, notifications</text>
 <text x="48" y="277" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >both as runtime_app</text>

@@ -5,7 +5,7 @@ makes the hash and refuses a change. A recomputation in Python finds a change ma
 role that switched the refusal off. The reasons are in [ADR 0013](../adr/0013-chain-the-step-log-and-split-the-database-roles.md)
 and [ADR 0015](../adr/0015-keep-the-chains-trigger-to-the-owner-and-the-steps-table.md).
 
-![The steps_chain trigger reads the head on the job row, sets the new step's hash and writes the new head. A change to a step and a gap in seq are refused. verify_job recomputes every hash and checks the head.](../diagrams/step-chain.svg)
+![The steps_chain trigger reads the head on the job row, sets the new step's hash and writes the new head. While the triggers are on, a change to a step and a gap in seq are refused. verify_job recomputes every hash and checks the head.](../diagrams/step-chain.svg)
 
 [Full-size diagram](../diagrams/step-chain.svg)
 

@@ -1,21 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="491" viewBox="0 0 960 491" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="511" viewBox="0 0 960 511" role="img" aria-labelledby="title desc">
 <title id="title">agent-runtime · How runtime_app gets its login</title><desc id="desc">The migrate service connects to Postgres as runtime. First it runs alembic upgrade head, which the first time creates runtime_app without a login, if there is no such role, and grants its rights. Then, on every start, it runs ALTER ROLE runtime_app LOGIN PASSWORD with the value of APP_DATABASE_PASSWORD.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
-<rect x="0" y="0" width="960" height="491" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<rect x="0" y="0" width="960" height="491" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
-<rect x="14" y="14" width="932" height="463" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="511" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="511" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="483" fill="none" stroke="#416178" stroke-width="1" rx="0" />
 <path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M9 477L19 477" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M14 472L14 482" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 497L19 497" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 492L14 502" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M475 477L485 477" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M480 472L480 482" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 497L485 497" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 492L480 502" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M941 477L951 477" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M946 472L946 482" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 497L951 497" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 492L946 502" fill="none" stroke="#94c7e2" stroke-width="1" />
 <g transform="translate(36 30) scale(0.9)">
 <path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 <path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
@@ -24,19 +24,19 @@
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
 <text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–32   /   HOW RUNTIME_APP GETS ITS LOGIN</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
-<path d="M190 204L190 412" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M700 204L700 412" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M35 427L925 427" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M190 204L190 432" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M700 204L700 432" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M35 447L925 447" fill="none" stroke="#416178" stroke-width="1" />
 <path d="M190 250L700 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
-<path d="M190 354L700 354" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M190 374L700 374" fill="none" stroke="#ff9354" stroke-width="2.2" />
 <circle cx="190" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <circle cx="700" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(700 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="190" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<rect x="525.4" y="264" width="349.1" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
-<path transform="translate(700 354) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="190" cy="354" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
-<rect x="543.9" y="368" width="312.2" height="34" fill="#31272a" stroke="#ff9354" stroke-width="1.2" rx="0" />
+<rect x="511.6" y="264" width="376.8" height="74" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path transform="translate(700 374) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="190" cy="374" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<rect x="543.9" y="388" width="312.2" height="34" fill="#31272a" stroke="#ff9354" stroke-width="1.2" rx="0" />
 <g transform="translate(190 120) scale(0.75)">
 <g transform="translate(0 8) scale(1)">
 <path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
@@ -61,13 +61,14 @@
 </g>
 <rect x="346.7" y="225" width="196.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="445" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >alembic upgrade head</text>
-<text x="700" y="285" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >The first time: creates runtime_app</text>
-<text x="700" y="305" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >without a login, grants its rights</text>
-<rect x="268.2" y="329" width="353.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="445" y="344" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >ALTER ROLE runtime_app LOGIN PASSWORD</text>
-<text x="700" y="389" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Password: APP_DATABASE_PASSWORD</text>
+<text x="700" y="285" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >The first time: creates the role if it</text>
+<text x="700" y="305" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >is missing, without a login, and</text>
+<text x="700" y="325" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >grants its rights</text>
+<rect x="268.2" y="349" width="353.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="445" y="364" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >ALTER ROLE runtime_app LOGIN PASSWORD</text>
+<text x="700" y="409" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Password: APP_DATABASE_PASSWORD</text>
 <text x="190" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >migrate</text>
 <text x="700" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
-<text x="38" y="459" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MIGRATE</text>
-<text x="920" y="459" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Both run on every start, so an existing database gets the role too.</text>
+<text x="38" y="479" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MIGRATE</text>
+<text x="920" y="479" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Both run on every start, so an existing database gets the role too.</text>
 </svg>

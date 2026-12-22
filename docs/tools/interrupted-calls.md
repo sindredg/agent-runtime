@@ -7,7 +7,7 @@ again only when that is known to be safe
 
 ## The decision
 
-![A denied call gets an error result. An approved call runs again. So does one that is idempotent or did not happen, if it needs no approval. A call the check finds done keeps that result. In every other case a person is asked.](../diagrams/interrupted-call.svg)
+![What a worker that has the tool does. A denied call gets an error result. An approved call runs again. So does one that is idempotent or did not happen, if it needs no approval. A call the check finds done keeps that result. Otherwise a person is asked.](../diagrams/interrupted-call.svg)
 
 [Full-size diagram](../diagrams/interrupted-call.svg)
 

@@ -7,7 +7,7 @@ middle of a model call or a tool command
 
 ## One halt path
 
-![A cancel ends an open job that no live lease holds at once. Otherwise it gives the worker a halt signal, as the deadline does. The worker stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
+![A cancel ends an open job that no live lease holds at once, unless the database refuses it. If a live lease holds it, its worker gets a halt signal, as at the deadline, and stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
 
 [Full-size diagram](../diagrams/halt-path.svg)
 
@@ -79,7 +79,7 @@ by [its proxy](../claude-code/model-proxy.md#the-budget).
 The provider counts a call's input, and the count arrives with the answer.
 So the worker bounds the input before it sends the call (`worker/budget.py`).
 
-![If the tokens used and the bound of the next input leave room in the budget, the call is sent with max_tokens cut to what is left. If they do not, the job fails without the call.](../diagrams/token-budget.svg)
+![If the tokens used and the bound of the next input leave room in the budget, the call is sent with max_tokens of at most what is left. If they do not, the job fails without the call.](../diagrams/token-budget.svg)
 
 [Full-size diagram](../diagrams/token-budget.svg)
 

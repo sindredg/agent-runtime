@@ -6,7 +6,7 @@ Every service reads its settings from environment variables
 
 ## From `.env` to a service
 
-![Compose passes seven variables from .env to the worker, six to host ports, POSTGRES_PASSWORD to Postgres and migrate, and APP_DATABASE_PASSWORD to migrate, the API and the worker.](../diagrams/env-settings.svg)
+![Compose uses these variables from .env: six settings of the worker and DOCKER_GID, its extra group; six host ports; POSTGRES_PASSWORD for Postgres and migrate; APP_DATABASE_PASSWORD for migrate, the API and the worker.](../diagrams/env-settings.svg)
 
 [Full-size diagram](../diagrams/env-settings.svg)
 

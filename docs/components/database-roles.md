@@ -28,7 +28,7 @@ reasons are in [ADR 0013](../adr/0013-chain-the-step-log-and-split-the-database-
 
 ## How the role gets its login
 
-![migrate runs alembic upgrade head, which the first time creates runtime_app without a login and grants its rights. Then, on every start, it gives the role a login with the password from APP_DATABASE_PASSWORD.](../diagrams/role-login.svg)
+![migrate runs alembic upgrade head, which the first time creates runtime_app without a login, if it is missing, and grants its rights. Then, on every start, migrate gives the role a login with the password from APP_DATABASE_PASSWORD.](../diagrams/role-login.svg)
 
 [Full-size diagram](../diagrams/role-login.svg)
 
@@ -42,8 +42,8 @@ refuses later are retried ([issue 570](https://github.com/sindredg/agent-runtime
 
 ## The start check
 
-The API and the worker read their own role's rights before they do
-anything else (`src/runtime/store/roles.py`). They stop with `RoleError` if
+The API and the worker read their own role's rights before they serve or
+claim anything (`src/runtime/store/roles.py`). They stop with `RoleError` if
 the role:
 
 - is a superuser,

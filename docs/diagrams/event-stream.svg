@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="701" viewBox="0 0 960 701" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · Following a job's events</title><desc id="desc">A client opens GET /jobs/{id}/events. The API reads the job's status and its newer steps from Postgres in one statement, half a second after the last read, or at once if a full page of steps came. It sends each step as a step event whose id is the step's seq. Each time the job stops for approval it sends one status event, and the stream stays open. After 15 seconds without a step it sends a keep-alive comment. When the job is final and every step is sent, it sends an end event with the final status.</desc>
+<title id="title">agent-runtime · Following a job's events</title><desc id="desc">A client opens GET /jobs/{id}/events. The API reads the job's status and its newer steps from Postgres in one statement. It sends each step as a step event whose id is the step's seq. After a full page of steps it reads on at once, otherwise it waits half a second. When a read finds a new stop for approval, it sends one status event, and the stream stays open. After 15 seconds without a step it sends a keep-alive comment. When the job is final and every step is sent, it sends an end event with the final status.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="701" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="701" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -48,7 +48,7 @@
 <circle cx="480" cy="432" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(106 480) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="480" cy="480" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<rect x="282.4" y="496" width="395.3" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<rect x="291.6" y="496" width="376.8" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
 <path transform="translate(106 584) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="480" cy="584" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <path d="M44 276H458.3V292L448.3 302H44Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
@@ -102,10 +102,10 @@
 <rect x="157.8" y="359" width="270.5" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
 <text x="293" y="374" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >step: one per step, id = seq</text>
 <rect x="130.1" y="407" width="325.9" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
-<text x="293" y="422" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >status: when it stops for approval</text>
+<text x="293" y="422" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >status: found stopped for approval</text>
 <rect x="116.2" y="455" width="353.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
 <text x="293" y="470" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >keep-alive: after 15 s without a step</text>
-<text x="480" y="517" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits 0.5 s, unless more steps are ready</text>
+<text x="480" y="517" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits 0.5 s, but not after a full page</text>
 <text x="55" y="294" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >until the job is final and every step is sent</text>
 <rect x="190.1" y="559" width="205.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="293" y="574" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >end: the final status</text>

@@ -7,7 +7,7 @@ A job without a scope gets no network. `list_dir` never gets one.
 
 ## Two containers, one network namespace
 
-![The guard and the command share one network namespace. The guard's rules drop and count the deny list first. A target in the job's scope is reached. Any other outside address is dropped and counted.](../diagrams/scope-namespace.svg)
+![The guard and the command share one network namespace. The guard's rules drop and count the deny list first. Loopback, replies and the targets and ports in the job's scope pass. Everything else is dropped and counted.](../diagrams/scope-namespace.svg)
 
 [Full-size diagram](../diagrams/scope-namespace.svg)
 
@@ -16,7 +16,7 @@ joins the guard's namespace. The command never runs in the guard.
 
 ## A scoped call
 
-![The worker stores the intent, starts the guard and waits for ready. It starts the command in the guard's namespace and removes it. If that worked, it reads the guard's count of dropped packets. Then it stores the result.](../diagrams/scoped-call.svg)
+![The worker stores the intent, starts the guard and waits for ready. It starts the command in the guard's namespace and removes it. If that worked, it asks the guard for its count of dropped packets. Then it stores the result, with the count if there is one.](../diagrams/scoped-call.svg)
 
 [Full-size diagram](../diagrams/scoped-call.svg)
 

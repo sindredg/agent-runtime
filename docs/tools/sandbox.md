@@ -6,7 +6,7 @@ The code is `src/runtime/sandbox/runner.py`.
 
 ## One container per call
 
-![The worker asks Docker to start one container per call. In it, timeout is process 1 and starts the command, which has the job's directory and, without a scope, no network.](../diagrams/sandbox-container.svg)
+![The worker asks Docker to start one container per sandboxed call. In it, timeout is process 1 and starts the command, which has the job's directory and, without a scope, no network.](../diagrams/sandbox-container.svg)
 
 [Full-size diagram](../diagrams/sandbox-container.svg)
 
@@ -34,7 +34,7 @@ The job's workspace is on the disk that holds Postgres too. The worker
 measures it and stops a command that makes it too big
 ([ADR 0014](../adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 
-![The worker measures the workspace before the call and every second while the command runs. The first measurement that is over the limit, or fails, gets the container killed. The files stay.](../diagrams/workspace-limit.svg)
+![The worker measures the workspace before the call. Over the limit, or not measurable, no container starts. While the command runs, it measures again, every second by default. Then the same finding stops the call and kills its container. The files stay.](../diagrams/workspace-limit.svg)
 
 [Full-size diagram](../diagrams/workspace-limit.svg)
 
@@ -56,7 +56,7 @@ measures it and stops a command that makes it too big
 
 ## Time bounds
 
-![The bounds with the defaults: the container has ended after 60 seconds, the call has returned after 70, and a stopped worker has 75. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
+![The bounds with the defaults: the container has ended after 60 seconds, the call has returned after 70, and Docker kills a worker that still runs 75 seconds after the stop signal. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
 
 [Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 
@@ -67,7 +67,7 @@ measures it and stops a command that makes it too big
 | Start bound | 15 s | Docker is not asked to start the command later than this after the measurement's 3 s. Counted, like `ends_within`, from before the intent is written. |
 | Start request | 10 s | One Docker request's timeout |
 | `ends_within` | 60 s | By then the container has ended, also when its worker is gone. Three cases are [not covered](tool-execution.md#tool-calls). |
-| `call_within` | 70 s | By then the whole call has returned, removal included |
+| `call_within` | 70 s | By then the call has returned. A removal not done by then goes on. |
 | Stop margin | 5 s | For the steps before and after the call, and for handing the job back |
 
 - The command also runs under `timeout` inside the container, at the timeout

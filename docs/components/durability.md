@@ -17,7 +17,8 @@ worker's [database writes](#fencing). An external service can still
 
 The figure above shows a takeover. The next claim raises `lease_epoch` and
 `takeovers`, and the second worker reads the step log. A worker that was only
-paused finds its next write refused, and drops the job.
+paused drops the job when it wakes: its own deadline has passed, or its write
+is refused.
 
 What the second worker does depends on where the log ends:
 
