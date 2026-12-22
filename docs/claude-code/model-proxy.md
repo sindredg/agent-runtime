@@ -59,7 +59,8 @@ stricter rules of [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md). An
 and logged once. The connection closes with no event sent, and the CLI repeats the call. Missing usage alone breaks nothing.
 
 Ten minutes without a byte cut the call: before a status a CLI that still waits gets 502, else what arrived decides.
-An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](claim-end.md), even during that write, end [otherwise](#the-steps).
+An answer over 64 MiB, a step that cannot be written, or a claim that [has ended](claim-end.md) by the time a broken answer is
+recorded ends the stream with an `error` event instead.
 
 ## The server
 
@@ -88,7 +89,7 @@ reserved = bound + max_tokens of each call in flight
   a call in flight settles waits for it. With nothing in flight it is refused.
 - Unanswered: a `model_request` with no `model_response` naming it, counted
   at its bound and `max_tokens`. The agent may send that call again itself.
-- Unrecorded: a call of this claim whose `model_response` was not written.
+- Unrecorded: a call of this claim that was sent and whose `model_response` was not written.
 
 A budget refusal ends the claim: every later call is refused, the container goes,
 `container_ended` says `budget`, and the job fails with the budget reason. Whatever

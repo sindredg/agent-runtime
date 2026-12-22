@@ -22,6 +22,7 @@ from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -1868,6 +1869,86 @@ def test_a_claim_that_ends_as_the_check_is_handed_to_its_thread_asks_no_check(
     claim, answered = in_loop(scenario)
     assert (answered.status, fake.checks) == (status, [])
     assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+class Busy(ThreadPoolExecutor):
+    """All its threads are taken until `free`: then one takes the first work that waits."""
+
+    def __init__(self) -> None:
+        super().__init__(1)
+        self.waiting: list[tuple[Future[Any], Callable[[], Any]]] = []
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        future: Future[Any] = Future()
+        self.waiting.append((future, partial(fn, *args, **kwargs)))
+        return future
+
+    def free(self) -> None:
+        future, work = self.waiting.pop(0)
+        if future.set_running_or_notify_cancel():
+            try:
+                future.set_result(work())
+            except Exception as error:
+                future.set_exception(error)
+
+
+async def asked_as_its_thread_starts(claim: Claim, how: str) -> Answered:
+    """One call whose thread starts just after the claim's end, before the loop's next turn."""
+    threads = Busy()
+    asyncio.get_running_loop().set_default_executor(threads)
+    asking = asyncio.ensure_future(ask(claim, INPUT))
+    await until(lambda: bool(threads.waiting))
+    end(claim, how)
+    if how == "closed":
+        # Its first step marks the claim as over.
+        await asyncio.sleep(0)
+    threads.free()
+    answered = await asking
+    await settle(claim)
+    return answered
+
+
+@pytest.mark.parametrize(("how", "status"), [*AT_ONCE, ("closed", 503)])
+def test_a_check_whose_thread_starts_after_the_claims_end_is_not_asked(
+    how: str, status: int, clock: Clock
+) -> None:
+    """It waited for a free thread."""
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        return claim, await asked_as_its_thread_starts(claim, how)
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, fake.checks) == (status, [])
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+@pytest.mark.parametrize(
+    ("how", "status", "runs"),
+    [
+        ("lost", 401, 0),
+        ("deadline", 503, 0),
+        ("stop", 200, 1),
+        ("failed", 200, 1),
+        ("budget", 200, 1),
+        ("closed", 200, 1),
+    ],
+)
+def test_a_tool_whose_thread_starts_after_a_lost_lease_or_a_halt_does_not_run(
+    how: str, status: int, runs: int, clock: Clock
+) -> None:
+    """At the other ends it does: its intent is written, and the next claim finds a result."""
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        return claim, await asked_as_its_thread_starts(claim, how)
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, len(fake.runs)) == (status, runs)
+    kinds = [StepKind.TOOL_INTENT] + [StepKind.TOOL_RESULT] * runs
+    assert [step.kind for step in claim.writer.steps] == kinds
 
 
 @pytest.mark.parametrize(

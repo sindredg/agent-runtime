@@ -32,7 +32,8 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 
 - The 10 s start once the container is gone, and hold for all that is left of the call.
 - A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.
-  A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens.
+  A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens. Without that record, as after a
+  lost lease, the next claim counts its reservation.
 - A cut model call is recorded at its reservation. After a lost lease nothing is written.
 - The tool runs so that the next claim finds a result. If its intent alone takes the 10 s, no tool runs, and the next claim
   asks [the tool's check](runtime-tools.md#the-same-call-again).

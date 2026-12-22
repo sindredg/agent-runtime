@@ -890,18 +890,18 @@ def _log_budget_refusal(
     )
 
 
-def _raise(refused: Refused | None) -> None:
-    """Raise `refused`, if there is one.
+def _raise(error: BaseException | None) -> None:
+    """Raise `error`, if there is one.
 
     An error holds the frames it passes, and one of them the call's body. No
     frame may name the error then: the body would stay until the cyclic
     collector runs.
     """
     try:
-        if refused is not None:
-            raise refused
+        if error is not None:
+            raise error
     finally:
-        del refused
+        del error
 
 
 async def _first_of(*waits: Coroutine[Any, Any, Any]) -> None:
@@ -1096,10 +1096,11 @@ class ClaimState:
         self.reserved += tokens
 
     def release(self, call: Call) -> None:
-        """Remove the call's reservation: counted by its `model_response`, or as unrecorded."""
+        """Remove the call's reservation: counted by its `model_response`, or as unrecorded.
+        A call that was not sent counts nothing."""
         if call.reservation:
             self.reserved -= call.reservation
-            if not call.recorded:
+            if call.at_provider and not call.recorded:
                 self.unrecorded += call.reservation
             call.reservation = 0
         self._wake()
@@ -1369,9 +1370,8 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
                 part.cancel()
             await asyncio.gather(working, ending, return_exceptions=True)
         state.check_held()
-        if not ending.cancelled():
-            # Over with no end of the claim: the watch itself failed.
-            ending.result()
+        # Over with no end of the claim: the watch itself failed.
+        _raise(_error_of(ending))
         if working.cancelled():
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return working.result()
@@ -1894,9 +1894,7 @@ class ModelProxy:
         if exchange.cancelled():
             # Halted, stopped or lost while upstream: the call is cut.
             await self._cut(state, call)
-            if not ending.cancelled():
-                # The watch's own error, if it failed.
-                ending.result()
+            _raise(_error_of(ending))
             raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
         try:
             exchange.result()
@@ -1906,6 +1904,8 @@ class ModelProxy:
                 # an error of this write ends the claim.
                 await self._record_error(state, call, step.seq, None, "not_sent")
             raise
+        # The watch's own error, if it failed as the call ended.
+        _raise(_error_of(ending))
 
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.
@@ -1935,7 +1935,7 @@ class ModelProxy:
             else:
                 await self._record_error(state, call, seq, None, "not_sent")
         except Exception as error:
-            # Counted as unrecorded in this claim, and as unanswered in the next.
+            # Counted as unrecorded in this claim if it was sent, and as unanswered in the next.
             log.warning(
                 "cut model call not recorded",
                 extra={"job_id": state.running.job.id, "error": repr(error)},
@@ -2088,9 +2088,12 @@ class ModelProxy:
             if parsed.whole:
                 log.info("model call answered", extra=extra)
                 call.answer(Reply(200, body=data))
-            else:
-                log.warning("model answer held back", extra=extra)
-                call.answer(Reply(200, close=True))
+                return
+            # The closed connection asks for the same call again. A claim that ended while
+            # the record was written, also in this turn, would refuse it.
+            state.check()
+            log.warning("model answer held back", extra=extra)
+            call.answer(Reply(200, close=True))
         finally:
             await response.aclose()
 

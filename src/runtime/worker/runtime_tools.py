@@ -484,14 +484,14 @@ class RuntimeTools:
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )
 
-        async def asked() -> Decision:
-            # The claim is asked in the step that starts the thread, also one that ends
-            # for its budget alone, which the waits above go on for.
+        def asked() -> Decision:
+            # The claim is asked in the thread, which the check may have waited for. Also one
+            # that ends for its budget alone, which the waits above go on for.
             claim.admit()
-            return await asyncio.to_thread(decide, tool, checked, approved=False)
+            return decide(tool, checked, approved=False)
 
         # The check runs on in its thread after a halt; it only asks.
-        _, found = await race(asked(), lease=running.lease, halt=running.halt)
+        _, found = await race(asyncio.to_thread(asked), lease=running.lease, halt=running.halt)
         assert found is not None  # noqa: S101 - race returns the result when it completed
         extra: dict[str, Any] = {
             "job_id": running.job.id,
@@ -600,8 +600,12 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
     A halt or a lost lease gives the call up: the thread runs on and its
     result is dropped. Raises Halted or LeaseLost then.
     """
+    running = state.running
 
     def attempt() -> ToolResult:
+        # Asked in the thread, which the tool may have waited for.
+        running.lease.check()
+        running.halt.check()
         try:
             return tool.run(request)
         # SystemExit too: a tool that calls sys.exit() must not take the worker down.
@@ -609,21 +613,12 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
             log.error(
                 "runtime tool raised",
                 extra={
-                    "job_id": state.running.job.id,
+                    "job_id": running.job.id,
                     "tool": tool.name,
                     "error": f"{type(error).__name__}: {error}",
                 },
             )
             return ToolResult(FAILED_TEXT, is_error=True)
 
-    running = state.running
-
-    async def started() -> ToolResult:
-        # Asked in the step that starts the thread: an end that comes after the
-        # race began is still seen.
-        running.lease.check()
-        running.halt.check()
-        return await asyncio.to_thread(attempt)
-
-    _, result = await race(started(), lease=running.lease, halt=running.halt)
+    _, result = await race(asyncio.to_thread(attempt), lease=running.lease, halt=running.halt)
     return usable(result)

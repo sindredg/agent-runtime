@@ -2889,7 +2889,7 @@ def test_a_digest_that_is_done_as_the_claim_ends_writes_no_step(
 
     claim, answered = in_loop(scenario)
     assert (answered.status, claim.state.in_flight, claim.state.reserved) == (status, 0, 0)
-    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
+    assert (claim.upstream.sent, claim.writer.steps, claim.state.used()) == ([], [], 0)
 
 
 def test_a_stop_after_the_budget_refusal_reads_no_further_call() -> None:
@@ -2951,6 +2951,7 @@ def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
     claim, answered = in_loop(scenario)
     assert [each.status for each in answered] == [status, status]
     assert (claim.upstream.sent, claim.state.in_flight, claim.state.reserved) == ([], 0, 0)
+    assert claim.state.used() == 0
     # The first was under way: it commits, and is answered as not sent.
     request, response = written
     assert (request["kind"], response["kind"]) == (StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE)
@@ -3066,6 +3067,7 @@ def test_a_failed_record_of_a_call_that_was_not_sent_ends_the_claim_uncharged(ho
     # Not written once more as a cut call, which would count the reservation.
     assert claim.writer.begun == [StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE]
     assert isinstance(claim.state.failure(), StoreUnreachable)
+    assert (claim.state.reserved, claim.state.used()) == (0, 0)
 
 
 def test_a_request_written_after_the_closes_time_is_recorded_as_not_sent() -> None:
@@ -3195,6 +3197,39 @@ def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_err
     (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
     assert (recorded["cut"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
     assert claim.state.in_flight == 0
+
+
+@pytest.mark.parametrize("turns", range(8))
+def test_a_watch_that_fails_as_a_call_ends_ends_the_claim_with_its_error(
+    turns: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The answer is recorded once, whichever of the two comes first."""
+    failed: list[bool] = []
+
+    async def scenario() -> tuple[Claim, Answered]:
+        now = asyncio.Event()
+
+        async def until_cut(self: ClaimState) -> None:
+            await now.wait()
+            failed.append(True)
+            raise RuntimeError("no timer")
+
+        monkeypatch.setattr(ClaimState, "until_cut", until_cut)
+        claim = a_claim(Upstream())
+        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        commit.set()
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        now.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, len(claim.writer.of(StepKind.MODEL_RESPONSE))) == (200, 1)
+    assert str(claim.state.failure()) == ("no timer" if failed else "None")
 
 
 def test_a_lost_lease_gets_401() -> None:
@@ -4458,6 +4493,30 @@ def test_a_halt_while_a_broken_answer_is_recorded_ends_it_with_an_error_event(
     assert (answered.status, answered.closes, answered.completed) == (200, 0, True)
     assert answered.body.startswith(b"event: error\n")
     assert "model answer held back" not in [r.getMessage() for r in caplog.records]
+
+
+@pytest.mark.parametrize(
+    "how", ["lost", "deadline", "cancelled", "stop", "failed", "budget", "closed"]
+)
+def test_an_end_in_the_turn_of_a_broken_answers_record_asks_for_no_retry(how: str) -> None:
+    """A closed connection would: the coding agent sends the call again, to a claim that is over."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(BEFORE_DELTA)))
+        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100))))
+        await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        end(claim, how)
+        commit.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["withheld"], recorded["tokens"]) == (True, bound_of(a_body()) + 100)
+    assert (answered.status, answered.closes, answered.completed) == (200, 0, True)
+    assert answered.body.startswith(b"event: error\n")
 
 
 @pytest.mark.parametrize("turns", range(12))
