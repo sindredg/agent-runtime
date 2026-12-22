@@ -15,7 +15,7 @@ This page says what becomes of them, for [model calls](model-proxy.md) and [runt
 | Halted | The job's deadline, or a cancel |
 | Stopped | The worker stops |
 | Budget | A model call did not fit in what is left of the token budget |
-| Failed | A call's step could not be written, or a call was the 100th counted refusal |
+| Failed | A call's step could not be written, a call was the 100th counted refusal, or the proxy itself failed |
 | Container gone | The coding agent ended, or its container was removed |
 
 After any of them no call starts. [The refusal](model-proxy.md#refusals) differs by the end.
