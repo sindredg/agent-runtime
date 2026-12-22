@@ -42,16 +42,16 @@ the claim's token.
 2. The name: a lower-case letter, then up to 63 lower-case letters, digits
    and underscores, and a tool the worker offers.
 3. At most 2 tool calls at once per claim, apart from the model calls.
-4. The body, up to 64 KiB within 30 s. It is parsed as the model proxy
-   parses one, in its check processes, and must be an object the log can store.
+4. The body, up to 64 KiB within 30 s. It is parsed as the model proxy parses one, in its check
+   processes, and must be an object the log can store.
 5. The key: SHA-256 of the name and the input, in a canonical JSON form.
    `operation_id` is the job's id and the key's first 32 hex digits.
 6. One call per key at a time. A stored success is answered as it is, 100
    times per claim over all keys. Past that the call gets a fixed error.
 7. Else the cap: a job makes 100 calls that write to the log, each
    `tool_intent` and each result from a check. A call past them gets a fixed error.
-8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The
-   answer goes out once the result is committed.
+8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The answer goes out once the result is
+   committed. [When a claim ends](claim-end.md) tells how far a call still gets.
 
 A CLI that goes away loses the answer, not the steps: the same call again gets it.
 
@@ -87,7 +87,7 @@ one issue, and the repeat gets its result. Once each at `35630c0`, on the fake p
 | Status | When | Counted |
 |---|---|---|
 | 401, 400, 503 | As for a model call: a token no claim holds, the claim's end | As there |
-| 503 | A claim that a call has failed, or refused for its budget | No |
+| 503 | A claim refused for its budget | No |
 | 404 | A path under the route that names no tool | Yes |
 | 405 | `GET` for a call, or another method for the list | Yes |
 | 400 | A header outside printable ASCII, or a body that is not a JSON object the log can store | Yes |
@@ -145,5 +145,4 @@ What a tool's author is trusted with:
 - `create_issue` posts any text the job gives under the worker's tracker
   token: up to 100 issues per job, with no limit per worker. Its readers
   should treat that text as untrusted.
-- A tool still running at the claim's end runs on in its thread. Its result
-  is dropped; the next claim asks the check.
+- A tool given up at [the claim's end](claim-end.md) runs on in its thread, and can finish its change outside.
