@@ -2956,7 +2956,7 @@ def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
     assert (response["error_type"], response["tokens"]) == ("not_sent", 0)
 
 
-@pytest.mark.parametrize(("how", "status"), [*ENDS, ("budget", 400)])
+@pytest.mark.parametrize(("how", "status"), [*ENDS[1:], ("budget", 400)])
 def test_a_claim_that_ends_as_a_call_is_handed_over_sends_nothing(how: str, status: int) -> None:
     """The end comes after the call's task went on and before the step that sends."""
 
@@ -2984,6 +2984,27 @@ def test_a_claim_that_ends_as_a_call_is_handed_over_sends_nothing(how: str, stat
     assert (recorded["error_type"], recorded["tokens"]) == ("not_sent", 0)
     left = (claim.state.in_flight, claim.state.reserved, claim.state.unrecorded)
     assert left == (0, 0, 0)
+
+
+def test_a_lease_lost_as_a_call_is_handed_over_sends_and_writes_nothing() -> None:
+    """Another worker may hold the job: its claim counts the request as unanswered."""
+
+    async def scenario() -> tuple[Claim, Answered]:
+        loop = asyncio.get_running_loop()
+
+        def crash() -> None:
+            # Before the first step of any task made after this.
+            loop.call_soon(claim.running.lease.mark_lost)
+
+        claim = a_claim(Upstream(), failpoints=Failpoints("after_model_request", crash=crash))
+        answered = await ask(claim, raw(a_body()))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, claim.upstream.sent) == (401, [])
+    assert claim.writer.begun == [StepKind.MODEL_REQUEST]
+    assert isinstance(claim.state.failure(), LeaseLost)
 
 
 @pytest.mark.parametrize("by_the_cap", [False, True])

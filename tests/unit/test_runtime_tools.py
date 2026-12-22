@@ -1780,7 +1780,8 @@ def test_a_claim_that_ends_cuts_a_repeats_wait_for_the_end_of_the_first_call(
     assert claim.state.tools is not None
     assert (answered.status, claim.state.tools.in_flight) == (status, 0)
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
-    # The refusal is the call's answer, and no error of the claim.
+    # Counted as every 400 is. It is the call's answer, and no error of the claim.
+    assert claim.state.refusals == (status == 400)
     assert (claim.state.failure() is None) == (how != "failed")
 
 

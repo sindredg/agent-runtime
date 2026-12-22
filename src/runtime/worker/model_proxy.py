@@ -1830,7 +1830,6 @@ class ModelProxy:
             },
             0,
         )
-        state.running.lease.check()
         state.failpoints.hit("after_model_request", takeovers=state.running.job.takeovers)
         exchange = asyncio.ensure_future(
             self._exchange(state, call, step.seq, data, headers, query)
@@ -1918,8 +1917,8 @@ class ModelProxy:
     ) -> None:
         """Call upstream, record its answer, and hand the answer to the relay.
 
-        The claim is asked for here, in the step that sends: an end that comes after
-        the call's task went on is still seen.
+        The lease and the claim are asked for here, in the step that sends: an end that
+        comes after the call's task went on is still seen.
         """
         params = {"beta": "true"} if ("beta", "true") in parse_qsl(query) else {}
         request = self.client.build_request(
@@ -1929,6 +1928,8 @@ class ModelProxy:
             headers=self._upstream_headers(state, headers),
             content=data,
         )
+        # Past the lease nothing is written.
+        state.running.lease.check()
         try:
             state.check()
         except Refused:
