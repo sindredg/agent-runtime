@@ -35,7 +35,7 @@ import re
 import resource
 import secrets
 import socket
-from collections.abc import Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -2002,7 +2002,7 @@ class ModelProxy:
             headers=self._upstream_headers(state, headers),
             content=data,
         )
-        # Past the lease nothing is written. Any other end is recorded by `_calling`.
+        # Past the lease this call gets no record. Any other end is recorded by `_calling`.
         state.running.lease.check()
         state.check()
         call.at_provider = True
@@ -2026,7 +2026,10 @@ class ModelProxy:
         try:
             status = response.status_code
             if status != 200:
-                body = await _read_capped(response, MAX_ERROR_BODY)
+                # Kept until the response is closed below: a reader that is let go is closed by
+                # a task of its own, which the call's end does not wait for.
+                chunks = response.aiter_raw()
+                body = await _read_capped(chunks, MAX_ERROR_BODY)
                 kind = _error_type(body)
                 await self._record_error(state, call, request_seq, status, kind)
                 if 400 <= status < 500 and status != 429:
@@ -2152,16 +2155,13 @@ class ModelProxy:
         )
 
 
-async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
-    """The body, cut at `limit`. The response is closed as this returns. A reader that only
-    leaves its loop is closed by a task of its own, which the call's end does not wait for."""
+async def _read_capped(chunks: AsyncIterator[bytes], limit: int) -> bytes:
     body = bytearray()
     try:
-        async with contextlib.aclosing(response.aiter_raw()) as chunks:
-            async for chunk in chunks:
-                body += chunk
-                if len(body) >= limit:
-                    break
+        async for chunk in chunks:
+            body += chunk
+            if len(body) >= limit:
+                break
     except httpx2.HTTPError:
         pass
     return bytes(body[:limit])

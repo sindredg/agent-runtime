@@ -1627,6 +1627,7 @@ class GoesOn(httpx2.AsyncByteStream):
 def test_an_answer_cut_at_its_limit_is_closed_before_its_slot_is_free(
     status: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """While its claim goes on. An end of the claim can cut the close too."""
     monkeypatch.setattr(model_proxy, "MAX_ANSWER", 100)
     monkeypatch.setattr(model_proxy, "MAX_ERROR_BODY", 100)
     body, closed = GoesOn(), []
@@ -1648,6 +1649,37 @@ def test_an_answer_cut_at_its_limit_is_closed_before_its_slot_is_free(
         return answered
 
     assert (in_loop(scenario).status, closed) == (status, [True])
+
+
+@pytest.mark.parametrize("how", ["lost", "cancelled", "stop"])
+def test_an_error_answer_whose_close_is_cut_keeps_its_record_and_goes_out(
+    how: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The claim ends while the connection of an error answer over the limit is being closed."""
+    monkeypatch.setattr(model_proxy, "MAX_ERROR_BODY", 100)
+    closing = asyncio.Event()
+
+    class NeverClosed(GoesOn):
+        async def aclose(self) -> None:
+            closing.set()
+            await asyncio.Event().wait()
+
+    async def busy(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(529, stream=NeverClosed())
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(busy))
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await closing.wait()
+        end(claim, how)
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["status"], recorded["tokens"], answered.status) == (529, 0, 529)
+    assert (claim.state.unrecorded, claim.state.in_flight) == (0, 0)
 
 
 def test_an_answer_over_its_limit_is_not_released_and_counts_its_reservation(
