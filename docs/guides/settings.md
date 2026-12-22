@@ -7,7 +7,7 @@ from it. Copy `.env.example` to start.
 
 ## From `.env` to a service
 
-![docker-compose.yml uses these variables from .env: six settings of the worker and DOCKER_GID, its extra group, unless make sets it; six host ports; POSTGRES_PASSWORD for Postgres and migrate; APP_DATABASE_PASSWORD for migrate, the API and the worker.](../diagrams/env-settings.svg)
+![docker-compose.yml uses these variables from .env: six settings of the worker and DOCKER_GID, its extra group, except under make; six host ports; POSTGRES_PASSWORD for Postgres and migrate; APP_DATABASE_PASSWORD for migrate, the API and the worker.](../diagrams/env-settings.svg)
 
 [Full-size diagram](../diagrams/env-settings.svg)
 
