@@ -12,8 +12,7 @@ and the shared workspace keeps the files.
 
 The default stack uses a local fake provider. The [Claude API](docs/guides/claude-api.md)
 is the only live provider. The worker uses the SDK for its default Python loop (`agent`)
-and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`).
-[Full-size diagram](docs/diagrams/runtime-overview.svg)
+and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`). [Full-size diagram](docs/diagrams/runtime-overview.svg)
 
 | Component | Role |
 |---|---|
@@ -142,6 +141,7 @@ agent-runtime/
 ├── examples/     Jobs to submit with the CLI
 ├── tests/        Unit, integration, contract, escape, chaos, kill, lab and long-job tests
 ├── scripts/      Linters, backup and restore, runs with a mechanism switched off
+├── .github/      Workflows: CI, manual runs, check of pinned images
 └── docs/         Guides, components, tools, testing, results, security, decisions (adr/)
 ```
 
