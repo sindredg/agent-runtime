@@ -60,11 +60,12 @@ from runtime.worker.model_proxy import (
     _no_constant,
     _no_duplicates,
     _printable,
-    _read_body_while_held,
+    _read_body,
     _refusal,
     _send_reply,
     _until_gone,
     _walk,
+    _while_held,
 )
 from runtime.worker.recovery import Ask, Recovered, decide
 from runtime.worker.tool_calls import bound, usable, wait_out
@@ -376,9 +377,9 @@ class RuntimeTools:
         task: asyncio.Task[None] | None = None
         try:
             try:
-                raw = await _read_body_while_held(state, receive, headers, MAX_INPUT)
+                raw = await _while_held(state, _read_body(receive, headers, MAX_INPUT))
                 # Off the event loop, as a model call's body: within this call's slot.
-                value = await _parsed(state, off_loop, raw)
+                value = await _while_held(state, _parsed(state, off_loop, raw))
             except Refused as refused:
                 await _send_reply(send, self._refuse(state, refused))
                 return

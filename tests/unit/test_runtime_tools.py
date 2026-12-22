@@ -1686,6 +1686,36 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int, clock
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
+def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    release = threading.Event()
+    running = threading.Event()
+
+    def slow(raw: bytes) -> tuple[str, Any]:
+        running.set()
+        release.wait(30)
+        return "ok", INPUT
+
+    monkeypatch.setattr(runtime_tools, "checked_input", slow)
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(running.is_set)
+        claim.running.lease.mark_lost()
+        try:
+            return claim, await asyncio.wait_for(asking, 10)
+        finally:
+            release.set()
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (401, 0)
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
 # A claim that a call has failed, or its budget has ended, starts nothing
 
 

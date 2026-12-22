@@ -1271,27 +1271,30 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
         ) from None
 
 
-async def _read_body_while_held(
-    state: ClaimState, receive: Receive, headers: dict[str, str], limit: int = MAX_BODY
-) -> bytes:
-    """`_read_body`, cut once the claim is halted, stopped or its lease is lost.
+async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
+    """The result of `work`, a call's wait before anything is reserved for it.
 
-    The slot of the call is then free at once, not when the body's time is up.
-    A body that is there by then is returned: the checks after it refuse the call.
+    Once the claim is halted, stopped or its lease is lost, `work` is cancelled
+    and the claim's refusal is raised: the call is answered then, not when the
+    body's time is up or its check ends. A check that already runs in its process
+    goes on there. A result that is there by then is returned: the checks after it
+    refuse the call.
     """
-    reading = asyncio.ensure_future(_read_body(receive, headers, limit))
+    working = asyncio.ensure_future(work)
     ending = asyncio.ensure_future(state.until_ended())
     try:
-        await asyncio.wait({reading, ending}, return_when=asyncio.FIRST_COMPLETED)
-        if not reading.done():
+        await asyncio.wait({working, ending}, return_when=asyncio.FIRST_COMPLETED)
+        if not working.done():
             raise state.ended() or Refused(
                 503, "api_error", "the worker is ending the claim", counted=False
             )
-        return reading.result()
+        return working.result()
     finally:
-        for part in (reading, ending):
+        for part in (working, ending):
             part.cancel()
-        await asyncio.gather(reading, ending, return_exceptions=True)
+        await asyncio.gather(working, ending, return_exceptions=True)
+        # An error of `work` holds this frame, which would hold it, and with it the body.
+        del working
 
 
 async def _until_gone(receive: Receive) -> None:
@@ -1439,7 +1442,7 @@ class ModelProxy:
         call = state.open()
         try:
             try:
-                raw = await _read_body_while_held(state, receive, headers)
+                raw = await _while_held(state, _read_body(receive, headers))
             except Refused as refused:
                 if refused.counted:
                     state.refused()
@@ -1486,7 +1489,7 @@ class ModelProxy:
         send: Send,
     ) -> None:
         try:
-            checked = await self._check(state, call, raw)
+            checked = await _while_held(state, self._check(state, call, raw))
             await self._reserve(state, call, checked, headers, query)
         except Refused as refused:
             if refused.counted:

@@ -42,8 +42,8 @@ the claim's token.
 2. The name: a lower-case letter, then up to 63 lower-case letters, digits
    and underscores, and a tool the worker offers.
 3. At most 2 tool calls at once per claim, apart from the model calls.
-4. The body, up to 64 KiB within 30 s, while the claim lasts. It is parsed as the model proxy
-   parses one, in its check processes, and must be an object the log can store.
+4. The body, up to 64 KiB within 30 s. It is parsed as the model proxy parses one, in its check
+   processes, and must be an object the log can store. The claim's end cuts both waits.
 5. The key: SHA-256 of the name and the input, in a canonical JSON form.
    `operation_id` is the job's id and the key's first 32 hex digits.
 6. One call per key at a time. A stored success is answered as it is, 100

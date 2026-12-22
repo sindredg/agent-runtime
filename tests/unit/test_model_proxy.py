@@ -2738,6 +2738,45 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int) -> No
     assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 
+@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400), ("stopped", 503)])
+def test_a_claim_that_ends_cuts_the_wait_for_a_check(
+    how: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused at the claim's end. The check that runs keeps the slot until it ends."""
+    release, running = threading.Event(), threading.Event()
+    real = model_proxy.check_body
+
+    def slow(raw: bytes, model: str) -> Any:
+        running.set()
+        release.wait(30)
+        return real(raw, model)
+
+    monkeypatch.setattr(model_proxy, "check_body", slow)
+
+    async def scenario() -> tuple[Claim, Answered, int]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = ThreadPoolExecutor(1)
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(running.is_set)
+        if how == "lost":
+            claim.running.lease.mark_lost()
+        elif how == "stopped":
+            claim.running.stop.set()
+        else:
+            claim.running.halt.set(HaltReason(how))
+        try:
+            answered = await asyncio.wait_for(asking, 10)
+            held = claim.state.in_flight
+        finally:
+            release.set()
+        await until(lambda: claim.state.in_flight == 0)
+        return claim, answered, held
+
+    claim, answered, held = in_loop(scenario)
+    assert (answered.status, held) == (status, 1)
+    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
+
+
 def test_a_lost_lease_gets_401() -> None:
     async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(Upstream())
