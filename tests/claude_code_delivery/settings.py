@@ -8,9 +8,11 @@ path through the harness.
 On the Claude API the limits nest: the job's deadline (`job.json`), the test's
 wait, then the workflow's step and its job. After a slow set-up nothing is
 submitted, so the wait ends 15 minutes before the step does, and a job that
-succeeds at its deadline leaves 20 for the evidence. The free run's step
-is shorter than the job's deadline, so its wait is too. A step that is cut
-before the evidence is written leaves only the last sealed copy in `partial`.
+succeeds at its deadline leaves 20. All reads share one limit from the set-up's
+begin, and the export has its own (`time_limit.py`). So what is slow costs a part
+of the evidence, not the export. The free run's step is shorter than the job's
+deadline, so its wait is too. A step that is cut before the evidence is written
+leaves only the last sealed copy in `partial`.
 """
 
 from collections.abc import Mapping
@@ -34,24 +36,29 @@ LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
 WORKERS = 2
 
-# Nothing is submitted when the set-up took longer than this: the wait and the
-# evidence would no longer fit in the step.
+# Nothing is submitted when the set-up and the free questions took longer than this:
+# the wait and the evidence would no longer fit in the step.
 SUBMIT_WITHIN_SECONDS = 300
 # From the submission to the last look at the job. On the Claude API it leaves time
 # past the job's deadline for a takeover and the runtime's own end. On both it leaves
 # the step minutes to write the evidence, also after the slowest set-up.
 WAIT_SECONDS = {"fake": 480, "claude": 3_900}
+# What all reads of Docker and Gitea may take past the longest set-up and the wait.
+EVIDENCE_SECONDS = 300
+# Then, for the scan, the sealing and the files that leave the run.
+EXPORT_SECONDS = 180
 # Between two looks at the job, before the kill and after it.
 POLL_SECONDS = 0.2
 SLOW_POLL_SECONDS = 1.0
-# One look's database read. Without an answer by then the look has failed.
+# One look's database read, and then its commands together. Without an answer by then
+# the look has failed.
 READ_SECONDS = 60
 # Between two lines of counts, each with a sealed copy of the files so far.
 PROGRESS_SECONDS = 60
 # The job's containers are gone this long after its end.
 GONE_SECONDS = 5
-# After the job, a read of Docker or Gitea that fails is tried again: this often
-# in all, with a pause between, and no try begins later than the last number.
+# A question or a read of Docker or Gitea that fails is tried again: this often in
+# all, with a pause between, and all tries together end after the last number.
 TRIES = 3
 TRY_PAUSE_SECONDS = 5
 TRY_WITHIN_SECONDS = 120

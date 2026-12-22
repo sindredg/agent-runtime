@@ -20,6 +20,7 @@ import httpx2
 
 from lab.conftest import ADMIN, ADMIN_PASSWORD, BOT, GITEA_URL, Lab
 from runtime.tools.trackers import marks
+from time_limit import at_most
 
 from .record import Delivery, File, ForgeRead
 from .settings import EXPECTED_FILES
@@ -107,7 +108,7 @@ def git(folder: Path, *args: str) -> bytes:
             "GIT_TERMINAL_PROMPT": "0",
         },
         capture_output=True,
-        timeout=90,
+        timeout=at_most(90),
     )
     if result.returncode:
         raise RuntimeError("Could not copy or read the repository.")
@@ -117,7 +118,9 @@ def git(folder: Path, *args: str) -> bytes:
 def _listed(api: httpx2.Client, path: str, **filters: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for page in range(1, 1000):
-        response = api.get(path, params={**filters, "limit": 50, "page": page}).raise_for_status()
+        response = api.get(
+            path, params={**filters, "limit": 50, "page": page}, timeout=at_most(10)
+        ).raise_for_status()
         entries = response.json()
         rows.extend(entries)
         total = response.headers.get("X-Total-Count")

@@ -12,6 +12,7 @@ from uuid import uuid4
 from claude_code_keyed.verdicts import show
 from claude_code_project import paths
 from claude_code_workers import IMAGE, docker_cli
+from time_limit import within
 
 from . import export, probe, settings, verdicts
 from .record import Key, Record
@@ -34,7 +35,7 @@ def run_job(run: Run) -> None:
     ).stdout.strip()
     record["run"]["image"] = docker_cli("image", "inspect", "--format", "{{.Id}}", IMAGE).strip()
     for pause in (10, 30, 0):  # A busy provider can refuse a free question too.
-        record["preflight"] = probe.check(run.workers, run.repository, run.refusals)
+        record["preflight"] = tried(probe.check, run.workers, run.repository, run.refusals)
         if probe.ready(record["preflight"]):
             break
         time.sleep(pause)
@@ -57,8 +58,8 @@ def save(run: Run, work: Path) -> None:
             (raw / name).write_bytes(data)
     with attempt(run.record, "refusals"):
         (raw / "refusals.json").write_text(json.dumps(run.refusals))
-    with attempt(run.record, "worker logs"):
-        (raw / "workers.json").write_text(json.dumps(run.workers.log()))
+    with attempt(run.record, "worker logs file"):
+        (raw / "workers.json").write_text(json.dumps(run.logs))
 
 
 def report(record: Record, secrets: Sequence[str]) -> None:
@@ -116,11 +117,15 @@ def test_delivery(delivery: Run) -> None:
             folder.rename(folder.with_name(f"{delivery.provider}-{uuid4()}"))
         work.mkdir(mode=0o700, parents=True)
         delivery.partial = folder / "partial"
-    with attempt(record, "run"):
-        run_job(delivery)
-    with attempt(record, "read"):
-        delivery.finish(work)
-    finish(delivery, work)
+    wait = settings.WAIT_SECONDS[delivery.provider]
+    end = delivery.began + settings.SUBMIT_WITHIN_SECONDS + wait + settings.EVIDENCE_SECONDS
+    with within(end - time.monotonic()):
+        with attempt(record, "run"):
+            run_job(delivery)
+        with attempt(record, "read"):
+            delivery.finish(work)
+    with within(settings.EXPORT_SECONDS):
+        finish(delivery, work)
     lines = verdicts.judge(record)
     assert not any(lines.values()), lines
     assert not record["errors"], record["errors"]

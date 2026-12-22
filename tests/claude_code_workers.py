@@ -47,6 +47,7 @@ from runtime.store.jobs import Job, cancel_job, create_job, get_job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind, read_steps
+from time_limit import at_most
 
 COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
 PROJECT = project.PROJECT
@@ -141,7 +142,7 @@ class Workers:
             capture_output=True,
             text=True,
             check=False,
-            timeout=timeout,
+            timeout=at_most(timeout),
         )
         if done.returncode != 0:
             reason = "diagnostics withheld" if project.keyed() else done.stderr
@@ -238,7 +239,7 @@ class Workers:
                 stderr=subprocess.STDOUT,
                 text=True,
                 check=True,
-                timeout=60,
+                timeout=at_most(60),
             ).stdout
             for line in logged.splitlines():
                 try:
@@ -256,7 +257,7 @@ class Workers:
     def requests(self) -> list[dict[str, Any]]:
         """The fake provider's request log. Only on the fake."""
         log: list[dict[str, Any]] = httpx2.get(
-            f"{self.fake_provider_url}/_fake/requests", timeout=30
+            f"{self.fake_provider_url}/_fake/requests", timeout=at_most(30)
         ).json()
         return log
 

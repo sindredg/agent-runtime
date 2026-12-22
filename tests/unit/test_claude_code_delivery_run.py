@@ -49,6 +49,7 @@ from claude_code_workers import COMPOSE_FILE, IMAGE, Workers
 from lab.conftest import BOT
 from runtime.store.steps import StepKind
 from runtime.worker.model_proxy import FORWARDED_BETAS
+from time_limit import rest
 
 REPOSITORY = forge.Forge("owner/name", "a" * 40, "token")
 
@@ -437,12 +438,28 @@ def test_only_a_ready_run_submits_and_only_once(
     assert (len(named["commit"]), named["image"]) == ((40, "image") if questions else (0, ""))
 
 
+def test_a_free_question_that_raises_is_asked_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, submit = ready_run(monkeypatch)
+    check = Mock(side_effect=[OSError(MARKER), OSError(MARKER), good()["preflight"]])
+    monkeypatch.setattr(probe, "check", check)
+    test_delivery.run_job(run)
+    assert check.call_count == settings.TRIES == 3
+    check.assert_called_with(run.workers, run.repository, run.refusals)
+    submit.assert_awaited_once()
+    assert not run.record["errors"]
+
+
 @pytest.mark.parametrize(("seconds", "posts"), [(0, 1), (290, 1), (310, 0)])
 def test_nothing_is_submitted_after_a_slow_set_up(
     seconds: int, posts: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run, submit = ready_run(monkeypatch)
-    run.began = time.monotonic() - seconds
+
+    def check(*_: Any) -> r.Preflight:
+        run.began = time.monotonic() - seconds  # The free questions took that long.
+        return good()["preflight"]
+
+    monkeypatch.setattr(probe, "check", check)
     test_delivery.run_job(run)
     assert submit.await_count == posts
     assert run.record["errors"] == ([] if posts else [("setup", "TooSlow")])
@@ -457,6 +474,7 @@ SECTIONS = {
     "sessions": ["skills", "tests"],
     "forge": ["forge", "delivery", "answer"],
     "answer": ["answer"],
+    "worker logs": [],
 }
 
 
@@ -487,6 +505,7 @@ def test_a_section_that_cannot_be_read_fails_its_own_lines_only(
         "sessions": (watch, "activity"),
         "forge": (forge, "read"),
         "answer": (watch, "names_pull"),
+        "worker logs": (run.workers, "log"),
     }
     if failed in sources:
         monkeypatch.setattr(*sources[failed], Mock(side_effect=KeyError(MARKER)))
@@ -516,6 +535,30 @@ def test_gitea_is_read_up_to_three_times_and_the_answer_apart(
     assert run.record["errors"] == ([("forge", "ReadTimeout")] if lost else [])
     assert ("delivery" in run.record) is not lost
     assert run.record["answer"] == {"characters": 14, "names_pull_request": not lost}
+
+
+def test_gitea_is_read_before_the_key_holders_and_the_worker_logs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    order: list[str] = []
+
+    def read(name: str, answer: Any) -> Any:
+        def ask(*_: Any) -> Any:
+            order.append(name)
+            return answer
+
+        return ask
+
+    monkeypatch.setattr(run.workers, "requests", read("requests", []))
+    monkeypatch.setattr(forge, "read", read("forge", (good()["forge"], None)))
+    monkeypatch.setattr(probe, "holders", read("holders", 2))
+    monkeypatch.setattr(run.workers, "log", read("logs", [{"message": MARKER}]))
+    run.steps = steps()
+    run.finish(tmp_path)
+    # What is slow at the end of the shared limit costs the parts that say least.
+    assert order == ["requests", "forge", "holders", "logs"]
+    assert run.logs == [{"message": MARKER}]
 
 
 def test_a_job_that_ended_without_an_answer_names_no_pull_request(
@@ -608,7 +651,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
         ("session-0.jsonl", "session file"),
         ("session-1.jsonl", "session file"),
         ("refusals.json", "refusals"),
-        ("workers.json", "worker logs"),
+        ("workers.json", "worker logs file"),
     ],
 )
 def test_a_raw_file_that_cannot_be_written_costs_no_other(
@@ -623,8 +666,8 @@ def test_a_raw_file_that_cannot_be_written_costs_no_other(
         run.sessions["one" if "0" in failed else "two"] = bad
     elif failed == "refusals.json":
         run.refusals = [bad]
-    workers: Any = run.workers
-    workers.log.return_value = [bad] if failed == "workers.json" else []
+    elif failed == "workers.json":
+        run.logs = [bad]
     test_delivery.save(run, tmp_path)
     assert run.record["errors"] == [(label, "TypeError")]
     left = {path.name for path in (tmp_path / "raw").iterdir() if path.stat().st_size}
@@ -694,7 +737,7 @@ def test_a_secret_in_any_raw_file_withholds_all_but_the_record(
     elif place == "refusals":
         run.refusals = [secret]
     else:
-        monkeypatch.setattr(run.workers, "log", lambda: [{"message": secret}])
+        run.logs = [{"message": secret}]
     checked = finished(run, tmp_path)
     assert {path.name for path in checked.iterdir()} == {"SHA256SUMS", "record.json"}
     record = json.loads((checked / "record.json").read_text())
@@ -819,6 +862,33 @@ def test_a_run_that_cannot_keep_files_asks_nothing_and_prints_its_record(
     printed = capsys.readouterr().out.splitlines()
     record = json.loads(next(line for line in printed if line.startswith("{")))
     assert record["errors"][0] == ["folder", "NotADirectoryError"] and "submission" not in record
+
+
+@pytest.mark.parametrize(("provider", "wait"), [("fake", 480), ("claude", 3_900)])
+def test_all_reads_share_one_limit_and_the_export_has_its_own(
+    provider: str, wait: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.provider = provider
+    run.began = time.monotonic() - 200  # the set-up so far
+    left: list[float] = []
+
+    def seen(*_: Any) -> None:
+        left.append(rest())
+
+    monkeypatch.setattr(settings, "RECORDS", tmp_path)
+    monkeypatch.setattr(test_delivery, "run_job", seen)
+    monkeypatch.setattr(run, "finish", seen)
+
+    def finish(run: watch.Run, work: Path) -> None:
+        seen()
+        run.record.update(good())
+
+    monkeypatch.setattr(test_delivery, "finish", finish)
+    test_delivery.test_delivery(run)
+    reads = 300 + wait + 300 - 200
+    for found, limit in zip(left, (reads, reads, 180), strict=True):
+        assert limit - 20 < found <= limit
 
 
 def test_the_job_runs_with_a_folder_for_its_partial_copy(

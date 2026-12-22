@@ -10,6 +10,8 @@ import tempfile
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
+from time_limit import at_most
+
 from .forge import git
 
 
@@ -87,7 +89,7 @@ def seal(raw: Path, certificate: Path, out: Path) -> None:
             stdin=data,
             capture_output=True,
             check=True,
-            timeout=90,
+            timeout=at_most(90),
         )
     out.write_bytes(encrypted.stdout)
 

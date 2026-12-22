@@ -22,6 +22,7 @@ import httpx2
 import pytest
 from test_claude_code_delivery import JOB, MARKER, NOW, good, job, request, step, steps
 
+import time_limit
 from claude_code_delivery import export, settings, watch
 from claude_code_delivery import record as r
 from claude_code_workers import Workers
@@ -32,6 +33,7 @@ from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from time_limit import rest
 
 OTHER = UUID(int=2)
 
@@ -406,22 +408,61 @@ def test_a_failed_count_of_containers_is_tried_again(monkeypatch: pytest.MonkeyP
     assert count.call_count == settings.TRIES == 3
 
 
-def test_no_try_begins_after_the_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    ("limit", "late", "left"),
+    [
+        (120, 0, [120, 113, 106]),
+        (7, 0, [7]),  # The pause alone would use up the limit.
+        # A busy host wakes the pause late. The second try begins in time, or not at all.
+        (120, 112, [120, 1]),
+        (120, 113, [120]),
+    ],
+)
+def test_no_try_begins_after_the_limit(
+    limit: int, late: int, left: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     assert settings.TRY_PAUSE_SECONDS == 0  # in every other test here
-    pause = Mock()
-    monkeypatch.setattr(time, "sleep", pause)
+    assert settings.TRY_WITHIN_SECONDS == 120
     monkeypatch.setattr(settings, "TRY_PAUSE_SECONDS", 7)
-    ask = Mock(side_effect=OSError(MARKER))
+    monkeypatch.setattr(settings, "TRY_WITHIN_SECONDS", limit)
+    now = [0]
+    monkeypatch.setattr(time_limit, "time", Mock(monotonic=lambda: now[0]))
+
+    def pause(seconds: int) -> None:
+        assert seconds == 7
+        now[0] += seconds + late
+
+    monkeypatch.setattr(watch, "time", Mock(sleep=pause))
+    asked = []
+
+    def ask(value: int) -> None:
+        asked.append((value, rest()))  # The commands of a try share the limit too.
+        raise OSError(MARKER)
+
     with pytest.raises(OSError, match=MARKER):
         watch.tried(ask, 1)
-    assert ask.call_count == 3
-    ask.assert_called_with(1)
-    assert [each.args for each in pause.call_args_list] == [(7,), (7,)]
-    # The pause counts: the next try would begin after 7 s.
-    monkeypatch.setattr(settings, "TRY_WITHIN_SECONDS", 5)
-    with pytest.raises(OSError, match=MARKER):
-        watch.tried(ask, 1)
-    assert ask.call_count == 4
+    assert asked == [(1, each) for each in left]
+
+
+def test_the_commands_of_one_look_share_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = stage(monkeypatch)
+    workers: Any = run.workers
+    left: dict[str, list[float]] = {}
+
+    def timed(name: str, answer: Callable[..., Any]) -> Callable[..., Any]:
+        def ask(*args: Any, **chosen: Any) -> Any:
+            left.setdefault(name, []).append(rest())
+            return answer(*args, **chosen)
+
+        return ask
+
+    for name in ("names", "holding", "kill_one"):
+        each = getattr(workers, name)
+        each.side_effect = timed(name, each.side_effect)
+    monkeypatch.setattr(watch, "snapshot", timed("snapshot", lambda *_: (7, b"x")))
+    watched(run)
+    assert set(left) == {"names", "holding", "kill_one", "snapshot"}
+    assert max(itertools.chain(*left.values())) <= settings.READ_SECONDS == 60
 
 
 def test_kill_needs_every_condition() -> None:
@@ -488,15 +529,20 @@ def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
 def test_a_kill_is_still_confirmed_once_the_job_has_ended(monkeypatch: pytest.MonkeyPatch) -> None:
     run, running = stage(monkeypatch)
     workers: Any = run.workers
+    left: list[float] = []
 
     def kill_one(name: str) -> None:
         running.discard(name)
         workers.names.side_effect = subprocess.TimeoutExpired("docker", 90)
 
+    def names(**_: Any) -> list[str]:
+        left.append(rest())
+        return sorted(running)
+
     async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
         if "one" in running:
             return job(), steps()[:4]
-        workers.names.side_effect = lambda **_: sorted(running)
+        workers.names.side_effect = names
         return WON, steps()
 
     workers.kill_one.side_effect = kill_one
@@ -504,6 +550,7 @@ def test_a_kill_is_still_confirmed_once_the_job_has_ended(monkeypatch: pytest.Mo
     watched(run)
     assert run.record["kill"] == KILL
     assert run.record["failed_looks"] == {"TimeoutExpired": 1}
+    assert 0 < min(left) <= max(left) <= settings.READ_SECONDS
 
 
 def test_a_refused_kill_is_never_sent_to_the_next_holder(monkeypatch: pytest.MonkeyPatch) -> None:

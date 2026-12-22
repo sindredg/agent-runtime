@@ -29,6 +29,7 @@ from runtime.store.jobs import Job
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from skill_hash import skill_hash
+from time_limit import rest, within
 
 from . import export, forge, probe, settings, verdicts
 from . import record as r
@@ -90,15 +91,17 @@ def attempt(record: r.Record, label: str) -> Iterator[None]:
 
 def tried[**P, T](ask: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
     """The answer to a read that may fail for a moment. The last try's error is raised."""
-    until = time.monotonic() + settings.TRY_WITHIN_SECONDS
-    for _ in range(settings.TRIES - 1):
-        try:
-            return ask(*args, **kwargs)
-        except Exception:
-            if time.monotonic() + settings.TRY_PAUSE_SECONDS >= until:
-                raise
-        time.sleep(settings.TRY_PAUSE_SECONDS)
-    return ask(*args, **kwargs)
+    with within(settings.TRY_WITHIN_SECONDS):
+        for _ in range(settings.TRIES - 1):
+            try:
+                return ask(*args, **kwargs)
+            except Exception:
+                if rest() <= settings.TRY_PAUSE_SECONDS:
+                    raise
+                time.sleep(settings.TRY_PAUSE_SECONDS)
+                if rest() <= 0:  # The pause can take longer on a busy host.
+                    raise
+        return ask(*args, **kwargs)
 
 
 def session_blocks(sessions: dict[str, bytes]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -367,6 +370,7 @@ class Run:
     steps: list[Step] = field(default_factory=list, repr=False)
     sessions: dict[str, bytes] = field(default_factory=dict, repr=False)
     refusals: list[str] = field(default_factory=list, repr=False)
+    logs: list[dict[str, Any]] = field(default_factory=list, repr=False)  # the workers' own
     owners: dict[int, str] = field(default_factory=dict)
     # The worker that holds the job, the one that reads its files, and for which claim.
     # Fixed once a kill was sent.
@@ -514,7 +518,7 @@ class Run:
                 # Nobody else cancels it: a cancel whose answer was lost shows here only.
                 self.stopped |= job.status == JobStatus.CANCELLED
                 if over and "kill" in self.record and not self.killed:
-                    with self.look():
+                    with self.look(), within(settings.READ_SECONDS):
                         await self.confirm()
                 with self.look():
                     self.after_kill(job, first)
@@ -566,7 +570,8 @@ class Run:
                 if time.monotonic() >= self.progress_at:
                     self.progress(job)
                 if not self.stopped:
-                    await self.observe(api, job)
+                    with within(settings.READ_SECONDS):
+                        await self.observe(api, job)
             await asyncio.sleep(
                 settings.SLOW_POLL_SECONDS if self.killed else settings.POLL_SECONDS
             )
@@ -647,9 +652,8 @@ class Run:
                 show("submissions 0")
 
     def finish(self, work: Path) -> None:
+        """The last reads, the least needed ones last: they share what is left of one limit."""
         record = self.record
-        with attempt(record, "holders"):
-            record["key"]["holders_after"] = tried(probe.holders, self.workers)
         with attempt(record, "steps"):
             record["starts"] = [
                 r.Start(
@@ -696,6 +700,10 @@ class Run:
                 characters=len(answer),
                 names_pull_request=names_pull(answer, found["pull_number"] if found else None),
             )
+        with attempt(record, "holders"):
+            record["key"]["holders_after"] = tried(probe.holders, self.workers)
+        with attempt(record, "worker logs"):
+            self.logs = self.workers.log()
 
 
 def sample() -> bytes:

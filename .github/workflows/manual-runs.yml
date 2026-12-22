@@ -439,8 +439,8 @@ jobs:
     concurrency:
       group: claude-api
       cancel-in-progress: false
-    # The delivery run's steps alone may take 124 minutes.
-    timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 150 || 120 }}
+    # The delivery run's steps alone may take 131 minutes.
+    timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 160 || 120 }}
     env:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
@@ -563,7 +563,7 @@ jobs:
       - name: Delivery run on the fake provider
         id: free_delivery
         if: inputs.suite == 'claude-code-delivery'
-        timeout-minutes: 15
+        timeout-minutes: 22
         run: |
           exec 2>&1
           token=$(openssl rand -hex 16)

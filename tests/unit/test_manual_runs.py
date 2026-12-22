@@ -659,20 +659,28 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     paid = minutes(step_text(job, PAID_DELIVERY))
     wait, set_up = delivery.WAIT_SECONDS["claude"], delivery.SUBMIT_WITHIN_SECONDS
     # 15 minutes are left to read the repository and to write the evidence. A job that
-    # succeeds leaves 20: every read of Docker and Gitea can then take its longest.
+    # succeeds leaves 20.
     assert submission.timeout_seconds < wait <= (paid - 15) * 60 - set_up
     assert submission.timeout_seconds <= (paid - 20) * 60 - set_up
-    # In the free run, two.
     free = minutes(step_text(job, FREE_DELIVERY))
-    assert delivery.WAIT_SECONDS["fake"] <= (free - 2) * 60 - set_up
-    assert (free, paid) == (15, 85)
-    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 150 || 120 }}\n"
+    assert (free, paid) == (22, 85)
+    # The set-up, the wait, all reads and the export at their longest. The rest of the paid
+    # step is for the clean-up. In the free run a clean-up that is cut costs no evidence.
+    ends = {
+        name: set_up + longest + delivery.EVIDENCE_SECONDS + delivery.EXPORT_SECONDS
+        for name, longest in delivery.WAIT_SECONDS.items()
+    }
+    assert ends == {"fake": 21 * 60, "claude": 78 * 60}
+    assert ends["fake"] <= (free - 1) * 60 and ends["claude"] <= (paid - 7) * 60
+    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 160 || 120 }}\n"
     assert whole in job.split("    steps:")[0]
     # A slow set-up or free run cannot take the paid step's time.
     start = minutes(step_text(job, "Start the stack for the claude-code check"))
     build = minutes(step_text(job, "Build the coding agent's image"))
     assert (start, build) == (12, 12)
-    assert start + build + free + paid <= 150 - 25
+    steps = start + build + free + paid
+    assert steps <= 160 - 25
+    assert f"steps alone may take {steps} minutes" in job
 
 
 CHECK = "claude-code-check-claude"
