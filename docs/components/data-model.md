@@ -39,7 +39,8 @@ The statuses and the diagram of their moves are in [Job statuses](job-statuses.m
 - `kind` picks the runner: `agent`, the default and every job stored before
   the column, or `claude_code`. A worker claims only its `WORKER_KINDS`, and
   its claim ends no job of another kind. The app role cannot change a kind.
-- A job that has steps cannot be deleted.
+- A step belongs to one job, and a notification to one step of its job: both
+  are foreign keys. A job that has steps cannot be deleted.
 - Steps are append-only and chained by a hash. `seq` has no gaps. See
   [The step log's hash chain](step-log-chain.md).
 - `lease_epoch` counts every claim that handed the job out. `takeovers`

@@ -64,8 +64,8 @@ In the guard's network namespace, in this order:
 | Input | Allow loopback and replies |
 | Forward | Drop everything |
 
-Both drops count into one counter. That count goes into the `tool_result`
-and is reported to the model.
+Both drops count into one counter. That count goes into the `tool_result` as
+`dropped_packets` and is reported to the model.
 
 ## The deny list
 

@@ -11,6 +11,8 @@ and [ADR 0015](../adr/0015-keep-the-chains-trigger-to-the-owner-and-the-steps-ta
 
 ## What is hashed
 
+The database function `step_hash` hashes these fields:
+
 | Order | Field | Bytes |
 |---|---|---|
 | 1 | Hash of the step before; the job id for step 1 | 32; 16 |
