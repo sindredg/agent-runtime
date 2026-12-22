@@ -35,7 +35,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -467,13 +467,16 @@ class RuntimeTools:
         async def left_now() -> float:
             return await stored(seconds_until(running.writer.engine, ends), write=False)
 
+        async def time_now() -> datetime:
+            return await stored(database_now(running.writer.engine), write=False)
+
         if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         running.lease.check()
         # The check asks about the latest run: the time of its intent, and the
         # database's time now, to check another system's clock by.
         before = time.monotonic()
-        now = await stored(database_now(running.writer.engine), write=False)
+        now = await _while_held(state, time_now())
         checked = dataclasses.replace(
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )

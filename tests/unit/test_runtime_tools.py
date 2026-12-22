@@ -343,9 +343,14 @@ async def ask(
     return answered
 
 
+# A guard against a hang, not a bound any test asserts: starting the check processes
+# took more than 20 s on a loaded host.
+SCENARIO_HANG = 120
+
+
 def in_loop[T](scenario: Callable[[], Awaitable[T]]) -> T:
     async def bounded() -> T:
-        async with asyncio.timeout(20):
+        async with asyncio.timeout(SCENARIO_HANG):
             return await scenario()
 
     return asyncio.run(bounded())
@@ -1714,6 +1719,82 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
     assert claim.state.tools is not None
     assert (answered.status, claim.state.tools.in_flight) == (401, 0)
     assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+def test_an_input_that_arrives_as_the_claim_ends_is_not_checked(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real, checked = model_proxy._read_body, threading.Event()
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+
+        async def read(*args: Any) -> bytes:
+            body = await real(*args)
+            claim.running.halt.set(HaltReason.DEADLINE)
+            return body
+
+        monkeypatch.setattr(runtime_tools, "_read_body", read)
+        monkeypatch.setattr(runtime_tools, "checked_input", lambda _: checked.set())
+        return claim, await ask(claim, INPUT)
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, checked.is_set(), claim.state.tools.in_flight) == (400, False, 0)
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A repeat of an interrupted call: its check compares the clocks.
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        asked = asyncio.Event()
+
+        async def silent(engine: object) -> datetime:
+            asked.set()
+            await asyncio.Event().wait()
+            raise AssertionError
+
+        monkeypatch.setattr(runtime_tools, "database_now", silent)
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await asyncio.wait_for(asked.wait(), 10)
+        claim.running.halt.set(HaltReason.DEADLINE)
+        answered = await asyncio.wait_for(asking, 5)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (400, 0)
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+
+
+def test_a_claim_that_ends_with_the_wait_for_an_interrupted_call_asks_nothing(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+
+        async def none_left(engine: object, when: datetime) -> float:
+            claim.running.halt.set(HaltReason.DEADLINE)
+            return 0.0
+
+        monkeypatch.setattr(runtime_tools, "seconds_until", none_left)
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    # The database is not asked for its time, and the tool's check does not run.
+    assert (answered.status, clock.reads) == (400, [])
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
 
 
 # A claim that a call has failed, or its budget has ended, starts nothing

@@ -1272,14 +1272,19 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
 
 
 async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
-    """The result of `work`, a call's wait before anything is reserved for it.
+    """The result of `work`, a call's wait that writes no step and calls nobody.
 
     Once the claim is halted, stopped or its lease is lost, `work` is cancelled
     and the claim's refusal is raised: the call is answered then, not when the
-    body's time is up or its check ends. A check that already runs in its process
-    goes on there. A result that is there by then is returned: the checks after it
-    refuse the call.
+    work ends. Nothing is started for a claim that has ended, but one that is
+    ending for its budget still reads and checks its next calls. What already
+    runs in a check process or a thread goes on there. A result that is there
+    as the claim ends is returned: the next wait, or the check after the last
+    one, refuses the call.
     """
+    if (ended := state.ended()) is not None and str(ended) != BUDGET_TEXT:
+        work.close()
+        raise ended
     working = asyncio.ensure_future(work)
     ending = asyncio.ensure_future(state.until_ended())
     try:
@@ -1765,7 +1770,9 @@ class ModelProxy:
         query: str,
     ) -> None:
         data = upstream_body(checked, sent)
-        digest = await asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+        digest = await _while_held(
+            state, asyncio.to_thread(lambda: hashlib.sha256(data).hexdigest())
+        )
         step = await self._write(
             state,
             call,
@@ -2059,7 +2066,7 @@ class Connection(H11Protocol):
     first request must be complete HEADER_SECONDS after the connection
     opened, and those of a later one HEADER_SECONDS after its first byte;
     an idle connection between requests has uvicorn's keep-alive limit. A
-    response sent before its request's body was read closes the connection.
+    response sent before its request's whole body arrived closes the connection.
     """
 
     closed_at_start = False

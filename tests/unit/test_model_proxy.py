@@ -25,6 +25,7 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import anthropic
@@ -810,6 +811,11 @@ def test_events_with_other_line_ends_read_the_same(end: bytes) -> None:
 def test_a_held_answer_counts_its_usage_with_any_line_end(end: bytes) -> None:
     parsed = parse_stream(ERROR_THEN_STOP.replace(b"\n", end))
     assert (parsed.whole, parsed.tokens, parsed.error_type) == (False, 190, "api_error")
+
+
+def test_a_count_in_an_event_the_sdks_skip_is_charged() -> None:
+    parsed = parse_stream(PLAIN.replace(b"event: message_delta", b"event: ping"))
+    assert (parsed.whole, parsed.tokens) == (True, 190)
 
 
 def test_a_block_of_another_type_is_counted_not_kept() -> None:
@@ -2323,7 +2329,8 @@ def test_a_halted_claim_past_the_next_calls_gets_its_halts_answer_not_the_budget
         return halted
 
     halted = in_loop(scenario)
-    assert (halted.status, halted.error["message"], halted.read) == (400, DEADLINE_TEXT, True)
+    # Its claim is over: the body is not read.
+    assert (halted.status, halted.error["message"], halted.read) == (400, DEADLINE_TEXT, False)
 
 
 async def refusing_by_check(claim: Claim) -> None:
@@ -2774,6 +2781,63 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_check(
 
     claim, answered, held = in_loop(scenario)
     assert (answered.status, held) == (status, 1)
+    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
+
+
+def test_a_body_that_arrives_as_the_claim_ends_is_not_checked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    real, checked = model_proxy._read_body, threading.Event()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        claim.proxy.checks = ThreadPoolExecutor(1)
+
+        async def read(*args: Any) -> bytes:
+            body = await real(*args)
+            claim.running.halt.set(HaltReason.DEADLINE)
+            return body
+
+        monkeypatch.setattr(model_proxy, "_read_body", read)
+        monkeypatch.setattr(model_proxy, "check_body", lambda *_: checked.set())
+        return claim, await ask(claim, raw(a_body()))
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, answered.error["message"]) == (400, DEADLINE_TEXT)
+    assert (answered.read, checked.is_set(), claim.state.in_flight) == (True, False, 0)
+
+
+@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400)])
+def test_a_claim_that_ends_cuts_the_wait_for_a_digest(
+    how: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refused at the claim's end, with no step and nothing left reserved."""
+    release, running = threading.Event(), threading.Event()
+
+    def slow(data: bytes) -> Any:
+        running.set()
+        release.wait(30)
+        return hashlib.sha256(data)
+
+    monkeypatch.setattr(model_proxy, "hashlib", SimpleNamespace(sha256=slow))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(running.is_set)
+        if how == "lost":
+            claim.running.lease.mark_lost()
+        else:
+            claim.running.halt.set(HaltReason(how))
+        try:
+            answered = await asyncio.wait_for(asking, 10)
+        finally:
+            release.set()
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, claim.state.in_flight, claim.state.reserved) == (status, 0, 0)
     assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 

@@ -20,7 +20,7 @@ until the claim's calls end.
 ## One call, in order
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
-2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s. The claim's end cuts this wait and those of steps 3 and 4.
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s. The claim's end cuts every wait up to the `model_request` step.
 3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
    build the bytes sent upstream. The slot is held until the check ends, client and claim gone or not.
    The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.
@@ -54,12 +54,12 @@ list with a session's first calls from the pinned CLI, under three model names. 
 
 ![The provider's stream breaks. The proxy records the call, releases nothing and closes the connection. The coding agent sends the same call again and gets a whole answer.](../diagrams/proxy-broken-answer.svg)
 
-A 200 with an event stream is whole when the official SDKs read its `message_stop` and do not raise. Another is
-recorded with `withheld: true` and logged once. No event of it is sent: the connection closes, and the CLI repeats the call.
-A whole answer without usage is released. See [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md).
+A 200 with an event stream is whole when the official SDKs read its `message_stop` and do not raise, and it passes the few
+stricter rules of [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md). Another is recorded with `withheld: true`
+and logged once. The connection closes with no event sent, and the CLI repeats the call. Missing usage alone breaks nothing.
 
 Ten minutes without a byte cut the call: before a status a CLI that still waits gets 502, else what arrived decides.
-An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](#the-claims-end) end [otherwise](#the-steps).
+An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](#the-claims-end), even during that write, end [otherwise](#the-steps).
 
 ## The server
 
