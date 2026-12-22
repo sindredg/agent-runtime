@@ -12,7 +12,7 @@ Debian base, nothing else. The worker runs it with no init from Docker
 | Part | Pin |
 |---|---|
 | Base | `debian:trixie-20261123-slim` by digest, the sandbox image's |
-| Command line | `@anthropic-ai/claude-code-linux-x64` or `-arm64` 2.1.332, npm's `stable` tag |
+| Command line | `@anthropic-ai/claude-code-linux-x64` or `-arm64` 2.1.354, ahead of npm's `stable` tag |
 | `tini` | Debian's `0.19.0-3+b8`, at `/usr/bin/tini` |
 
 - The command line is the native binary `package/claude` from the target
@@ -36,6 +36,8 @@ sums, each in its `ADD` and in the check before unpacking. Each sum is of
 the `.tgz` file whose npm `integrity` (sha512) matched.
 
 The [weekly check](../limits.md) compares both platform versions with the npm stable tag.
+It reports this pin until the tag, 2.1.352 on 2026-12-21, catches up. Claude Sonnet 5.6 and
+Opus 5.6 [need 2.1.354](https://code.claude.com/docs/en/model-config) or later.
 
 ## The processes
 

@@ -74,7 +74,7 @@ READ_SECONDS = 30.0
 # body near 32 MiB by its context window.
 MAX_COMMAS = 1_000_000
 # The keys a request body may hold; any other is refused. The coding agent's
-# CLI 2.1.332 sends ten: model, messages, max_tokens, stream, system, tools,
+# CLI 2.1.354 sends ten: model, messages, max_tokens, stream, system, tools,
 # thinking, metadata, context_management and output_config.
 BODY_KEYS = frozenset(
     {
@@ -171,7 +171,7 @@ FORWARDED_HEADERS = frozenset(
     }
 )
 FORWARDED_PREFIX = "x-stainless-"
-# Feature names observed from CLI 2.1.332 (ADR 0062). It sends the
+# Feature names observed from CLI 2.1.354 (ADR 0062). It sends the
 # per-turn-control name only for a model it knows, and then a message with its
 # own `output_config`. The provider refuses that message without the name.
 FORWARDED_BETAS = frozenset(
@@ -1109,7 +1109,7 @@ def agent_env(token: str, address: IPv4Address, port: int, model: str) -> list[s
         f"ANTHROPIC_BASE_URL=http://{address}:{port}",
         f"ANTHROPIC_API_KEY={token}",
         f"CLAUDE_STREAM_IDLE_TIMEOUT_MS={STREAM_IDLE_MS}",
-        # The coding agent's model for background work (2.1.332 reads both).
+        # The coding agent's model for background work (2.1.354 reads both).
         f"ANTHROPIC_DEFAULT_HAIKU_MODEL={model}",
         f"ANTHROPIC_SMALL_FAST_MODEL={model}",
     ]

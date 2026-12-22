@@ -63,7 +63,7 @@ from .test_sandbox import REFUSED, SOCKET, docker_cli
 from .test_sandbox import workspace_volume as workspace_volume
 
 MODEL = "claude-code-test"
-# What the command line says without a key (2.1.332).
+# What the command line says without a key (2.1.354).
 NOT_LOGGED_IN = "Not logged in"
 TOOLS = ["Bash", "Edit", "Glob", "Grep", "Read", "Write"]
 
@@ -618,7 +618,7 @@ def reach_the_fake(network: str) -> Callable[[dict[str, Any]], None]:
     return change
 
 
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
+@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6"])
 def test_the_cli_names_only_features_the_proxy_passes_on(
     real: Real, fake_network: str, model: str
 ) -> None:

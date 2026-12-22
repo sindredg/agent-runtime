@@ -7,7 +7,7 @@ from typing import Any
 ROLES = ("user", "assistant", "system")
 # The names in `anthropic-beta` that let a message carry its own `output_config`:
 # the documented one, and two older ones for the same feature. The coding
-# agent's CLI 2.1.332 sends `per-turn-control-2026-07-01`.
+# agent's CLI 2.1.354 sends `per-turn-control-2026-07-01`.
 MESSAGE_EFFORT = frozenset(
     {
         "mid-conversation-output-config-2026-07-01",
