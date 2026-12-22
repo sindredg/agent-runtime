@@ -764,16 +764,16 @@ save = test_delivery.save
         ("whole", {"record.json", "raw.cms", "SHA256SUMS"}, False),
         # Without the final raw files it is the only copy of them that leaves the runner.
         ("no seal", {"record.json", "SHA256SUMS"}, True),
+        ("no publish", None, True),
+        ("no hits", None, True),  # Nothing says that the files are clean, or that they are not.
+        # A hit withholds the sealed raw files, this copy of them too.
+        ("hit", {"record.json", "SHA256SUMS"}, False),
         # The sealed files lack one, or nothing says that they are whole.
         ("steps file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
         ("session file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
         ("raw", {"record.json", "raw.cms", "SHA256SUMS"}, True),
         ("refusals", {"record.json", "raw.cms", "SHA256SUMS"}, False),
         ("session file and hit", {"record.json", "SHA256SUMS"}, False),
-        ("no publish", None, True),
-        ("no hits", None, True),  # Nothing says that the files are clean, or that they are not.
-        # A hit withholds the sealed raw files, this copy of them too.
-        ("hit", {"record.json", "SHA256SUMS"}, False),
     ],
 )
 def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
