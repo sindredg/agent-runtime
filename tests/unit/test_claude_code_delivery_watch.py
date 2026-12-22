@@ -429,27 +429,27 @@ def test_a_failed_count_of_containers_is_tried_again(monkeypatch: pytest.MonkeyP
 
 
 @pytest.mark.parametrize(
-    ("limit", "late", "left"),
+    ("limit", "late", "left", "pauses"),
     [
-        (120, 0, [120, 113, 106]),
-        (7, 0, [7]),  # The pause alone would use up the limit.
+        (120, 0, [120, 113, 106], 2),
+        (7, 0, [7], 0),  # The pause alone would use up the limit.
         # A busy host wakes the pause late. The second try begins in time, or not at all.
-        (120, 112, [120, 1]),
-        (120, 113, [120]),
+        (120, 112, [120, 1], 1),
+        (120, 113, [120], 1),
     ],
 )
 def test_no_try_begins_after_the_limit(
-    limit: int, late: int, left: list[int], monkeypatch: pytest.MonkeyPatch
+    limit: int, late: int, left: list[int], pauses: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert settings.TRY_PAUSE_SECONDS == 0  # in every other test here
     assert settings.TRY_WITHIN_SECONDS == 120
     monkeypatch.setattr(settings, "TRY_PAUSE_SECONDS", 7)
     monkeypatch.setattr(settings, "TRY_WITHIN_SECONDS", limit)
-    now = [0]
+    now, paused = [0], []
     monkeypatch.setattr(time_limit, "time", Mock(monotonic=lambda: now[0]))
 
     def pause(seconds: int) -> None:
-        assert seconds == 7
+        paused.append(seconds)
         now[0] += seconds + late
 
     monkeypatch.setattr(watch, "time", Mock(sleep=pause))
@@ -461,7 +461,7 @@ def test_no_try_begins_after_the_limit(
 
     with pytest.raises(OSError, match=MARKER):
         watch.tried(ask, 1)
-    assert asked == [(1, each) for each in left]
+    assert (asked, paused) == ([(1, each) for each in left], [7] * pauses)
 
 
 def test_the_commands_of_one_look_share_its_limit(monkeypatch: pytest.MonkeyPatch) -> None:
