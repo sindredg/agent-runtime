@@ -7,7 +7,7 @@ middle of a model call or a tool command
 
 ## One halt path
 
-![A cancel ends an open job at once if no live lease holds it. Otherwise, as at the deadline, its worker gives up what is in flight, though a tool in its process runs on, and ends the job. If the worker loses or releases it, the next claim or deadline pass ends it. A job may finish first, and the database may refuse.](../diagrams/halt-path.svg)
+![A cancel ends an open job at once if no live lease holds it. Otherwise, and at the deadline, its worker gives up what is in flight (a tool in its process runs on) and ends the job. If the worker loses or releases it, a claim or deadline pass that reaches it does. A job may finish first, and the database may refuse.](../diagrams/halt-path.svg)
 
 [Full-size diagram](../diagrams/halt-path.svg)
 
@@ -43,7 +43,7 @@ from the loss ([results](../results/database-cut.md)).
 |---|---|---|
 | A cancel | The cancel route, in one transaction | At once |
 | The deadline | `fail_overdue`, on every worker | At the next pass that reaches the job: up to 50 jobs a pass, and a second's wait between two |
-| Either, found by a claim | The claim ends the job instead of handing it out | At the next claim |
+| Either, found by a claim | The claim ends the job instead of handing it out | When a claim picks the job |
 
 - `fail_overdue` appends an `error` step to each job it fails, at most 50
   a pass. It skips rows another worker has locked.
@@ -53,8 +53,8 @@ from the loss ([results](../results/database-cut.md)).
   `fail_overdue` ends a job with, the job stays as it was and is passed over ([durability](durability.md#a-write-the-database-refuses)).
 - The cancel reads the database clock at most once. A reading taken before
   it waits for the row is kept, so a lease that runs out during the wait can
-  count as live: the cancel sets `cancel_requested`, and normally the next
-  claim or deadline pass ends the job.
+  count as live: the cancel sets `cancel_requested`, and a claim or deadline
+  pass that reaches the job ends it.
 - A job that waits for a person is failed at its deadline the same way: no
   answer is a no.
 
@@ -63,7 +63,7 @@ from the loss ([results](../results/database-cut.md)).
 | Answer | When |
 |---|---|
 | 200, the job `cancelled` | No worker held it, or it was cancelled already |
-| 202, the job still `running` | Its worker normally stops it within seconds, unless the job ends first. If the worker loses or releases it, the next claim or deadline pass normally ends it. |
+| 202, the job still `running` | Its worker normally stops it within seconds, unless the job ends first. If the worker loses or releases the job, the rules for [a job no worker holds](#a-job-no-worker-holds) apply. |
 | 409 | The job succeeded or failed, or the database [refused the cancel step](../adr/0060-explain-a-refused-cancel.md) |
 | 404 | No such job |
 

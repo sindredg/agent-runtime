@@ -54,6 +54,7 @@
 <text x="788" y="206" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >10 s</text>
 <text x="872" y="206" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >5 s</text>
 <text x="76.8" y="205" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >3 s</text>
+<text x="60" y="96" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Counted from just before the intent is written</text>
 <text x="60" y="122" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Measure</text>
 <text x="266.6" y="122" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Start</text>
 <text x="266.6" y="145" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >15 s bound + 10 s request</text>

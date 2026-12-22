@@ -57,7 +57,7 @@ measures it and stops a command that makes it too big
 
 ## Time bounds
 
-![The bounds with the defaults: the command's container has ended after 60 seconds, the call has returned after 70, and Docker kills a worker that still runs 75 seconds after the stop signal. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
+![The bounds with the defaults, counted from just before the intent: the command's container has ended by 60 seconds and the call has returned by 70. Docker kills a worker that still runs 75 seconds after the stop signal. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
 
 [Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 

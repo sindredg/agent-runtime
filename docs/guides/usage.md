@@ -128,6 +128,6 @@ The stack sets both.
 worker normally stops it within a few seconds, unless the job ends first, and
 asks Docker to kill a running tool command.
 
-If the worker loses or releases the job before that, the next claim can still
+If the worker loses or releases the job before that, a later claim can still
 cancel it. Once its deadline has passed, the deadline check can fail it first.
 See [Halt](../components/halt.md#a-job-no-worker-holds).
