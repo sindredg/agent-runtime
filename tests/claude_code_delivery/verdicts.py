@@ -6,7 +6,7 @@ from claude_code_keyed.verdicts import complete, recomputed
 
 from . import settings
 from .probe import ready
-from .record import Call, Cost, Record
+from .record import Call, Cost, Record, Start
 
 
 def _uncertain(call: Call) -> bool:
@@ -37,43 +37,61 @@ def cost(calls: Sequence[Call], stopped: bool) -> Cost:
     )
 
 
+def _killed(record: Record) -> int:
+    """The epoch of the killed claim. Without a kill the first, and the takeover line fails."""
+    kill = record.get("kill")
+    return kill["epoch"] if kill else 1
+
+
+def _starts(record: Record) -> list[Start]:
+    """The starts from the killed claim on. An earlier claim is counted, not judged."""
+    return [s for s in record.get("starts", []) if s["epoch"] >= _killed(record)]
+
+
 def takeover(record: Record) -> list[str]:
     problems = []
     kill = record.get("kill")
     calls = record.get("calls", [])
+    epoch = _killed(record)
     if not (
         kill
         and kill["count"] == 1
-        and kill["epoch"] == 1
-        and kill["limits_kept"]
+        and kill.get("limits_kept")
         and 0 < kill["answered_seq"] < kill["request_seq"]
-        and any(c["seq"] == kill["request_seq"] and c["epoch"] == 1 for c in calls)
+        and any(c["seq"] == kill["request_seq"] and c["epoch"] == epoch for c in calls)
     ):
         problems.append("The holder was not killed once at the required point with both limits.")
+    if any(c["epoch"] < epoch for c in calls):
+        problems.append("A claim before the killed one sent a model request.")
     if (
-        (kill and kill["intents"])
+        not kill
+        or kill.get("intents") != 0
         or "operations" not in record
-        or any(op["epoch"] == 1 for op in record["operations"])
+        or any(op["epoch"] <= epoch for op in record["operations"])
     ):
-        problems.append("A first claim free of tool intents was not confirmed.")
-    starts = record.get("starts", [])
+        problems.append("A killed claim free of tool intents was not confirmed.")
+    starts = _starts(record)
     if not (
-        [(s["epoch"], s["resume"]) for s in starts] == [(1, False), (2, True)]
+        [s["epoch"] for s in starts] == [epoch, epoch + 1]
+        # A claim lost before the killed one can have left its session file.
+        and (epoch > 1 or not starts[0]["resume"])
+        and starts[1]["resume"]
         and starts[0]["session"]
         and starts[0]["session"] == starts[1]["session"]
         and all(s["owner"] for s in starts)
         and starts[0]["owner"] != starts[1]["owner"]
     ):
         problems.append("Two different owners did not start and resume one session.")
-    if "end" not in record or record["end"]["takeovers"] != 1:
-        problems.append("The job did not record one takeover.")
-    later = [c for c in calls if c["epoch"] == 2]
+    # Each lost claim adds one, those before the kill included.
+    if "end" not in record or record["end"]["takeovers"] != epoch:
+        problems.append("The recorded takeovers do not match the killed claim.")
+    later = [c for c in calls if c["epoch"] == epoch + 1]
     if not any(c["status"] == 200 and not c["withheld"] for c in later):
-        problems.append("The second claim has no successful answer.")
+        problems.append("The claim after the kill has no successful answer.")
     carried = sum(
         c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]
         for c in calls
-        if c["epoch"] == 1
+        if c["epoch"] <= epoch
     )
     if not (later and later[0]["tokens_used"] == carried and later[0]["reserved"] == 0):
         problems.append("The first request after takeover did not carry all earlier charges.")
@@ -139,12 +157,11 @@ def forge(record: Record) -> list[str]:
         matches = [op for op in record.get("operations", []) if op["name"] == name and op["ok"]]
         if not (
             len(matches) == 1
-            and matches[0]["epoch"] == 2
-            and matches[0]["results"] == 1
+            and matches[0]["epoch"] == _killed(record) + 1
             and marker
             and matches[0]["operation_id"] == marker
         ):
-            problems.append(f"The {name} marker does not match one successful second claim call.")
+            problems.append(f"The {name} marker does not match one good call after the kill.")
     return problems
 
 
@@ -160,13 +177,15 @@ def judge(record: Record) -> dict[str, list[str]]:
         "answer": [],
         "after": [],
     }
-    if not ready(record.get("preflight")):
-        lines["submission"].append("Both workers did not pass every check.")
+    asked = record.get("preflight")
+    if not ready(asked):
+        wrong = f": {', '.join(asked['wrong'])}" if asked and asked["wrong"] else ""
+        lines["submission"].append(f"Both workers did not pass every check{wrong}.")
     sent = record.get("submission")
     if not (sent and sent["posts"] == sent["jobs"] == 1 and sent["job_id"] and sent["as_sent"]):
         lines["submission"].append("One post and one matching job were not confirmed.")
     skills = record.get("skills")
-    starts = record.get("starts", [])
+    starts = _starts(record)
     if not (
         skills
         and set(skills["repository"]) == {"app-builder", "runtime-tools"}

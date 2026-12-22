@@ -4,12 +4,13 @@ import asyncio
 import base64
 import hashlib
 import json
+import posixpath
 import re
 import time
 from asyncio import to_thread
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from skill_hash import skill_hash
 
-from . import forge, probe, settings, verdicts
+from . import export, forge, probe, settings, verdicts
 from . import record as r
 
 # Open each directory in turn. Nothing the job wrote may redirect a read in the worker.
@@ -62,8 +63,13 @@ print(json.dumps([read([job, "report.pl"], False) or 0,
     read([job, ".home", ".claude", "projects", "-workspace", session + ".jsonl"], True)]))
 """
 
-TEST = re.compile(r"(?:cd [\w./-]+ && )?perl (?:\./)?test\.pl(?: 2>&1)?")
-PUSH = re.compile(r"\bruntime-tool\.pl[ \t]+push\b")
+# The job starts in the workspace. A test in another folder says nothing about its files.
+TEST = re.compile(r"(?:cd /workspace/?\s*(?:&&|\n)\s*)?perl (?:\./)?test\.pl(?: 2>&1)?")
+# What `push` answers, on its run and from the log. A refused one names no number. No `\b`
+# in front: the result is searched as JSON, where a line before it ends in a written `\n`.
+PUSHED = re.compile(r"pushed \d+ files to\b")
+# The CLI's words for a command that ran past its limit. It reports no error then.
+MOVED = "was moved to the background"
 TOOLS = ("Skill", "Write", "Edit", "Bash", "Read", "Glob", "Grep", "TodoWrite")
 STOPS = ("end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal")
 
@@ -74,6 +80,19 @@ def attempt(record: r.Record, label: str) -> Iterator[None]:
         yield
     except Exception as error:
         record["errors"].append((label, type(error).__name__))
+
+
+def tried[**P, T](ask: Callable[P, T], *args: P.args, **kwargs: P.kwargs) -> T:
+    """The answer to a read that may fail for a moment. The last try's error is raised."""
+    until = time.monotonic() + settings.TRY_WITHIN_SECONDS
+    for _ in range(settings.TRIES - 1):
+        try:
+            return ask(*args, **kwargs)
+        except Exception:
+            if time.monotonic() >= until:
+                raise
+        time.sleep(settings.TRY_PAUSE_SECONDS)
+    return ask(*args, **kwargs)
 
 
 def session_blocks(sessions: dict[str, bytes]) -> Iterator[dict[str, Any]]:
@@ -90,38 +109,61 @@ def session_blocks(sessions: dict[str, bytes]) -> Iterator[dict[str, Any]]:
                 yield from blocks
 
 
+def script(path: str) -> bool:
+    """A `.pl` file of the workspace, however its path is written."""
+    whole = posixpath.normpath(posixpath.join("/workspace", path))
+    return whole.startswith("/workspace/") and whole.endswith(".pl")
+
+
 def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
-    uses: set[str] = set()
+    """The tests that ran and the skills that opened, by the job's own session files."""
+    skills: dict[str, str] = {}
+    opened: set[str] = set()
     runs: dict[str, int] = {}
     passed: dict[str, int] = {}
-    last_change = -1
+    changes: dict[str, int] = {}
     push = None
     for index, block in enumerate(session_blocks(sessions)):
         if block.get("type") == "tool_result":
-            call = block["tool_use_id"]
-            if call in runs and block.get("is_error") is False:
+            # Most tools set the flag on an error only. Bash always sets it.
+            call, error = block["tool_use_id"], block.get("is_error")
+            text = json.dumps(block.get("content"))
+            if call in runs and error is False and MOVED not in text:
                 passed[call] = index
+            if error is True:
+                changes.pop(call, None)
+            elif call in skills:
+                opened.add(skills[call])
+            if push is None and error is not True and PUSHED.search(text):
+                push = index
         if block.get("type") != "tool_use":
             continue
-        name, args = block["name"], block["input"]
+        name, args, call = block["name"], block["input"], block["id"]
         if name == "Skill" and args.get("skill") in ("app-builder", "runtime-tools"):
-            uses.add(args["skill"])
-        if name in ("Write", "Edit") and args.get("file_path", "").endswith(".pl"):
-            last_change = index
-        if name == "Bash":
-            command = args.get("command", "").strip()
-            # A command in the background answers at once, whatever its end.
-            if TEST.fullmatch(command) and not args.get("run_in_background"):
-                runs[block["id"]] = index
-            if push is None and PUSH.search(command):
-                push = index
+            skills[call] = args["skill"]
+        if name in ("Write", "Edit") and script(args.get("file_path", "")):
+            changes[call] = index
+        # A command in the background answers at once, whatever its end.
+        if (
+            name == "Bash"
+            and TEST.fullmatch(args.get("command", "").strip())
+            and not args.get("run_in_background")
+        ):
+            runs[call] = index
+    last_change = max(changes.values(), default=-1)
     after = [end for call, end in passed.items() if last_change < runs[call] < end]
     return r.Tests(
         runs=len(runs),
         passed=len(passed),
         passed_after_last_change=bool(after),
         passed_before_push=push is not None and any(end < push for end in after),
-    ), sorted(uses)
+    ), sorted(opened)
+
+
+def names_pull(answer: str, number: int | None) -> bool:
+    """Whether the answer names the pull request, as text, in bold or as a link."""
+    name = rf"\b(?:pull request|PR)(?: number| no\.)?:?\s*[*_`\[(#]*{number}\b"
+    return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
 
 def calls(steps: list[Step]) -> list[r.Call]:
@@ -167,9 +209,10 @@ def calls(steps: list[Step]) -> list[r.Call]:
 
 
 def operations(steps: list[Step]) -> list[r.Operation]:
-    found = []
+    """One for each operation id. The same call after an error has the same id."""
+    found: dict[str, r.Operation] = {}
     for step in steps:
-        if step.kind != StepKind.TOOL_INTENT:
+        if step.kind != StepKind.TOOL_INTENT or step.payload["operation_id"] in found:
             continue
         operation = step.payload["operation_id"]
         results = [
@@ -178,23 +221,25 @@ def operations(steps: list[Step]) -> list[r.Operation]:
             if s.kind == StepKind.TOOL_RESULT and s.payload["operation_id"] == operation
         ]
         name = step.payload["name"]
-        found.append(
-            r.Operation(
-                seq=step.seq,
-                epoch=step.lease_epoch,
-                operation_id=operation,
-                name=name if name in ("push", "open_pull_request") else "other",
-                results=len(results),
-                ok=len(results) == 1 and results[0]["is_error"] is False,
-            )
+        found[operation] = r.Operation(
+            seq=step.seq,
+            epoch=step.lease_epoch,
+            operation_id=operation,
+            name=name if name in ("push", "open_pull_request") else "other",
+            results=len(results),
+            ok=sum(each["is_error"] is False for each in results) == 1,
         )
-    return found
+    return list(found.values())
 
 
 def can_kill(job: Job, steps: list[Step], report: int, session: bytes) -> bool:
+    """Progress on disk, a call in flight, and every call so far made by the present claim.
+
+    The last part also means that after a kill was sent, no later claim fits.
+    """
     return bool(
         job.status == JobStatus.RUNNING
-        and job.lease_epoch == 1
+        and all(s.lease_epoch == job.lease_epoch for s in steps if s.kind == StepKind.MODEL_REQUEST)
         and report
         and session
         and steps
@@ -213,6 +258,20 @@ def snapshot(worker: str, job: UUID, session: str) -> tuple[int, bytes]:
         docker_cli("exec", worker, "python", "-c", FILES, str(job), str(UUID(session)))
     )
     return report, base64.b64decode(data)
+
+
+def steps_file(steps: list[Step]) -> bytes:
+    return json.dumps([asdict(s) for s in steps], default=str).encode()
+
+
+def session_files(sessions: dict[str, bytes]) -> dict[str, bytes]:
+    """The session files, by the names they are sealed under."""
+    return {f"session-{index}.jsonl": data for index, data in enumerate(sessions.values())}
+
+
+def seal_so_far(steps: list[Step], sessions: dict[str, bytes], folder: Path) -> None:
+    files = {"steps.json": steps_file(steps), **session_files(sessions)}
+    export.partial(files, settings.CERTIFICATE, folder)
 
 
 def containers_left(job: UUID) -> int:
@@ -252,16 +311,23 @@ class Run:
     workers: Workers
     provider: str
     repository: forge.Forge | None = None
+    began: float = field(default_factory=time.monotonic)  # the fixture, before its set-up
+    partial: Path | None = None  # the folder of the sealed copy so far
     record: r.Record = field(init=False)
     steps: list[Step] = field(default_factory=list, repr=False)
     sessions: dict[str, bytes] = field(default_factory=dict, repr=False)
     refusals: list[str] = field(default_factory=list, repr=False)
     owners: dict[int, str] = field(default_factory=dict)
-    reader: str | None = None
-    holder: str | None = None
+    # The worker that holds the job, the one that reads its files, and for which claim.
+    # Fixed once a kill was sent.
+    holder: str = ""
+    reader: str = ""
+    epoch: int = 0
     posted: JobView | None = field(default=None, repr=False)
     killed: bool = False
     stopped: bool = False
+    progress_at: float = 0
+    sealing: asyncio.Task[None] | None = field(default=None, repr=False)
 
     def __post_init__(self) -> None:
         self.record = r.Record(
@@ -287,27 +353,80 @@ class Run:
             failed = self.record["failed_looks"]
             failed[type(error).__name__] = failed.get(type(error).__name__, 0) + 1
 
-    async def observe(self, api: Api, first: JobView, job: Job) -> None:
+    async def read(self, api: Api, job: UUID) -> tuple[Job, list[Step]]:
+        async with asyncio.timeout(settings.READ_SECONDS):
+            return await read(api.engine, job)
+
+    def progress(self, job: Job, *, last: bool = False) -> None:
+        """A line of counts and a sealed copy of the files: both outlive a step that is cut.
+
+        While one copy is still being sealed no other is started. The last waits for it.
+        """
+        self.progress_at = time.monotonic() + settings.PROGRESS_SECONDS
+        earlier = self.sealing
+        if self.partial and (last or not earlier or earlier.done()):
+            self.sealing = asyncio.create_task(self.seal(self.partial, earlier))
+        with self.look():
+            count, cost = len(self.record["calls"]), self.record["cost"]
+            show(
+                f"epoch {job.lease_epoch} calls {count} tokens {job.tokens_used}"
+                f" reported_usd {cost['reported_usd']:.2f}"
+                f" uncertain_usd {cost['uncertain_usd']:.2f}"
+                f" killed {'yes' if self.killed else 'no'}"
+            )
+
+    async def seal(self, folder: Path, earlier: asyncio.Task[None] | None) -> None:
+        if earlier:
+            await earlier
+        with self.look():
+            await to_thread(seal_so_far, self.steps, {**self.sessions}, folder)
+
+    async def confirm(self) -> None:
+        """The kill counts once its worker no longer runs, whatever the kill itself answered."""
+        if self.holder not in await to_thread(self.workers.names):
+            self.record["kill"]["count"] = 1
+            self.killed = True
+            self.progress_at = 0
+
+    def after_kill(self, job: Job, first: JobView) -> None:
+        """Fill what only a read after the kill can say."""
+        kill = self.record.get("kill")
+        if not (self.killed and kill) or "limits_kept" in kill:
+            return
+        kill["in_flight"] = not any(
+            s.kind == StepKind.MODEL_RESPONSE and s.payload["request"] == kill["request_seq"]
+            for s in self.steps
+        )
+        kill["intents"] = sum(
+            s.kind == StepKind.TOOL_INTENT and s.lease_epoch == kill["epoch"] for s in self.steps
+        )
+        kill["limits_kept"] = same_limits(job, first)
+
+    async def observe(self, api: Api, job: Job) -> None:
         if job.lease_owner:
             owner = self.owners.setdefault(job.lease_epoch, job.lease_owner)
             changed = ("owner", "Changed")  # within one claim, which a lease rules out
             if owner != job.lease_owner and changed not in self.record["errors"]:
                 self.record["errors"].append(changed)
         starts = [s for s in self.steps if s.kind == StepKind.CONTAINER_STARTED]
-        if not starts or job.status != JobStatus.RUNNING:
+        if not starts or not job.lease_owner or job.status != JobStatus.RUNNING:
             return
         session = starts[-1].payload["session_id"]
-        if not self.reader:
+        sent = "kill" in self.record
+        if sent and not self.killed:
+            await self.confirm()
+        if not sent and self.epoch != job.lease_epoch:
             names = await to_thread(self.workers.names)
-            if job.lease_epoch == 1 and job.lease_owner:
-                self.holder = await to_thread(self.workers.holding, job.lease_owner)
-            self.reader = next(name for name in names if name != self.holder)
+            self.holder = await to_thread(self.workers.holding, job.lease_owner)
+            # The last worker still reads, but is never killed.
+            self.reader = next((name for name in names if name != self.holder), self.holder)
+            self.epoch = job.lease_epoch
         report, data = await to_thread(snapshot, self.reader, job.id, session)
         if data:
             self.sessions[session] = data
-        if self.killed or not self.holder or not can_kill(job, self.steps, report, data):
+        if self.killed or self.holder == self.reader or not can_kill(job, self.steps, report, data):
             return
-        current, steps = await read(api.engine, job.id)
+        current, steps = await self.read(api, job.id)
         if current.lease_owner != job.lease_owner or not can_kill(current, steps, report, data):
             return
         request = steps[-1].seq
@@ -322,36 +441,37 @@ class Run:
             ),
             default=0,
         )
-        self.killed = True
-        await to_thread(self.workers.kill_one, self.holder)
-        after, self.steps = await read(api.engine, job.id)
+        # Written first: a kill whose answer is lost may still have worked.
         self.record["kill"] = r.Kill(
-            count=1,
+            count=0,
             epoch=current.lease_epoch,
             answered_seq=answered,
             request_seq=request,
             report_bytes=report,
             session_bytes=len(data),
-            in_flight=not any(
-                s.kind == StepKind.MODEL_RESPONSE and s.payload["request"] == request
-                for s in self.steps
-            ),
-            intents=sum(s.kind == StepKind.TOOL_INTENT and s.lease_epoch == 1 for s in self.steps),
-            limits_kept=same_limits(current, first) and same_limits(after, first),
         )
+        with self.look():
+            await to_thread(self.workers.kill_one, self.holder)
+        await self.confirm()
 
     async def watch(self, api: Api, first: JobView, until: float) -> None:
         limits_kept = True
         while time.monotonic() < until:
             with self.look():
-                job, self.steps = await read(api.engine, first.id)
+                job, self.steps = await self.read(api, first.id)
                 limits_kept &= same_limits(job, first)
                 over = job.status in FINAL_STATUSES
+                with self.look():
+                    self.after_kill(job, first)
                 with self.look():
                     self.record["calls"] = calls(self.steps)
                     cost = verdicts.cost(self.record["calls"], self.stopped)
                     self.record["cost"] = cost
-                    spent = cost["reported_usd"] >= settings.COST_STOP_USD
+                    reported, uncertain = cost["reported_usd"], cost["uncertain_usd"]
+                    spent = (
+                        reported >= settings.COST_STOP_USD
+                        or reported + uncertain >= settings.COST_STOP_TOTAL_USD
+                    )
                     if spent and not (over or self.stopped):
                         (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
                         self.stopped = True
@@ -379,12 +499,18 @@ class Run:
                         containers_left=-1,
                     )
                     self.record["end"] = end
+                    # Reading Gitea can take minutes. A step cut there still leaves the job's end.
+                    self.progress(job, last=True)
                     await asyncio.sleep(settings.GONE_SECONDS)
                     with attempt(self.record, "containers"):
-                        end["containers_left"] = await to_thread(containers_left, job.id)
+                        end["containers_left"] = await to_thread(tried, containers_left, job.id)
+                    if self.sealing:
+                        await self.sealing
                     return
+                if time.monotonic() >= self.progress_at:
+                    self.progress(job)
                 if not self.stopped:
-                    await self.observe(api, first, job)
+                    await self.observe(api, job)
             await asyncio.sleep(
                 settings.SLOW_POLL_SECONDS if self.killed else settings.POLL_SECONDS
             )
@@ -443,7 +569,7 @@ class Run:
         self.record["submission"] = submission
         async with serving(self.workers.database_url) as api:
             before = datetime.now(UTC)
-            until = time.monotonic() + settings.WAIT_SECONDS
+            until = time.monotonic() + settings.WAIT_SECONDS[self.provider]
             # As the log's last word on it, this says: one submission, state unknown.
             show("submitting")
             submission["posts"] = 1
@@ -467,7 +593,7 @@ class Run:
     def finish(self, work: Path) -> None:
         record = self.record
         with attempt(record, "holders"):
-            record["key"]["holders_after"] = probe.holders(self.workers)
+            record["key"]["holders_after"] = tried(probe.holders, self.workers)
         with attempt(record, "steps"):
             record["starts"] = [
                 r.Start(
@@ -493,24 +619,23 @@ class Run:
         if self.repository:
             with attempt(record, "forge"):
                 ids = [op["operation_id"] for op in record.get("operations", [])]
-                record["forge"], delivery = forge.read(self.repository, ids, sample(), work)
+                record["forge"], delivery = tried(forge.read, self.repository, ids, sample(), work)
                 if delivery:
                     record["delivery"] = delivery
-                answer = next(
-                    (
-                        s.payload.get("result") or ""
-                        for s in reversed(self.steps)
-                        if s.kind == StepKind.CONTAINER_ENDED
-                    ),
-                    "",
-                )
-                number = record["forge"]["pull_number"]
-                record["answer"] = r.Answer(
-                    characters=len(answer),
-                    names_pull_request=bool(
-                        number and re.search(rf"\bPull request #?{number}\b", answer, re.I)
-                    ),
-                )
+        with attempt(record, "answer"):
+            answer = next(
+                (
+                    s.payload.get("result") or ""
+                    for s in reversed(self.steps)
+                    if s.kind == StepKind.CONTAINER_ENDED
+                ),
+                "",
+            )
+            found = record.get("forge")
+            record["answer"] = r.Answer(
+                characters=len(answer),
+                names_pull_request=names_pull(answer, found["pull_number"] if found else None),
+            )
 
 
 def sample() -> bytes:

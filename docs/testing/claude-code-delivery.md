@@ -16,38 +16,46 @@ same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md)).
 | Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, from `main` | One job on `claude-sonnet-5-6` |
 
 The workflow takes the whole route on the fake first. A fault there ends the run before any step has the key.
-It refuses a second attempt, another model and another branch.
+It refuses a second attempt, another model and another branch. When the harness takes over 5 minutes to
+set up, it submits nothing.
 
 ## What has to hold
 
 | Line | Holds when |
 |---|---|
 | submission | One POST gave one job, stored as it was sent. |
-| takeover | One kill, before any tool call to the forge. The second claim resumes the same session on the other worker and counts every earlier token. |
+| takeover | One kill, before any tool call to the forge. The next claim resumes the same session on the other worker and counts every earlier token. |
 | limits | The job succeeded within its first deadline and token budget. |
 | skills | Both starts had the repository's skills, and the session opened `app-builder`. |
-| forge | One new commit on the base, one open pull request, both by the bot in the second claim. The base did not move. |
+| forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
 | delivery | The four expected files are there, and the sample is unchanged. |
-| tests | `perl test.pl` passed after the last change of a script and before the push. |
+| tests | `perl test.pl` passed in the workspace, after the last change of a script and before the push. |
 | answer | The last answer names the pull request. |
 | after | The job's containers are gone, two workers held the key, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
-Calls, retries, broken answers and cost are counted, not judged.
+Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
+before its first model call: the kill then waits for the next claim.
 
 ## What leaves the runner
 
 - The record, the delivered files and a Git bundle of every branch, after a scan for the key and the tokens.
-  A hit withholds all but the record and the hashes.
+  A hit withholds all but the record and the hashes, the encrypted files too.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
+- From a run that is cut or cannot encrypt its files at the end: the last encrypted copy of the steps and
+  session files. One is made each minute and at the job's end, with a line of counts in the log.
 
 ## Cost
 
-The run cancels its job when the reported usage reaches $8.50 at the rates in `settings.py`. One answer in
-flight can still add to that. It is a stop, not a cap on the bill.
+The run cancels its job at $8.50 of reported usage, or at $15 with the uncertain calls added, at the rates in
+`settings.py`. An uncertain call was cut or has no answer. It counts at its reservation, the most it can cost.
+Both are stops, not a cap on the bill: a call in flight can still add to the reported usage.
 
 ## Limits
 
 - One run is one job, one model and one kill, on one host.
-- An edit with `sed -i` after the last test is not seen. A file missing from the workspace is not reported.
+- A change of a file by a shell command after the last test is not seen: `sed -i`, a heredoc or `cp`.
+- The `skills` and `tests` lines rest on the session file, which the job itself can write.
+- The scan does not see a secret in hex, in compressed files or in other encodings.
+- A file missing from the workspace is not reported.
 - It does not judge whether the app is correct.

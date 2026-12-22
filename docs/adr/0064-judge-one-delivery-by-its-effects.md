@@ -26,7 +26,8 @@ The [delivery run](../testing/claude-code-delivery.md) is its own suite. Free qu
 come first, then one submission. The kill waits for recorded progress, not for a timer. The harness reads
 the repository in Gitea, not Gitea's log.
 
-A scanned record and the delivered commits leave the runner. The raw files leave it only encrypted.
+A scanned record and the delivered commits leave the runner. The raw files leave it only encrypted. They
+are sealed once a minute and when the job ends, so a run that is cut stays readable.
 
 ## Consequences
 

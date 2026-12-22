@@ -8,6 +8,7 @@ import hashlib
 import os
 import re
 import secrets
+import shutil
 import subprocess
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -187,7 +188,7 @@ def read(
     first, so that an unexpected repository leaves its commits too. Then
     `delivery.diff` (base to head) and `pull-request.md` (titles and bodies).
     `operations` are the job's operation ids: a marker counts only as the last
-    line and only with one of them.
+    line and only with one of them. Each try starts without the files of an earlier one.
     """
 
     def operation(text: str) -> str | None:
@@ -195,6 +196,10 @@ def read(
 
     work.mkdir(parents=True, exist_ok=True)
     mirror = work / "mirror.git"
+    shutil.rmtree(mirror, ignore_errors=True)
+    # Also the lock of a bundle whose git was killed. It would block every later one.
+    for left in (*work.glob("delivery.*"), work / "pull-request.md"):
+        left.unlink(missing_ok=True)
     git(work, "clone", "--mirror", f"{GITEA_URL}/{forge.repository}.git", mirror.name)
     git(mirror, "bundle", "create", str((work / "delivery.bundle").resolve()), "--all")
 

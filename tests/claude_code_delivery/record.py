@@ -5,6 +5,9 @@ from it alone. So a judgment can be read, tested and repeated without the
 stack. A section is missing when the run ended before it: that fails its line.
 Paths of delivered files are recorded only when they are among the expected
 ones. Everything else a model wrote is a count, a length or a hash.
+
+`tests` and `skills.used` come from `watch.activity`, which rests on a session
+file that the job itself can write.
 """
 
 from typing import NotRequired, TypedDict
@@ -27,6 +30,9 @@ class Preflight(TypedDict):  # asked in each worker with its own settings, befor
     # Statuses: the tokens of a small request in the coding agent's shape, with
     # its feature names. Free, and the provider generates nothing.
     count_tokens: list[int]
+    # What an answer got wrong in either worker, also one with status 200: `login`,
+    # `base commit`, `model` or `token count`. Never the value.
+    wrong: list[str]
 
 
 class Submission(TypedDict):
@@ -70,25 +76,26 @@ class Call(TypedDict):  # one `model_request` step and its answer
     tools: list[str]  # the tools the answer calls, by name
 
 
-class Kill(TypedDict):
-    count: int
-    epoch: int
+class Kill(TypedDict):  # written before the kill is sent
+    count: int  # workers killed: 1 once the holder no longer ran, 0 until then
+    epoch: int  # the killed claim: 1, or later if earlier ones ended before a model request
     answered_seq: int  # the answer whose tools had run
     request_seq: int  # the later request that carries their results
     report_bytes: int  # `report.pl` and the session file when the condition held
     session_bytes: int
-    in_flight: bool  # that request had no stored answer after the kill
-    intents: int  # `tool_intent` steps of the killed epoch, read after the kill
-    limits_kept: bool  # budget and deadline equal those of the submission
+    # From the first read after the kill. Missing without one, which fails the line.
+    in_flight: NotRequired[bool]  # that request had no stored answer
+    intents: NotRequired[int]  # `tool_intent` steps of the killed epoch
+    limits_kept: NotRequired[bool]  # budget and deadline equal those of the submission
 
 
-class Operation(TypedDict):  # one `tool_intent` step and its results
-    seq: int
+class Operation(TypedDict):  # one operation id: all its `tool_intent` steps and results
+    seq: int  # of its first intent
     epoch: int
     name: str
     operation_id: str
     results: int
-    ok: bool  # one result, and no error
+    ok: bool  # exactly one result is not an error
 
 
 class End(TypedDict):
@@ -102,19 +109,21 @@ class End(TypedDict):
     is_error: bool | None
     oom_killed: bool | None
     seconds: float  # from the submission
-    containers_left: int  # GONE_SECONDS after the end
+    containers_left: int  # GONE_SECONDS after the end, or later if that count failed
 
 
 class Tests(TypedDict):  # `perl test.pl` as a command of its own, from the session files
     runs: int
     passed: int
-    passed_after_last_change: bool  # of a `.pl` file, by Write or Edit
-    passed_before_push: bool
+    # Of a `.pl` file in the workspace, by Write or Edit. A change by any shell command
+    # (`sed -i`, a heredoc, `cp`) after the last test is not seen.
+    passed_after_last_change: bool
+    passed_before_push: bool  # the first push that succeeded
 
 
 class Skills(TypedDict):
     repository: dict[str, str]  # the hash of each named skill in this checkout
-    used: list[str]  # named skills the job opened with the Skill tool
+    used: list[str]  # named skills that the Skill tool opened without an error
 
 
 class Answer(TypedDict):
@@ -169,7 +178,7 @@ class Cost(TypedDict):
     usd_per_million: dict[str, float]
     reported_usd: float  # the stored usage of whole answers
     uncertain_usd: float  # calls without an answer or with a cut one, at their full reservation
-    stopped: bool  # the run cancelled the job at COST_STOP_USD
+    stopped: bool  # the run cancelled the job at COST_STOP_USD or COST_STOP_TOTAL_USD
 
 
 class Record(TypedDict):
@@ -177,7 +186,7 @@ class Record(TypedDict):
     run: Run
     preflight: NotRequired[Preflight]
     submission: NotRequired[Submission]
-    starts: NotRequired[list[Start]]
+    starts: NotRequired[list[Start]]  # all of them: those before the killed one are not judged
     calls: NotRequired[list[Call]]
     kill: NotRequired[Kill]
     operations: NotRequired[list[Operation]]

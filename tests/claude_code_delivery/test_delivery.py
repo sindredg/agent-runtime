@@ -2,9 +2,10 @@
 
 import asyncio
 import json
+import shutil
 import subprocess
 import time
-from dataclasses import asdict
+from collections.abc import Sequence
 from pathlib import Path
 from uuid import uuid4
 
@@ -14,7 +15,7 @@ from claude_code_workers import IMAGE, docker_cli
 
 from . import export, probe, settings, verdicts
 from .record import Key, Record
-from .watch import Run, attempt
+from .watch import Run, attempt, session_files, steps_file, tried
 
 PUBLIC = ("record.json", "delivery.bundle", "delivery.diff", "pull-request.md")
 
@@ -38,34 +39,41 @@ def run_job(run: Run) -> None:
             break
         time.sleep(pause)
     if probe.ready(record["preflight"]):
-        record["key"]["holders_before"] = probe.holders(run.workers)
-        if record["key"]["holders_before"] == settings.WORKERS:
+        record["key"]["holders_before"] = tried(probe.holders, run.workers)
+        if time.monotonic() - run.began > settings.SUBMIT_WITHIN_SECONDS:
+            record["errors"].append(("setup", "TooSlow"))
+        elif record["key"]["holders_before"] == settings.WORKERS:
             asyncio.run(run.submit(settings.JOB_FILE.read_bytes()))
 
 
 def save(run: Run, work: Path) -> None:
+    """Each raw file by itself: one that cannot be written costs no other."""
     raw = work / "raw"
     raw.mkdir(mode=0o700)
     with attempt(run.record, "steps file"):
-        (raw / "steps.json").write_text(json.dumps([asdict(s) for s in run.steps], default=str))
-    with attempt(run.record, "session files"):
-        for index, data in enumerate(run.sessions.values()):
-            (raw / f"session-{index}.jsonl").write_bytes(data)
+        (raw / "steps.json").write_bytes(steps_file(run.steps))
+    for name, data in session_files(run.sessions).items():
+        with attempt(run.record, "session file"):
+            (raw / name).write_bytes(data)
     with attempt(run.record, "refusals"):
         (raw / "refusals.json").write_text(json.dumps(run.refusals))
     with attempt(run.record, "worker logs"):
         (raw / "workers.json").write_text(json.dumps(run.workers.log()))
 
 
-def report(record: Record) -> None:
-    show(json.dumps(record, sort_keys=True))
+def report(record: Record, secrets: Sequence[str]) -> None:
+    """The verdicts are fixed text. The record follows only without a secret in it."""
     for line, problems in verdicts.judge(record).items():
         show(f"{line} {' '.join(problems) or 'PASS'}")
+    text = json.dumps(record, sort_keys=True)
+    if export.holds(text, secrets):
+        raise ValueError("The record failed the scan.")
+    show(text)
 
 
 def finish(run: Run, work: Path) -> None:
     record = run.record
-    checked = work.parent / "checked"
+    checked, partial = work.parent / "checked", work.parent / "partial"
     secrets = [run.workers.env["CLAUDE_API_KEY"]]
     if run.repository:
         secrets.append(run.repository.token)
@@ -86,8 +94,13 @@ def finish(run: Run, work: Path) -> None:
     with attempt(record, "publish"):
         record["key"]["hits"] = export.publish(work, checked, names, secrets)
         published = True
+    with attempt(record, "partial"):
+        # It goes once the raw files are published whole, and when a hit withholds them.
+        # Else it is the only copy that leaves the runner.
+        if partial.exists() and ((checked / "raw.cms").is_file() or export.hits(work, secrets)):
+            shutil.rmtree(partial)
     with attempt(record, "print"):
-        report(record)
+        report(record, secrets)
         if published:
             for line in export.printed(checked):
                 show(line)
@@ -102,6 +115,7 @@ def test_delivery(delivery: Run) -> None:
         if folder.exists():
             folder.rename(folder.with_name(f"{delivery.provider}-{uuid4()}"))
         work.mkdir(mode=0o700, parents=True)
+        delivery.partial = folder / "partial"
     with attempt(record, "run"):
         run_job(delivery)
     with attempt(record, "read"):

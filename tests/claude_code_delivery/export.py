@@ -7,7 +7,7 @@ import os
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .forge import git
@@ -24,6 +24,20 @@ def _forms(secret: bytes) -> Iterator[bytes]:
         yield base64.b64encode(padded)[start:end]
 
 
+def _needles(secrets: Sequence[str]) -> set[bytes]:
+    return {form for secret in secrets if secret for form in _forms(secret.encode()) if form}
+
+
+def _found(data: bytes, needles: set[bytes]) -> bool:
+    joined = b"".join(data.split())  # a line break inside a secret hides nothing
+    return any(needle in data or needle in joined for needle in needles)
+
+
+def holds(text: str, secrets: Sequence[str]) -> bool:
+    """Whether a text holds a secret in one of the forms that `hits` looks for."""
+    return _found(text.encode(), _needles(secrets))
+
+
 def _objects(repo: Path) -> Iterator[bytes]:
     stream = io.BytesIO(git(repo, "cat-file", "--batch-all-objects", "--batch"))
     while header := stream.readline():
@@ -36,22 +50,20 @@ def _objects(repo: Path) -> Iterator[bytes]:
 def hits(folder: Path, secrets: Sequence[str]) -> int:
     """Places in the folder's files, names and git objects that hold a secret.
 
-    Looked for as it is and in base64 at its three offsets. Never says which or where.
+    Looked for as it is and in base64 at its three offsets, with and without the
+    whitespace between. Never says which or where. Not seen: a secret in hex, in
+    compressed data other than git's objects, or in any other encoding.
     """
-    needles = {form for secret in secrets if secret for form in _forms(secret.encode()) if form}
-
-    def found(data: bytes) -> bool:
-        return any(needle in data for needle in needles)
-
+    needles = _needles(secrets)
     count = 0
     for path in folder.rglob("*"):
-        count += found(os.fsencode(path.name))
+        count += _found(os.fsencode(path.name), needles)
         if path.is_symlink():
             raise ValueError("Unexpected link in the evidence folder.")
         if path.is_file():
-            count += found(path.read_bytes())
+            count += _found(path.read_bytes(), needles)
         if path.name == "HEAD" and (path.parent / "objects").is_dir():
-            count += sum(found(data) for data in _objects(path.parent))
+            count += sum(_found(data, needles) for data in _objects(path.parent))
     return count
 
 
@@ -80,13 +92,35 @@ def seal(raw: Path, certificate: Path, out: Path) -> None:
     out.write_bytes(encrypted.stdout)
 
 
+def partial(files: Mapping[str, bytes], certificate: Path, folder: Path) -> None:
+    """Seal these files as `folder`/raw.cms. An earlier one is replaced whole or not at all."""
+    with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
+        raw, sealed = Path(temp) / "raw", Path(temp) / "raw.cms"
+        raw.mkdir()
+        for name, data in files.items():
+            (raw / name).write_bytes(data)
+        seal(raw, certificate, sealed)
+        folder.mkdir(exist_ok=True)
+        sealed.replace(folder / sealed.name)
+
+
+def _mirrored(work: Path) -> None:
+    """Refuse a bundle with an object that the scan did not read. It reads the mirror's only."""
+    heads = git(work, "bundle", "list-heads", "delivery.bundle").decode().splitlines()
+    # Fails without a mirror, and when one lacks any commit, tree or file of the bundle.
+    git(work / "mirror.git", "rev-list", "--objects", "--quiet", *(h.split()[0] for h in heads))
+
+
 def publish(work: Path, checked: Path, names: Sequence[str], secrets: Sequence[str]) -> int:
     """Copy the named files of `work` that exist to `checked`, and add SHA256SUMS.
 
     Returns the scan's hits. With a hit only `record.json` and SHA256SUMS are
     copied, so a finding leaves the hashes and no content. `checked` appears whole or not at all.
+    A bundle is refused without the scanned mirror that holds all of it.
     """
     count = hits(work, secrets)
+    if not count and "delivery.bundle" in names and (work / "delivery.bundle").is_file():
+        _mirrored(work)
     with tempfile.TemporaryDirectory(dir=checked.parent) as temp:
         stage = Path(temp)
         hashes = []

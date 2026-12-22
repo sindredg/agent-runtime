@@ -2,6 +2,7 @@
 
 import os
 import secrets
+import time
 from collections.abc import Iterator
 from contextlib import ExitStack
 
@@ -19,6 +20,7 @@ from .watch import Run, attempt
 
 @pytest.fixture(scope="session")
 def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
+    began = time.monotonic()
     provider = settings.provider(os.environ)
     key = os.environ.pop("CLAUDE_API_KEY", "")
     if provider == "fake":
@@ -41,7 +43,7 @@ def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
             )
         finally:
             os.environ.pop("CLAUDE_API_KEY", None)
-        run = Run(workers, provider)
+        run = Run(workers, provider, began=began)
         with attempt(run.record, "setup"):
             run.repository = forge.set_up("delivery-" + secrets.token_hex(8))
             workers.env.update(run.repository.settings())

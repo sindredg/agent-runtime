@@ -62,6 +62,7 @@
       ]
     },
     {
+      "delay_seconds": 3,
       "content": [
         {
           "type": "tool_use",
@@ -74,6 +75,7 @@
       ]
     },
     {
+      "delay_seconds": 3,
       "content": [{"type": "text", "text": "Pull request 1 adds the job report. The sample test passed."}]
     }
   ]

@@ -5,9 +5,11 @@ worker once and delivers one pull request to a Gitea on the same host. The
 free run and the run on the Claude API submit the same bytes and take the same
 path through the harness.
 
-The limits nest: the job's deadline (`job.json`), the test's wait, then the
-workflow's step and its job. The test's wait ends first, so the evidence is
-always written before a limit of the workflow kills the step.
+On the Claude API the limits nest: the job's deadline (`job.json`), the test's
+wait, then the workflow's step and its job. After a slow set-up nothing is
+submitted, so the wait ends minutes before the step does. The free run's step
+is shorter than the job's deadline, so its wait is too. A step that is cut
+before the evidence is written leaves only the last sealed copy in `partial`.
 """
 
 from collections.abc import Mapping
@@ -18,8 +20,9 @@ from integration.conftest import REPO_ROOT
 HERE = Path(__file__).parent
 JOB_FILE = HERE / "job.json"
 OVERLAY = HERE / "compose.delivery.yml"
-# <provider>/work holds raw files, never published as they are. <provider>/checked
-# holds only what passed the scan, and is the only folder the workflow uploads.
+# <provider>/work holds raw files, never published as they are. The workflow uploads
+# <provider>/checked, which holds only what passed the scan, and <provider>/partial:
+# the raw files so far, encrypted, until `checked` holds them or a hit withholds them.
 RECORDS = REPO_ROOT / ".claude-code-delivery"
 
 PROVIDERS = ("fake", "claude")
@@ -30,14 +33,27 @@ LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
 WORKERS = 2
 
-# From the submission to the last look at the job. Past the job's deadline it
-# leaves time for a takeover and the runtime's own end.
-WAIT_SECONDS = 3_900
+# Nothing is submitted when the set-up took longer than this: the wait and the
+# evidence would no longer fit in the step.
+SUBMIT_WITHIN_SECONDS = 300
+# From the submission to the last look at the job. On the Claude API it leaves time
+# past the job's deadline for a takeover and the runtime's own end. On both it leaves
+# the step minutes to write the evidence, also after the slowest set-up.
+WAIT_SECONDS = {"fake": 480, "claude": 3_900}
 # Between two looks at the job, before the kill and after it.
 POLL_SECONDS = 0.2
 SLOW_POLL_SECONDS = 1.0
+# One look's database read. Without an answer by then the look has failed.
+READ_SECONDS = 60
+# Between two lines of counts, each with a sealed copy of the files so far.
+PROGRESS_SECONDS = 60
 # The job's containers are gone this long after its end.
 GONE_SECONDS = 5
+# After the job, a read of Docker or Gitea that fails is tried again: this often
+# in all, with a pause between, and no try begins later than the last number.
+TRIES = 3
+TRY_PAUSE_SECONDS = 5
+TRY_WITHIN_SECONDS = 120
 
 # US dollars per million tokens of MODEL. A cache write counts at the one-hour
 # rate, the higher one: the recorded usage does not say which was written.
@@ -47,9 +63,13 @@ USD_PER_MILLION = {
     "cache_creation_input_tokens": 4.0,
     "cache_read_input_tokens": 0.1,
 }
-# The run cancels its job when the reported usage reaches this. One answer in
-# flight can still add up to its max_tokens.
+# The run cancels its job when the reported usage reaches the first number, or the
+# reported and the uncertain dollars together the second. A call that was cut, or has
+# no answer yet, reports no usage: it counts as uncertain, at its reservation, the most
+# it can have cost. The coding agent repeats a broken answer up to ten times, so several
+# such calls in a row are possible. One more call can still start before the cancel.
 COST_STOP_USD = 8.5
+COST_STOP_TOTAL_USD = 15.0
 
 # The raw files are published only encrypted to this certificate.
 CERTIFICATE = HERE / "evidence.crt"

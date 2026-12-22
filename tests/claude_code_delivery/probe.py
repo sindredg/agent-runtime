@@ -87,7 +87,9 @@ def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight
     for container in containers:
         env = dict(item.split("=", 1) for item in container["Config"]["Env"])
         match &= expected.items() <= env.items()
-    result = Preflight(workers_match=match, forge_user=[], forge_base=[], model=[], count_tokens=[])
+    result = Preflight(
+        workers_match=match, forge_user=[], forge_base=[], model=[], count_tokens=[], wrong=[]
+    )
     if match:
         for name in names:
             data = json.loads(
@@ -102,13 +104,18 @@ def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight
                     ",".join(sorted(FORWARDED_BETAS)),
                 )
             )
+            right = {
+                "login": data["bot"],
+                "base commit": data["base"] == repository.base_sha,
+                "model": data["model"],
+                "token count": data["tokens"],
+            }
             refusals += data["refusals"]
             result["forge_user"].append(data["user"])
-            result["forge_base"].append(data["base"] == repository.base_sha)
+            result["forge_base"].append(right["base commit"])
             result["model"].append(data["page"])
             result["count_tokens"].append(data["count"])
-            if not (data["bot"] and data["model"] and data["tokens"]):
-                result["workers_match"] = False
+            result["wrong"] += [k for k in right if not right[k] and k not in result["wrong"]]
     return result
 
 
@@ -119,4 +126,5 @@ def ready(result: Preflight | None) -> bool:
         forge_base=[True] * settings.WORKERS,
         model=[200] * settings.WORKERS,
         count_tokens=[200] * settings.WORKERS,
+        wrong=[],
     )

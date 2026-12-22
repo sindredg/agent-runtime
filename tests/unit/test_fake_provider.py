@@ -256,7 +256,16 @@ def test_model_lookup_finds_the_delivery_scenario_without_a_model_call(
     assert len(api.get("/_fake/requests").json()) == 0
     scenario = scenarios[delivery.MODEL]
     assert scenario.turn_from == "last_call"
-    assert [turn.delay_seconds for turn in scenario.turns] == [0, 0, 0, 0, 8, 0, 0, 0]
+    # The first leaves time for the kill. The last two leave the push's result in the
+    # session file for a look before the job ends.
+    assert [turn.delay_seconds for turn in scenario.turns] == [0, 0, 0, 0, 8, 0, 3, 3]
+
+
+def test_the_free_questions_need_a_key_and_a_json_body() -> None:
+    api = client()
+    assert error_of(api.get("/v1/models/two")) == (401, "authentication_error")
+    count = api.post("/v1/messages/count_tokens", content=b"{", headers=HEADERS)
+    assert error_of(count) == (400, "invalid_request_error")
 
 
 def test_count_tokens_checks_the_prompt_without_a_model_call() -> None:

@@ -263,6 +263,47 @@ def test_wrong_author_poster_and_head_are_visible(
     assert record["pull_head_sha"] != record["head_sha"]
 
 
+# What a try can leave. The lock is of a `git bundle` that was killed: it blocks the next one.
+LEFT = (
+    "mirror.git/objects/half",
+    "delivery.bundle",
+    "delivery.bundle.lock",
+    "delivery.diff",
+    "pull-request.md",
+)
+
+
+def leave(work: Path) -> None:
+    (work / "mirror.git" / "objects").mkdir(parents=True)
+    for name in LEFT:
+        (work / name).write_text("of an earlier try")
+
+
+def test_another_try_replaces_all_that_one_left(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    leave(work)
+    record, delivery = read_local(tmp_path, monkeypatch)
+    assert record["pull_number"] == 1 and delivery is not None
+    names = {path.name for path in work.iterdir()}
+    assert names == {"mirror.git", "delivery.bundle", "delivery.diff", "pull-request.md"}
+    assert not (work / LEFT[0]).exists()
+    assert not any(b"earlier try" in (work / name).read_bytes() for name in names - {"mirror.git"})
+
+
+def test_a_try_without_a_clone_leaves_nothing_of_an_earlier_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    work = tmp_path / "work"
+    leave(work)
+    monkeypatch.setattr(forge, "GITEA_URL", (tmp_path / "gone").as_uri())
+    with pytest.raises(RuntimeError):
+        forge.read(Forge(REPO, "a" * 40, secrets.token_hex(20)), [], SAMPLE, work)
+    # A bundle that stayed would leave the runner unscanned: only its mirror can be read.
+    assert list(work.iterdir()) == []
+
+
 def test_short_ids_are_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError, match="full commit id"):
         read_local(tmp_path, monkeypatch, "short")
@@ -313,6 +354,18 @@ def test_base64_inside_a_longer_value(tmp_path: Path, offset: int) -> None:
     assert count == 1
 
 
+def test_line_breaks_inside_a_secret_do_not_hide_it(tmp_path: Path) -> None:
+    secret = secrets.token_urlsafe(80)
+    wrapped = tmp_path / "wrapped"
+    # As `base64` writes it: a new line after every 76 characters.
+    wrapped.write_bytes(base64.encodebytes(b"name=" + secret.encode() + b"\n"))
+    assert export.hits(tmp_path, [secret]) == 1
+    wrapped.write_text(f"{secret[:20]}\r\n{secret[20:]}")
+    assert export.hits(tmp_path, [secret]) == 1
+    wrapped.write_text(f"{secret[:20]}\r\n{secret[21:]}")
+    assert export.hits(tmp_path, [secret]) == 0
+
+
 def test_a_hit_keeps_only_the_record_and_all_hashes(tmp_path: Path) -> None:
     secret = secrets.token_hex(20)
     work, checked = tmp_path / "work", tmp_path / "checked"
@@ -328,7 +381,10 @@ def test_a_hit_keeps_only_the_record_and_all_hashes(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("size", [150_000, 150_001])
-def test_clean_export_and_log_limit(tmp_path: Path, size: int) -> None:
+def test_clean_export_and_log_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, size: int
+) -> None:
+    monkeypatch.setattr(export, "_mirrored", lambda _: None)  # zeros stand in for a bundle
     work, checked = tmp_path / "work", tmp_path / "checked"
     work.mkdir()
     (work / "raw").write_text("private")
@@ -346,7 +402,39 @@ def test_clean_export_and_log_limit(tmp_path: Path, size: int) -> None:
         assert payload == "delivery.bundle 150001 bytes"
 
 
-def test_a_hit_in_the_record_never_reaches_the_log(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mirror", ["whole", "none", "main only", "a file missing"])
+def test_a_bundle_leaves_only_with_a_scanned_mirror_that_holds_all_of_it(
+    tmp_path: Path, mirror: str
+) -> None:
+    source, work, checked = (tmp_path / name for name in ("source", "work", "checked"))
+    source.mkdir()
+    work.mkdir()
+    git(source, "init", "-b", "main")
+    commit(source, "Initial commit")
+    git(source, "switch", "-c", BRANCH)
+    (source / "report.pl").write_text("print 1;\n")
+    git(source, "add", ".")
+    commit(source, "Report")
+    git(source, "bundle", "create", str(work / "delivery.bundle"), "--all")
+    if mirror == "main only":
+        one = ("--bare", "--single-branch", "--branch", "main")
+        git(work, "clone", *one, source.as_uri(), "mirror.git")
+    elif mirror != "none":
+        git(work, "clone", "--mirror", str(source), "mirror.git")
+    if mirror == "a file missing":
+        blob = git(source, "rev-parse", "HEAD:report.pl").decode().strip()
+        (work / "mirror.git" / "objects" / blob[:2] / blob[2:]).unlink()
+    names, unseen = ["delivery.bundle"], [secrets.token_hex(20)]
+    if mirror == "whole":
+        assert export.publish(work, checked, names, unseen) == 0
+        assert (checked / "delivery.bundle").is_file()
+    else:
+        with pytest.raises((RuntimeError, FileNotFoundError)):
+            export.publish(work, checked, names, unseen)
+        assert not checked.exists()
+
+
+def test_a_hit_in_the_record_publishes_nothing(tmp_path: Path) -> None:
     secret = secrets.token_hex(20)
     work, checked = tmp_path / "work", tmp_path / "checked"
     work.mkdir()
@@ -356,17 +444,22 @@ def test_a_hit_in_the_record_never_reaches_the_log(tmp_path: Path) -> None:
     assert not checked.exists()
 
 
-def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
-    def openssl(*args: str) -> bytes:
-        return subprocess.run(  # noqa: S603 - test files only
-            ["openssl", *args],  # noqa: S607
-            cwd=tmp_path,
-            capture_output=True,
-            check=True,
-            timeout=30,
-        ).stdout
+def openssl(folder: Path, *args: str) -> bytes:
+    return subprocess.run(  # noqa: S603 - test files only
+        ["openssl", *args],  # noqa: S607
+        cwd=folder,
+        capture_output=True,
+        check=True,
+        timeout=30,
+    ).stdout
 
+
+CMS = ("-inform", "DER", "-in", "raw.cms")
+
+
+def certificate(folder: Path) -> Path:
     openssl(
+        folder,
         "req",
         "-new",
         "-x509",
@@ -380,14 +473,44 @@ def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
         "-out",
         "test.crt",
     )
+    return folder / "test.crt"
+
+
+def opened(sealed: Path, folder: Path) -> tarfile.TarFile:
+    (folder / "raw.cms").write_bytes(sealed.read_bytes())
+    key = ("-inkey", "test.key", "-recip", "test.crt")
+    return tarfile.open(fileobj=io.BytesIO(openssl(folder, "cms", "-decrypt", *CMS, *key)))
+
+
+def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
     data = bytes(range(256))
     (raw / "session").write_bytes(data)
-    export.seal(raw, tmp_path / "test.crt", tmp_path / "raw.cms")
-    cms = ("-inform", "DER", "-in", "raw.cms")
-    assert b"aes-256-cbc" in openssl("cms", "-cmsout", "-print", *cms)
-    plain = openssl("cms", "-decrypt", *cms, "-inkey", "test.key", "-recip", "test.crt")
-    with tarfile.open(fileobj=io.BytesIO(plain)) as archive:
+    export.seal(raw, certificate(tmp_path), tmp_path / "raw.cms")
+    assert b"aes-256-cbc" in openssl(tmp_path, "cms", "-cmsout", "-print", *CMS)
+    with opened(tmp_path / "raw.cms", tmp_path) as archive:
         member = archive.extractfile("raw/session")
         assert member is not None and member.read() == data
+
+
+def test_a_partial_copy_is_sealed_and_replaced_whole(tmp_path: Path) -> None:
+    keys, run = tmp_path / "keys", tmp_path / "run"
+    keys.mkdir()
+    run.mkdir()
+    cert = certificate(keys)
+    for data in (b"first", b"second"):
+        export.partial({"steps.json": data}, cert, run / "partial")
+        # The sealed file only: no plain copy stays beside it.
+        assert [path.relative_to(run).as_posix() for path in sorted(run.rglob("*"))] == [
+            "partial",
+            "partial/raw.cms",
+        ]
+        with opened(run / "partial" / "raw.cms", keys) as archive:
+            member = archive.extractfile("raw/steps.json")
+            assert member is not None and member.read() == data
+    before = (run / "partial" / "raw.cms").read_bytes()
+    with pytest.raises(subprocess.CalledProcessError):
+        export.partial({"steps.json": b"third"}, keys / "missing.crt", run / "partial")
+    assert (run / "partial" / "raw.cms").read_bytes() == before
+    assert [path.name for path in run.iterdir()] == ["partial"]

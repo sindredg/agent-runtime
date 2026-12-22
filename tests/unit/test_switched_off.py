@@ -34,6 +34,7 @@ from uuid import UUID
 
 import pytest
 
+from claude_code_delivery import settings as delivery
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.worker.replay import replay
@@ -69,6 +70,7 @@ def test_the_workflow_offers_exactly_the_listed_runs() -> None:
     assert "switched-off-rehearsal" in options(WORKFLOW, "suite")
     assert "switched-off-all" in options(WORKFLOW, "suite")
     assert options(WORKFLOW, "suite")[-2:] == ["claude-code", "claude-code-delivery"]
+    assert delivery.MODEL in options(WORKFLOW, "model")
 
 
 def test_an_edit_whose_text_is_not_unique_is_refused(tmp_path: Path) -> None:
