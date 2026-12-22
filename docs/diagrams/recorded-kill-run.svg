@@ -1,0 +1,151 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · How a recorded kill run starts</title><desc id="desc">A person starts the Manual runs workflow by hand and picks the provider. On the fake provider the workflow runs make kills. On the Claude API a reviewer of the claude-api environment has to approve first, then it runs make kills-claude. Both print the lines of results.jsonl into the log of the workflow run.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="540" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="540" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="512" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 526L19 526" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 521L14 531" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 526L485 526" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 521L480 531" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 526L951 526" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 521L946 531" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–47   /   HOW A RECORDED KILL RUN STARTS</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 476L925 476" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M180 250L262 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M274 239L274 150L284 140L556 140" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M274 261L274 350L284 360L370 360" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M494 360L556 360" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M680 140L832 140L842 150L842 192" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M680 360L732 360L742 350L742 260L752 250L786 250" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(262 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="180" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M274 239L285 250L274 261L263 250Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(556 140) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(370 360) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(556 360) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="494" cy="360" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(842 192) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="680" cy="140" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(786 250) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="680" cy="360" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(118 250) scale(1.03)">
+<g transform="translate(0 7) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<g transform="translate(618 140) scale(1.03)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(432 360) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-17 4V-12C-17 -22 -9 -27 0 -27C9 -27 17 -22 17 -12V4C17 9 9 13 0 13C-9 13 -17 9 -17 4Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-8 -2V8M8 -2V8" fill="none" stroke="#94c7e2" stroke-width="1.5" />
+<circle cx="0" cy="-37" r="10.5" fill="#193f59" stroke="#d8eff9" stroke-width="2"/>
+<path d="M-4 -38.5a4.6 4.6 0 0 1 8 0" fill="none" stroke="#ff9354" stroke-width="2.2" />
+</g>
+<g transform="translate(618 360) scale(1.03)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(842 250) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<text x="118" y="318" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Manual run</text>
+<text x="118" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >gh workflow run</text>
+<text x="118" y="361" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >manual-runs.yml</text>
+<text x="292" y="256" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Which provider?</text>
+<rect x="395.5" y="116" width="48.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="420" y="131" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >fake</text>
+<text x="618" y="208" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >make kills</text>
+<text x="618" y="231" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >On the fake provider</text>
+<rect x="292.3" y="336" width="67.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="326" y="351" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >claude</text>
+<text x="432" y="428" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >A reviewer approves</text>
+<text x="432" y="451" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Environment claude-api</text>
+<text x="650" y="428" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >make kills-claude</text>
+<text x="650" y="451" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >On the Claude API</text>
+<text x="842" y="318" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The run's log</text>
+<text x="842" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >results.jsonl lines</text>
+<text x="38" y="508" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >KILL RUNS</text>
+<text x="920" y="508" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Only a run that a reviewer approved gets the key of the Claude API.</text>
+</svg>

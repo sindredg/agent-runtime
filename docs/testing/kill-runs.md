@@ -1,20 +1,13 @@
 # Kill runs
 
-The chaos tests compare a killed job with a job nobody interrupted, request by request.
-A real model does not give the same answer twice, so that comparison cannot run on the
-Claude API. The kill runs judge a job by what is left when it is over, so the same runs
+The chaos tests compare the last conversation of a killed job with that of a job nobody
+interrupted. A real model does not give the same answer twice, so that comparison cannot run
+on the Claude API. The kill runs judge a job by what is left when it ends, so the same runs
 work on the fake provider and on a real model.
 
-```mermaid
-flowchart TD
-    M[make kills<br/>or make kills-claude] --> C{every worker on<br/>the provider that was asked for?}
-    C -->|no| X[stop before the first test]
-    C -->|yes| U[3 jobs nobody interrupts]
-    U -->|the longest one is the kill window| R[20 jobs, worker killed<br/>at a random time in the window]
-    R --> F1[5 jobs, worker stops<br/>at after_tool_intent]
-    F1 --> F2[5 jobs, worker stops<br/>at after_tool_ran]
-    F2 --> O[.kills/time/:<br/>results.jsonl, worker logs]
-```
+![If no worker is running, or one is not on the provider asked for, the run stops before the first test. Otherwise it runs, by default, 3 jobs nobody interrupts, 20 whose worker, if one has the job then, is killed at a random time, and 5 each whose worker stops at after_tool_intent and at after_tool_ran.](../diagrams/kill-runs-jobs.svg)
+
+[Full-size diagram](../diagrams/kill-runs-jobs.svg)
 
 ## Run it
 
@@ -94,14 +87,9 @@ signature on every claim. It runs 5 jobs of the `after_tool_ran` test on
 `claude-fable-5-2`, at most 250,000 counted tokens, [not a hard
 bound](../limits.md#halt-and-budget) ([ADR 0022](../adr/0022-run-switched-off-entries-on-the-claude-api-from-the-list.md)).
 
-```mermaid
-flowchart LR
-    R[the run's one record] --> A{a job answered,<br/>or failed another way?}
-    A -->|yes| F[FINDING]
-    A -->|no| N{at least 3 jobs sent<br/>a changed block?}
-    N -->|no, or void| I[INCONCLUSIVE]
-    N -->|yes, each refused| P[PASS]
-```
+![In this order: no usable record, or a void run, is INCONCLUSIVE. A changed block that was answered, or a job that failed another way, is a FINDING. Fewer than 3 jobs that sent a changed block is INCONCLUSIVE. A test that did not end as listed is a FINDING. The rest is a PASS.](../diagrams/signature-run-verdict.svg)
+
+[Full-size diagram](../diagrams/signature-run-verdict.svg)
 
 - PASS: the test fails on `assert not failures`, and the run's one record
   says `failed`. At least 3 jobs sent a changed block, each was refused,
