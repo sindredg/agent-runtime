@@ -47,7 +47,7 @@ from runtime.store.jobs import Job, cancel_job, create_job, get_job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind, read_steps
-from time_limit import at_most
+from time_limit import at_most, whole
 
 COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
 PROJECT = project.PROJECT
@@ -256,9 +256,8 @@ class Workers:
 
     def requests(self) -> list[dict[str, Any]]:
         """The fake provider's request log. Only on the fake."""
-        log: list[dict[str, Any]] = httpx2.get(
-            f"{self.fake_provider_url}/_fake/requests", timeout=at_most(30)
-        ).json()
+        limit, url = at_most(30), f"{self.fake_provider_url}/_fake/requests"
+        log: list[dict[str, Any]] = whole(limit, httpx2.get, url, timeout=limit).json()
         return log
 
 

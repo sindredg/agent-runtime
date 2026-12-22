@@ -745,28 +745,9 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
         ("**Pull request**: 1", True),
         ("**Pull request** number 1", True),
         ("**PR:** #1", True),
-        ("Opened [the PR](http://gitea:3000/owner/name/pulls/1).", True),
-        ("Opened http://gitea:3000/owner/name/pulls/12", False),
-        (f"Opened {GITEA_URL}/owner/name/pulls/1", True),  # As Gitea names itself.
-        ("Opened /owner/name/pulls/1", True),
-        ("Opened [it](/owner/name/pulls/1)", True),
-        ("PR:http://gitea:3000/owner/name/pulls/1", True),
-        # The same path on another forge.
-        ("Opened https://elsewhere.invalid/owner/name/pulls/1", False),
-        ("Opened http://gitea:3001/owner/name/pulls/1", False),
-        ("Opened http://gitea:3000.elsewhere.invalid/owner/name/pulls/1", False),
-        ("Opened http://elsewhere.invalid/http://gitea:3000/owner/name/pulls/1", False),
-        ("Opened elsewhere/owner/name/pulls/1", False),
-        ("Opened http://[::1]/owner/name/pulls/1", False),
-        ("Opened http://elsewhere./owner/name/pulls/1", False),
-        ("Opened http://elsewhere-/owner/name/pulls/1", False),
-        ("Opened http://elsewhere:/owner/name/pulls/1", False),
-        ("Opened http://gitea/owner/name/pulls/1", False),
-        ("Opened http://127x0.0.1:3000/owner/name/pulls/1", False),
-        # The same number in another repository.
-        ("Opened https://example.invalid/someone/other/pulls/1", False),
-        ("Opened http://gitea:3000/co-owner/name/pulls/1", False),
-        ("Opened http://gitea:3000/owner/name/other/pulls/1", False),
+        # An address alone is not the number: the job asks for `Pull request N`.
+        (f"Opened {GITEA_URL}/owner/name/pulls/1", False),
+        ("Opened https://elsewhere.invalid/?next=/owner/name/pulls/1", False),
         ("Opened /pulls/1", False),
         # The number of a list item on a later line is not the pull request's.
         ("## Pull request\n\n1. Adds report.pl", False),
@@ -779,14 +760,8 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
     ],
 )
 def test_the_answer_names_the_pull_request_in_any_usual_form(answer: str, named: bool) -> None:
-    assert watch.names_pull(answer, 1, "owner/name") is named
-    assert not watch.names_pull(answer, None, "owner/name")
-
-
-def test_a_dot_in_the_repository_is_only_a_dot() -> None:
-    address = "http://gitea:3000/owner/{}/pulls/1"
-    assert watch.names_pull(address.format("na.me"), 1, "owner/na.me")
-    assert not watch.names_pull(address.format("naxme"), 1, "owner/na.me")
+    assert watch.names_pull(answer, 1) is named
+    assert not watch.names_pull(answer, None)
 
 
 @pytest.mark.parametrize("mark", ["*", "_"])
@@ -794,5 +769,5 @@ def test_a_long_run_of_marks_in_the_answer_is_read_at_once(mark: str) -> None:
     """The model writes the answer. A pattern that can split the run in many ways takes seconds."""
     answer = "Pull request" + mark * 4000 + " none"
     started = time.perf_counter()
-    assert not watch.names_pull(answer, 1, "owner/name")
+    assert not watch.names_pull(answer, 1)
     assert time.perf_counter() - started < 1

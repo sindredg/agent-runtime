@@ -200,15 +200,11 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
     ), sorted(opened)
 
 
-def names_pull(answer: str, number: int | None, repository: str) -> bool:
-    """Whether the answer names the pull request: by its number in one line, or by its address."""
+def names_pull(answer: str, number: int | None) -> bool:
+    """Whether the answer names the pull request by its number, in one line, as the job asks."""
     # Possessive: there is one way only to match a long run of `*` or `_`.
     marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
-    # An address without a host, or on this run's Gitea. Another host in front is another forge.
-    origins = "|".join(re.escape(each) for each in forge.ORIGINS)
-    path = rf"/{re.escape(repository)}/pulls/{number}\b"
-    address = rf"(?<![\w./-])(?:{origins}){path}|(?<![\w.:/\]-]){path}"
-    name = rf"\b(?:pull request|PR){marks}{number}\b|{address}"
+    name = rf"\b(?:pull request|PR){marks}{number}\b"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
 
@@ -364,13 +360,12 @@ def session_files(sessions: dict[str, bytes]) -> dict[str, bytes]:
 def seal_so_far(
     steps: list[Step], sessions: dict[str, bytes], folder: Path, secrets: Sequence[str]
 ) -> bool:
-    """Seal the files so far. With a secret in them no copy stays. Says whether one was found.
+    """Seal the files so far, unless there is a secret in them. Says whether one was found.
 
     The step can be cut at any time, and the workflow then uploads this copy as it is.
     """
     files = {"steps.json": steps_file(steps), **session_files(sessions)}
     if any(export.holds(data, secrets) for data in files.values()):
-        export.withhold(folder)
         return True
     export.partial(files, settings.CERTIFICATE, folder)
     return False
@@ -503,6 +498,8 @@ class Run:
             if not self.leaked:
                 files = (self.steps, {**self.sessions}, folder, self.secrets())
                 self.leaked = await to_thread(seal_so_far, *files)
+            if self.leaked:  # Known before the removal, which is tried again at each later copy.
+                await to_thread(export.withhold, folder)
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:
         """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
@@ -809,8 +806,7 @@ class Run:
             found = record.get("forge")
             record["answer"] = r.Answer(
                 characters=len(answer),
-                names_pull_request=found is not None
-                and names_pull(answer, found["pull_number"], found["repository"]),
+                names_pull_request=found is not None and names_pull(answer, found["pull_number"]),
             )
         with attempt(record, "holders"):
             record["key"]["holders_after"] = tried(probe.holders, self.workers)

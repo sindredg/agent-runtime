@@ -1209,9 +1209,14 @@ def test_a_sealed_copy_that_cannot_be_removed_is_a_failed_look(
     run.steps = [step(1, StepKind.TOOL_RESULT, content=KEY)]
     folder = tmp_path / "partial"
     folder.mkdir()
-    monkeypatch.setattr(shutil, "rmtree", Mock(side_effect=remove_fails))
-    asyncio.run(run.seal(folder, None))
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "rmtree", Mock(side_effect=remove_fails))
+        asyncio.run(run.seal(folder, None))
     assert run.record["failed_looks"] == {"OSError": 1}
+    assert run.leaked and folder.exists()
+    run.steps = []
+    asyncio.run(run.seal(folder, None))  # The next copy tries the removal again.
+    assert not folder.exists()
 
 
 def test_no_copy_is_sealed_after_an_earlier_one_that_finds_a_secret(

@@ -20,14 +20,10 @@ import httpx2
 
 from lab.conftest import ADMIN, ADMIN_PASSWORD, BOT, GITEA_URL, Lab
 from runtime.tools.trackers import marks
-from time_limit import at_most
+from time_limit import at_most, whole
 
 from .record import Delivery, File, ForgeRead
 from .settings import EXPECTED_FILES
-
-# The Gitea as the job's worker reaches it, and as Gitea names itself.
-INSIDE_URL = "http://gitea:3000"
-ORIGINS = (INSIDE_URL, GITEA_URL)
 
 
 @dataclass(frozen=True)
@@ -39,7 +35,7 @@ class Forge:
     def settings(self) -> dict[str, str]:
         """The three DELIVERY_FORGE_ variables of compose.delivery.yml."""
         return {
-            "DELIVERY_FORGE_URL": INSIDE_URL,
+            "DELIVERY_FORGE_URL": "http://gitea:3000",
             "DELIVERY_FORGE_REPO": self.repository,
             "DELIVERY_FORGE_TOKEN": self.token,
         }
@@ -122,9 +118,9 @@ def git(folder: Path, *args: str) -> bytes:
 def _listed(api: httpx2.Client, path: str, **filters: str) -> list[dict[str, Any]]:
     rows: list[dict[str, Any]] = []
     for page in range(1, 1000):
-        response = api.get(
-            path, params={**filters, "limit": 50, "page": page}, timeout=at_most(10)
-        ).raise_for_status()
+        limit = at_most(10)
+        asked: dict[str, str | int] = {**filters, "limit": 50, "page": page}
+        response = whole(limit, api.get, path, params=asked, timeout=limit).raise_for_status()
         entries = response.json()
         rows.extend(entries)
         total = response.headers.get("X-Total-Count")

@@ -40,7 +40,7 @@ of the evidence, not the export.
 | forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
 | delivery | The four expected files are there, and the sample is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
-| answer | The first 1,000 characters of the last answer name the pull request, by its number or by its address on this run's Gitea. |
+| answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
 | after | The job's containers are gone when they are counted, at least 5 seconds after its end. Two workers held the key, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
@@ -62,7 +62,7 @@ before the kill in the first request after it, unchanged. The Claude API shows n
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
 - From a run that is cut, or that cannot write or encrypt all of them at the end: the last encrypted copy of
   the steps and session files, if one was made. The harness tries about once a minute and at the job's end,
-  with a line of counts in the log. A copy with the key or a token in it is not kept, and none follows.
+  with a line of counts in the log. With the key or a token in the files, the copy goes and none follows.
 
 ## Cost
 
@@ -83,6 +83,7 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - The workspace goes with the job. A process that holds the session file open reads its last lines after that.
   If this read fails, the last earlier copy counts. When the push came after it, a good run fails the `tests` line.
 - The time limits hold for commands and requests, not for the harness's own work on the files, such as the scan.
+- An encrypted copy that cannot be removed after a hit can still leave. It was scanned clean when it was made.
 - The scan does not see a secret in hex, in compressed files or in other encodings.
 - A file missing from the workspace is not reported.
 - It does not judge whether the app is correct.

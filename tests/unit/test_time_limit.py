@@ -3,8 +3,10 @@
 import asyncio
 import math
 import subprocess
-from collections.abc import Callable
+import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
+from threading import Event
 from typing import Any
 from unittest.mock import Mock
 
@@ -15,7 +17,7 @@ import claude_code_project
 import time_limit
 from claude_code_delivery import export, forge
 from claude_code_workers import Workers
-from time_limit import at_most, rest, within
+from time_limit import at_most, rest, whole, within
 
 
 def test_the_nearer_limit_counts_and_the_outer_one_comes_back(
@@ -51,6 +53,33 @@ def test_a_task_and_its_thread_keep_the_limit() -> None:
 
     with within(5):
         assert 0 < asyncio.run(main()) <= 5
+
+
+def test_a_call_that_does_not_end_is_left_behind() -> None:
+    with pytest.raises(TimeoutError):
+        whole(0.05, Event().wait, 30)
+    assert whole(30, max, 1, 2) == 2
+    with pytest.raises(ZeroDivisionError):
+        whole(30, divmod, 1, 0)
+
+
+def test_a_page_that_arrives_byte_by_byte_ends_with_the_limit() -> None:
+    """Each byte comes in time for the read timeout, and the page never ends."""
+
+    def drip() -> Iterator[bytes]:
+        while True:
+            time.sleep(0.05)
+            yield b" "
+
+    pages = httpx2.MockTransport(lambda _: httpx2.Response(200, content=drip()))
+    begun = time.monotonic()
+    with (
+        httpx2.Client(base_url="http://gitea", transport=pages) as api,
+        within(0.3),
+        pytest.raises(TimeoutError),
+    ):
+        forge._listed(api, "/tags")
+    assert time.monotonic() - begun < 10
 
 
 def workers() -> Workers:
