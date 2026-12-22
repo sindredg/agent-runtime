@@ -148,7 +148,8 @@ class StepWriter:
         when it raises, nothing is written.
 
         Raises StoreUnreachable also when a write before this one was stored and only
-        its answer was lost: its step then holds the `seq`.
+        its answer was lost: its step then holds the `seq`. A write refused under the
+        lease marks it lost: whatever else waits to start asks the lease first.
         """
         async with self._lock:
             if admit is not None:
@@ -169,6 +170,9 @@ class StepWriter:
                     ),
                     write=True,
                 )
+            except LeaseLost:
+                self._lease.mark_lost()
+                raise
             except StoreUnreachable:
                 self._unsure = True
                 raise

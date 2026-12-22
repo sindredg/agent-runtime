@@ -12,6 +12,7 @@ from uuid import UUID
 import pytest
 
 from runtime.store import held
+from runtime.store.held import LeaseLost
 from runtime.store.steps import Step, StepConflict, StepKind
 from runtime.worker.held_job import StepWriter, StoreUnreachable
 from runtime.worker.lease import Lease
@@ -59,6 +60,25 @@ def test_admission_is_asked_at_the_turn_and_a_refused_step_is_not_written(
     assert seen == ["write model_response", "asked", "asked too", "write tool_result"]
     assert isinstance(refused, NotAdmitted)
     assert (first.seq, last.seq, writer.last_seq, writer.tokens_added) == (5, 6, 6, 3)
+
+
+def test_a_write_refused_under_the_lease_marks_it_lost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """In that step, not at the next heartbeat: what waits to start asks the lease."""
+
+    async def append_step(engine: Any, **step: Any) -> Step:
+        raise LeaseLost(JOB, 1)
+
+    async def scenario() -> tuple[Lease, bool]:
+        monkeypatch.setattr(held, "append_step", append_step)
+        lease = Lease(JOB, 1, timedelta(seconds=30), claimed_at=time.monotonic())
+        writer = StepWriter(None, lease, last_seq=4)  # type: ignore[arg-type]
+        before = lease.lost
+        with pytest.raises(LeaseLost):
+            await writer.append(StepKind.MODEL_RESPONSE, {})
+        return lease, before
+
+    lease, before = asyncio.run(scenario())
+    assert (before, lease.lost, lease.remaining()) == (False, True, 0)
 
 
 @pytest.mark.parametrize("stored", [True, False])

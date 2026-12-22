@@ -26,6 +26,7 @@ job, status and error type, and nothing of the request.
 import asyncio
 import contextlib
 import hashlib
+import inspect
 import json
 import logging
 import math
@@ -950,7 +951,9 @@ class ClaimState:
         return job.tokens_used + writer.tokens_added + self.unanswered + self.unrecorded
 
     def fail(self, error: BaseException) -> None:
-        """End the claim with a call's error. The first one counts."""
+        """End the claim with a call's error. The first one counts. It is kept without what
+        its ended frames hold: the call's body, a step's payload."""
+        drop_values(error)
         if not self.failed.done():
             self.failed.set_result(error)
             self.over.set()
@@ -1152,8 +1155,6 @@ class ClaimState:
     def _done(self, task: asyncio.Task[None]) -> None:
         self.tasks.discard(task)
         if (error := _error_of(task)) is not None:
-            # The claim keeps it, but not what it holds: the call's body, a step's payload.
-            drop_values(error)
             self.fail(error)
 
     async def close(self, within: float = END_WAIT_SECONDS) -> None:
@@ -1362,12 +1363,13 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
     for its budget goes on (`ClaimState.check_held`). What already runs in a
     check process or a thread goes on there.
     """
-    try:
+
+    async def started() -> T:
+        # Asked in the step that starts the work: the claim can end in the turn before it.
         state.check_held()
-    except Refused:
-        work.close()
-        raise
-    working = asyncio.ensure_future(work)
+        return await work
+
+    working = asyncio.ensure_future(started())
     ending = asyncio.ensure_future(state.until_ended())
     try:
         try:
@@ -1381,6 +1383,9 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return working.result()
     finally:
+        if inspect.getcoroutinestate(work) == inspect.CORO_CREATED:
+            # Not started: the claim had ended, or the call was given up.
+            work.close()
         # An error raised here holds this frame, which would hold the work's own
         # error or its result, and with it the body.
         del working
@@ -1994,14 +1999,19 @@ class ModelProxy:
         state.running.lease.check()
         state.check()
         call.at_provider = True
+        response: httpx2.Response | None = None
         try:
             response = await self.client.send(request, stream=True)
         except httpx2.HTTPError as error:
-            if isinstance(error, UNSENT_ERRORS):
-                await self._record_error(state, call, request_seq, None, type(error).__name__)
+            # Recorded below, once the error is gone: it holds the request, and an error of
+            # the record would keep it as its context.
+            failed, unsent = type(error).__name__, isinstance(error, UNSENT_ERRORS)
+        if response is None:
+            if unsent:
+                await self._record_error(state, call, request_seq, None, failed)
             else:
                 # The body may have reached the provider: the call counts its reservation.
-                await self._record_cut(state, call, request_seq, type(error).__name__)
+                await self._record_cut(state, call, request_seq, failed)
             call.refuse(
                 Refused(502, "api_error", "the provider could not be reached", counted=False)
             )
@@ -2136,12 +2146,15 @@ class ModelProxy:
 
 
 async def _read_capped(response: httpx2.Response, limit: int) -> bytes:
+    """The body, cut at `limit`. The response is closed as this returns. A reader that only
+    leaves its loop is closed by a task of its own, which the call's end does not wait for."""
     body = bytearray()
     try:
-        async for chunk in response.aiter_raw():
-            body += chunk
-            if len(body) >= limit:
-                break
+        async with contextlib.aclosing(response.aiter_raw()) as chunks:
+            async for chunk in chunks:
+                body += chunk
+                if len(body) >= limit:
+                    break
     except httpx2.HTTPError:
         pass
     return bytes(body[:limit])

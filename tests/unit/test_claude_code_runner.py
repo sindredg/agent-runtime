@@ -21,7 +21,7 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from pydantic import ValidationError
@@ -65,7 +65,7 @@ from runtime.worker.held_job import (
     run_held,
 )
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import ClaimState, ModelProxy
+from runtime.worker.model_proxy import ClaimState, ModelProxy, Refused
 from skill_hash import skill_hash
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
@@ -1398,6 +1398,75 @@ def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
     assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "proxy"
     assert run.proxy.claims == {}
+
+
+def test_a_watch_of_the_run_that_fails_ends_the_claim_in_that_step(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The container's removal takes a while. No call of its starts in it."""
+    run = a_run(tmp_path, events, runs=True)
+    next_turn: list[Refused | None] = []
+    fails = asyncio.Event()
+
+    async def wait_lost() -> None:
+        await fails.wait()
+        asyncio.get_running_loop().call_soon(lambda: next_turn.append(claim_of(run).ended()))
+        raise RuntimeError("no timer")
+
+    async def fail(run: Run) -> None:
+        await when_running(run)
+        fails.set()
+
+    run.lease.wait_lost = wait_lost  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="no timer"):
+        run.go(during=fail)
+
+    assert [ended and ended.status for ended in next_turn] == [503]
+    assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
+
+
+def test_no_call_of_the_claim_starts_once_the_coding_agent_has_ended(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Asked at the first step after its exit: the container's removal comes later."""
+    run = a_run(tmp_path, events)
+    inspect, seen = run.docker.inspect, []
+
+    async def inspected(name: str) -> dict[str, Any]:
+        seen.append(claim_of(run).ended())
+        return await inspect(name)
+
+    run.docker.inspect = inspected  # type: ignore[method-assign]
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert [ended and ended.status for ended in seen] == [503]
+
+
+class Seen(ClaudeCode):
+    """Notes whether the claim takes calls at the end of its container's run."""
+
+    ended: ClassVar[list[Refused | None]] = []
+
+    async def _container(self, *args: Any) -> tuple[int, bool]:
+        (state,) = self.proxy.claims.values()
+        try:
+            return await super()._container(*args)
+        finally:
+            self.ended.append(state.ended())
+
+
+def test_no_call_of_the_claim_starts_once_its_container_is_removed(
+    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker removes it for the workspace's size: no other end comes first."""
+    monkeypatch.setattr(Seen, "ended", [])
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, []))
+    config = limits(measure_within=0.2, watch_interval=0.05)
+    run = a_run(tmp_path, events, kind=Seen, runs=True, config=config)
+
+    with pytest.raises(JobFailed, match="cannot be measured"):
+        run.go()
+
+    assert [ended and ended.status for ended in Seen.ended] == [503]
 
 
 def test_a_model_call_that_fails_the_job_hands_its_tokens_to_the_failure(

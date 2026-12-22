@@ -473,9 +473,18 @@ class RuntimeTools:
         async def time_now() -> datetime:
             return await stored(database_now(running.writer.engine), write=False)
 
-        # At any end of the claim this raises its refusal, a stop included.
+        # At any end of the claim this raises its refusal, a stop included. A watch of
+        # its own that fails is such an end.
         await _while_held(
-            state, wait_out(left_now, running.stop, running.lease, running.halt, running.job.id)
+            state,
+            wait_out(
+                left_now,
+                running.stop,
+                running.lease,
+                running.halt,
+                running.job.id,
+                failed=state.fail,
+            ),
         )
         # The check asks about the latest run: the time of its intent, and the
         # database's time now, to check another system's clock by.

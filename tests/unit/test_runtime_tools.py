@@ -8,6 +8,7 @@ container and tracker is in `tests/integration/test_runtime_tools.py`.
 """
 
 import asyncio
+import copy
 import dataclasses
 import gc
 import hashlib
@@ -45,9 +46,9 @@ from runtime.tools.create_issue import create_issue_tool
 from runtime.tools.registration import ToolsRefused, entry_points, load_tools, worker_tools
 from runtime.tools.sandboxed import SandboxTool
 from runtime.tools.trackers import FakeTracker
-from runtime.worker import model_proxy, runtime_tools
+from runtime.worker import model_proxy, runtime_tools, tool_calls
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable
+from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable, race
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     DEADLINE_TEXT,
@@ -1829,6 +1830,44 @@ def test_a_claim_that_ends_cuts_a_repeats_wait_for_the_end_of_the_first_call(
     assert (claim.state.failure() is None) == (how != "failed")
 
 
+def test_a_watch_of_a_repeats_wait_that_fails_ends_the_claim_in_that_step(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The wait's own watch of the lease alone. The claim's other one goes on."""
+    fake = Fake()
+    next_turn: list[Refused | None] = []
+
+    async def scenario() -> tuple[Claim, Answered]:
+        fails = asyncio.Event()
+
+        async def wait_lost() -> None:
+            await fails.wait()
+            asyncio.get_running_loop().call_soon(lambda: next_turn.append(claim.state.ended()))
+            raise RuntimeError("no timer")
+
+        async def raced(work: Awaitable[Any], *, lease: Lease, **others: Any) -> Any:
+            watched = copy.copy(lease)
+            watched.wait_lost = wait_lost  # type: ignore[method-assign]
+            return await race(work, lease=watched, **others)
+
+        monkeypatch.setattr(tool_calls, "race", raced)
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent(bound=3600), age=0))
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: len(clock.asked) == 1)
+        # Past the ask for the time left: the wait itself.
+        await asyncio.sleep(0.02)
+        fails.set()
+        answered = await asyncio.wait_for(asking, 5)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert str(claim.state.failure()) == "no timer"
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+    assert [ended and ended.status for ended in next_turn] == [503]
+
+
 def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
     clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -2024,6 +2063,36 @@ def test_a_tool_whose_thread_starts_after_a_lost_lease_or_a_halt_does_not_run(
     assert (answered.status, len(fake.runs)) == (status, runs)
     kinds = [StepKind.TOOL_INTENT] + [StepKind.TOOL_RESULT] * runs
     assert [step.kind for step in claim.writer.steps] == kinds
+
+
+def test_a_tool_that_waits_for_its_thread_does_not_run_once_a_write_was_refused(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another call's write, under the same lease: no heartbeat has asked for it since."""
+    fake = Fake()
+
+    async def append_step(engine: Any, **step: Any) -> Step:
+        if step["kind"] is StepKind.MODEL_RESPONSE:
+            raise LeaseLost(JOB, 3)
+        return Step(JOB, step["seq"], step["kind"], step["payload"], 3, clock.now())
+
+    async def scenario() -> Answered:
+        monkeypatch.setattr(held, "append_step", append_step)
+        claim, threads = a_claim(clock, fake.tool()), Busy()
+        writer = StepWriter(None, claim.running.lease, last_seq=0)  # type: ignore[arg-type]
+        claim.state.running = dataclasses.replace(claim.running, writer=writer)
+        asyncio.get_running_loop().set_default_executor(threads)
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(threads.waiting))
+        with pytest.raises(LeaseLost):
+            await claim.state.append(StepKind.MODEL_RESPONSE, {})
+        threads.free()
+        answered = await asking
+        await settle(claim)
+        return answered
+
+    answered = in_loop(scenario)
+    assert (answered.status, fake.runs) == (401, [])
 
 
 @pytest.mark.parametrize(

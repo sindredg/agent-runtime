@@ -710,14 +710,15 @@ class ClaudeCode:
         name: str,
         guard: str,
         lifetime: int,
-        running: HeldJob,
+        state: ClaimState,
         transcript: Transcript,
         body: Callable[[], Awaitable[dict[str, Any]]],
         at_end: Callable[[int, bool], Awaitable[None]],
     ) -> tuple[int, bool]:
         """Set up the guard, then create, attach, start and follow the container to its end.
         Returns its exit status and whether it ran out of memory. `at_end` is
-        awaited with both as the run ends, before the removals.
+        awaited with both as the run ends, before the removals. Once the coding
+        agent has ended or the container is removed, no call of the claim starts.
 
         The guard is ready within GUARD_START_WITHIN, or the claim is
         dropped. `body` is called once it is: the time it reads is not
@@ -728,6 +729,7 @@ class ClaudeCode:
         and at its end. A create sent is answered before its removal. A
         cancel during the removal is raised once the removal has ended.
         """
+        running = state.running
         job_id, lease_epoch = running.job.id, running.lease.epoch
         start_by = asyncio.get_running_loop().time() + self._settings().start_within
         made: list[tuple[str, asyncio.Future[None]]] = []
@@ -752,6 +754,7 @@ class ClaudeCode:
                     transcript.feed(chunk)
                 transcript.close()
                 exit_code = await self.docker.wait(name)
+                state.over.set()
             oom = _oom_killed(await self.docker.inspect(name))
             await at_end(exit_code, oom)
             return exit_code, oom
@@ -767,6 +770,7 @@ class ClaudeCode:
                     await asyncio.wait({removal})
                 except asyncio.CancelledError:
                     cancelled = True
+            state.over.set()
             if cancelled:
                 if not removal.cancelled():
                     # Read, so asyncio does not report it.
@@ -840,6 +844,7 @@ class ClaudeCode:
                     lease=running.lease,
                     halt=running.halt,
                     stop=running.stop,
+                    failed=state.fail,
                 )
             finally:
                 await state.close()
@@ -1024,7 +1029,7 @@ class ClaudeCode:
         # Until the removals succeed, the workspace stays for the sweep.
         self._unconfirmed |= {name, guard}
         container = partial(
-            self._container, name, guard, guard_lifetime(left), running, transcript, body, at_end
+            self._container, name, guard, guard_lifetime(left), state, transcript, body, at_end
         )
         try:
             done, ran = await self._raced(workspace, container, running, state)

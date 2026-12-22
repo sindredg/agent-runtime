@@ -54,8 +54,9 @@ not see the code that tells it from other 429s.
 
 ## Consequences
 
-- A held-back answer counts its usage, or its reservation, `max_tokens` included, when that cannot be read. If every
-  answer to one call breaks, the CLI gives up after at most 11 tries, earlier at the job's budget or deadline.
+- A held-back answer counts its usage only when its `message_stop` came and the counts can be read. Otherwise its
+  reservation counts, `max_tokens` included. If every answer to one call breaks, the CLI gives up after at most 11 tries,
+  earlier at the job's budget or deadline.
 - Data that is not JSON, such as `NaN` or a byte order mark in it, is left out of the usage. The reservation counts when no
   usable final output count is left. Events with lone CR line ends are now read, and one that the SDKs skip, such as a `ping`,
   still counts. The provider is not known to send usage in any of these.
