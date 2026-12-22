@@ -30,48 +30,9 @@ The statuses and the diagram of their moves are in [Job statuses](job-statuses.m
 
 ## Tables
 
-```mermaid
-erDiagram
-    jobs ||--o{ steps : has
-    steps ||--o| notifications : "question of"
-    jobs {
-        uuid id PK "uuidv7"
-        text status
-        text kind "agent or claude_code"
-        jsonb spec
-        bigint token_budget
-        bigint tokens_used
-        timestamptz deadline
-        timestamptz not_before "earliest retry claim"
-        text lease_owner
-        timestamptz lease_expires_at
-        int lease_epoch
-        int takeovers
-        bool cancel_requested
-        text error
-        timestamptz created_at
-        int head_seq "last step, by trigger"
-        bytea head_hash "its hash, by trigger"
-    }
-    steps {
-        uuid job_id PK
-        int seq PK "starts at 1"
-        text kind
-        jsonb payload
-        int lease_epoch
-        timestamptz created_at
-        bytea hash "by trigger"
-    }
-    notifications {
-        uuid job_id PK
-        int question PK "seq of the question"
-        text reason "before_run or interrupted"
-        int attempts
-        timestamptz next_try
-        timestamptz delivered_at "a 2xx"
-        timestamptz closed_at "sent or no longer needed"
-    }
-```
+![The columns of jobs, steps and notifications. A job has zero or more steps. An approval question has at most one row in notifications.](../diagrams/job-tables.svg)
+
+[Full-size diagram](../diagrams/job-tables.svg)
 
 - Lease owner and expiry are set together or not at all. Counters are not
   negative.
@@ -125,7 +86,7 @@ Fields that are present only in some steps:
 | `refusal` | `model_response`, `summary` | Why the model declined: `category` and `explanation`, each null when not sent or not usable |
 | `usage.thinking_tokens` | `model_response`, `summary` | Output tokens spent on thinking, when reported. Already inside `output_tokens`. |
 | `needs_approval` | `tool_intent` | The run has a person's approval behind it |
-| `ends_within` | `tool_intent` | Seconds by which a sandboxed call's container has ended, or a tool's own request |
+| `ends_within` | `tool_intent` | Seconds by which a sandboxed command's container has ended, or a tool's own request |
 | `scope` | `tool_intent` | Each target of a scoped call, with its resolved addresses and ports |
 | `recovered` | `tool_result` | The result came from the tool's check. The tool did not run again. |
 | `truncated` | `tool_result` | The output was cut to fit 64 KiB |
@@ -146,5 +107,5 @@ error, `runtime logs`, the status page and the worker's log name only the catego
 - Numbers have no int or float type. A float written without a fraction,
   such as `1e22`, is read back as an int.
 - A second step with the same (`job_id`, `seq`) is refused. In a fenced
-  write the refusal undoes the token count with it. A step whose `seq` is
-  not the next one is refused by the chain's trigger.
+  write the refusal undoes the token count with it. A step that leaves a
+  gap is refused by the chain's trigger.

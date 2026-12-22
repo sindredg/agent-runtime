@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="640" viewBox="0 0 960 640" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · What .env sets in the stack</title><desc id="desc">docker-compose.yml reads .env and uses these variables. For the worker: LEASE_SECONDS, HEARTBEAT_SECONDS, SANDBOX_TIMEOUT_SECONDS, STOP_GRACE_SECONDS, TRACKER_URL and NOTIFY_URL go into its environment, and DOCKER_GID is the extra group it runs with. STOP_GRACE_SECONDS is also its stop grace period. make sets DOCKER_GID itself, and its value wins over the one in .env. For the host ports on 127.0.0.1: API_PORT, POSTGRES_PORT, FAKE_PROVIDER_PORT, FAKE_TRACKER_PORT, FAKE_RECEIVER_PORT and FAKE_FORGE_PORT. POSTGRES_PASSWORD goes to Postgres and to migrate. APP_DATABASE_PASSWORD goes to migrate, the API and the worker. docker-compose.yml reads no others. The files in compose/ read more, such as CLAUDE_API_KEY.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="640" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="640" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="612" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 626L19 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 621L14 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 626L485 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 621L480 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 626L951 626" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 621L946 631" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–41   /   WHAT .ENV SETS IN THE STACK</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 576L925 576" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M110 280L110 356" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="330" y="88" width="596" height="142" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="330" y="246" width="596" height="120" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="330" y="382" width="596" height="74" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="330" y="472" width="596" height="74" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M172 420H236" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M236 420L250 406L250 159L330 159" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M236 420L250 406L250 306L330 306" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M236 420L250 406L250 419L330 419" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M236 420L250 434L250 509L330 509" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(110 356) rotate(90)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="110" cy="280" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="172" cy="420" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(330 159) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(330 306) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(330 419) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(330 509) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(110 200) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<g transform="translate(110 420) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<text x="110" y="268" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >.env</text>
+<text x="110" y="488" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Compose</text>
+<text x="110" y="511" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >docker-compose.yml</text>
+<rect x="116" y="309" width="76.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="122" y="324" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >read by</text>
+<text x="350" y="115" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Worker</text>
+<text x="350" y="141" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >LEASE_SECONDS</text>
+<text x="640" y="141" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >HEARTBEAT_SECONDS</text>
+<text x="350" y="164" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >SANDBOX_TIMEOUT_SECONDS</text>
+<text x="640" y="164" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >STOP_GRACE_SECONDS</text>
+<text x="350" y="187" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >TRACKER_URL</text>
+<text x="640" y="187" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >NOTIFY_URL</text>
+<text x="350" y="210" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >DOCKER_GID, its extra group (make sets it)</text>
+<text x="350" y="273" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Host ports, on 127.0.0.1</text>
+<text x="350" y="299" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >API_PORT</text>
+<text x="640" y="299" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >POSTGRES_PORT</text>
+<text x="350" y="322" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >FAKE_PROVIDER_PORT</text>
+<text x="640" y="322" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >FAKE_TRACKER_PORT</text>
+<text x="350" y="345" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >FAKE_RECEIVER_PORT</text>
+<text x="640" y="345" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >FAKE_FORGE_PORT</text>
+<text x="350" y="409" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Postgres and migrate</text>
+<text x="350" y="435" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >POSTGRES_PASSWORD</text>
+<text x="350" y="499" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >migrate, API and worker</text>
+<text x="350" y="525" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >APP_DATABASE_PASSWORD</text>
+<text x="38" y="608" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SETTINGS</text>
+<text x="920" y="608" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >docker-compose.yml reads no others. The files in compose/ read more.</text>
+</svg>

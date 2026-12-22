@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="570" viewBox="0 0 960 570" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · What a scoped command can reach</title><desc id="desc">Two containers share one network namespace on SANDBOX_NETWORK. The guard container is root with only NET_ADMIN and holds the nftables rules. The command container has no capabilities, so it cannot change them. Each packet the command sends meets the rules. An address on the deny list is dropped and counted, first. Loopback inside the namespace and replies pass. A target in the job's scope is reached on the ports it lists, or on every port and protocol if it lists none. Everything else the command sends is dropped and counted.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="570" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="570" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="542" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 556L19 556" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 551L14 561" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 556L485 556" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 551L480 561" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 556L951 556" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 551L946 561" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–38   /   WHAT A SCOPED COMMAND CAN REACH</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="92" width="408" height="408" fill="rgba(25,63,89,.30)" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path d="M35 506L925 506" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M442 290L518 290" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M530 279L530 160L538 152L654 152" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M541 290L654 290" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<path d="M530 301L530 420L538 428L654 428" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="654" y="118" width="272" height="68" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<rect x="654" y="256" width="272" height="68" fill="#0f2b2f" stroke="#80e6bc" stroke-width="1.4" rx="0" />
+<rect x="654" y="394" width="272" height="68" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path transform="translate(518 290) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path d="M530 279L541 290L530 301L519 290Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
+<path transform="translate(654 152) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(654 290) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(654 428) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(146 200) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20C-14 13 -27 3 -27 -13V-35Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -47L27 -35V-13C27 3 14 13 0 20Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.4" />
+<path d="M-11 -15L-3 -6L12 -25" fill="none" stroke="#ff9354" stroke-width="3" />
+</g>
+<g transform="translate(146 380) scale(1.03)">
+<g transform="translate(0 8) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<circle cx="683" cy="152" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(683 152) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<circle cx="683" cy="290" r="12" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<g transform="translate(683 290) scale(0.923)">
+<path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
+</g>
+<circle cx="683" cy="428" r="12" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(683 428) scale(0.923)">
+<path d="M-4.6 -4.6L4.6 4.6M4.6 -4.6L-4.6 4.6" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<text x="48" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >one network namespace, on SANDBOX_NETWORK</text>
+<text x="146" y="268" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Guard container</text>
+<text x="256" y="190" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Root with NET_ADMIN</text>
+<text x="256" y="211" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >only. It holds the</text>
+<text x="256" y="232" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >nftables rules.</text>
+<text x="146" y="448" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Command container</text>
+<text x="256" y="370" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >No capabilities, so it</text>
+<text x="256" y="391" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >cannot change the</text>
+<text x="256" y="412" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >rules.</text>
+<text x="518" y="264" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Rules</text>
+<rect x="548.5" y="128" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="596" y="143" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >deny list</text>
+<rect x="562.3" y="266" width="67.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="596" y="281" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >target</text>
+<rect x="553.1" y="404" width="85.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="596" y="419" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >the rest</text>
+<text x="706" y="147.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Dropped and counted</text>
+<text x="706" y="170.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >By the first rule</text>
+<text x="706" y="285.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Reached</text>
+<text x="706" y="308.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >A target and port in scope</text>
+<text x="706" y="423.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Dropped and counted</text>
+<text x="706" y="446.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Any other address or port</text>
+<text x="38" y="538" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SCOPE</text>
+<text x="920" y="538" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Loopback in the namespace and replies pass too. Both drops share one counter.</text>
+</svg>

@@ -7,21 +7,9 @@ again only when that is known to be safe
 
 ## The decision
 
-```mermaid
-flowchart TD
-    I[tool_intent without tool_result] --> D{A person denied<br/>the rerun?}
-    D -->|yes| DR[Error result marked denied.<br/>The tool does not run.]
-    D -->|no| A{A person approved<br/>the rerun?}
-    A -->|yes| R[Run again under a new intent]
-    A -->|no| ID{Idempotent, and<br/>needs no approval?}
-    ID -->|yes| R
-    ID -->|no| C{What does the<br/>tool's check say?}
-    C -->|done| REC[Result from the check,<br/>marked recovered.<br/>The tool does not run.]
-    C -->|not done| G{Does the tool<br/>need approval?}
-    C -->|unknown, failed,<br/>or no check| ASK[approval_requested.<br/>The job waits in needs_approval.]
-    G -->|no| R
-    G -->|yes| ASK
-```
+![What a worker that has the tool does in an agent job. A denied rerun gets an error result, an approved one runs. So does a call that is idempotent or did not happen, if it needs no approval. A call the check finds done keeps that result. Otherwise a person is asked.](../diagrams/interrupted-call.svg)
+
+[Full-size diagram](../diagrams/interrupted-call.svg)
 
 The denial is checked in `worker/agent.py`, the rest in `worker/recovery.py`.
 
@@ -63,21 +51,12 @@ clock more than 5 minutes behind it answers unknown.
 
 The container of a sandboxed call can outlive its worker
 ([ADR 0008](../adr/0008-run-each-tool-call-in-its-own-container.md)). Its intent records `ends_within`:
-the seconds after the intent by which the container has ended. See
+the seconds after the intent by which the command's container has ended. See
 [Sandbox](sandbox.md#time-bounds) for the sum, 60 s with the defaults.
 
-```mermaid
-sequenceDiagram
-    participant W2 as worker 2
-    participant K as Docker
-    participant D as postgres
-    W2->>K: remove the job's containers of earlier lease epochs
-    loop until no time is left, by the database clock
-        W2->>D: how long until the intent plus ends_within?
-        Note over W2: waits that long on its own clock
-    end
-    Note over W2: decides as above
-```
+![Worker 2, if it has the tool, tries to remove the job's containers of earlier epochs on its host. Then it asks Postgres how long it is until the intent plus ends_within, waits that long, and decides once no time is left. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/wait-before-decision.svg)
+
+[Full-size diagram](../diagrams/wait-before-decision.svg)
 
 - The removal covers tool and guard containers on the worker's own Docker
   host whose epoch label is lower than its own or cannot be read.

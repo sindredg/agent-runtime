@@ -4,14 +4,9 @@ Two Postgres roles. The owner runs the migrations. The API and the worker
 connect as `runtime_app`, which may add steps but not change them. The
 reasons are in [ADR 0013](../adr/0013-chain-the-step-log-and-split-the-database-roles.md).
 
-```mermaid
-flowchart LR
-    M[migrate] -->|as runtime: owner, superuser.<br/>Creates runtime_app, grants its rights,<br/>sets its login| DB[(postgres)]
-    A[api] --> C{start check:<br/>is the role limited?}
-    W[worker] --> C
-    C -->|yes: runs as runtime_app| DB
-    C -->|no| X[stops with RoleError]
-```
+![migrate connects as runtime, the owner and a superuser. The API and the worker connect as runtime_app, and at the start each checks that its role is limited. If it is not, the service stops with RoleError.](../diagrams/database-roles.svg)
+
+[Full-size diagram](../diagrams/database-roles.svg)
 
 ## What each role may do
 
@@ -33,14 +28,9 @@ flowchart LR
 
 ## How the role gets its login
 
-```mermaid
-sequenceDiagram
-    participant M as migrate (as runtime)
-    participant D as postgres
-    M->>D: alembic upgrade head: create runtime_app without login, grant its rights
-    M->>D: ALTER ROLE runtime_app LOGIN PASSWORD (APP_DATABASE_PASSWORD)
-    Note over M,D: on every start, so an existing database gets the role
-```
+![migrate runs alembic upgrade head, which the first time creates runtime_app without a login, if it is missing, and grants its rights. Then, on every start, migrate gives the role a login with the password from APP_DATABASE_PASSWORD.](../diagrams/role-login.svg)
+
+[Full-size diagram](../diagrams/role-login.svg)
 
 `python -m runtime.store.migrate` does both. The password never sits in a
 migration. Compose puts it unencoded into the API's and the worker's URL,
@@ -52,8 +42,8 @@ refuses later are retried ([issue 570](https://github.com/sindredg/agent-runtime
 
 ## The start check
 
-The API and the worker read their own role's rights before they do
-anything else (`src/runtime/store/roles.py`). They stop with `RoleError` if
+The API and the worker read their own role's rights before they serve or
+claim anything (`src/runtime/store/roles.py`). They stop with `RoleError` if
 the role:
 
 - is a superuser,
