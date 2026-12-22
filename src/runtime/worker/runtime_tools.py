@@ -60,6 +60,7 @@ from runtime.worker.model_proxy import (
     _no_constant,
     _no_duplicates,
     _printable,
+    _raise,
     _read_body,
     _refusal,
     _send_reply,
@@ -267,6 +268,9 @@ class ToolClaim:
             raise Capped(REPLAY_TEXT, "replay_cap")
         self.replays += 1
 
+    def _admit(self) -> None:
+        _raise(_ending(self.state))
+
     @asynccontextmanager
     async def one_at_a_time(self, key: str) -> AsyncIterator[None]:
         """Hold the lock of `key`. Its entry goes once no call holds or waits for it."""
@@ -281,10 +285,14 @@ class ToolClaim:
                 del self._locks[key]
 
     async def write(self, kind: StepKind, payload: dict[str, Any]) -> Step:
-        """A fenced step, written to its end even when the call is cancelled meanwhile."""
+        """A fenced step, written to its end even when the call is cancelled meanwhile.
+
+        An intent whose turn comes after the claim's end is not written: `Refused` is raised.
+        """
+        admit = self._admit if kind is StepKind.TOOL_INTENT else None
 
         async def append() -> Step:
-            step = await self.state.running.writer.append(kind, payload)
+            step = await self.state.running.writer.append(kind, payload, admit=admit)
             self._apply(step)
             return step
 

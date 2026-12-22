@@ -50,8 +50,8 @@ the claim's token.
    times per claim over all keys. Past that the call gets a fixed error.
 7. Else the cap: a job makes 100 calls that write to the log, each
    `tool_intent` and each result from a check. A call past them gets a fixed error.
-8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The
-   answer goes out once the result is committed.
+8. `tool_intent`, the tool in a thread, `tool_result`, each fenced. The answer goes out once the result is
+   committed. An intent still waiting behind another step at the claim's end is not written, and its tool does not run.
 
 A CLI that goes away loses the answer, not the steps: the same call again gets it.
 

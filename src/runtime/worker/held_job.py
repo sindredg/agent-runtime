@@ -134,8 +134,19 @@ class StepWriter:
         # Held from reading `last_seq` until it is moved on.
         self._lock = asyncio.Lock()
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+    async def append(
+        self,
+        kind: StepKind,
+        payload: dict[str, Any],
+        *,
+        tokens: int = 0,
+        admit: Callable[[], None] | None = None,
+    ) -> Step:
+        """Write one step. `admit` is asked at its turn, after the appends before it:
+        when it raises, nothing is written."""
         async with self._lock:
+            if admit is not None:
+                admit()
             seq = self.last_seq + 1
             # One statement for the step and its tokens: the count and the log
             # cannot disagree.

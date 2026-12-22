@@ -131,8 +131,8 @@ Only an upstream 400 or 413 whose text starts `prompt is too long` keeps that te
 ## The claim's end
 
 - When the container has ended, the claim's calls get 10 s, then are cut and recorded at their reservation while the lease holds.
-- A call that fails the job or drops it ends the claim: the container is
-  removed and `container_ended` says `proxy`. A lost lease writes nothing.
+- A call that fails the job or drops it ends the claim: the container is removed and `container_ended` says `proxy`. A lost lease writes nothing.
+- A step on its way to the database is not cut: it commits, or the fence refuses it. A `model_request` still waiting behind one is not written.
 - A worker stop cuts the calls. The server then gets 5 s for open connections; [the stop grace](claude-code-jobs.md#a-worker-that-runs-them) counts it.
 
 ## Limits

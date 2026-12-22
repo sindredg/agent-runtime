@@ -37,7 +37,8 @@ and an error counts under any name. It records any other answer with `withheld: 
 connection. To the CLI that is a lost connection, which it answers with the same call.
 
 Three cases end with the proxy's own `error` event, as before, and may end the job: an answer over 64 MiB, a record
-that cannot be written, and a call that the claim's end cuts.
+that cannot be written, and a call that the claim's end cuts. A broken answer can be cut that way while it is recorded:
+the record and its charge stay, and the connection is not closed early.
 
 A provider that sends no byte for 600 s, the official SDK's limit, is cut off. After the 200 the answer is judged by
 what had arrived. Before it, a client that still waits gets 502. A provider's `ping` counts as a byte.

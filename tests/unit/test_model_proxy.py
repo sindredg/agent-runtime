@@ -243,17 +243,30 @@ class Upstream:
 class Writer:
     """Records steps as StepWriter does: `tokens_added` rises before append returns.
 
-    `hold` makes the append of a kind wait for its event; `fail` makes it raise.
+    `admit` is asked first, as at the append's turn; then `hold` makes the append of
+    a kind wait for its event, and `fail` makes it raise.
     """
 
     def __init__(self) -> None:
         self.steps: list[Step] = []
         self.tokens_added = 0
+        # The kinds whose append has begun.
+        self.begun: list[StepKind] = []
         self.hold: dict[StepKind, asyncio.Event] = {}
         self.fail: dict[StepKind, list[Exception]] = {}
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+    async def append(
+        self,
+        kind: StepKind,
+        payload: dict[str, Any],
+        *,
+        tokens: int = 0,
+        admit: Callable[[], None] | None = None,
+    ) -> Step:
         check_json(payload)
+        if admit is not None:
+            admit()
+        self.begun.append(kind)
         if kind in self.hold:
             await self.hold[kind].wait()
         if self.fail.get(kind):
@@ -2070,8 +2083,8 @@ def test_a_call_whose_request_step_comes_back_past_the_lease_is_not_sent(how: st
         claim = a_claim(Upstream(streamed(sse(a_message()))))
         written = claim.writer.append
 
-        async def append(kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
-            step = await written(kind, payload, tokens=tokens)
+        async def append(kind: StepKind, payload: dict[str, Any], **options: Any) -> Step:
+            step = await written(kind, payload, **options)
             if kind is StepKind.MODEL_REQUEST:
                 if how == "over":
                     claim.running.lease.clock = lambda: 1.0 + 3600
@@ -2841,6 +2854,106 @@ def test_a_claim_that_ends_cuts_the_wait_for_a_digest(
     assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 
+def end(claim: Claim, how: str) -> None:
+    """End the claim: its lease, its job or its worker."""
+    if how == "lost":
+        claim.running.lease.mark_lost()
+    elif how == "stop":
+        claim.running.stop.set()
+    else:
+        claim.running.halt.set(HaltReason(how))
+
+
+ENDS = [("lost", 401), ("deadline", 400), ("stop", 503)]
+
+
+@pytest.mark.parametrize(("how", "status"), ENDS)
+def test_a_digest_that_is_done_as_the_claim_ends_writes_no_step(
+    how: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = asyncio.to_thread
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream())
+
+        async def to_thread(work: Callable[..., Any], *args: Any) -> Any:
+            done = await real(work, *args)
+            end(claim, how)
+            return done
+
+        monkeypatch.setattr(asyncio, "to_thread", to_thread)
+        answered = await ask(claim, raw(a_body()))
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, claim.state.in_flight, claim.state.reserved) == (status, 0, 0)
+    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
+
+
+def test_a_stop_after_the_budget_refusal_reads_no_further_call() -> None:
+    """The budget still decides the job's end and the text."""
+    body = raw(a_body())
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        claim = a_claim(Upstream(), budget=1)
+        refused = await ask(claim, body)
+        diagnosed = await ask(claim, body)
+        claim.running.stop.set()
+        return claim, [refused, diagnosed, await ask(claim, body)]
+
+    claim, answered = in_loop(scenario)
+    assert [(each.status, each.error["message"]) for each in answered] == [(400, BUDGET_TEXT)] * 3
+    assert [each.read for each in answered] == [True, True, False]
+    assert claim.state.budget_failure() is not None
+    assert (claim.state.in_flight, claim.writer.steps) == (0, [])
+
+
+@pytest.mark.parametrize(("how", "status"), [("deadline", 400), ("stop", 503)])
+def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
+    how: str, status: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's writer: the second call's request waits for the first one's."""
+    written: list[dict[str, Any]] = []
+
+    class Asked(StepWriter):
+        appends = 0
+
+        async def append(self, *args: Any, **kwargs: Any) -> Step:
+            self.appends += 1
+            return await super().append(*args, **kwargs)
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        commit = asyncio.Event()
+
+        async def append_step(engine: Any, **step: Any) -> Step:
+            await commit.wait()
+            written.append({"kind": step["kind"], **step["payload"]})
+            return Step(JOB, step["seq"], step["kind"], step["payload"], 3, NOW)
+
+        monkeypatch.setattr(held, "append_step", append_step)
+        claim = a_claim(
+            Upstream(),
+            make_writer=lambda lease: Asked(None, lease, last_seq=0),  # type: ignore[arg-type]
+        )
+        writer: Any = claim.writer
+        asking = [asyncio.ensure_future(ask(claim, raw(a_body()))) for _ in range(2)]
+        await until(lambda: writer.appends == 2)
+        end(claim, how)
+        commit.set()
+        answered = [await each for each in asking]
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert [each.status for each in answered] == [status, status]
+    assert (claim.upstream.sent, claim.state.in_flight, claim.state.reserved) == ([], 0, 0)
+    # The first was under way: it commits, and is answered as not sent.
+    request, response = written
+    assert (request["kind"], response["kind"]) == (StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE)
+    assert (response["error_type"], response["tokens"]) == ("not_sent", 0)
+
+
 def test_a_lost_lease_gets_401() -> None:
     async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(Upstream())
@@ -3606,8 +3719,43 @@ async def a_body_not_sent(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answ
     return await ask(claim, b"x" * (16 * MIB))
 
 
-@pytest.mark.parametrize(("fails", "status"), [(a_process_that_ends, 400), (a_body_not_sent, 503)])
-def test_a_failed_checks_body_is_freed_without_the_cyclic_collector(
+async def a_body_as_the_claim_ends(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """The claim is halted as the body has arrived: the refusal drops it."""
+    real = model_proxy._read_body
+
+    async def read(*args: Any) -> bytes:
+        body = await real(*args)
+        claim.running.halt.set(HaltReason.DEADLINE)
+        return body
+
+    monkeypatch.setattr(model_proxy, "_read_body", read)
+    return await ask(claim, b"x" * (16 * MIB))
+
+
+async def a_check_as_the_claim_ends(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """The claim is halted as the body is checked: the check's frame and its result hold it."""
+    real = claim.proxy._check
+
+    async def check(*args: Any) -> Any:
+        checked = await real(*args)
+        claim.running.halt.set(HaltReason.DEADLINE)
+        return checked
+
+    monkeypatch.setattr(claim.proxy, "_check", check)
+    text = [{"role": "user", "content": "x" * (16 * MIB)}]
+    return await ask(claim, raw(a_body(messages=text)))
+
+
+@pytest.mark.parametrize(
+    ("fails", "status"),
+    [
+        (a_process_that_ends, 400),
+        (a_body_not_sent, 503),
+        (a_body_as_the_claim_ends, 400),
+        (a_check_as_the_claim_ends, 400),
+    ],
+)
+def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
     monkeypatch: pytest.MonkeyPatch,
     fails: Callable[[Claim, pytest.MonkeyPatch], Awaitable[Answered]],
     status: int,
@@ -3837,6 +3985,35 @@ def test_a_halt_cuts_a_call_upstream_and_records_its_reservation() -> None:
     assert recorded["cut"] is True
     assert recorded["tokens"] == bound_of(a_body()) + 100
     assert claim.state.reserved == 0
+
+
+def test_a_halt_while_a_broken_answer_is_recorded_ends_it_with_an_error_event(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The record and its charge stay. The claim's end decides the client's answer."""
+    caplog.set_level(logging.INFO, logger=model_proxy.log.name)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(Upstream(streamed(BEFORE_DELTA)))
+        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100))))
+        await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        claim.running.halt.set(HaltReason.DEADLINE)
+        # The call is cut at its write, which goes on.
+        await asyncio.sleep(0.05)
+        commit.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    tokens = bound_of(a_body()) + 100
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded["withheld"], recorded["cut"], recorded["tokens"]) == (True, True, tokens)
+    assert (claim.writer.tokens_added, claim.state.reserved) == (tokens, 0)
+    assert (answered.status, answered.closes, answered.completed) == (200, 0, True)
+    assert answered.body.startswith(b"event: error\n")
+    assert "model answer held back" not in [r.getMessage() for r in caplog.records]
 
 
 def test_the_claims_end_waits_for_its_calls_then_cancels_them() -> None:

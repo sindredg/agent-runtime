@@ -887,6 +887,20 @@ def _log_budget_refusal(
     )
 
 
+def _raise(refused: Refused | None) -> None:
+    """Raise `refused`, if there is one.
+
+    An error holds the frames it passes, and one of them the call's body. No
+    frame may name the error then: the body would stay until the cyclic
+    collector runs.
+    """
+    try:
+        if refused is not None:
+            raise refused
+    finally:
+        del refused
+
+
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
@@ -1015,6 +1029,17 @@ class ClaimState:
         if running.stop.is_set() or self.closing:
             return Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return None
+
+    def check(self) -> None:
+        """Raise the refusal of a claim that has ended."""
+        _raise(self.ended())
+
+    def check_held(self) -> None:
+        """`check`, except for a claim that is only ending for its budget: it still
+        reads and checks its next calls (`out_of_budget`)."""
+        stopping = self.running.stop.is_set() or self.closing
+        if stopping or str(self.ended()) != BUDGET_TEXT:
+            self.check()
 
     def open(self) -> Call:
         self.in_flight += 1
@@ -1276,29 +1301,32 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
 
     Once the claim is halted, stopped or its lease is lost, `work` is cancelled
     and the claim's refusal is raised: the call is answered then, not when the
-    work ends. Nothing is started for a claim that has ended, but one that is
-    ending for its budget still reads and checks its next calls. What already
-    runs in a check process or a thread goes on there. A result that is there
-    as the claim ends is returned: the next wait, or the check after the last
-    one, refuses the call.
+    work ends. What comes as the claim ends is dropped, so nothing is started
+    with it. A claim that is only ending for its budget goes on
+    (`ClaimState.check_held`). What already runs in a check process or a thread
+    goes on there.
     """
-    if (ended := state.ended()) is not None and str(ended) != BUDGET_TEXT:
+    try:
+        state.check_held()
+    except Refused:
         work.close()
-        raise ended
+        raise
     working = asyncio.ensure_future(work)
     ending = asyncio.ensure_future(state.until_ended())
     try:
-        await asyncio.wait({working, ending}, return_when=asyncio.FIRST_COMPLETED)
-        if not working.done():
-            raise state.ended() or Refused(
-                503, "api_error", "the worker is ending the claim", counted=False
-            )
+        try:
+            await asyncio.wait({working, ending}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for part in (working, ending):
+                part.cancel()
+            await asyncio.gather(working, ending, return_exceptions=True)
+        state.check_held()
+        if working.cancelled():
+            raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return working.result()
     finally:
-        for part in (working, ending):
-            part.cancel()
-        await asyncio.gather(working, ending, return_exceptions=True)
-        # An error of `work` holds this frame, which would hold it, and with it the body.
+        # An error raised here holds this frame, which would hold the work's own
+        # error or its result, and with it the body.
         del working
 
 
@@ -1702,12 +1730,14 @@ class ModelProxy:
     ) -> Step:
         """A fenced step, written to its end even when the call is cancelled meanwhile.
 
-        A `model_response` releases the call's reservation in the same
-        synchronous segment that adds its tokens.
+        A `model_request` whose turn comes after the claim's end is not written:
+        `Refused` is raised. A `model_response` releases the call's reservation in
+        the same synchronous segment that adds its tokens.
         """
+        admit = state.check if kind is StepKind.MODEL_REQUEST else None
 
         async def write() -> Step:
-            step = await state.running.writer.append(kind, payload, tokens=tokens)
+            step = await state.running.writer.append(kind, payload, tokens=tokens, admit=admit)
             if kind is StepKind.MODEL_RESPONSE:
                 call.recorded = True
                 state.release(call)

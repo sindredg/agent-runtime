@@ -172,8 +172,9 @@ class Fake:
 class Writer:
     """Records steps as StepWriter does, at the database clock's time.
 
-    `hold` makes the append of a kind wait for its event; `fail` makes it raise;
-    `after` is called once a step of its kind is recorded.
+    `turn` makes the append of a kind wait until its event, as for the append before
+    it; then `admit` is asked. `hold` makes it wait after that, as for the database,
+    and `fail` makes it raise. `after` is called once a step of its kind is recorded.
     """
 
     def __init__(self, clock: Clock, last_seq: int = 0) -> None:
@@ -182,12 +183,24 @@ class Writer:
         self.last_seq = last_seq
         self.steps: list[Step] = []
         self.tokens_added = 0
+        self.turn: dict[StepKind, asyncio.Event] = {}
         self.hold: dict[StepKind, asyncio.Event] = {}
         self.fail: dict[StepKind, BaseException] = {}
         self.after: dict[StepKind, Callable[[], None]] = {}
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+    async def append(
+        self,
+        kind: StepKind,
+        payload: dict[str, Any],
+        *,
+        tokens: int = 0,
+        admit: Callable[[], None] | None = None,
+    ) -> Step:
         check_json(payload)
+        if kind in self.turn:
+            await self.turn[kind].wait()
+        if admit is not None:
+            admit()
         if kind in self.hold:
             await self.hold[kind].wait()
         if kind in self.fail:
@@ -1772,6 +1785,69 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_databases_clock(
     assert claim.state.tools is not None
     assert (answered.status, claim.state.tools.in_flight) == (400, 0)
     assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+
+
+def end(claim: Claim, how: str) -> None:
+    """End the claim: its lease, its job, its worker, or its budget."""
+    if how == "lost":
+        claim.running.lease.mark_lost()
+    elif how == "stop":
+        claim.running.stop.set()
+    elif how == "budget":
+        claim.state.out_of_budget("no tokens left")
+    else:
+        claim.running.halt.set(HaltReason(how))
+
+
+@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400), ("stop", 503)])
+def test_a_clock_answer_that_comes_as_the_claim_ends_starts_no_check(
+    how: str, status: int, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = Fake(check_answer=ToolResult("noted, found"))
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+
+        async def last(engine: object) -> datetime:
+            end(claim, how)
+            return clock.now()
+
+        monkeypatch.setattr(runtime_tools, "database_now", last)
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (status, 0)
+    assert (fake.checks, fake.runs, claim.writer.steps) == ([], [], [])
+    assert claim.state.failure() is None
+
+
+@pytest.mark.parametrize(
+    ("how", "status"), [("lost", 401), ("deadline", 400), ("stop", 503), ("budget", 503)]
+)
+def test_an_intent_whose_turn_comes_after_the_claims_end_is_not_written(
+    how: str, status: int, clock: Clock
+) -> None:
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        turn = claim.writer.turn[StepKind.TOOL_INTENT] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(claim.state.tasks))
+        await asyncio.sleep(0.02)
+        end(claim, how)
+        turn.set()
+        answered = await asking
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (status, 0)
+    assert (fake.runs, claim.writer.steps, claim.state.tools.index) == ([], [], {})
 
 
 def test_a_claim_that_ends_with_the_wait_for_an_interrupted_call_asks_nothing(

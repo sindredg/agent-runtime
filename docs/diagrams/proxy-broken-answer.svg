@@ -150,5 +150,5 @@
 <text x="230.66666666666669" y="672" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Its events</text>
 <path d="M35 711L925 711" fill="none" stroke="#416178" stroke-width="1" />
 <text x="38" y="743" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >BROKEN ANSWER</text>
-<text x="920" y="743" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Whole: the SDKs read its message_stop and do not raise.</text>
+<text x="920" y="743" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Whole: the SDKs accept it, and so do the stricter rules of ADR 0063.</text>
 </svg>

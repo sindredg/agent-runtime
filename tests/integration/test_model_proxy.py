@@ -336,11 +336,11 @@ def test_the_answer_is_released_only_after_its_response_step_is_committed(
         committed = False
         append = on.running.writer.append
 
-        async def held(kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+        async def held(kind: StepKind, payload: dict[str, Any], **options: Any) -> Step:
             nonlocal committed
             if kind is StepKind.MODEL_RESPONSE:
                 await hold.wait()
-            step = await append(kind, payload, tokens=tokens)
+            step = await append(kind, payload, **options)
             committed = committed or kind is StepKind.MODEL_RESPONSE
             return step
 
@@ -506,10 +506,10 @@ def test_a_broken_answer_closes_after_pings_without_the_last_chunk(
         pinged = asyncio.Event()
         append = on.running.writer.append
 
-        async def held(kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+        async def held(kind: StepKind, payload: dict[str, Any], **options: Any) -> Step:
             if kind is StepKind.MODEL_RESPONSE:
                 await pinged.wait()
-            return await append(kind, payload, tokens=tokens)
+            return await append(kind, payload, **options)
 
         on.running.writer.append = held  # type: ignore[method-assign]
         data = a_body()
