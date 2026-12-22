@@ -6,14 +6,9 @@ Every service reads its settings from environment variables
 
 ## From `.env` to a service
 
-```mermaid
-flowchart LR
-    E[.env] --> C[docker-compose.yml]
-    C -->|LEASE_SECONDS, HEARTBEAT_SECONDS, TRACKER_URL, NOTIFY_URL| W[worker]
-    C -->|SANDBOX_TIMEOUT_SECONDS, STOP_GRACE_SECONDS, DOCKER_GID| W
-    C -->|API_PORT, POSTGRES_PORT, FAKE_*_PORT| H[host ports on 127.0.0.1]
-    C -->|POSTGRES_PASSWORD, APP_DATABASE_PASSWORD| DB[(postgres)]
-```
+![Compose passes seven variables from .env to the worker, six to host ports, POSTGRES_PASSWORD to Postgres and migrate, and APP_DATABASE_PASSWORD to migrate, the API and the worker.](../diagrams/env-settings.svg)
+
+[Full-size diagram](../diagrams/env-settings.svg)
 
 - `API_PORT` in `.env` is the API's host port. Inside the container the API listens on `0.0.0.0:8000`.
 - The stack publishes the API on 8000, Postgres on 5432, and the fakes on 8001 to 8004, all on `127.0.0.1` only.

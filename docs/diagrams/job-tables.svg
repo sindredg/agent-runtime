@@ -1,0 +1,132 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="680" viewBox="0 0 960 680" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · The tables of a job</title><desc id="desc">Three tables. A row in jobs has what to run (id, kind, spec, status, error, created_at), its limits (token_budget, tokens_used, deadline, not_before), its lease (lease_owner, lease_expires_at, lease_epoch, takeovers, cancel_requested) and the head of its chain (head_seq, head_hash). A job has zero or more rows in steps, with the key job_id and seq, and kind, payload, lease_epoch, created_at and hash. An approval question in steps has at most one row in notifications, with the key job_id and question, and reason, attempts, next_try, delivered_at and closed_at.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="680" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="680" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="652" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 666L19 666" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 661L14 671" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 666L485 666" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 661L480 671" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 666L951 666" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 661L946 671" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–33   /   THE TABLES OF A JOB</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 616L925 616" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="84" width="292" height="509" fill="rgba(18,47,69,.72)" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="34" y="84" width="292" height="32" fill="#193f59" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M46 270L314 270" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M46 381L314 381" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M46 513L314 513" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="398" y="84" width="236" height="197" fill="rgba(18,47,69,.72)" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="398" y="84" width="236" height="32" fill="#193f59" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="684" y="84" width="242" height="197" fill="rgba(18,47,69,.72)" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="684" y="84" width="242" height="32" fill="#193f59" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M326 147L398 147" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M634 147L684 147" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(398 147) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="326" cy="147" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(684 147) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="634" cy="147" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="408" cy="340" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="371" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="402" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="433" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="464" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="495" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="526" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="408" cy="557" r="3.4" fill="#ff9354" stroke="none" stroke-width="1"/>
+<text x="48" y="106" font-family="Cascadia Mono,Consolas,monospace" font-size="18" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >jobs</text>
+<text x="48" y="136" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#94c7e2" text-anchor="start" letter-spacing="0" >What to run</text>
+<text x="48" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >id</text>
+<text x="312" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >uuid</text>
+<text x="48" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >kind</text>
+<text x="312" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="48" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >spec</text>
+<text x="312" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >jsonb</text>
+<text x="48" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >status</text>
+<text x="312" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="48" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >error</text>
+<text x="312" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="48" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >created_at</text>
+<text x="312" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="48" y="289" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#94c7e2" text-anchor="start" letter-spacing="0" >Limits</text>
+<text x="48" y="310" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >token_budget</text>
+<text x="312" y="310" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >bigint</text>
+<text x="48" y="331" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >tokens_used</text>
+<text x="312" y="331" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >bigint</text>
+<text x="48" y="352" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >deadline</text>
+<text x="312" y="352" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="48" y="373" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >not_before</text>
+<text x="312" y="373" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="48" y="400" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#94c7e2" text-anchor="start" letter-spacing="0" >Lease</text>
+<text x="48" y="421" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_owner</text>
+<text x="312" y="421" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="48" y="442" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_expires_at</text>
+<text x="312" y="442" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="48" y="463" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_epoch</text>
+<text x="312" y="463" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="48" y="484" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >takeovers</text>
+<text x="312" y="484" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="48" y="505" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >cancel_requested</text>
+<text x="312" y="505" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >bool</text>
+<text x="48" y="532" font-family="Arial,Helvetica,sans-serif" font-size="15" font-weight="400" fill="#94c7e2" text-anchor="start" letter-spacing="0" >Head of the chain</text>
+<text x="48" y="553" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >head_seq</text>
+<text x="312" y="553" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="48" y="574" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >head_hash</text>
+<text x="312" y="574" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >bytea</text>
+<text x="412" y="106" font-family="Cascadia Mono,Consolas,monospace" font-size="18" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >steps</text>
+<text x="412" y="136" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >job_id</text>
+<text x="620" y="136" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >uuid</text>
+<text x="412" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >seq</text>
+<text x="620" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="412" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >kind</text>
+<text x="620" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="412" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >payload</text>
+<text x="620" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >jsonb</text>
+<text x="412" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >lease_epoch</text>
+<text x="620" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="412" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >created_at</text>
+<text x="620" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="412" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >hash</text>
+<text x="620" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >bytea</text>
+<text x="698" y="106" font-family="Cascadia Mono,Consolas,monospace" font-size="18" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >notifications</text>
+<text x="698" y="136" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >job_id</text>
+<text x="912" y="136" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >uuid</text>
+<text x="698" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >question</text>
+<text x="912" y="157" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="698" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >reason</text>
+<text x="912" y="178" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >text</text>
+<text x="698" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >attempts</text>
+<text x="912" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >int</text>
+<text x="698" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >next_try</text>
+<text x="912" y="220" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="698" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >delivered_at</text>
+<text x="912" y="241" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="698" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >closed_at</text>
+<text x="912" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >timestamptz</text>
+<text x="362" y="130" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >0..n</text>
+<text x="659" y="130" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >0..1</text>
+<text x="424" y="346" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Orange columns are the primary key. id is a uuidv7.</text>
+<text x="424" y="377" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >seq starts at 1 and has no gaps.</text>
+<text x="424" y="408" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The trigger on steps sets hash, head_seq and head_hash.</text>
+<text x="424" y="439" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >not_before is the earliest claim of a job that waits.</text>
+<text x="424" y="470" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >question is the seq of an approval_requested step.</text>
+<text x="424" y="501" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >reason is before_run or interrupted.</text>
+<text x="424" y="532" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >delivered_at is set by the receiver's 2xx answer.</text>
+<text x="424" y="563" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >closed_at is set when it was sent or is no longer needed.</text>
+<text x="38" y="648" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >POSTGRES</text>
+<text x="920" y="648" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A job that has steps cannot be deleted.</text>
+</svg>

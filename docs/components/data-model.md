@@ -30,48 +30,9 @@ The statuses and the diagram of their moves are in [Job statuses](job-statuses.m
 
 ## Tables
 
-```mermaid
-erDiagram
-    jobs ||--o{ steps : has
-    steps ||--o| notifications : "question of"
-    jobs {
-        uuid id PK "uuidv7"
-        text status
-        text kind "agent or claude_code"
-        jsonb spec
-        bigint token_budget
-        bigint tokens_used
-        timestamptz deadline
-        timestamptz not_before "earliest retry claim"
-        text lease_owner
-        timestamptz lease_expires_at
-        int lease_epoch
-        int takeovers
-        bool cancel_requested
-        text error
-        timestamptz created_at
-        int head_seq "last step, by trigger"
-        bytea head_hash "its hash, by trigger"
-    }
-    steps {
-        uuid job_id PK
-        int seq PK "starts at 1"
-        text kind
-        jsonb payload
-        int lease_epoch
-        timestamptz created_at
-        bytea hash "by trigger"
-    }
-    notifications {
-        uuid job_id PK
-        int question PK "seq of the question"
-        text reason "before_run or interrupted"
-        int attempts
-        timestamptz next_try
-        timestamptz delivered_at "a 2xx"
-        timestamptz closed_at "sent or no longer needed"
-    }
-```
+![The columns of jobs, steps and notifications. A job has zero or more steps. An approval question has at most one notification.](../diagrams/job-tables.svg)
+
+[Full-size diagram](../diagrams/job-tables.svg)
 
 - Lease owner and expiry are set together or not at all. Counters are not
   negative.

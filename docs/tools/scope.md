@@ -7,40 +7,18 @@ A job without a scope gets no network. `list_dir` never gets one.
 
 ## Two containers, one network namespace
 
-```mermaid
-flowchart LR
-    subgraph NS[one network namespace, on SANDBOX_NETWORK]
-        G[guard container<br/>root with NET_ADMIN only<br/>holds the nftables rules]
-        C[command container<br/>no capabilities<br/>cannot change the rules]
-    end
-    C --> R{output rules}
-    R -->|a target in the scope| T[target]
-    R -->|the deny list| X1[dropped and counted]
-    R -->|anything else| X2[dropped and counted]
-```
+![The guard and the command share one network namespace. The guard's rules drop and count the deny list and anything outside the scope. Only a target in the job's scope is reached.](../diagrams/scope-namespace.svg)
+
+[Full-size diagram](../diagrams/scope-namespace.svg)
 
 The guard starts first and loads the rules. The command's container then
 joins the guard's namespace. The command never runs in the guard.
 
 ## A scoped call
 
-```mermaid
-sequenceDiagram
-    participant W as worker
-    participant D as postgres
-    participant G as guard
-    participant C as command
-    W->>W: resolve the scope's names, refuse what touches the deny list
-    W->>D: tool_intent with the resolved addresses
-    W->>G: start on SANDBOX_NETWORK
-    G-->>W: ready, with the call's token
-    W->>C: start in the guard's namespace
-    C-->>W: output and exit status
-    W->>C: remove
-    W->>G: TERM
-    G-->>W: count of dropped packets
-    W->>D: tool_result with dropped_packets
-```
+![The worker stores the intent, starts the guard and waits for ready. It starts the command in the guard's namespace and removes it. Then it reads the guard's count of dropped packets and stores the result.](../diagrams/scoped-call.svg)
+
+[Full-size diagram](../diagrams/scoped-call.svg)
 
 - A refused call gets an error result and no intent.
 - The worker waits for the guard's `ready` within the start bound.

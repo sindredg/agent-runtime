@@ -7,18 +7,9 @@ middle of a model call or a tool command
 
 ## One halt path
 
-```mermaid
-flowchart TD
-    CR[POST /jobs/id/cancel] --> H{Does a worker hold<br/>the job under a live lease?}
-    H -->|no| CN[cancelled, in the same statement]
-    H -->|yes| F[cancel_requested is set]
-    F -->|the worker reads it every second| S[halt signal]
-    DL[the deadline passes] -->|the worker's timer| S
-    S --> G[Give up the model call, the tool's check or the name lookup.<br/>Kill a running sandboxed command.<br/>Start nothing more.]
-    G --> E{Why?}
-    E -->|cancel| C2[cancelled, by a fenced write]
-    E -->|deadline| F2[failed with an error step, by a fenced write]
-```
+![A cancel ends a job that no live lease holds at once. Otherwise it gives the worker a halt signal, as the deadline does. The worker stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
+
+[Full-size diagram](../diagrams/halt-path.svg)
 
 The code is `worker/halt.py`.
 
@@ -88,13 +79,9 @@ by [its proxy](../claude-code/model-proxy.md#the-budget).
 The provider counts a call's input, and the count arrives with the answer.
 So the worker bounds the input before it sends the call (`worker/budget.py`).
 
-```mermaid
-flowchart TD
-    B[Bound of the next call's input] --> Q{tokens_used + bound + 1<br/>fits token_budget?}
-    Q -->|no| X[The job fails without the call]
-    Q -->|yes| M[max_tokens is cut to what is left<br/>after the bound, then the call is sent]
-    M --> U[tokens_used grows by the usage<br/>of the response]
-```
+![If the tokens used and the bound of the next input leave room in the budget, the call is sent with max_tokens cut to what is left. If they do not, the job fails without the call.](../diagrams/token-budget.svg)
+
+[Full-size diagram](../diagrams/token-budget.svg)
 
 The bound is the sum of:
 

@@ -13,16 +13,9 @@ Start the stack with the [quickstart](../../README.md#quickstart).
 If an [approval](approval.md) is needed, the CLI prints the question and
 exits. The job stays open.
 
-```mermaid
-flowchart LR
-    S[runtime submit file --follow] --> R{The job stops as}
-    R -->|succeeded| OK[exit 0]
-    R -->|failed or cancelled| F[exit 1]
-    R -->|needs_approval| Q[prints the question, exit 3]
-    Q -->|runtime approve job question| L[runtime logs job --follow]
-    Q -->|runtime deny job question| L
-    L --> R
-```
+![A followed job that succeeded gives exit 0, a failed or cancelled one exit 1. One in needs_approval prints its question and gives exit 3. After an answer, runtime logs follows it again.](../diagrams/follow-exits.svg)
+
+[Full-size diagram](../diagrams/follow-exits.svg)
 
 ## Commands
 

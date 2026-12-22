@@ -6,16 +6,9 @@ The code is `src/runtime/sandbox/runner.py`.
 
 ## One container per call
 
-```mermaid
-flowchart LR
-    W[worker] -->|Docker socket| D[Docker]
-    D -->|starts and removes| C
-    subgraph C[tool container, one per call]
-        T[timeout, PID 1] --> S[the command]
-    end
-    S --> V[/the job's directory<br/>of the workspace volume/]
-    S -. no network .-x N((network))
-```
+![The worker asks Docker to start one container per call. In it, timeout is process 1 and starts the command, which has the job's directory and no network.](../diagrams/sandbox-container.svg)
+
+[Full-size diagram](../diagrams/sandbox-container.svg)
 
 The container is built from fixed settings. The model's input becomes only
 the command's arguments, never an image, a mount or a flag.
@@ -41,25 +34,9 @@ The job's workspace is on the disk that holds Postgres too. The worker
 measures it and stops a command that makes it too big
 ([ADR 0014](../adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 
-```mermaid
-sequenceDiagram
-    participant W as worker
-    participant V as job workspace
-    participant C as tool container
-    W->>V: measure
-    alt over the limit, or not measurable
-        Note over W: error result, no container
-    else within
-        W->>C: run the command
-        loop every poll interval
-            W->>V: measure
-        end
-        opt over the limit
-            W->>C: kill and remove
-            Note over W: error result, the files stay
-        end
-    end
-```
+![The worker measures the workspace before the call and every second while the command runs. The first measurement over the limit gets the container killed. The files stay.](../diagrams/workspace-limit.svg)
+
+[Full-size diagram](../diagrams/workspace-limit.svg)
 
 - The size is the blocks the files and directories take, measured from the
   worker's mount (`src/runtime/sandbox/workspace.py`). Links are not
@@ -79,14 +56,9 @@ sequenceDiagram
 
 ## Time bounds
 
-```mermaid
-flowchart LR
-    M[measure the<br/>workspace<br/>3 s] --> A[start<br/>15 s bound<br/>+ 10 s request]
-    A --> B[command<br/>30 s timeout<br/>+ 2 s margin]
-    B -->|ends_within<br/>60 s| C[removal<br/>10 s]
-    C -->|call_within<br/>70 s| D[steps and<br/>release<br/>5 s]
-    D -->|75 s| E([STOP_GRACE_SECONDS<br/>75 s])
-```
+![With the defaults a container has ended after at most 60 seconds, the call has returned after 70, and the worker has handed the job back after 75.](../diagrams/sandbox-time-bounds.svg)
+
+[Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 
 | Bound | With the defaults | Means |
 |---|---|---|
