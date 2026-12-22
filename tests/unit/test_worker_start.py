@@ -609,7 +609,7 @@ class Steps:
 
     tokens_added = 0
 
-    async def append(self, kind: Any, payload: Any, *, tokens: int = 0) -> Any:
+    async def append(self, kind: Any, payload: Any, **options: Any) -> Any:
         return Step(JOB, 1, kind, payload, 3, datetime.now(UTC))
 
 

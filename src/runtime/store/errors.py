@@ -128,6 +128,19 @@ def _chained(error: BaseException, *, context: bool) -> Iterator[BaseException]:
             left.extend(link.exceptions)
 
 
+def drop_values(error: BaseException) -> None:
+    """Free what `error` and all chained to it hold of the work that failed.
+
+    For an error that is kept: the locals of its frames go, and a statement's
+    bound values. What `log_failure` prints of it stays. So does what a frame's
+    function closes over.
+    """
+    for link in _chained(error, context=True):
+        traceback.clear_frames(link.__traceback__)
+        if isinstance(link, StatementError):
+            link.params = None
+
+
 def database_error(error: BaseException) -> BaseException | None:
     """The first database error in `error`, its causes or its group's members, or None.
 

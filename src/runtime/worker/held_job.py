@@ -32,7 +32,7 @@ from runtime.store.held import LeaseLost, Wait
 from runtime.store.jobs import DEADLINE_ERROR, Job
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.status import FINAL_STATUSES, JobStatus
-from runtime.store.steps import Step, StepKind, read_steps
+from runtime.store.steps import Step, StepConflict, StepKind, read_steps
 from runtime.worker.halt import Halt, Halted, HaltReason, watch_cancel
 from runtime.worker.lease import Lease, keep_renewing
 from runtime.worker.replay import Replay
@@ -131,11 +131,29 @@ class StepWriter:
         # Set once the conversation is known. Each step written is folded
         # into it, so the log is replayed once and not after every step.
         self.state: Replay | None = None
+        # The answer to the last write was lost: its step may be stored.
+        self._unsure = False
         # Held from reading `last_seq` until it is moved on.
         self._lock = asyncio.Lock()
 
-    async def append(self, kind: StepKind, payload: dict[str, Any], *, tokens: int = 0) -> Step:
+    async def append(
+        self,
+        kind: StepKind,
+        payload: dict[str, Any],
+        *,
+        tokens: int = 0,
+        admit: Callable[[], None] | None = None,
+    ) -> Step:
+        """Write one step. `admit` is asked at its turn, after the appends before it:
+        when it raises, nothing is written.
+
+        Raises StoreUnreachable also when a write before this one was stored and only
+        its answer was lost: its step then holds the `seq`. A write refused under the
+        lease marks it lost: whatever else waits to start asks the lease first.
+        """
         async with self._lock:
+            if admit is not None:
+                admit()
             seq = self.last_seq + 1
             # One statement for the step and its tokens: the count and the log
             # cannot disagree.
@@ -152,10 +170,21 @@ class StepWriter:
                     ),
                     write=True,
                 )
+            except LeaseLost:
+                self._lease.mark_lost()
+                raise
+            except StoreUnreachable:
+                self._unsure = True
+                raise
+            except StepConflict as taken:
+                if self._unsure:
+                    raise StoreUnreachable(f"the answer to step {seq} was lost") from taken
+                raise
             except JobFailed as refused:
                 # The refusal undid the count with the step. The job's
                 # failure counts the tokens instead.
                 raise JobFailed(str(refused), tokens=tokens) from refused
+            self._unsure = False
             self.last_seq = seq
             self.tokens_added += tokens
             if self.state is not None:
@@ -171,7 +200,12 @@ async def read_log(engine: AsyncEngine, job_id: UUID) -> list[Step]:
 
 
 async def race[T](
-    work: Awaitable[T], *, lease: Lease, halt: Halt, stop: asyncio.Event | None = None
+    work: Awaitable[T],
+    *,
+    lease: Lease,
+    halt: Halt,
+    stop: asyncio.Event | None = None,
+    failed: Callable[[BaseException], None] | None = None,
 ) -> tuple[bool, T | None]:
     """Await `work` unless the job is halted, the lease is lost or over, or `stop` is set first.
 
@@ -181,7 +215,19 @@ async def race[T](
     Halted when one of those came first: LeaseLost also once the lease's
     deadline passed (ADR 0057). Unless it completed, `work` is cancelled and
     waited for: a sandboxed call removes its containers then.
+
+    An error of a watch for one of these is raised once `work` has ended. `failed`
+    gets it before that, in the step in which the watch fails.
     """
+
+    async def watched(wait: Callable[[], Awaitable[Any]]) -> None:
+        try:
+            await wait()
+        except Exception as error:
+            if failed is not None:
+                failed(error)
+            raise
+
     if lease.remaining() <= 0 or halt.reason is not None:
         # Nothing is started for a job that is already halted or dropped.
         if inspect.iscoroutine(work):
@@ -190,12 +236,10 @@ async def race[T](
             raise LeaseLost(lease.job_id, lease.epoch)
         halt.check()
     task = asyncio.ensure_future(work)
-    watchers: list[asyncio.Future[Any]] = [
-        asyncio.ensure_future(lease.wait_lost()),
-        asyncio.ensure_future(halt.wait()),
-    ]
+    waits: list[Callable[[], Awaitable[Any]]] = [lease.wait_lost, halt.wait]
     if stop is not None:
-        watchers.append(asyncio.ensure_future(stop.wait()))
+        waits.append(stop.wait)
+    watchers = [asyncio.ensure_future(watched(wait)) for wait in waits]
     try:
         await asyncio.wait({task, *watchers}, return_when=asyncio.FIRST_COMPLETED)
     finally:

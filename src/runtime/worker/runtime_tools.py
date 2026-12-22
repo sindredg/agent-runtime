@@ -35,7 +35,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -48,11 +48,13 @@ from runtime.tools.base import Tool, ToolCall, ToolResult
 from runtime.tools.registration import TOOL_NAME
 from runtime.worker.held_job import race, stored
 from runtime.worker.model_proxy import (
+    BUDGET_TEXT,
     ClaimState,
     Receive,
     Refused,
     Reply,
     Send,
+    _error_of,
     _float,
     _Gone,
     _int,
@@ -60,13 +62,15 @@ from runtime.worker.model_proxy import (
     _no_constant,
     _no_duplicates,
     _printable,
+    _raise,
     _read_body,
     _refusal,
     _send_reply,
     _until_gone,
     _walk,
+    _while_held,
 )
-from runtime.worker.recovery import Ask, Recovered, decide
+from runtime.worker.recovery import Ask, Decision, Recovered, decide
 from runtime.worker.tool_calls import bound, usable, wait_out
 
 log = logging.getLogger("runtime.worker")
@@ -161,20 +165,12 @@ OffLoop = Callable[..., Awaitable[Any]]
 def _ending(state: ClaimState) -> Refused | None:
     """The refusal for a claim that starts no tool call, or None.
 
-    As for a model call, except that a claim refused for its budget, or failed by
-    one of its calls, gets 503, not counted: it is being torn down.
+    As for a model call, except that a claim refused for its budget gets 503, not
+    counted: it is being torn down.
     """
     if state.over_budget.done():
-        return _torn_down()
-    if (ended := state.ended()) is not None:
-        return ended
-    if state.failure() is not None:
-        return _torn_down()
-    return None
-
-
-def _torn_down() -> Refused:
-    return Refused(503, "api_error", "the worker is ending the claim", counted=False)
+        return Refused(503, "api_error", "the worker is ending the claim", counted=False)
+    return state.ended()
 
 
 def _answer(result: ToolResult) -> Reply:
@@ -266,6 +262,10 @@ class ToolClaim:
             raise Capped(REPLAY_TEXT, "replay_cap")
         self.replays += 1
 
+    def admit(self) -> None:
+        """Raise the refusal of a claim that starts no tool call (`_ending`)."""
+        _raise(_ending(self.state))
+
     @asynccontextmanager
     async def one_at_a_time(self, key: str) -> AsyncIterator[None]:
         """Hold the lock of `key`. Its entry goes once no call holds or waits for it."""
@@ -280,16 +280,21 @@ class ToolClaim:
                 del self._locks[key]
 
     async def write(self, kind: StepKind, payload: dict[str, Any]) -> Step:
-        """A fenced step, written to its end even when the call is cancelled meanwhile."""
+        """A fenced step, written to its end even when the call is cancelled meanwhile.
 
-        async def append() -> Step:
-            step = await self.state.running.writer.append(kind, payload)
+        An intent whose turn comes after the claim's end is not written: `Refused` is raised.
+        """
+        admit = self.admit if kind is StepKind.TOOL_INTENT else None
+
+        # Passed, not closed over: a kept error's frame still holds its function (`drop_values`).
+        async def append(payload: dict[str, Any]) -> Step:
+            step = await self.state.append(kind, payload, admit=admit)
             self._apply(step)
             return step
 
-        writing = asyncio.ensure_future(append())
+        writing = asyncio.ensure_future(append(payload))
         # Read, so a failure after a cancel is not reported as never retrieved.
-        writing.add_done_callback(lambda done: done.cancelled() or done.exception())
+        writing.add_done_callback(_error_of)
         return await asyncio.shield(writing)
 
 
@@ -323,6 +328,9 @@ class RuntimeTools:
         return ToolClaim(state, workspace, failpoints)
 
     def _refuse(self, state: ClaimState, refused: Refused) -> Reply:
+        if str(refused) == BUDGET_TEXT:
+            # A model call's refusal, from a wait that a later end of the claim cut.
+            refused = _ending(state) or refused
         if refused.counted:
             state.refused()
         _log_refusal(state, refused.status, refused.kind)
@@ -343,9 +351,7 @@ class RuntimeTools:
         try:
             if claim is None:
                 raise Refused(404, "not_found_error", "no runtime tools here")
-            # A claim that is ending, or that a call has failed, starts no tool call.
-            if (ended := _ending(state)) is not None:
-                raise ended
+            claim.admit()
             if not all(_printable(value) for value in headers.values()):
                 raise _invalid("a request header holds a byte outside printable ASCII")
             if path == ROUTE:
@@ -376,9 +382,9 @@ class RuntimeTools:
         task: asyncio.Task[None] | None = None
         try:
             try:
-                raw = await _read_body(receive, headers, MAX_INPUT)
+                raw = await _while_held(state, _read_body(receive, headers, MAX_INPUT))
                 # Off the event loop, as a model call's body: within this call's slot.
-                value = await _parsed(state, off_loop, raw)
+                value = await _while_held(state, _parsed(state, off_loop, raw))
             except Refused as refused:
                 await _send_reply(send, self._refuse(state, refused))
                 return
@@ -431,6 +437,8 @@ class RuntimeTools:
             _log_refusal(state, 200, capped.kind)
             call.answer(_answer(ToolResult(capped.text, is_error=True)))
         except Refused as refused:
+            # The task of a refused write keeps it: without its frames, and so no input.
+            refused.__traceback__ = None
             call.answer(self._refuse(state, refused))
         except LeaseLost:
             call.answer(_refusal(Refused(401, "authentication_error", "the claim is over")))
@@ -466,23 +474,39 @@ class RuntimeTools:
         async def left_now() -> float:
             return await stored(seconds_until(running.writer.engine, ends), write=False)
 
-        if not await wait_out(left_now, running.stop, running.lease, running.halt, running.job.id):
-            raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
-        running.lease.check()
+        async def time_now() -> datetime:
+            return await stored(database_now(running.writer.engine), write=False)
+
+        # At any end of the claim this raises its refusal, a stop included. A watch of
+        # its own that fails is such an end.
+        await _while_held(
+            state,
+            wait_out(
+                left_now,
+                running.stop,
+                running.lease,
+                running.halt,
+                running.job.id,
+                failed=state.fail,
+            ),
+        )
         # The check asks about the latest run: the time of its intent, and the
         # database's time now, to check another system's clock by.
         before = time.monotonic()
-        now = await stored(database_now(running.writer.engine), write=False)
+        now = await _while_held(state, time_now())
         checked = dataclasses.replace(
             request, intent_at=entry.intent.created_at, db_clock=(now, before)
         )
-        # The check runs on in its thread after a halt; it only asks.
-        _, found = await race(
-            asyncio.to_thread(decide, tool, checked, approved=False),
-            lease=running.lease,
-            halt=running.halt,
-        )
-        assert found is not None  # noqa: S101 - race returns the result when it completed
+
+        def asked() -> Decision:
+            # The claim is asked in the thread, which the check may have waited for. Also one
+            # that ends for its budget alone, which the waits above go on for.
+            claim.admit()
+            return decide(tool, checked, approved=False)
+
+        # Given up at the claim's end like the waits above, also while it waits for its
+        # thread. One that runs goes on there, and only asks.
+        found = await _while_held(state, asyncio.to_thread(asked))
         extra: dict[str, Any] = {
             "job_id": running.job.id,
             "tool": call.name,
@@ -493,10 +517,9 @@ class RuntimeTools:
             # The reason can hold the check's error: the log only.
             extra["reason"] = found.reason
         log.info(CHECKED_LINE, extra=extra)
+        # Nor is its answer used once the claim is ending for its budget alone.
+        claim.admit()
         if isinstance(found, Recovered):
-            # The claim may have begun to end during the check.
-            if (ended := _ending(state)) is not None:
-                raise ended
             try:
                 claim.take()
             except Capped:
@@ -530,8 +553,7 @@ class RuntimeTools:
         """Write the intent, run the tool, write the result."""
         running = state.running
         # A claim that is ending starts nothing: no intent is left behind.
-        if (ended := _ending(state)) is not None:
-            raise ended
+        claim.admit()
         claim.take()
         running.lease.check()
         # Read before the write: a takeover counts its wait from the intent.
@@ -592,8 +614,12 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
     A halt or a lost lease gives the call up: the thread runs on and its
     result is dropped. Raises Halted or LeaseLost then.
     """
+    running = state.running
 
     def attempt() -> ToolResult:
+        # Asked in the thread, which the tool may have waited for.
+        running.lease.check()
+        running.halt.check()
         try:
             return tool.run(request)
         # SystemExit too: a tool that calls sys.exit() must not take the worker down.
@@ -601,13 +627,15 @@ async def _run_tool(tool: Tool, request: ToolCall, state: ClaimState) -> ToolRes
             log.error(
                 "runtime tool raised",
                 extra={
-                    "job_id": state.running.job.id,
+                    "job_id": running.job.id,
                     "tool": tool.name,
                     "error": f"{type(error).__name__}: {error}",
                 },
             )
             return ToolResult(FAILED_TEXT, is_error=True)
 
-    running = state.running
-    _, result = await race(asyncio.to_thread(attempt), lease=running.lease, halt=running.halt)
+    # A watch that fails ends the claim there: no other call is admitted in between.
+    _, result = await race(
+        asyncio.to_thread(attempt), lease=running.lease, halt=running.halt, failed=state.fail
+    )
     return usable(result)
