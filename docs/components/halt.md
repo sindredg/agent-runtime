@@ -7,7 +7,7 @@ middle of a model call or a tool command
 
 ## One halt path
 
-![A cancel ends an open job that no live lease holds at once, unless the database refuses it. If a live lease holds it, its worker gets a halt signal, as at the deadline, and stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
+![A cancel ends an open job that no live lease holds at once, unless the database refuses it. If a live lease holds it, its worker gets a halt signal, as at the deadline, and stops what is in flight. The job ends cancelled, or failed with an error step, unless it finishes first.](../diagrams/halt-path.svg)
 
 [Full-size diagram](../diagrams/halt-path.svg)
 
@@ -63,7 +63,7 @@ from the loss ([results](../results/database-cut.md)).
 | Answer | When |
 |---|---|
 | 200, the job `cancelled` | No worker held it, or it was cancelled already |
-| 202, the job still `running` | Its worker will stop it within seconds |
+| 202, the job still `running` | Its worker will stop it within seconds, unless the job ends first |
 | 409 | The job succeeded or failed, or the database [refused the cancel step](../adr/0060-explain-a-refused-cancel.md) |
 | 404 | No such job |
 

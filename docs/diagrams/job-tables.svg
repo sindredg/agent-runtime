@@ -126,7 +126,7 @@
 <text x="424" y="470" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >question is the seq of an approval_requested step.</text>
 <text x="424" y="501" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >reason is before_run or interrupted.</text>
 <text x="424" y="532" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >delivered_at is set by the receiver's 2xx answer.</text>
-<text x="424" y="563" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >closed_at is set when it was sent or is no longer needed.</text>
+<text x="424" y="563" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >closed_at is set when it was delivered or is no longer needed.</text>
 <text x="38" y="648" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >POSTGRES</text>
 <text x="920" y="648" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A job that has steps cannot be deleted.</text>
 </svg>

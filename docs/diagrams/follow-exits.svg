@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · What --follow ends with</title><desc id="desc">runtime submit with --follow prints each step until the job stops. A job that succeeded gives exit 0. A failed or cancelled job gives exit 1. A job in needs_approval prints the question and gives exit 3. A person answers with runtime approve or runtime deny, the job and the question. Then runtime logs with --follow prints the same job's steps until it stops again.</desc>
+<title id="title">agent-runtime · What --follow ends with</title><desc id="desc">runtime submit with --follow prints each step until the job stops. A job that succeeded gives exit 0. A failed or cancelled job gives exit 1. A job in needs_approval prints the question and gives exit 3. A person answers with runtime approve or runtime deny, the job and the question. Then runtime logs with --follow prints the same job's steps until it stops again. Exit 2 means the command failed, for example because it lost the stream of steps. A job it has submitted goes on.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="600" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="600" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -92,5 +92,5 @@
 <text x="50" y="478.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Follow it again</text>
 <text x="50" y="501.15999999999997" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >runtime logs &lt;job&gt; --follow</text>
 <text x="38" y="568" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >EXIT STATUS</text>
-<text x="920" y="568" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Exit 2 means the command itself could not be carried out.</text>
+<text x="920" y="568" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Exit 2 means the command failed. A job it has submitted goes on.</text>
 </svg>

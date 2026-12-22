@@ -125,4 +125,5 @@ The stack sets both.
 ## Cancelling
 
 `runtime cancel` cancels a job at once if no worker holds it. Otherwise its
-worker stops it within a few seconds and kills a running tool command.
+worker stops it within a few seconds, unless the job ends first, and asks
+Docker to kill a running tool command.

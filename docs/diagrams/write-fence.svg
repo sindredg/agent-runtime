@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="494" viewBox="0 0 960 494" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · A write under an old epoch</title><desc id="desc">Two workers write to the same job. Each write is one UPDATE of the job row that requires status running and the worker's own lease epoch. The row holds epoch 2. The write of worker B, under epoch 2, changes the row and is stored and committed. The write of worker A, still under epoch 1, changes no row. Worker A gets LeaseLost and drops the job.</desc>
+<title id="title">agent-runtime · A write under an old epoch</title><desc id="desc">Two workers write to the same job. Each write is one UPDATE of the job row that requires status running and the worker's own lease epoch. The job is running, and its row holds epoch 2. The write of worker B, under epoch 2, changes the row and is stored and committed. The write of worker A, still under epoch 1, changes no row. Worker A gets LeaseLost and drops the job.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="494" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="494" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -113,7 +113,7 @@
 <text x="467" y="262" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >WHERE status = 'running'</text>
 <text x="467" y="286" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >AND lease_epoch = own epoch</text>
 <text x="467" y="344" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >The row holds</text>
-<text x="467" y="368" font-family="Cascadia Mono,Consolas,monospace" font-size="17" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >lease_epoch 2</text>
+<text x="467" y="368" font-family="Cascadia Mono,Consolas,monospace" font-size="17" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >running, lease_epoch 2</text>
 <text x="128" y="222" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker B</text>
 <text x="128" y="245" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Epoch 2</text>
 <text x="128" y="392" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker A</text>

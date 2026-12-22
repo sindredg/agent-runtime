@@ -67,9 +67,9 @@
 <rect x="80" y="293" width="323.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="86" y="307" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >call_within 70 s:</text>
 <text x="251.9" y="307" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the call has returned</text>
-<rect x="80" y="339" width="507.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="80" y="339" width="582.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="86" y="353" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >STOP_GRACE_SECONDS 75 s:</text>
-<text x="316.6" y="353" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >a worker told to stop is done, or killed</text>
+<text x="316.6" y="353" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >from the stop signal, the worker is done or killed</text>
 <text x="38" y="420" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >DEFAULTS</text>
 <text x="920" y="420" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Not covered: a paused worker, a slower worker clock, and Docker acting late.</text>
 </svg>

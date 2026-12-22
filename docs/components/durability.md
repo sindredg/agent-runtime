@@ -59,7 +59,7 @@ One `UPDATE` in `store/jobs.py` ([ADR 0002](../adr/0002-postgres-as-the-job-queu
 
 ## Fencing
 
-![The job row holds epoch 2. A write under epoch 2 changes the row and is committed. A write under epoch 1 changes no row: its worker gets LeaseLost and drops the job.](../diagrams/write-fence.svg)
+![The row of a running job holds epoch 2. A write under epoch 2 changes the row and is committed. A write under epoch 1 changes no row: its worker gets LeaseLost and drops the job.](../diagrams/write-fence.svg)
 
 [Full-size diagram](../diagrams/write-fence.svg)
 
@@ -81,7 +81,7 @@ status and the workspace alone.
 | In flight when the lease is lost | What happens to it |
 |---|---|
 | A model call | Cancelled when a heartbeat is refused, or at the worker's deadline. It may still be billed. |
-| A sandboxed command | Killed, and its containers removed |
+| A sandboxed command | The worker asks Docker to kill it and remove its containers |
 | A tool in the worker process | Runs on in its thread. Its result is dropped. |
 
 Past the deadline an answer is given up even if nobody took the job: the

@@ -30,7 +30,7 @@ The statuses and the diagram of their moves are in [Job statuses](job-statuses.m
 
 ## Tables
 
-![The columns of jobs, steps and notifications. A job has zero or more steps. An approval question has at most one notification.](../diagrams/job-tables.svg)
+![The columns of jobs, steps and notifications. A job has zero or more steps. An approval question has at most one row in notifications.](../diagrams/job-tables.svg)
 
 [Full-size diagram](../diagrams/job-tables.svg)
 
