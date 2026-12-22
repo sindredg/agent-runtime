@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="620" viewBox="0 0 960 620" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · What is each part built on?</title><desc id="desc">The CLI uses httpx2 to call the API, which is FastAPI on uvicorn. The API and the worker both use the store, which is SQLAlchemy Core on asyncpg, and the store talks to Postgres. The worker is a set of asyncio tasks. It reaches the model through the vendor's SDK and Docker through httpx2 on the socket, and it runs tools that block in threads.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="620" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="620" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="592" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 606L19 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 601L14 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 606L485 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 601L480 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 606L951 606" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 601L946 611" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–77   /   WHAT IS EACH PART BUILT ON?</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 556L925 556" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M150 152L169 152L182 165L230 165L243 152L262 152" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M372 146L534 146" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M646 152L665 152L678 165L758 165L771 152L790 152" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M372 384L430 384L440 374L440 178L450 168L534 168" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 408L490 408L500 398L500 351L510 341L600 341" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 418L600 418" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M372 428L490 428L500 438L500 485L510 495L600 495" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="600" y="310" width="324" height="62" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="600" y="387" width="324" height="62" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<rect x="600" y="464" width="324" height="62" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path transform="translate(262 152) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="150" cy="152" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(534 146) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="146" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(790 152) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="646" cy="152" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(534 168) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="384" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(600 341) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="408" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(600 418) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="418" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(600 495) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="372" cy="428" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<g transform="translate(96 152) scale(1.03)">
+<g transform="translate(0 7) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<g transform="translate(316 152) scale(1.03)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(590 152) scale(1.03)">
+<g transform="translate(0 12) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)">
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<g transform="translate(846 156) scale(1.03)">
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<g transform="translate(316 404) scale(1.03)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<text x="96" y="220" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >CLI</text>
+<text x="96" y="243" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >httpx2</text>
+<text x="316" y="220" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >API</text>
+<text x="316" y="243" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >FastAPI</text>
+<text x="316" y="263" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >on uvicorn</text>
+<text x="590" y="220" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Store</text>
+<text x="590" y="243" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >SQLAlchemy Core,</text>
+<text x="590" y="263" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >asyncpg</text>
+<text x="846" y="224" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<text x="316" y="472" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
+<text x="316" y="495" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >asyncio tasks</text>
+<text x="616" y="336.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Model</text>
+<text x="616" y="359.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the vendor's SDK</text>
+<text x="616" y="413.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Docker</text>
+<text x="616" y="436.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >httpx2 on the socket</text>
+<text x="616" y="490.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Tools that block</text>
+<text x="616" y="513.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >in threads</text>
+<text x="38" y="588" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >ASYNCIO</text>
+<text x="920" y="588" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Whatever waits is a task. A tool that blocks runs in a thread.</text>
+</svg>

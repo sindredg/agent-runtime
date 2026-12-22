@@ -2,14 +2,9 @@
 
 Status: accepted, 2026-11-18. Built.
 
-```mermaid
-flowchart LR
-    S[sandboxed call] --> W{walk the workspace}
-    W -->|over size, over 100,000 entries| X[no command, or stop it]
-    W -->|deeper than 256, unreadable,<br/>longer than 3 s| X
-    W -->|within| R[run, walk again<br/>every interval]
-    R --> W
-```
+![The worker walks the workspace before a sandboxed call and, while the command runs, again at every interval. Past the size, 100,000 entries by default, 256 levels or 3 seconds, or with something unreadable, the command does not start or is stopped.](../diagrams/bounded-walk.svg)
+
+[Full-size diagram](../diagrams/bounded-walk.svg)
 
 ## Context
 

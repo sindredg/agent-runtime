@@ -2,13 +2,9 @@
 
 Status: accepted, 2026-11-18.
 
-```mermaid
-stateDiagram-v2
-    running --> waiting: 429 or overload.<br/>not_before = database clock + delay
-    waiting --> running: a claim after not_before
-    waiting --> cancelled: cancel
-    waiting --> failed: deadline
-```
+![A rate limit (429) or an overload moves the job from running to waiting, or to cancelled if its cancel was requested. not_before is the database clock plus a delay. A claim after it makes the job running again. A cancel or its deadline ends the waiting job.](../diagrams/waiting-status.svg)
+
+[Full-size diagram](../diagrams/waiting-status.svg)
 
 ## Context
 

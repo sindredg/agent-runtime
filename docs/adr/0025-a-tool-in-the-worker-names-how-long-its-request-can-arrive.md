@@ -2,21 +2,9 @@
 
 Status: accepted, 2026-11-21. Follows [ADR 0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md) and [ADR 0008](0008-run-each-tool-call-in-its-own-container.md).
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker 1
-    participant T as tracker
-    participant D as postgres
-    participant W2 as worker 2
-    Note over W1: reads its clock: the deadline is 10 s from here
-    W1->>D: tool_intent, ends_within 12
-    W1->>T: POST
-    Note over W1: loses its lease, the request goes on
-    W2->>D: claims the job
-    Note over W2: waits until the intent plus 12 s,<br/>by the database clock
-    Note over W1,T: the request has arrived, or was given up<br/>and its connection reset
-    W2->>T: check: is the issue there?
-```
+![Worker 1 runs create_issue: it writes a tool_intent with ends_within 12, sends its request with a deadline of 10 seconds and loses its lease. Worker 2 waits until 12 seconds after the intent, then asks the tracker. By then the request has arrived or was given up, unless worker 1 was paused or suspended.](../diagrams/request-deadline.svg)
+
+[Full-size diagram](../diagrams/request-deadline.svg)
 
 ## Context
 

@@ -2,17 +2,9 @@
 
 Status: accepted, 2026-11-20. Extends [ADR 0020](0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md).
 
-```mermaid
-flowchart TD
-    D[Manual runs, suite switched-off,<br/>one name from the list] --> M{started from main?}
-    M -->|no| X[refused]
-    M -->|yes| A[edit the checkout:<br/>each edit matches once]
-    A --> S[start the stack,<br/>fake provider]
-    S --> T[run the listed tests,<br/>junit XML]
-    T --> J{each test ended<br/>as the list says?}
-    J -->|yes| G[green: the tests can fail]
-    J -->|no| F[red: a finding<br/>for the results page]
-```
+![Main's workflow refuses a switched-off run from another branch. From main, the run makes the listed edits, starts the stack with the fake provider and runs the listed tests. It is green if each test ended as the list says, and red if not.](../diagrams/switched-off-list.svg)
+
+[Full-size diagram](../diagrams/switched-off-list.svg)
 
 ## Context
 
