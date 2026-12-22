@@ -1,8 +1,8 @@
 # The Claude API
 
 The fake provider is the default. The Claude API takes its own command, and only these start against it:
-the [kill runs](../testing/kill-runs.md), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api) and the
-[check of a `claude_code` job](#the-check-of-a-claude_code-job). The [contract test](../testing/contract-test.md) calls it from the host.
+the [kill runs](../testing/kill-runs.md), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api), the
+[check of a `claude_code` job](#the-check-of-a-claude_code-job) and the [delivery run](../testing/claude-code-delivery.md). The [contract test](../testing/contract-test.md) calls it from the host.
 
 ```mermaid
 flowchart LR
@@ -13,9 +13,10 @@ flowchart LR
     A -->|refused before the first test| T
     KC[make kills-claude KILLS_MODEL=...] -->|adds compose/docker-compose.claude.yml| KA[kill runs on the Claude API]
     K --> KC
-    G[claude-api environment secret,<br/>Manual runs workflow] --> KC & LJ & CC
+    G[claude-api environment secret,<br/>Manual runs workflow] --> KC & LJ & CC & DR
     LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds compose/docker-compose.claude.yml| LA[long-job harness on the Claude API]
     CC[make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=...] -->|adds tests/claude_code_keyed/compose.claude.yml| CA[one claude_code job on the Claude API]
+    DR[make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6] -->|adds tests/claude_code_delivery/compose.delivery.yml| DA[one delivered app on the Claude API]
 ```
 
 - The stack reads `CLAUDE_API_KEY` through `compose/docker-compose.claude.yml` only, so it can stay in `.env`.

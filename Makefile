@@ -181,7 +181,7 @@ chaos-cut:
 	docker compose -f docker-compose.yml -f compose/docker-compose.chaos.yml up --build --wait
 	uv run --frozen pytest -v -s -m cut tests/chaos $(CUT_SELECT)
 
-# G12's timed run: 50 questions on the stack of `make up`, no kill, each
+# The notification's timed run: 50 questions on the stack of `make up`, no kill, each
 # first delivery within 5 s of its park. Records in .notify-timing/.
 # Recorded runs start from the Manual runs workflow (ADR 0020).
 notify-timing: up
@@ -212,7 +212,7 @@ switched-off-rehearsal:
 # The lab demo: create_issue against Gitea in a container, and a worker that
 # stops itself in the middle of the call; then push and open_pull_request.
 # Sets Gitea up (users, repository, a token that writes issues and the
-# repository), then runs the three cases. Fake provider.
+# repository), then runs the four cases. Fake provider.
 # At the end Gitea stops, its data kept, and the normal stack is back.
 lab:
 	docker compose -f docker-compose.yml -f compose/docker-compose.lab.yml build

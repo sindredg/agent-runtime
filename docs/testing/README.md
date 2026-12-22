@@ -1,7 +1,7 @@
 # Testing
 
-Eleven suites, each with its own needs. Nothing here calls a paid API except the contract test,
-`make kills-claude`, `make long-job-claude`, `make claude-code-check-claude` and a
+Twelve suites, each with its own needs. Nothing here calls a paid API except the contract test,
+`make kills-claude`, `make long-job-claude`, `make claude-code-check-claude`, `make claude-code-delivery-claude` and a
 switched-off entry of the Claude API, which are started by hand ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
 ```mermaid
@@ -18,6 +18,8 @@ flowchart LR
     T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] & CK[tests/claude_code_kills] --> S
     K --> KEY[a Claude API key]
     CC -.->|make claude-code-check-claude| KEY
+    D[tests/claude_code_delivery] --> DS[make claude-code-delivery:<br/>Gitea, two workers, a kill]
+    D -.->|make claude-code-delivery-claude| KEY
 ```
 
 ## Suites
@@ -35,6 +37,7 @@ flowchart LR
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](../guides/claude-api.md#the-check-of-a-claude_code-job) |
 | `tests/claude_code_kills` | `make up`, then `make claude-code-kills`, or `make claude-code-cut` for the `cut` tests | `claude_code` jobs with workers killed or paused ([Results](../results/claude-code-kills.md)), or the database cut |
+| `tests/claude_code_delivery` | `make claude-code-delivery` | One `claude_code` job that builds an app, loses its worker and opens one pull request on Gitea ([The delivery run](claude-code-delivery.md)) |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
@@ -58,7 +61,8 @@ One runner takes `test_claude_code_limits.py` and `test_forge_tools.py`. The oth
 the integration suite with those two files excluded. Both set `kernel.core_pattern=core`
 so the sandbox test can detect a core dump. Locally, `make integration` runs the whole suite.
 
-CI uses the fake provider and skips the contract test, timed run, keyed check and `cut` tests.
+CI uses the fake provider and skips the contract test, timed run, keyed check, delivery run and `cut` tests.
+
 Pull requests into main that change only `docs/` run lint and unit tests only.
 Steps that run tests or the stack, or print logs or results, stop workflow commands.
 Printers of stored text also escape command markers.
