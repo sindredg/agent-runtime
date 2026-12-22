@@ -10,9 +10,9 @@ wait, then the workflow's step and its job. After a slow set-up nothing is
 submitted, so the wait ends 15 minutes before the step does, and a job that
 succeeds at its deadline leaves 20. All reads share one limit from the set-up's
 begin, and the export has its own (`time_limit.py`). So what is slow costs a part
-of the evidence, not the export. The free run's step is shorter than the job's
-deadline, so its wait is too. A step that is cut before the evidence is written
-leaves only the last sealed copy in `partial`.
+of the evidence, not the export. The watch is cut one read after its wait. The
+free run's step is shorter than the job's deadline, so its wait is too. A step that
+is cut before the evidence is written leaves only the last sealed copy in `partial`.
 """
 
 from collections.abc import Mapping
@@ -56,7 +56,7 @@ SLOW_POLL_SECONDS = 1.0
 READ_SECONDS = 60
 # Between two lines of counts, each with a sealed copy of the files so far.
 PROGRESS_SECONDS = 60
-# The job's containers are gone this long after its end.
+# The job's containers are counted at least this long after its end, once a look has seen it.
 GONE_SECONDS = 5
 # The free questions, and the reads of the key holders, the containers left, Gitea and
 # the workers' logs, are tried again when they fail: this often in all, with a pause

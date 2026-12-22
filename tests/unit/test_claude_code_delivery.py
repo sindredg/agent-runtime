@@ -11,6 +11,7 @@ import pytest
 
 from claude_code_delivery import record as r
 from claude_code_delivery import settings, verdicts, watch
+from lab.conftest import GITEA_URL
 from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
@@ -746,6 +747,16 @@ def test_a_session_file_is_read_around_a_half_written_line_and_other_entries() -
         ("**PR:** #1", True),
         ("Opened [the PR](http://gitea:3000/owner/name/pulls/1).", True),
         ("Opened http://gitea:3000/owner/name/pulls/12", False),
+        (f"Opened {GITEA_URL}/owner/name/pulls/1", True),  # As Gitea names itself.
+        ("Opened /owner/name/pulls/1", True),
+        ("Opened [it](/owner/name/pulls/1)", True),
+        # The same path on another forge.
+        ("Opened https://elsewhere.invalid/owner/name/pulls/1", False),
+        ("Opened http://gitea:3001/owner/name/pulls/1", False),
+        ("Opened http://gitea:3000.elsewhere.invalid/owner/name/pulls/1", False),
+        ("Opened http://elsewhere.invalid/http://gitea:3000/owner/name/pulls/1", False),
+        ("Opened elsewhere/owner/name/pulls/1", False),
+        ("Opened http://[::1]/owner/name/pulls/1", False),
         # The same number in another repository.
         ("Opened https://example.invalid/someone/other/pulls/1", False),
         ("Opened http://gitea:3000/co-owner/name/pulls/1", False),

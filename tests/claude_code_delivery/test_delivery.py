@@ -2,7 +2,6 @@
 
 import asyncio
 import json
-import shutil
 import subprocess
 import time
 from collections.abc import Sequence
@@ -44,7 +43,13 @@ def run_job(run: Run) -> None:
         if time.monotonic() - run.began > settings.SUBMIT_WITHIN_SECONDS:
             record["errors"].append(("setup", "TooSlow"))
         elif record["key"]["holders_before"] == settings.WORKERS:
-            asyncio.run(run.submit(settings.JOB_FILE.read_bytes()))
+            asyncio.run(followed(run))
+
+
+async def followed(run: Run) -> None:
+    """The submission and the watch, with one hard end: the time for the evidence is not theirs."""
+    async with asyncio.timeout(settings.WAIT_SECONDS[run.provider] + settings.READ_SECONDS):
+        await run.submit(settings.JOB_FILE.read_bytes())
 
 
 def save(run: Run, work: Path) -> bool:
@@ -79,9 +84,20 @@ def held_hits(run: Run, secrets: Sequence[str]) -> int:
     return found
 
 
-def withhold(partial: Path) -> None:
-    if partial.exists():
-        shutil.rmtree(partial)
+def publish(run: Run, work: Path, checked: Path, names: Sequence[str]) -> int:
+    """Publish the files, and those that can still leave when the bundle cannot be checked.
+
+    `export.publish` leaves nothing behind when it fails, so it can be tried again.
+    """
+    record, secrets = run.record, run.secrets()
+    try:
+        return tried(export.publish, work, checked, names, secrets, record["key"]["hits"])
+    except Exception as error:
+        if not export.set_aside(work):
+            raise
+        record["errors"].append(("bundle", type(error).__name__))
+        (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
+        return export.publish(work, checked, names, secrets, record["key"]["hits"])
 
 
 def report(record: Record, secrets: Sequence[str]) -> None:
@@ -97,18 +113,16 @@ def report(record: Record, secrets: Sequence[str]) -> None:
 def finish(run: Run, work: Path) -> None:
     record = run.record
     checked, partial = work.parent / "checked", work.parent / "partial"
-    secrets = [run.workers.env["CLAUDE_API_KEY"]]
-    if run.repository:
-        secrets.append(run.repository.token)
+    secrets = run.secrets()
     whole = False
     with attempt(record, "raw"):
         whole = save(run, work)
-    if found := held_hits(run, secrets):
+    if found := max(held_hits(run, secrets), int(run.leaked)):
         record["key"]["hits"] = found
         with attempt(record, "withhold"):
-            withhold(partial)
+            export.withhold(partial)
     with attempt(record, "scan"):
-        record["key"]["hits"] = max(found, export.hits(work, secrets))
+        record["key"]["hits"] = max(found, tried(export.hits, work, secrets))
     with attempt(record, "record"):
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     names: tuple[str, ...] = PUBLIC
@@ -120,7 +134,7 @@ def finish(run: Run, work: Path) -> None:
         with attempt(record, "update record"):
             (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     with attempt(record, "publish"):
-        record["key"]["hits"] = export.publish(work, checked, names, secrets, found)
+        record["key"]["hits"] = publish(run, work, checked, names)
         published = True
     with attempt(record, "partial"):
         # It goes once its files are published whole, and when a hit withholds them.
@@ -128,7 +142,7 @@ def finish(run: Run, work: Path) -> None:
         published_whole = whole and (checked / "raw.cms").is_file()
         # A hit that was counted is enough: another scan could fail.
         if published_whole or record["key"]["hits"] > 0 or export.hits(work, secrets):
-            withhold(partial)
+            export.withhold(partial)
     with attempt(record, "print"):
         report(record, secrets)
         if published:

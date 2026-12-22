@@ -25,6 +25,10 @@ from time_limit import at_most
 from .record import Delivery, File, ForgeRead
 from .settings import EXPECTED_FILES
 
+# The Gitea as the job's worker reaches it, and as Gitea names itself.
+INSIDE_URL = "http://gitea:3000"
+ORIGINS = (INSIDE_URL, GITEA_URL)
+
 
 @dataclass(frozen=True)
 class Forge:
@@ -35,7 +39,7 @@ class Forge:
     def settings(self) -> dict[str, str]:
         """The three DELIVERY_FORGE_ variables of compose.delivery.yml."""
         return {
-            "DELIVERY_FORGE_URL": "http://gitea:3000",
+            "DELIVERY_FORGE_URL": INSIDE_URL,
             "DELIVERY_FORGE_REPO": self.repository,
             "DELIVERY_FORGE_TOKEN": self.token,
         }

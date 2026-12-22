@@ -1,5 +1,6 @@
 """One run around its job: the set-up, the free questions, the last read and what leaves the run."""
 
+import asyncio
 import inspect
 import itertools
 import json
@@ -12,6 +13,7 @@ import sys
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, Mock
@@ -466,6 +468,27 @@ def test_nothing_is_submitted_after_a_slow_set_up(
     assert "submission" not in run.record  # so its line fails, with no POST behind it
 
 
+def test_a_watch_that_never_ends_is_cut_before_the_time_of_the_evidence(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, submit = ready_run(monkeypatch)
+
+    async def hang(_: bytes) -> None:
+        await asyncio.sleep(30)
+
+    submit.side_effect = hang
+    monkeypatch.setitem(settings.WAIT_SECONDS, "fake", 0.1)
+    monkeypatch.setattr(settings, "READ_SECONDS", 0.1)
+    begun = time.monotonic()
+    with pytest.raises(TimeoutError):
+        test_delivery.run_job(run)
+    assert 0.2 <= time.monotonic() - begun < 10
+
+
+def test_the_watch_has_one_read_past_its_wait_and_leaves_the_evidence_its_time() -> None:
+    assert settings.READ_SECONDS < settings.EVIDENCE_SECONDS / 2
+
+
 # A part of the last read that fails, and the lines that fail with it.
 SECTIONS = {
     "nothing": [],
@@ -698,14 +721,14 @@ def test_a_raw_file_that_cannot_be_written_costs_no_other(
 def finished(run: watch.Run, folder: Path) -> Path:
     """`finish` on the good record, with real files and scans. Returns `checked`."""
     work, partial = folder / "work", folder / "partial"
-    work.mkdir()
+    work.mkdir(exist_ok=True)
     partial.mkdir()
     (partial / "raw.cms").write_bytes(b"sealed")
     test_delivery.finish(run, work)
     return folder / "checked"
 
 
-@pytest.mark.parametrize("failed", ["raw", "scan", "seal"])
+@pytest.mark.parametrize("failed", ["raw", "seal"])
 def test_an_error_before_the_export_is_in_the_published_record(
     failed: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
@@ -714,7 +737,6 @@ def test_an_error_before_the_export_is_in_the_published_record(
     run.record["key"]["hits"] = -1
     steps_taken: dict[str, tuple[Any, str]] = {
         "raw": (test_delivery, "save"),
-        "scan": (export, "hits"),
         "seal": (export, "seal"),
     }
     module, name = steps_taken[failed]
@@ -730,11 +752,84 @@ def test_an_error_before_the_export_is_in_the_published_record(
     monkeypatch.setattr(module, name, fails_once)
     checked = finished(run, tmp_path)
     assert run.record["errors"] == [(failed, "ValueError")]
-    # The export counts the hits again, over the files that it copies.
     assert run.record["key"]["hits"] == 0
     published = json.loads((checked / "record.json").read_text())
     assert published["errors"] == [[failed, "ValueError"]]
-    assert published["key"]["hits"] == (-1 if failed == "scan" else 0)
+    assert published["key"]["hits"] == 0
+
+
+def a_bundle(work: Path) -> None:
+    """A repository of one commit, as `forge.read` leaves it."""
+    git = partial(forge.git, work / "mirror.git")
+    (work / "mirror.git").mkdir(parents=True)
+    git("init", "--bare", "-b", "main")
+    tree = git("mktree").decode().strip()
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    head = git(*who, "commit-tree", tree, "-m", "one").decode().strip()
+    git("update-ref", "refs/heads/main", head)
+    git("bundle", "create", str(work / "delivery.bundle"), "--all")
+    (work / "delivery.diff").write_text("diff")
+
+
+# What of the checks of the bundle fails, how often, and whether the bundle leaves.
+@pytest.mark.parametrize("command", ["cat-file", "bundle", "rev-list"])
+@pytest.mark.parametrize(("failures", "leaves"), [(1, True), (2, True), (99, False)])
+def test_a_bundle_that_cannot_be_checked_costs_no_other_file(
+    command: str,
+    failures: int,
+    leaves: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    run.record["key"]["hits"] = -1
+    a_bundle(tmp_path / "work")
+    git, left = forge.git, iter(range(failures))
+
+    def fails(folder: Path, *args: str) -> bytes:
+        if args[0] == command and next(left, None) is not None:
+            raise subprocess.TimeoutExpired("git", 90)
+        return git(folder, *args)
+
+    monkeypatch.setattr(export, "git", fails)
+    checked = finished(run, tmp_path)
+    kept = {"record.json", "raw.cms", "delivery.diff", "SHA256SUMS"}
+    published = {path.name for path in checked.iterdir()}
+    assert published == kept | ({"delivery.bundle"} if leaves else set())
+    unread = [] if command != "cat-file" else [("scan", "TimeoutExpired")]
+    assert run.record["errors"] == ([] if leaves else [*unread, ("bundle", "TimeoutExpired")])
+    assert json.loads((checked / "record.json").read_text())["errors"] == [
+        [*each] for each in run.record["errors"]
+    ]
+    assert run.record["key"]["hits"] == 0
+    assert (tmp_path / "unchecked" / "delivery.bundle").exists() is not leaves
+    assert not (tmp_path / "partial").exists()
+
+
+def test_a_hit_counted_before_the_bundle_was_set_aside_still_withholds_the_files(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    a_bundle(tmp_path / "work")
+    # Only the mirror has the secret. Then it cannot be read, until it is set aside.
+    scans = Mock(side_effect=[1, *[OSError(MARKER)] * settings.TRIES, 0, 0, 0])
+    monkeypatch.setattr(export, "hits", scans)
+    checked = finished(run, tmp_path)
+    assert {path.name for path in checked.iterdir()} == {"record.json", "SHA256SUMS"}
+    assert run.record["key"]["hits"] == 1
+
+
+def test_a_secret_in_an_earlier_sealed_copy_counts_as_a_hit(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    run.leaked = True
+    checked = finished(run, tmp_path)
+    assert {path.name for path in checked.iterdir()} == {"record.json", "SHA256SUMS"}
+    assert json.loads((checked / "record.json").read_text())["key"]["hits"] == 1
 
 
 @pytest.mark.parametrize("place", ["steps", "sessions", "refusals", "worker log"])
@@ -835,7 +930,8 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
     monkeypatch.setattr(Path, "write_bytes", write_bytes)
     expired = subprocess.TimeoutExpired("openssl", 90)
     if case == "no scan after a hit":
-        monkeypatch.setattr(export, "hits", Mock(side_effect=[1, expired, expired]))
+        answers = itertools.chain([1], itertools.repeat(expired))
+        monkeypatch.setattr(export, "hits", Mock(side_effect=answers))
     elif case.startswith("no "):
         failing = Mock(side_effect=expired)
         monkeypatch.setattr(export, case.split()[1], failing)

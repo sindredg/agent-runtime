@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import os
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -104,6 +105,25 @@ def partial(files: Mapping[str, bytes], certificate: Path, folder: Path) -> None
         seal(raw, certificate, sealed)
         folder.mkdir(exist_ok=True)
         sealed.replace(folder / sealed.name)
+
+
+def withhold(folder: Path) -> None:
+    """Remove a sealed copy, if there is one."""
+    if folder.exists():
+        shutil.rmtree(folder)
+
+
+def set_aside(work: Path) -> bool:
+    """Move the bundle and its mirror out of `work`: what no scan could read does not leave.
+
+    Says whether there was one.
+    """
+    aside = work.parent / "unchecked"
+    found = [work / name for name in ("delivery.bundle", "mirror.git") if (work / name).exists()]
+    for path in found:
+        aside.mkdir(mode=0o700, exist_ok=True)
+        path.rename(aside / path.name)
+    return bool(found)
 
 
 def _mirrored(work: Path) -> None:

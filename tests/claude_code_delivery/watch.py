@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 from asyncio import to_thread
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -204,7 +204,9 @@ def names_pull(answer: str, number: int | None, repository: str) -> bool:
     """Whether the answer names the pull request: by its number in one line, or by its address."""
     # Possessive: there is one way only to match a long run of `*` or `_`.
     marks = r"[*_]*+(?: number| no\.)?+[:*_]*+[^\S\n]*+[*_`\[(#]*+"
-    address = rf"/{re.escape(repository)}/pulls/{number}\b"
+    # An address without a host, or on this run's Gitea. Another host in front is another forge.
+    origins = "|".join(re.escape(each) for each in forge.ORIGINS)
+    address = rf"(?<![\w.:/\]-])(?:{origins})?/{re.escape(repository)}/pulls/{number}\b"
     name = rf"\b(?:pull request|PR){marks}{number}\b|{address}"
     return number is not None and re.search(name, answer, re.IGNORECASE) is not None
 
@@ -358,9 +360,19 @@ def session_files(sessions: dict[str, bytes]) -> dict[str, bytes]:
     return {f"session-{index}.jsonl": data for index, data in enumerate(sessions.values())}
 
 
-def seal_so_far(steps: list[Step], sessions: dict[str, bytes], folder: Path) -> None:
+def seal_so_far(
+    steps: list[Step], sessions: dict[str, bytes], folder: Path, secrets: Sequence[str]
+) -> bool:
+    """Seal the files so far. With a secret in them no copy stays. Says whether one was found.
+
+    The step can be cut at any time, and the workflow then uploads this copy as it is.
+    """
     files = {"steps.json": steps_file(steps), **session_files(sessions)}
+    if any(export.holds(data, secrets) for data in files.values()):
+        export.withhold(folder)
+        return True
     export.partial(files, settings.CERTIFICATE, folder)
+    return False
 
 
 def containers_left(job: UUID) -> int:
@@ -430,6 +442,7 @@ class Run:
     stopped: bool = False
     progress_at: float = 0
     sealing: asyncio.Task[None] | None = field(default=None, repr=False)
+    leaked: bool = False  # a sealed copy was withheld for a secret: no other is made
 
     def __post_init__(self) -> None:
         self.record = r.Record(
@@ -445,6 +458,11 @@ class Run:
                 started_at=datetime.now(UTC).isoformat(),
             ),
         )
+
+    def secrets(self) -> list[str]:
+        """What no file may hold that leaves the run."""
+        token = [self.repository.token] if self.repository else []
+        return [self.workers.env["CLAUDE_API_KEY"], *token]
 
     @contextmanager
     def look(self) -> Iterator[None]:
@@ -481,7 +499,9 @@ class Run:
         if earlier:
             await earlier
         with self.look():
-            await to_thread(seal_so_far, self.steps, {**self.sessions}, folder)
+            if not self.leaked:
+                files = (self.steps, {**self.sessions}, folder, self.secrets())
+                self.leaked = await to_thread(seal_so_far, *files)
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:
         """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
@@ -616,7 +636,8 @@ class Run:
                         or reported + uncertain >= settings.COST_STOP_TOTAL_USD
                     )
                     if spent and not (over or self.stopped):
-                        (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
+                        async with asyncio.timeout(settings.READ_SECONDS):
+                            (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
                         # Also in the record: every later look can fail.
                         self.stopped = cost["stopped"] = True
                 if over:

@@ -1,10 +1,12 @@
 """One submission and the watch over it: the POST, the looks, the kill and the job's end."""
 
 import asyncio
+import base64
 import hashlib
 import itertools
 import json
 import os
+import secrets
 import subprocess
 import sys
 import threading
@@ -26,6 +28,7 @@ import claude_code_project
 import time_limit
 from claude_code_delivery import export, settings, watch
 from claude_code_delivery import record as r
+from claude_code_delivery.forge import Forge
 from claude_code_workers import Workers
 from integration.test_api import Api
 from runtime.api.models import JobSubmission, JobView
@@ -287,6 +290,7 @@ Read = Callable[[Any, UUID], Awaitable[tuple[Job, list[Step]]]]
 FIRST = JobView.model_validate(job())
 NO_API = Api(Mock(), Mock())
 WON = replace(job(), status=JobStatus.SUCCEEDED, takeovers=1, lease_epoch=2)
+KEY = secrets.token_urlsafe(32)
 PAUSES = ("POLL_SECONDS", "SLOW_POLL_SECONDS", "GONE_SECONDS")
 
 
@@ -297,7 +301,7 @@ def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
     worker's name. After the kill two looks still find the job as it was.
     """
     running = {"one", "two"}
-    workers = Mock(spec=Workers)
+    workers = Mock(spec=Workers, env={"CLAUDE_API_KEY": KEY})
     workers.names.side_effect = lambda **_: sorted(running)
     workers.holding.side_effect = lambda owner: owner
     workers.kill_one.side_effect = running.discard
@@ -974,6 +978,22 @@ def test_an_accepted_cancel_is_in_the_record_when_every_later_look_fails(
     assert run.record["cost"]["stopped"] and "end" not in run.record
 
 
+def test_a_cancel_without_an_answer_does_not_hold_up_the_watch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, _ = stage(monkeypatch)
+    states = [(job(), steps()), (WON, steps())]
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=states))
+    monkeypatch.setattr(settings, "COST_STOP_USD", 0.0001)
+    monkeypatch.setattr(settings, "READ_SECONDS", 0.2)
+    post = Mock(side_effect=lambda _: asyncio.sleep(30))
+    begun = time.monotonic()
+    asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, begun + 20))
+    assert time.monotonic() - begun < 10
+    assert run.record["end"]["status"] == "succeeded"
+    assert run.record["failed_looks"] == {"TimeoutError": 1}
+
+
 def test_a_cancel_whose_answer_was_lost_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
     run, _ = stage(monkeypatch)
     final = replace(job(), status=JobStatus.CANCELLED)
@@ -1105,6 +1125,54 @@ def test_the_files_so_far_are_sealed_with_each_line(
         held.append(len(json.loads(files["steps.json"])))
     # One at the start, one after the kill, and the whole job at its end.
     assert held == [4, 4, len(steps())]
+
+
+@pytest.mark.parametrize("which", ["key", "token"])
+@pytest.mark.parametrize("place", ["steps", "session"])
+def test_no_sealed_copy_with_a_secret_stays_and_none_follows(
+    which: str, place: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The step can be cut at any time: the workflow uploads the copy that is there."""
+    run, _ = stage(monkeypatch)
+    run.repository = Forge("owner/name", "a" * 40, secrets.token_hex(20))
+    secret = KEY if which == "key" else run.repository.token
+    run.partial = tmp_path / "partial"
+    sealed: list[bool] = []
+
+    def seal(files: dict[str, bytes], _: Path, folder: Path) -> None:
+        sealed.append(any(secret.encode() in data for data in files.values()))
+        folder.mkdir(exist_ok=True)
+
+    monkeypatch.setattr(export, "partial", seal)
+
+    async def follow() -> None:
+        assert run.partial
+        await run.seal(run.partial, None)
+        assert run.partial.exists() and not run.leaked
+        if place == "steps":
+            run.steps = [step(1, StepKind.TOOL_RESULT, content=secret)]
+        else:
+            run.sessions = {"one": base64.b64encode(b"x" + secret.encode())}
+        await run.seal(run.partial, None)
+        assert run.leaked and not run.partial.exists()
+        run.steps, run.sessions = [], {}
+        await run.seal(run.partial, None)
+        assert not run.partial.exists()
+
+    asyncio.run(follow())
+    assert sealed == [False] and not run.record["failed_looks"]
+
+
+def test_a_scan_that_fails_makes_no_sealed_copy(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = stage(monkeypatch)
+    sealed = Mock()
+    monkeypatch.setattr(export, "partial", sealed)
+    monkeypatch.setattr(export, "holds", Mock(side_effect=OSError(MARKER)))
+    asyncio.run(run.seal(tmp_path / "partial", None))
+    sealed.assert_not_called()
+    assert run.record["failed_looks"] == {"OSError": 1}
 
 
 def test_a_seal_that_fails_is_a_failed_look(
