@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="491" viewBox="0 0 960 491" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · How runtime_app gets its login</title><desc id="desc">The migrate service connects to Postgres as runtime. First it runs alembic upgrade head, which creates runtime_app without a login if it is missing and grants its rights. Then it runs ALTER ROLE runtime_app LOGIN PASSWORD with the value of APP_DATABASE_PASSWORD. Both run on every start.</desc>
+<title id="title">agent-runtime · How runtime_app gets its login</title><desc id="desc">The migrate service connects to Postgres as runtime. First it runs alembic upgrade head, which the first time creates runtime_app without a login, if there is no such role, and grants its rights. Then, on every start, it runs ALTER ROLE runtime_app LOGIN PASSWORD with the value of APP_DATABASE_PASSWORD.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="491" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="491" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -33,7 +33,7 @@
 <circle cx="700" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(700 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="190" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<rect x="520.8" y="264" width="358.4" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<rect x="525.4" y="264" width="349.1" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
 <path transform="translate(700 354) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="190" cy="354" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <rect x="543.9" y="368" width="312.2" height="34" fill="#31272a" stroke="#ff9354" stroke-width="1.2" rx="0" />
@@ -61,8 +61,8 @@
 </g>
 <rect x="346.7" y="225" width="196.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="445" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >alembic upgrade head</text>
-<text x="700" y="285" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >runtime_app exists, without a login,</text>
-<text x="700" y="305" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >and has its rights</text>
+<text x="700" y="285" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >The first time: creates runtime_app</text>
+<text x="700" y="305" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >without a login, grants its rights</text>
 <rect x="268.2" y="329" width="353.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="445" y="344" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >ALTER ROLE runtime_app LOGIN PASSWORD</text>
 <text x="700" y="389" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >Password: APP_DATABASE_PASSWORD</text>

@@ -64,8 +64,8 @@
 <path d="M-5.5 .5L-1.5 4.8L6 -4.5" fill="none" stroke="#80e6bc" stroke-width="2.3" />
 </g>
 <text x="512" y="124" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >A request to the API</text>
-<text x="426" y="203" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is its Host name in</text>
-<text x="426" y="225" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >API_ALLOWED_HOSTS?</text>
+<text x="426" y="203" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Exactly one Host, with a name</text>
+<text x="426" y="225" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >in API_ALLOWED_HOSTS?</text>
 <rect x="542.8" y="184" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="558" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
 <rect x="458" y="239.5" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />

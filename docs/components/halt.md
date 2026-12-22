@@ -7,7 +7,7 @@ middle of a model call or a tool command
 
 ## One halt path
 
-![A cancel ends a job that no live lease holds at once. Otherwise it gives the worker a halt signal, as the deadline does. The worker stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
+![A cancel ends an open job that no live lease holds at once. Otherwise it gives the worker a halt signal, as the deadline does. The worker stops what is in flight. The job ends cancelled, or failed with an error step.](../diagrams/halt-path.svg)
 
 [Full-size diagram](../diagrams/halt-path.svg)
 

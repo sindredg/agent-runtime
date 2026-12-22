@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="590" viewBox="0 0 960 590" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · The networks of the lab</title><desc id="desc">The lab has two Docker networks. agent-runtime_default holds Postgres, the API and the four fakes. agent-runtime_lab holds Gitea. Only the two workers join both. Gitea is published on 127.0.0.1:3000 of the host. On Docker Desktop, Gitea could still connect to the API and Postgres by address, though it is not on their network.</desc>
+<title id="title">agent-runtime · The networks of the lab</title><desc id="desc">The two Docker networks of the demo. agent-runtime_default holds Postgres, the API and the four fakes. agent-runtime_lab holds Gitea. Only the two workers join both. They also join agent-runtime_models, where claude_code containers reach them. The workers' deny list names all three. Gitea is published on 127.0.0.1:3000 of the host. On Docker Desktop, Gitea could still connect to the API and Postgres by address, though it is not on their network.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="590" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="590" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -154,6 +154,7 @@
 <text x="184" y="367" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >receiver, forge</text>
 <text x="499" y="268" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Two workers</text>
 <text x="499" y="291" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >On both networks</text>
+<text x="499" y="311" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >and on models</text>
 <text x="772" y="268" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Gitea</text>
 <text x="772" y="291" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Issues and a repository</text>
 <text x="706" y="474" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >The host</text>
@@ -163,5 +164,5 @@
 <text x="499" y="396" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Docker Desktop did</text>
 <text x="499" y="416" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >not block it</text>
 <text x="38" y="558" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >LAB DEMO</text>
-<text x="920" y="558" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Seen on Docker Desktop 4.55.0. The deny list names both networks.</text>
+<text x="920" y="558" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Docker Desktop 4.55.0. The deny list names both, and the models network.</text>
 </svg>

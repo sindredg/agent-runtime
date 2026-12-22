@@ -10,7 +10,7 @@ The [API](../../src/runtime/api/app.py) queues jobs and streams saved events.
 
 Keep the API on `127.0.0.1`. It checks `Host` but has no authentication.
 
-![A request whose Host name is not in API_ALLOWED_HOSTS gets 400. A write with an Origin that is not the API's own gets 403. Every other request goes on to its route.](../diagrams/request-checks.svg)
+![A request without exactly one Host whose name is in API_ALLOWED_HOSTS gets 400. A write with an Origin that is not the API's own gets 403. Every other request goes on to its route.](../diagrams/request-checks.svg)
 
 [Full-size diagram](../diagrams/request-checks.svg)
 
@@ -116,7 +116,7 @@ suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and 
 
 ## The event stream
 
-![Every half second the API reads the status and the newer steps. It sends a step event for each, a status event when the job stops for approval, a keep-alive after 15 seconds without a step, and an end event when the job is final.](../diagrams/event-stream.svg)
+![The API reads the status and the newer steps, half a second apart once it has caught up. It sends each step, a status event when the job stops for approval, a keep-alive after 15 seconds without a step, and an end event when the job is final and every step is sent.](../diagrams/event-stream.svg)
 
 [Full-size diagram](../diagrams/event-stream.svg)
 

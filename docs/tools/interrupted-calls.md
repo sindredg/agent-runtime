@@ -7,7 +7,7 @@ again only when that is known to be safe
 
 ## The decision
 
-![A denied call gets an error result. A call that was approved, is idempotent or did not happen runs again. A call the check finds done keeps that result. A person is asked in every other case, and when a rerun needs approval.](../diagrams/interrupted-call.svg)
+![A denied call gets an error result. An approved call runs again. So does one that is idempotent or did not happen, if it needs no approval. A call the check finds done keeps that result. In every other case a person is asked.](../diagrams/interrupted-call.svg)
 
 [Full-size diagram](../diagrams/interrupted-call.svg)
 
@@ -54,7 +54,7 @@ The container of a sandboxed call can outlive its worker
 the seconds after the intent by which the container has ended. See
 [Sandbox](sandbox.md#time-bounds) for the sum, 60 s with the defaults.
 
-![Worker 2 removes the job's containers of earlier epochs. It asks Postgres how long it is until the intent plus ends_within and waits that long, until no time is left. Then it decides.](../diagrams/wait-before-decision.svg)
+![Worker 2 tries to remove the job's containers of earlier epochs on its host. Then it asks Postgres how long it is until the intent plus ends_within and waits that long, until no time is left. Then it decides.](../diagrams/wait-before-decision.svg)
 
 [Full-size diagram](../diagrams/wait-before-decision.svg)
 

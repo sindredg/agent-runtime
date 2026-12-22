@@ -1,49 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="587" viewBox="0 0 960 587" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · Wait until the old container has ended</title><desc id="desc">Worker 2 has taken over a job with an interrupted sandboxed call. It first asks Docker to remove the job's containers of earlier lease epochs. Then it asks Postgres how long it is until the intent's time plus ends_within, waits that long on its own clock and asks again, until no time is left by the database clock. Only then does it decide what to do with the call.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="607" viewBox="0 0 960 607" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · Wait out the bound of the old call</title><desc id="desc">Worker 2 has taken over a job with an interrupted sandboxed call. It first tries to remove the job's containers of earlier lease epochs on its own Docker host. Whether or not that worked, it asks Postgres how long it is until the intent's time plus ends_within, waits that long on its own clock and asks again, until no time is left by the database clock. Only then does it decide what to do with the call. It does not check that the container has ended: the bound stands for that.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
-<rect x="0" y="0" width="960" height="587" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<rect x="0" y="0" width="960" height="587" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
-<rect x="14" y="14" width="932" height="559" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="607" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="607" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="579" fill="none" stroke="#416178" stroke-width="1" rx="0" />
 <path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M9 573L19 573" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M14 568L14 578" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 593L19 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 588L14 598" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M475 573L485 573" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M480 568L480 578" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 593L485 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 588L480 598" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M941 573L951 573" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M946 568L946 578" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 593L951 593" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 588L946 598" fill="none" stroke="#94c7e2" stroke-width="1" />
 <g transform="translate(36 30) scale(0.9)">
 <path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 <path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 <path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 </g>
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
-<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–35   /   WAIT UNTIL THE OLD CONTAINER HAS ENDED</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–35   /   WAIT OUT THE BOUND OF THE OLD CALL</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
-<rect x="304" y="276" width="622" height="166" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
-<path d="M106 204L106 508" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M480 204L480 508" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M854 204L854 508" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
-<path d="M35 523L925 523" fill="none" stroke="#416178" stroke-width="1" />
-<path d="M480 250L106 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
-<path d="M480 336L854 336" fill="none" stroke="#ff9354" stroke-width="2.2" />
-<path d="M854 384L480 384" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<rect x="304" y="296" width="622" height="166" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M106 204L106 528" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M480 204L480 528" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M854 204L854 528" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M35 543L925 543" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M480 270L106 270" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M480 356L854 356" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M854 404L480 404" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
 <circle cx="106" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <circle cx="480" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <circle cx="854" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<path transform="translate(106 250) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="480" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<path transform="translate(854 336) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="480" cy="336" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
-<path transform="translate(480 384) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
-<circle cx="854" cy="384" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
-<rect x="319.3" y="402" width="321.4" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
-<rect x="319.3" y="464" width="321.4" height="34" fill="#122f45" stroke="#80e6bc" stroke-width="1.2" rx="0" />
-<path d="M304 276H709.7V292L699.7 302H304Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
+<path transform="translate(106 270) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="480" cy="270" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(854 356) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="480" cy="356" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(480 404) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="854" cy="404" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<rect x="319.3" y="422" width="321.4" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<rect x="319.3" y="484" width="321.4" height="34" fill="#122f45" stroke="#80e6bc" stroke-width="1.2" rx="0" />
+<path d="M304 296H709.7V312L699.7 322H304Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
 <g transform="translate(106 120) scale(0.75)">
 <g transform="translate(0 8) scale(1)">
 <path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
@@ -93,18 +93,20 @@
 <circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
 <ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
 </g>
-<rect x="143.9" y="225" width="298.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="293" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Remove older epochs' containers</text>
-<rect x="494.8" y="311" width="344.4" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
-<text x="667" y="326" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >How long until intent + ends_within?</text>
-<rect x="605.6" y="359" width="122.8" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
-<text x="667" y="374" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Seconds left</text>
-<text x="480" y="423" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits that long on its own clock</text>
-<text x="315" y="294" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >until no time is left, by the database clock</text>
-<text x="480" y="485" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >Decides what to do with the call</text>
+<rect x="157.8" y="225" width="270.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="293" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Try to remove the containers</text>
+<rect x="157.8" y="245" width="270.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="293" y="260" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >of older epochs on this host</text>
+<rect x="494.8" y="331" width="344.4" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="667" y="346" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >How long until intent + ends_within?</text>
+<rect x="605.6" y="379" width="122.8" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="667" y="394" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Seconds left</text>
+<text x="480" y="443" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >Waits that long on its own clock</text>
+<text x="315" y="314" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >until no time is left, by the database clock</text>
+<text x="480" y="505" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >Decides what to do with the call</text>
 <text x="106" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Docker</text>
 <text x="480" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker 2</text>
 <text x="854" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
-<text x="38" y="555" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >TAKEOVER</text>
-<text x="920" y="555" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >A container on another host cannot be removed from here, so the worker waits.</text>
+<text x="38" y="575" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >TAKEOVER</text>
+<text x="920" y="575" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The bound covers what was not removed, such as a container on another host.</text>
 </svg>

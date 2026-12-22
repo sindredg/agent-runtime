@@ -6,7 +6,7 @@ The code is `src/runtime/sandbox/runner.py`.
 
 ## One container per call
 
-![The worker asks Docker to start one container per call. In it, timeout is process 1 and starts the command, which has the job's directory and no network.](../diagrams/sandbox-container.svg)
+![The worker asks Docker to start one container per call. In it, timeout is process 1 and starts the command, which has the job's directory and, without a scope, no network.](../diagrams/sandbox-container.svg)
 
 [Full-size diagram](../diagrams/sandbox-container.svg)
 
@@ -34,7 +34,7 @@ The job's workspace is on the disk that holds Postgres too. The worker
 measures it and stops a command that makes it too big
 ([ADR 0014](../adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 
-![The worker measures the workspace before the call and every second while the command runs. The first measurement over the limit gets the container killed. The files stay.](../diagrams/workspace-limit.svg)
+![The worker measures the workspace before the call and every second while the command runs. The first measurement that is over the limit, or fails, gets the container killed. The files stay.](../diagrams/workspace-limit.svg)
 
 [Full-size diagram](../diagrams/workspace-limit.svg)
 
@@ -56,7 +56,7 @@ measures it and stops a command that makes it too big
 
 ## Time bounds
 
-![With the defaults a container has ended after at most 60 seconds, the call has returned after 70, and the worker has handed the job back after 75.](../diagrams/sandbox-time-bounds.svg)
+![The bounds with the defaults: the container has ended after 60 seconds, the call has returned after 70, and a stopped worker has 75. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
 
 [Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 
