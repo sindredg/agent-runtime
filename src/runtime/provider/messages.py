@@ -26,7 +26,7 @@ _RETRYABLE_ERROR_TYPES = frozenset(
 _BUSY_STATUSES = frozenset({429, 529})
 # A 429 for a spend cap. It has the rate limit's type and no `retry-after`,
 # and waiting does not lift it.
-_SPEND_CAP = "enforced_spend_limit_reached"
+SPEND_CAP = "enforced_spend_limit_reached"
 # The longest `retry-after` taken as it is: one day. A job's deadline is at
 # most a week, and a larger value is more likely an error than a plan.
 MAX_RETRY_AFTER = 24 * 3600.0
@@ -51,7 +51,7 @@ def _error_type(error: anthropic.APIStatusError) -> str | None:
 
 def _spend_cap(error: anthropic.APIStatusError) -> bool:
     details = _error_detail(error).get("details")
-    return isinstance(details, dict) and details.get("error_code") == _SPEND_CAP
+    return isinstance(details, dict) and details.get("error_code") == SPEND_CAP
 
 
 def retry_after(value: str | None) -> float | None:

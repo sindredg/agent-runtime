@@ -65,7 +65,7 @@ from runtime.worker.held_job import (
     run_held,
 )
 from runtime.worker.lease import Lease
-from runtime.worker.model_proxy import ClaimState, ModelProxy
+from runtime.worker.model_proxy import ClaimState, ModelProxy, Refused
 from skill_hash import skill_hash
 
 JOB = uuid.UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
@@ -432,7 +432,7 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     assert body["Image"] == "claude-code:test"
     assert body["User"] == "10001:10001"
     assert body["WorkingDir"] == "/workspace"
-    *fixed, key, idle, haiku, small = body["Env"]
+    *fixed, key, idle, watchdog, retries, fallback, haiku, small = body["Env"]
     assert fixed == [
         "HOME=/workspace/.home",
         "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1",
@@ -443,6 +443,9 @@ def test_the_container_is_this_kinds_and_gets_the_prompt_on_stdin(
     # The claim's own token, 32 random bytes.
     assert re.fullmatch(r"ANTHROPIC_API_KEY=[A-Za-z0-9_-]{43}", key)
     assert idle == "CLAUDE_STREAM_IDLE_TIMEOUT_MS=1800000"
+    assert watchdog == "CLAUDE_CODE_RETRY_WATCHDOG=1"
+    assert retries == "CLAUDE_CODE_MAX_RETRIES=10"
+    assert fallback == "CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK=1"
     assert (haiku, small) == (
         "ANTHROPIC_DEFAULT_HAIKU_MODEL=opus-ish",
         "ANTHROPIC_SMALL_FAST_MODEL=opus-ish",
@@ -1395,6 +1398,73 @@ def test_a_model_call_that_ends_the_claim_removes_the_container_and_says_why(
     assert events[-3:] == [f"remove {NAME}", f"remove {GUARD}", "step container_ended"]
     assert run.writer.payload(StepKind.CONTAINER_ENDED)["ended"] == "proxy"
     assert run.proxy.claims == {}
+
+
+def test_a_watch_of_the_run_that_fails_ends_the_claim_in_that_step(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """The container's removal takes a while. No call of its starts in it."""
+    run = a_run(tmp_path, events, runs=True)
+    next_turn: list[Refused | None] = []
+    fails = asyncio.Event()
+
+    async def wait_lost() -> None:
+        await fails.wait()
+        asyncio.get_running_loop().call_soon(lambda: next_turn.append(claim_of(run).ended()))
+        raise RuntimeError("no timer")
+
+    async def fail(run: Run) -> None:
+        await when_running(run)
+        fails.set()
+
+    run.lease.wait_lost = wait_lost  # type: ignore[method-assign]
+    with pytest.raises(RuntimeError, match="no timer"):
+        run.go(during=fail)
+
+    assert [ended and ended.status for ended in next_turn] == [503]
+    assert events[-2:] == [f"remove {NAME}", f"remove {GUARD}"]
+
+
+def test_no_call_of_the_claim_starts_once_the_coding_agent_has_ended(
+    tmp_path: Path, events: list[str]
+) -> None:
+    """Asked at the first step after its exit: the container's removal comes later."""
+    run = a_run(tmp_path, events)
+    inspect, seen = run.docker.inspect, []
+
+    async def inspected(name: str) -> dict[str, Any]:
+        seen.append(claim_of(run).ended())
+        return await inspect(name)
+
+    run.docker.inspect = inspected  # type: ignore[method-assign]
+    assert run.go() == Outcome(JobStatus.SUCCEEDED)
+    assert [ended and ended.status for ended in seen] == [503]
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_no_call_of_the_claim_starts_once_its_container_is_removed(
+    fails: bool, tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker removes it for the workspace's size: no other end comes first. Asked as each
+    removal starts: its guard's comes after the container's, and can take a while. A container
+    whose removal fails can go on calling."""
+    monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, []))
+    config = limits(measure_within=0.2, watch_interval=0.05)
+    run = a_run(tmp_path, events, runs=True, config=config)
+    remove, seen = run.docker.remove, []
+
+    async def removed(name: str) -> None:
+        ended = claim_of(run).ended()
+        seen.append((name, ended and ended.status))
+        if fails and name == NAME:
+            raise SandboxError("no answer")
+        await remove(name)
+
+    run.docker.remove = removed  # type: ignore[method-assign]
+    with pytest.raises(JobFailed, match="cannot be measured"):
+        run.go()
+
+    assert seen == [(NAME, None), (GUARD, 503)]
 
 
 def test_a_model_call_that_fails_the_job_hands_its_tokens_to_the_failure(
