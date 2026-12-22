@@ -572,7 +572,9 @@ jobs:
           echo "::$token::"
       # The uploads further down take the paid run's folder only.
       - name: Files of a free delivery run that failed or was cut
-        if: always() && (steps.free_delivery.outcome == 'failure' || steps.free_delivery.outcome == 'cancelled')
+        if: >-
+          always() && (steps.free_delivery.outcome == 'failure'
+          || steps.free_delivery.outcome == 'cancelled')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: claude-code-delivery-fake

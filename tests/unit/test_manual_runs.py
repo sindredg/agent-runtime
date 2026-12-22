@@ -604,7 +604,7 @@ def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
     assert "id: free_delivery\n" in step_text(job, FREE_DELIVERY)
     upload = step_text(job, "Files of a free delivery run that failed or was cut")
     ended = [f"steps.free_delivery.outcome == '{end}'" for end in ("failure", "cancelled")]
-    assert f"if: always() && ({' || '.join(ended)})\n" in upload
+    assert f"if: >- always() && ({' || '.join(ended)}) uses:" in " ".join(upload.split())
     assert "uses: actions/upload-artifact@" in upload
     assert "name: claude-code-delivery-fake\n" in upload
     folders = upload.split("path: |\n")[1].split("          include-hidden-files")[0]
