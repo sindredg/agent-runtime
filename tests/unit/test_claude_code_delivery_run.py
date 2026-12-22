@@ -561,6 +561,23 @@ def test_gitea_is_read_before_the_key_holders_and_the_worker_logs(
     assert run.logs == [{"message": MARKER}]
 
 
+@pytest.mark.parametrize("failures", [0, 2, 3])
+def test_the_worker_logs_are_read_up_to_three_times(
+    failures: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.steps = steps()
+    monkeypatch.setattr(forge, "read", Mock(return_value=(good()["forge"], None)))
+    failed = [subprocess.TimeoutExpired("docker", 60)] * failures
+    log = Mock(side_effect=[*failed, [{"message": MARKER}]])
+    monkeypatch.setattr(run.workers, "log", log)
+    run.finish(tmp_path)
+    assert log.call_count == min(failures + 1, settings.TRIES)
+    lost = failures == settings.TRIES
+    assert run.record["errors"] == ([("worker logs", "TimeoutExpired")] if lost else [])
+    assert run.logs == ([] if lost else [{"message": MARKER}])
+
+
 def test_a_job_that_ended_without_an_answer_names_no_pull_request(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

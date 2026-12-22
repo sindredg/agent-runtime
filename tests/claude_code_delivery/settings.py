@@ -58,8 +58,9 @@ READ_SECONDS = 60
 PROGRESS_SECONDS = 60
 # The job's containers are gone this long after its end.
 GONE_SECONDS = 5
-# A question or a read of Docker or Gitea that fails is tried again: this often in
-# all, with a pause between, and all tries together end after the last number.
+# The free questions, and the reads of the key holders, the containers left, Gitea and
+# the workers' logs, are tried again when they fail: this often in all, with a pause
+# between, and all tries together end after the last number.
 TRIES = 3
 TRY_PAUSE_SECONDS = 5
 TRY_WITHIN_SECONDS = 120

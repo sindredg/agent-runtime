@@ -793,7 +793,7 @@ class Run:
         with attempt(record, "holders"):
             record["key"]["holders_after"] = tried(probe.holders, self.workers)
         with attempt(record, "worker logs"):
-            self.logs = self.workers.log()
+            self.logs = tried(self.workers.log)
 
 
 def sample() -> bytes:
