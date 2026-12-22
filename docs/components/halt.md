@@ -41,7 +41,7 @@ from the loss ([results](../results/database-cut.md)).
 
 | What | Who ends the job | How fast |
 |---|---|---|
-| A cancel | The cancel route, in one transaction | At once |
+| A cancel | The cancel route. One `UPDATE` checks the lease and cancels, and its step goes into the same transaction. | At once |
 | The deadline | `fail_overdue`, on every worker | At the next pass that reaches the job: up to 50 jobs a pass, and a second's wait between two |
 | Either, found by a claim | The claim ends the job instead of handing it out | When a claim picks the job |
 

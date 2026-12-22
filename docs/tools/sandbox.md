@@ -26,7 +26,8 @@ the command's arguments, never an image, a mount or a flag.
 | Log driver | None |
 
 `run_shell` and `list_dir` are offered only when `SANDBOX_IMAGE` is set, as
-it is in the stack. `read_file` and `create_issue` run in the worker process.
+it is in the stack. In a job with a scope, `run_shell` needs `GUARD_IMAGE` too.
+`read_file` and `create_issue` run in the worker process.
 
 ## Workspace size
 
@@ -57,7 +58,7 @@ measures it and stops a command that makes it too big
 
 ## Time bounds
 
-![The bounds with the defaults, counted from just before the intent: the command's container has ended by 60 seconds and the call has returned by 70. Docker kills a worker that still runs 75 seconds after the stop signal. A paused worker, a slower worker clock and Docker acting late are not covered.](../diagrams/sandbox-time-bounds.svg)
+![The bounds with the defaults, counted from just before the intent: the command's container has ended by 60 seconds and the call has returned by 70. In the stack, Docker kills a worker that still runs 75 seconds after the stop signal. Not covered: a paused worker, a slower worker clock, Docker acting late.](../diagrams/sandbox-time-bounds.svg)
 
 [Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 
@@ -76,6 +77,8 @@ measures it and stops a command that makes it too big
   `timeout` with its own stderr on `/dev/null`.
 - The worker refuses to start unless `call_within` plus the stop margin fits
   in `STOP_GRACE_SECONDS`, and unless it can connect to the Docker socket.
+- The stack sets the worker's `stop_grace_period` to that number. A worker
+  started another way needs it set there too. It does not check that.
 - A call that Docker holds up past its bound fails: as a command that did not
   run if the start was never asked for, otherwise as one that may have run.
 - If only what follows the command was held up, the command's result is kept.
