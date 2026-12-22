@@ -32,7 +32,7 @@ from runtime.store.held import LeaseLost, Wait
 from runtime.store.jobs import DEADLINE_ERROR, Job
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.status import FINAL_STATUSES, JobStatus
-from runtime.store.steps import Step, StepKind, read_steps
+from runtime.store.steps import Step, StepConflict, StepKind, read_steps
 from runtime.worker.halt import Halt, Halted, HaltReason, watch_cancel
 from runtime.worker.lease import Lease, keep_renewing
 from runtime.worker.replay import Replay
@@ -131,6 +131,8 @@ class StepWriter:
         # Set once the conversation is known. Each step written is folded
         # into it, so the log is replayed once and not after every step.
         self.state: Replay | None = None
+        # The answer to the last write was lost: its step may be stored.
+        self._unsure = False
         # Held from reading `last_seq` until it is moved on.
         self._lock = asyncio.Lock()
 
@@ -143,7 +145,11 @@ class StepWriter:
         admit: Callable[[], None] | None = None,
     ) -> Step:
         """Write one step. `admit` is asked at its turn, after the appends before it:
-        when it raises, nothing is written."""
+        when it raises, nothing is written.
+
+        Raises StoreUnreachable also when a write before this one was stored and only
+        its answer was lost: its step then holds the `seq`.
+        """
         async with self._lock:
             if admit is not None:
                 admit()
@@ -163,10 +169,18 @@ class StepWriter:
                     ),
                     write=True,
                 )
+            except StoreUnreachable:
+                self._unsure = True
+                raise
+            except StepConflict as taken:
+                if self._unsure:
+                    raise StoreUnreachable(f"the answer to step {seq} was lost") from taken
+                raise
             except JobFailed as refused:
                 # The refusal undid the count with the step. The job's
                 # failure counts the tokens instead.
                 raise JobFailed(str(refused), tokens=tokens) from refused
+            self._unsure = False
             self.last_seq = seq
             self.tokens_added += tokens
             if self.state is not None:

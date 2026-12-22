@@ -3007,6 +3007,52 @@ def test_a_lease_lost_as_a_call_is_handed_over_sends_and_writes_nothing() -> Non
     assert isinstance(claim.state.failure(), LeaseLost)
 
 
+@pytest.mark.parametrize("how", ["deadline", "stop"])
+def test_a_failed_record_of_a_call_that_was_not_sent_ends_the_claim_uncharged(how: str) -> None:
+    """The record outlasts the watch for the claim's end. Its failure is the claim's, no cut."""
+
+    async def scenario() -> Claim:
+        points = Failpoints("after_model_request", crash=lambda: end(claim, how))
+        claim = a_claim(Upstream(), failpoints=points)
+        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        claim.writer.fail[StepKind.MODEL_RESPONSE] = [StoreUnreachable("no answer")]
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
+        await asyncio.sleep(0.02)
+        commit.set()
+        await asking
+        await settle(claim)
+        return claim
+
+    claim = in_loop(scenario)
+    assert claim.upstream.sent == []
+    # Not written once more as a cut call, which would count the reservation.
+    assert claim.writer.begun == [StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE]
+    assert isinstance(claim.state.failure(), StoreUnreachable)
+
+
+def test_a_request_written_after_the_closes_time_is_recorded_as_not_sent() -> None:
+    """The close gives the call up while its `model_request` is still being written."""
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream())
+        commit = claim.writer.hold[StepKind.MODEL_REQUEST] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: StepKind.MODEL_REQUEST in claim.writer.begun)
+        closing = asyncio.ensure_future(claim.state.close(within=0.05))
+        await asyncio.sleep(0.15)
+        commit.set()
+        await closing
+        await asking
+        return claim
+
+    claim = in_loop(scenario)
+    assert claim.upstream.sent == []
+    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+    assert (recorded.get("error_type"), recorded["tokens"]) == ("not_sent", 0)
+    assert claim.writer.tokens_added == 0
+
+
 @pytest.mark.parametrize("by_the_cap", [False, True])
 def test_a_claim_that_a_call_failed_takes_no_new_call(by_the_cap: bool) -> None:
     """The run ends such a claim, which takes until its container is gone."""

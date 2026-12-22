@@ -12,8 +12,8 @@ from uuid import UUID
 import pytest
 
 from runtime.store import held
-from runtime.store.steps import Step, StepKind
-from runtime.worker.held_job import StepWriter
+from runtime.store.steps import Step, StepConflict, StepKind
+from runtime.worker.held_job import StepWriter, StoreUnreachable
 from runtime.worker.lease import Lease
 
 JOB = UUID("01a1d655-88bd-7468-afc4-5ca3a1947906")
@@ -59,3 +59,52 @@ def test_admission_is_asked_at_the_turn_and_a_refused_step_is_not_written(
     assert seen == ["write model_response", "asked", "asked too", "write tool_result"]
     assert isinstance(refused, NotAdmitted)
     assert (first.seq, last.seq, writer.last_seq, writer.tokens_added) == (5, 6, 6, 3)
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_taken_seq_after_a_lost_answer_is_the_claims_own_step(
+    monkeypatch: pytest.MonkeyPatch, stored: bool
+) -> None:
+    """A job is dropped for it, not failed as by a crash: the next claim reads the log.
+
+    Once a later step went in, the write before it was not stored, and a taken `seq`
+    is a conflict again.
+    """
+    log = {4}
+    lost = [True]
+
+    async def append_step(engine: Any, **step: Any) -> Step:
+        if step["seq"] in log:
+            raise StepConflict(JOB, step["seq"])
+        if lost:
+            lost.clear()
+            if stored:
+                log.add(step["seq"])
+            raise ConnectionResetError
+        log.add(step["seq"])
+        return Step(JOB, step["seq"], step["kind"], step["payload"], 1, datetime.now(UTC))
+
+    async def scenario() -> list[Any]:
+        monkeypatch.setattr(held, "append_step", append_step)
+        lease = Lease(JOB, 1, timedelta(seconds=30), claimed_at=time.monotonic())
+        writer = StepWriter(None, lease, last_seq=4)  # type: ignore[arg-type]
+        first = await asyncio.gather(
+            writer.append(StepKind.MODEL_RESPONSE, {}), return_exceptions=True
+        )
+        second = await asyncio.gather(
+            writer.append(StepKind.CONTAINER_ENDED, {}), return_exceptions=True
+        )
+        # Written by nobody this writer knows of.
+        log.add(writer.last_seq + 1)
+        third = await asyncio.gather(
+            writer.append(StepKind.CONTAINER_ENDED, {}), return_exceptions=True
+        )
+        return [*first, *second, *third]
+
+    first, second, third = asyncio.run(scenario())
+    assert isinstance(first, StoreUnreachable)
+    if stored:
+        assert isinstance(second, StoreUnreachable)
+    else:
+        assert second.seq == 5
+        assert isinstance(third, StepConflict)

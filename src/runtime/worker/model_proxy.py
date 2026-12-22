@@ -815,6 +815,8 @@ class Call:
     check: asyncio.Future[Any] | None = None
     request_write: asyncio.Future[Step] | None = None
     response_write: asyncio.Future[Step] | None = None
+    # Set in the step that sends it: from then on it may have reached the provider.
+    at_provider: bool = False
     # Its `model_response` is committed.
     recorded: bool = False
     # Set once upstream answered 200 with an event stream: the client gets the status.
@@ -1849,7 +1851,14 @@ class ModelProxy:
                     # The watch's own error, if it failed.
                     ending.result()
                 raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
-            exchange.result()
+            try:
+                exchange.result()
+            except Refused:
+                if not call.at_provider:
+                    # Written here and not in the exchange, which the claim's end cuts:
+                    # an error of this write ends the claim.
+                    await self._record_error(state, call, step.seq, None, "not_sent")
+                raise
         finally:
             # An error raised here holds this frame, which would hold the exchange's
             # own error, and with it the body.
@@ -1858,8 +1867,8 @@ class ModelProxy:
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.
 
-        A write already under way is waited for first. A write that cannot be
-        made leaves the reservation as unrecorded.
+        One that was not sent counts none. A write already under way is waited
+        for first. A write that cannot be made leaves the reservation as unrecorded.
         """
         for writing in (call.request_write, call.response_write):
             if writing is not None and not writing.done():
@@ -1874,10 +1883,14 @@ class ModelProxy:
         lease = state.running.lease
         if lease.lost or lease.remaining() <= 0:
             return
+        seq = request.result().seq
         tokens = call.reservation
-        payload = {"request": request.result().seq, "status": None, "cut": True, "tokens": tokens}
+        payload = {"request": seq, "status": None, "cut": True, "tokens": tokens}
         try:
-            await self._write(state, call, StepKind.MODEL_RESPONSE, payload, tokens)
+            if call.at_provider:
+                await self._write(state, call, StepKind.MODEL_RESPONSE, payload, tokens)
+            else:
+                await self._record_error(state, call, seq, None, "not_sent")
         except Exception as error:
             # Counted as unrecorded in this claim, and as unanswered in the next.
             log.warning(
@@ -1928,13 +1941,10 @@ class ModelProxy:
             headers=self._upstream_headers(state, headers),
             content=data,
         )
-        # Past the lease nothing is written.
+        # Past the lease nothing is written. Any other end is recorded by `_calling`.
         state.running.lease.check()
-        try:
-            state.check()
-        except Refused:
-            await self._record_error(state, call, request_seq, None, "not_sent")
-            raise
+        state.check()
+        call.at_provider = True
         try:
             response = await self.client.send(request, stream=True)
         except httpx2.HTTPError as error:

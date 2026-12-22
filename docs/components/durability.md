@@ -116,8 +116,8 @@ both or neither. A job with an `error` step is therefore never `running`.
 - A step or a status change refused for good, such as by a constraint, a limit or an owner's
   trigger, fails the job once. A response whose step was refused is counted.
 - A renewal that meets a database error is logged and tried again at the next beat.
-- Any other error, an error on a read, and a refused failure drop the job for the next
-  worker. A server error of SQLSTATE class 01 or 02 fails the job ([issue 569](https://github.com/sindredg/agent-runtime/issues/569)).
+- Any other error, an error on a read, and a refused failure drop the job for the next worker. So does a `seq` that is taken
+  after a lost answer: that step is the claim's own. A server error of SQLSTATE class 01 or 02 fails the job ([issue 569](https://github.com/sindredg/agent-runtime/issues/569)).
 - The claim and `fail_overdue` end each job in a savepoint, at most 50 a
   transaction. A job whose step is refused for good stays as it was, logged
   and passed over for a lease length ([ADR 0055](../adr/0055-read-a-refused-write-by-its-sqlstate.md)).
