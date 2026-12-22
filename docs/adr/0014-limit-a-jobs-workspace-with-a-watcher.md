@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-17. Not built.
 
-![The worker measures the workspace before a sandboxed call and again at every poll interval. Over the limit before the call, the command does not start. Over the limit during the call, the container is killed. Both give an error result.](../diagrams/workspace-watcher.svg)
+![The worker measures the workspace before a sandboxed call and, while the command runs, at every poll interval. Over the limit before the call, the command does not start. Over the limit during the call, the container is killed. Both give an error result.](../diagrams/workspace-watcher.svg)
 
 [Full-size diagram](../diagrams/workspace-watcher.svg)
 

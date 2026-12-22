@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="446" viewBox="0 0 960 446" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · What can a scoped tool call reach?</title><desc id="desc">Each call has one network namespace. The guard container has NET_ADMIN and sets the firewall in it. The tool container joins the namespace with no capabilities. The guard's rules decide what the tool container reaches. The deny list is checked first: what is on it is dropped and counted, also when it is one of the job's targets. The job's other targets are reached. Everything else is dropped and counted.</desc>
+<title id="title">agent-runtime · What can a scoped container reach?</title><desc id="desc">In a job with a scope, each sandboxed call has one network namespace. The guard container has NET_ADMIN and sets the firewall in it. The tool container joins the namespace with no capabilities. The guard's rules decide what the tool container reaches. The deny list comes first, and no scope can open it: it is dropped and counted. Then the job's targets are reached. Everything else is dropped and counted.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="446" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="446" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -22,7 +22,7 @@
 <path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 </g>
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
-<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–61   /   WHAT CAN A SCOPED TOOL CALL REACH?</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–61   /   WHAT CAN A SCOPED CONTAINER REACH?</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
 <rect x="34" y="88" width="420" height="270" fill="rgba(25,63,89,.30)" stroke="#416178" stroke-width="1.2" rx="0" />
 <path d="M35 382L925 382" fill="none" stroke="#416178" stroke-width="1" />

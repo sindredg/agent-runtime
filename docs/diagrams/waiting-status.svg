@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · A job waits out a busy provider</title><desc id="desc">When the provider answers with a rate limit (429) or is overloaded, the job goes from running to waiting. A 429 for a spend cap fails the job instead. Its not_before is the database clock plus a delay. A claim after not_before takes it back to running. While it waits, a cancel ends it as cancelled and its deadline ends it as failed.</desc>
+<title id="title">agent-runtime · A job waits out a busy provider</title><desc id="desc">When the provider answers with a rate limit (429) or is overloaded, the job goes from running to waiting. Its not_before is the database clock plus a delay. A claim after not_before takes it back to running. While it waits, a cancel ends it as cancelled and its deadline ends it as failed.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="420" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="420" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -45,8 +45,10 @@
 <text x="558" y="203.9" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >waiting</text>
 <text x="558" y="226.9" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >not_before =</text>
 <text x="558" y="246.9" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >database clock + delay</text>
-<rect x="250.8" y="168" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="326" y="183" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >429 or overload</text>
+<rect x="269.2" y="168" width="113.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="326" y="183" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >or overload</text>
+<rect x="246.1" y="146" width="159.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="326" y="161" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >rate limit (429)</text>
 <rect x="209.2" y="220" width="233.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="326" y="235" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >a claim after not_before</text>
 <text x="848" y="145.03" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >cancelled</text>

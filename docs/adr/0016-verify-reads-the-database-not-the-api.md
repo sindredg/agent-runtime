@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-18. Built.
 
-![The other commands of the CLI reach Postgres through the API over HTTP. runtime verify connects to Postgres itself, in a read-only transaction as runtime_app.](../diagrams/verify-path.svg)
+![The other commands of the CLI reach Postgres through the API over HTTP. runtime verify connects to Postgres itself, in a read-only transaction, by default as runtime_app.](../diagrams/verify-path.svg)
 
 [Full-size diagram](../diagrams/verify-path.svg)
 

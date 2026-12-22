@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-18.
 
-![The check lists the issues of the token’s user, page by page. An issue that ends with the marker means done. A complete scan without it means not done. Anything unclear means unknown, and a person is asked.](../diagrams/marker-lookup.svg)
+![The check lists the issues of the token’s user, page by page. An issue whose body ends with the call's marker means done. Not done takes a complete scan, a steady count and as many issues seen as counted. Anything else means unknown, and a person is asked.](../diagrams/marker-lookup.svg)
 
 [Full-size diagram](../diagrams/marker-lookup.svg)
 

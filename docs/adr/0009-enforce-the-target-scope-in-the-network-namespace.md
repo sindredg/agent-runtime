@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-14
 
-![A guard container sets the firewall in a network namespace, and the tool container joins it with no capabilities. The deny list is checked first: it is dropped and counted, also when it is a target of the job. The job's other targets are reached. Everything else is dropped and counted.](../diagrams/guarded-namespace.svg)
+![In a job with a scope, a guard container sets the firewall in a call's network namespace, and the tool container joins it with no capabilities. The deny list is dropped and counted first, and no scope can open it. Then the job's targets are reached. Everything else is dropped and counted.](../diagrams/guarded-namespace.svg)
 
 [Full-size diagram](../diagrams/guarded-namespace.svg)
 

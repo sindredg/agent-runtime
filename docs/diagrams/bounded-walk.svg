@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="476" viewBox="0 0 960 476" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · When is a workspace over its limit?</title><desc id="desc">For a sandboxed call the worker walks the workspace. If the workspace is over its size or over 100,000 entries, deeper than 256 levels or unreadable, or the walk takes longer than 3 seconds, the command does not start, or is stopped if it runs already. Within these bounds the command runs, and the worker walks the workspace again every interval.</desc>
+<title id="title">agent-runtime · When is a workspace over its limit?</title><desc id="desc">For a sandboxed call the worker walks the workspace. If the workspace is over its size or over 100,000 entries, deeper than 256 levels or unreadable, or the walk takes longer than 3 seconds, the command does not start, or is stopped if it runs already. Within these bounds the command runs, and the worker walks the workspace again every interval. The size, the 100,000 entries and the interval can be set.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="476" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="476" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -90,6 +90,6 @@
 <text x="652" y="333.65999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Run the command</text>
 <rect x="342.6" y="332" width="242.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="464" y="347" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >walk again every interval</text>
-<text x="38" y="444" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SANDBOXED CALL</text>
-<text x="920" y="444" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The first walk comes before the command starts.</text>
+<text x="38" y="444" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SETTINGS</text>
+<text x="920" y="444" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The size, the 100,000 entries and the interval can be set.</text>
 </svg>
