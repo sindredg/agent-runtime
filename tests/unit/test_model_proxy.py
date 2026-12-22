@@ -22,7 +22,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -380,10 +380,12 @@ async def ask(
     query: bytes = b"beta=true",
     gone: asyncio.Event | None = None,
     sent: list[dict[str, Any]] | None = None,
+    more: bool = False,
 ) -> Answered:
     """One request through the app, as uvicorn passes it. `gone` set: the client closes.
 
-    `sent`, if given, gets each message the app sends as it is sent.
+    `sent`, if given, gets each message the app sends as it is sent. `more`: the
+    body announces another piece, which never arrives.
     """
     sent = [] if sent is None else sent
     answered = Answered(0, {}, b"")
@@ -399,7 +401,7 @@ async def ask(
         if first:
             first = False
             answered.read = True
-            return {"type": "http.request", "body": body, "more_body": False}
+            return {"type": "http.request", "body": body, "more_body": more}
         await disconnected.wait()
         answered.disconnected = True
         return {"type": "http.disconnect"}
@@ -2702,6 +2704,38 @@ def test_a_halted_claims_call_is_refused_and_not_sent(reason: HaltReason, text: 
     assert not any(word in text for word in RETRY_WORDS)
     assert claim.upstream.sent == []
     assert claim.writer.steps == []
+
+
+@pytest.mark.parametrize(
+    ("how", "status"),
+    [("lost", 401), ("expired", 401), ("deadline", 400), ("cancelled", 400), ("stopped", 503)],
+)
+def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int) -> None:
+    """Refused at the claim's end, not at READ_SECONDS, with the slot free and no task left."""
+
+    async def scenario() -> tuple[Claim, Answered, int, int]:
+        claim = a_claim(Upstream())
+        if how == "expired":
+            # A lease of 50 ms that no renewal moves.
+            now = asyncio.get_running_loop().time
+            short = Lease(JOB, 3, timedelta(seconds=0.05), claimed_at=now(), clock=now)
+            claim.state.running = replace(claim.running, lease=short)
+        before = len(asyncio.all_tasks())
+        # The first piece arrives, the rest never does.
+        asking = asyncio.ensure_future(ask(claim, b"{", more=True))
+        await until(lambda: claim.state.in_flight == 1)
+        if how == "lost":
+            claim.running.lease.mark_lost()
+        elif how == "stopped":
+            claim.running.stop.set()
+        elif how != "expired":
+            claim.running.halt.set(HaltReason(how))
+        answered = await asyncio.wait_for(asking, model_proxy.READ_SECONDS / 3)
+        return claim, answered, claim.state.in_flight, len(asyncio.all_tasks()) - before
+
+    claim, answered, in_flight, tasks = in_loop(scenario)
+    assert (answered.status, in_flight, tasks) == (status, 0, 0)
+    assert (claim.upstream.sent, claim.writer.steps) == ([], [])
 
 
 def test_a_lost_lease_gets_401() -> None:

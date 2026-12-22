@@ -39,7 +39,7 @@ from runtime.tools.create_issue import create_issue_tool
 from runtime.tools.registration import ToolsRefused, entry_points, load_tools, worker_tools
 from runtime.tools.sandboxed import SandboxTool
 from runtime.tools.trackers import FakeTracker
-from runtime.worker import runtime_tools
+from runtime.worker import model_proxy, runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
 from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable
 from runtime.worker.lease import Lease
@@ -1662,6 +1662,28 @@ def test_a_claim_that_ends_while_the_body_is_read_starts_no_call(clock: Clock) -
     claim, answered, tasks = in_loop(scenario)
     assert answered.status == 503
     assert (fake.checks, claim.writer.steps, tasks) == ([], [], 0)
+
+
+@pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 400)])
+def test_a_claim_that_ends_cuts_the_wait_for_a_body(how: str, status: int, clock: Clock) -> None:
+    """Refused at the claim's end, not at READ_SECONDS, with the slot free."""
+    fake = Fake()
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool())
+        # The body never arrives.
+        asking = asyncio.ensure_future(ask(claim, INPUT, held=asyncio.Event()))
+        await until(lambda: claim.state.tools is not None and claim.state.tools.in_flight == 1)
+        if how == "lost":
+            claim.running.lease.mark_lost()
+        else:
+            claim.running.halt.set(HaltReason.DEADLINE)
+        return claim, await asyncio.wait_for(asking, model_proxy.READ_SECONDS / 3)
+
+    claim, answered = in_loop(scenario)
+    assert claim.state.tools is not None
+    assert (answered.status, claim.state.tools.in_flight) == (status, 0)
+    assert (fake.runs, claim.writer.steps) == ([], [])
 
 
 # A claim that a call has failed, or its budget has ended, starts nothing

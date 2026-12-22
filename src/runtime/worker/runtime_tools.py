@@ -60,7 +60,7 @@ from runtime.worker.model_proxy import (
     _no_constant,
     _no_duplicates,
     _printable,
-    _read_body,
+    _read_body_while_held,
     _refusal,
     _send_reply,
     _until_gone,
@@ -376,7 +376,7 @@ class RuntimeTools:
         task: asyncio.Task[None] | None = None
         try:
             try:
-                raw = await _read_body(receive, headers, MAX_INPUT)
+                raw = await _read_body_while_held(state, receive, headers, MAX_INPUT)
                 # Off the event loop, as a model call's body: within this call's slot.
                 value = await _parsed(state, off_loop, raw)
             except Refused as refused:

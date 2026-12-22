@@ -1271,6 +1271,29 @@ async def _read_body(receive: Receive, headers: dict[str, str], limit: int = MAX
         ) from None
 
 
+async def _read_body_while_held(
+    state: ClaimState, receive: Receive, headers: dict[str, str], limit: int = MAX_BODY
+) -> bytes:
+    """`_read_body`, cut once the claim is halted, stopped or its lease is lost.
+
+    The slot of the call is then free at once, not when the body's time is up.
+    A body that is there by then is returned: the checks after it refuse the call.
+    """
+    reading = asyncio.ensure_future(_read_body(receive, headers, limit))
+    ending = asyncio.ensure_future(state.until_ended())
+    try:
+        await asyncio.wait({reading, ending}, return_when=asyncio.FIRST_COMPLETED)
+        if not reading.done():
+            raise state.ended() or Refused(
+                503, "api_error", "the worker is ending the claim", counted=False
+            )
+        return reading.result()
+    finally:
+        for part in (reading, ending):
+            part.cancel()
+        await asyncio.gather(reading, ending, return_exceptions=True)
+
+
 async def _until_gone(receive: Receive) -> None:
     while (await receive())["type"] != "http.disconnect":
         pass
@@ -1416,7 +1439,7 @@ class ModelProxy:
         call = state.open()
         try:
             try:
-                raw = await _read_body(receive, headers)
+                raw = await _read_body_while_held(state, receive, headers)
             except Refused as refused:
                 if refused.counted:
                     state.refused()

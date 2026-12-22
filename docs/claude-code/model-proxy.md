@@ -20,7 +20,7 @@ until the claim's calls end.
 ## One call, in order
 
 1. Only `POST /v1/messages` and the [runtime tools](runtime-tools.md) (else 404). The token from `x-api-key` or `Authorization: Bearer`, before the body.
-2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s.
+2. At most 2 calls in flight per claim. The body is read up to 32 MiB, within 30 s, while the claim lasts.
 3. In one of the worker's 4 check processes, new for each check: parse, check, bound, and
    build the bytes sent upstream. The slot is held until the check ends, client gone or not.
    The 4 hold up to 3.5 GiB of data at once, filled by a claim's 2 model and 2 tool calls.
@@ -59,7 +59,7 @@ recorded with `withheld: true` and logged once. No event of it is sent: the conn
 A whole answer without usage is released. See [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md).
 
 Ten minutes without a byte cut the call: before a status a CLI that still waits gets 502, else what arrived decides.
-An answer over 64 MiB, or one whose step cannot be written, ends [otherwise](#the-steps).
+An answer over 64 MiB, a step that cannot be written and a call cut at [the claim's end](#the-claims-end) end [otherwise](#the-steps).
 
 ## The server
 
