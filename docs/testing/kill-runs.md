@@ -1,11 +1,11 @@
 # Kill runs
 
-The chaos tests compare the last conversation of a killed job with that of a job nobody
-interrupted. A real model does not give the same answer twice, so that comparison cannot run
-on the Claude API. The kill runs judge a job by what is left when it ends, so the same runs
-work on the fake provider and on a real model.
+Several chaos tests compare a job's last conversation with that of a job nobody interrupted.
+A real model does not give the same answer twice, so that comparison cannot run on the
+Claude API. The kill runs judge a job by what is left when it ends, so the same runs work on
+the fake provider and on a real model.
 
-![If no worker is running, or one is not on the provider asked for, the run stops before the first test. Otherwise it runs, by default, 3 jobs nobody interrupts, 20 whose worker, if one has the job then, is killed at a random time, and 5 each whose worker stops at after_tool_intent and at after_tool_ran.](../diagrams/kill-runs-jobs.svg)
+![If no worker is running, or a running one is on another provider, the run stops before the first test. Otherwise, by default and up to the first test that fails: 3 jobs nobody interrupts, 20 whose worker, if any, is killed at a random time, and 5 each whose worker stops at after_tool_intent and at after_tool_ran.](../diagrams/kill-runs-jobs.svg)
 
 [Full-size diagram](../diagrams/kill-runs-jobs.svg)
 
@@ -21,10 +21,10 @@ That is the fake provider and costs nothing. On the Claude API:
 make kills-claude KILLS_MODEL=claude-haiku-5-5
 ```
 
-- The API run submits 33 jobs of at most 50,000 tokens each, and stops
-  after the first test that fails. It needs `CLAUDE_API_KEY` in `.env`
-  ([The Claude API](../guides/claude-api.md)).
-- Both replace the normal stack. Run `make up` afterwards.
+- The API run submits 33 jobs by default, each with a budget of 50,000 tokens.
+  It needs `CLAUDE_API_KEY` in `.env` or the shell ([The Claude API](../guides/claude-api.md)).
+- Both stop after the first test that fails, and both replace the normal
+  stack. Run `make up` afterwards.
 - The `KILLS_*` variables are in [Settings](../guides/settings.md#the-kill-runs).
 
 Recorded runs start from the Manual runs workflow on GitHub Actions
@@ -122,7 +122,7 @@ first, and is not a result.
 
 ## What keeps a run from paying by mistake
 
-- The session ends before the first test unless every worker's
+- The session ends before the first test unless a worker is running and every running worker's
   `ANTHROPIC_BASE_URL` belongs to `KILLS_PROVIDER`. It and `LEASE_SECONDS`
   are the only variables read from a worker; the key never is.
 - On the Claude API the model has to be named. There is no default.

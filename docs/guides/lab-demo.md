@@ -96,7 +96,7 @@ The cases then close their pull requests and delete their branches.
 - The lab workers' deny list names both networks and `agent-runtime_models`,
   so no scope of a sandboxed command can reach Gitea's network.
 
-![Two workers join both networks of the demo. Postgres, the API and four fakes are on one, Gitea on the other. On Docker Desktop 4.55.0, Gitea could still reach the first network by address.](../diagrams/lab-networks.svg)
+![Two workers join three networks: agent-runtime_default (Postgres, the API and four fakes), agent-runtime_lab (Gitea) and agent-runtime_models. On Docker Desktop 4.55.0, Gitea could still reach the default network by address.](../diagrams/lab-networks.svg)
 
 [Full-size diagram](../diagrams/lab-networks.svg)
 

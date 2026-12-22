@@ -3,9 +3,9 @@
 These exist for the failure suites and the runtime tools' failover test, and do nothing unless switched on.
 The suites are on [Testing](README.md).
 
-## How a kill run works
+## How the random-kill chaos test works
 
-![The test submits a job, kills the worker that holds it, if one does, and waits until the job has ended. If the kill came before the end, a worker takes the job over when the lease runs out. The test then compares the last conversation in the fake provider's log with that of a job nobody interrupted.](../diagrams/kill-run-steps.svg)
+![The random-kill chaos test submits a job and kills the worker that holds it, if any, at a random time. If that was before the end, a worker takes the job over when the lease runs out. At the end, the last conversation has to be that of a job with no kill, with at most one issue per operation plus approved reruns.](../diagrams/kill-run-steps.svg)
 
 [Full-size diagram](../diagrams/kill-run-steps.svg)
 

@@ -116,7 +116,7 @@ suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and 
 
 ## The event stream
 
-![The API reads the job's status and newer steps, and sends each step. After a full page it reads on at once. Otherwise, if the job is final, an end event closes the stream. If not, the API tells once of a stop for approval, sends a keep-alive if no step came and a 15-second timer ran out, and waits half a second.](../diagrams/event-stream.svg)
+![The API reads the job's status and newer steps, and sends each step. After a full page it reads on at once. Otherwise an end event closes the stream if the job is final. If not, it tells once of a stop for approval, sends a keep-alive comment if no step came and a 15-second timer ran out, and waits half a second.](../diagrams/event-stream.svg)
 
 [Full-size diagram](../diagrams/event-stream.svg)
 

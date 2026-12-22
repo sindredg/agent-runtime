@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="546" viewBox="0 0 960 546" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · The checks around one round</title><desc id="desc">One round of a job. If the next model call does not fit the budget, the job fails. If it fits, the model is called. A tool call that needs approval waits for a person. An approved call runs, a denied one does not, and if nobody answers the job fails at its deadline. A call that needs no approval does not wait for a person. The result goes into the next round, which starts at the budget again. A command's output over 64 KiB is cut first.</desc>
+<title id="title">agent-runtime · The checks around one round</title><desc id="desc">One round of an agent job that no takeover interrupts. If the next model call does not fit the budget, the job fails. If it fits, the model is called. A tool call that needs approval waits for a person. An approved call runs, a denied one does not, and if the deadline comes first the job fails. A call that needs no approval runs without a question. The result goes into the next round, which starts at the budget again. A command's output over 64 KiB is cut first.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="546" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="546" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -117,5 +117,5 @@
 <rect x="506" y="403" width="224.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="512" y="418" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >denied: it does not run</text>
 <text x="38" y="514" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >CONTROLS</text>
-<text x="920" y="514" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >With any of these checks switched off, a test fails.</text>
+<text x="920" y="514" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >An agent job, no takeover. With any of these checks off, a test fails.</text>
 </svg>
