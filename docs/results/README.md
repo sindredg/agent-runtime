@@ -44,7 +44,7 @@ Most rows of the README's table are from one run of the suites below at
 | Random kills and failpoints with two calls in one answer, added after this run | 2 s; 6 s for the failpoints | `ci-triage-two-calls`: `read_file` and `create_issue` in one answer, 0.5 s late |
 | Pause, stop | The default 30 s, renewed every 10 s | `ci-triage-stall`: two answers 10 s late |
 
-How a kill run works, and the stack's switches: [Failure switches](../testing/failure-switches.md).
+How the random-kill chaos test works, and the stack's switches: [Failure switches](../testing/failure-switches.md).
 
 ## The suites
 

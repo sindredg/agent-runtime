@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-21. Follows [ADR 0005](0005-rerun-an-interrupted-tool-call-only-when-it-is-safe.md) and [ADR 0008](0008-run-each-tool-call-in-its-own-container.md).
 
-![Worker 1 writes a tool_intent with ends_within 12, sends a request with a 10-second deadline and loses its lease. Worker 2 waits until 12 seconds after the intent and asks the tracker. By then the request arrived or was given up, unless worker 1 paused right before the call or its machine was suspended during it.](../diagrams/request-deadline.svg)
+![Worker 1 writes a tool_intent, ends_within 12, sends a request with a 10 s deadline and loses its lease. Worker 2 waits until 12 s after the intent and asks the tracker. By then the request arrived or was given up, unless worker 1 paused between its lease check and the call or its machine was suspended during it.](../diagrams/request-deadline.svg)
 
 [Full-size diagram](../diagrams/request-deadline.svg)
 
