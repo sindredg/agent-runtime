@@ -34,6 +34,7 @@ import re
 import resource
 import secrets
 import socket
+import traceback
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -975,6 +976,26 @@ class ClaimState:
     def failure(self) -> BaseException | None:
         return self.failed.result() if self.failed.done() else None
 
+    async def append(
+        self,
+        kind: StepKind,
+        payload: dict[str, Any],
+        *,
+        tokens: int = 0,
+        admit: Callable[[], None] | None = None,
+    ) -> Step:
+        """Write a step of a call. A write that fails ends a claim that has not ended,
+        here: the next write has its turn right after, and is asked for the claim then.
+        """
+        try:
+            return await self.running.writer.append(kind, payload, tokens=tokens, admit=admit)
+        except Refused:
+            raise
+        except Exception as error:
+            if self.ended() is None:
+                self.fail(error)
+            raise
+
     def out_of_budget(
         self, reason: str, digest: str | None = None, max_tokens: int | None = None
     ) -> Refused:
@@ -1127,7 +1148,9 @@ class ClaimState:
 
     def _done(self, task: asyncio.Task[None]) -> None:
         self.tasks.discard(task)
-        if not task.cancelled() and (error := task.exception()) is not None:
+        if (error := _error_of(task)) is not None:
+            # The claim keeps it, but not what its frames hold: the call's body.
+            traceback.clear_frames(error.__traceback__)
             self.fail(error)
 
     async def close(self, within: float = END_WAIT_SECONDS) -> None:
@@ -1151,8 +1174,28 @@ class ClaimState:
             raise
 
 
+def _error_of(task: asyncio.Future[Any]) -> BaseException | None:
+    """The error an ended task holds, or None: it succeeded, or it was cancelled.
+
+    An error that is read is not reported by asyncio. A cancelled task lets go of
+    its frames then, and with them of a body.
+    """
+    try:
+        return task.exception()
+    except asyncio.CancelledError:
+        return None
+
+
+def _wrapped[T](work: Future[T]) -> asyncio.Future[T]:
+    """Work of a check process, for the event loop. Its error is read also once the
+    claim's end has given the wait for it up."""
+    wrapped = asyncio.wrap_future(work)
+    wrapped.add_done_callback(_error_of)
+    return wrapped
+
+
 async def _settled(task: asyncio.Future[Any]) -> None:
-    """Cancel `task` if it still runs, and wait for its end.
+    """Cancel `task` if it still runs, wait for its end, and read its error.
 
     A cancel of this wait does not cut it short: it is raised once the task
     has ended.
@@ -1165,9 +1208,8 @@ async def _settled(task: asyncio.Future[Any]) -> None:
             await asyncio.wait({task})
         except asyncio.CancelledError:
             cancelled = True
+    _error_of(task)
     if cancelled:
-        if not task.cancelled():
-            task.exception()
         raise asyncio.CancelledError
 
 
@@ -1507,7 +1549,7 @@ class ModelProxy:
                 for part in (answering, gone):
                     part.cancel()
                 await asyncio.gather(answering, gone, return_exceptions=True)
-            if not answering.cancelled() and (error := answering.exception()) is not None:
+            if (error := _error_of(answering)) is not None:
                 log.error(
                     "model call relay failed",
                     extra={"job_id": state.running.job.id, "error": repr(error)},
@@ -1566,7 +1608,7 @@ class ModelProxy:
         worker_error: list[bool] = []
         # Before the future is wrapped, so before anything here raises its error.
         work.add_done_callback(lambda done: worker_error.append(_raised_here(done)))
-        call.check = asyncio.wrap_future(work)
+        call.check = _wrapped(work)
         try:
             result = await asyncio.shield(call.check)
         except asyncio.CancelledError:
@@ -1631,7 +1673,7 @@ class ModelProxy:
                 pool = self._rebuilt(pool)
                 submitted = pool.submit(work, *args)
             try:
-                return await asyncio.shield(asyncio.wrap_future(submitted))
+                return await asyncio.shield(_wrapped(submitted))
             except asyncio.CancelledError:
                 submitted.cancel()
                 raise
@@ -1748,7 +1790,7 @@ class ModelProxy:
         admit = state.check if kind is StepKind.MODEL_REQUEST else None
 
         async def write() -> Step:
-            step = await state.running.writer.append(kind, payload, tokens=tokens, admit=admit)
+            step = await state.append(kind, payload, tokens=tokens, admit=admit)
             if kind is StepKind.MODEL_RESPONSE:
                 call.recorded = True
                 state.release(call)
@@ -1784,6 +1826,8 @@ class ModelProxy:
             call.refuse(Refused(503, "api_error", "the worker ended the call", counted=False))
             raise
         except Refused as refused:
+            # The task of a refused write keeps it: without its frames, and so no body.
+            refused.__traceback__ = None
             if refused.counted:
                 state.refused()
             call.refuse(refused)
@@ -1838,35 +1882,30 @@ class ModelProxy:
         )
         ending = asyncio.ensure_future(state.until_cut())
         try:
-            try:
-                await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                ending.cancel()
-                try:
-                    await asyncio.gather(ending, return_exceptions=True)
-                finally:
-                    # Also when the call is cancelled once more: its exchange never
-                    # outlives it, to record the same call again.
-                    await _settled(exchange)
-            if exchange.cancelled():
-                # Halted, stopped or lost while upstream: the call is cut.
-                await self._cut(state, call)
-                if not ending.cancelled():
-                    # The watch's own error, if it failed.
-                    ending.result()
-                raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
-            try:
-                exchange.result()
-            except Refused:
-                if not call.at_provider:
-                    # Written here and not in the exchange, which the claim's end cuts:
-                    # an error of this write ends the claim.
-                    await self._record_error(state, call, step.seq, None, "not_sent")
-                raise
+            await asyncio.wait({exchange, ending}, return_when=asyncio.FIRST_COMPLETED)
         finally:
-            # An error raised here holds this frame, which would hold the exchange's
-            # own error, and with it the body.
-            del exchange
+            ending.cancel()
+            try:
+                await asyncio.gather(ending, return_exceptions=True)
+            finally:
+                # Also when the call is cancelled once more: its exchange never
+                # outlives it, to record the same call again.
+                await _settled(exchange)
+        if exchange.cancelled():
+            # Halted, stopped or lost while upstream: the call is cut.
+            await self._cut(state, call)
+            if not ending.cancelled():
+                # The watch's own error, if it failed.
+                ending.result()
+            raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
+        try:
+            exchange.result()
+        except Refused:
+            if not call.at_provider:
+                # Written here and not in the exchange, which the claim's end cuts:
+                # an error of this write ends the claim.
+                await self._record_error(state, call, step.seq, None, "not_sent")
+            raise
 
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.

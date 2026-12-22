@@ -53,6 +53,7 @@ from runtime.worker.model_proxy import (
     Refused,
     Reply,
     Send,
+    _error_of,
     _float,
     _Gone,
     _int,
@@ -285,13 +286,13 @@ class ToolClaim:
         admit = self.admit if kind is StepKind.TOOL_INTENT else None
 
         async def append() -> Step:
-            step = await self.state.running.writer.append(kind, payload, admit=admit)
+            step = await self.state.append(kind, payload, admit=admit)
             self._apply(step)
             return step
 
         writing = asyncio.ensure_future(append())
         # Read, so a failure after a cancel is not reported as never retrieved.
-        writing.add_done_callback(lambda done: done.cancelled() or done.exception())
+        writing.add_done_callback(_error_of)
         return await asyncio.shield(writing)
 
 
@@ -431,6 +432,8 @@ class RuntimeTools:
             _log_refusal(state, 200, capped.kind)
             call.answer(_answer(ToolResult(capped.text, is_error=True)))
         except Refused as refused:
+            # The task of a refused write keeps it: without its frames, and so no input.
+            refused.__traceback__ = None
             call.answer(self._refuse(state, refused))
         except LeaseLost:
             call.answer(_refusal(Refused(401, "authentication_error", "the claim is over")))

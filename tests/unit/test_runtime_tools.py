@@ -8,14 +8,17 @@ container and tracker is in `tests/integration/test_runtime_tools.py`.
 """
 
 import asyncio
+import dataclasses
+import gc
 import hashlib
 import json
 import logging
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Awaitable, Callable, Iterable
-from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -24,10 +27,12 @@ from typing import Any
 
 import httpx2
 import pytest
+from asyncpg import CheckViolationError
 
 from fake_provider.messages import encode_sse, stream_events
 from runtime.config import ProviderConfig
 from runtime.failpoints import Failpoints
+from runtime.store import held
 from runtime.store.held import LeaseLost
 from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
@@ -41,7 +46,7 @@ from runtime.tools.sandboxed import SandboxTool
 from runtime.tools.trackers import FakeTracker
 from runtime.worker import model_proxy, runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StoreUnreachable, race
+from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable, race
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     DEADLINE_TEXT,
@@ -1892,6 +1897,43 @@ def test_an_intent_whose_turn_comes_after_the_claims_end_is_not_written(
     assert (fake.runs, claim.writer.steps, claim.state.tools.index) == ([], [], {})
 
 
+@pytest.mark.parametrize("error", [CheckViolationError("refused"), OSError("no route")])
+def test_an_intent_behind_the_write_that_fails_the_claim_runs_no_tool(
+    error: Exception, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's writer: the next step has its turn as soon as the failed one gives it up."""
+    fake = Fake()
+    begun: list[StepKind] = []
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        answers = asyncio.Event()
+
+        async def append_step(engine: Any, **step: Any) -> Step:
+            begun.append(step["kind"])
+            if step["kind"] is StepKind.TOOL_RESULT and begun.count(StepKind.TOOL_RESULT) == 1:
+                await answers.wait()
+                raise error
+            return Step(JOB, step["seq"], step["kind"], step["payload"], 3, clock.now())
+
+        monkeypatch.setattr(held, "append_step", append_step)
+        claim = a_claim(clock, fake.tool())
+        writer: Any = StepWriter(None, claim.running.lease, last_seq=0)  # type: ignore[arg-type]
+        claim.state.running = dataclasses.replace(claim.running, writer=writer)
+        first = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: StepKind.TOOL_RESULT in begun)
+        second = asyncio.ensure_future(ask(claim, {"line": "another call"}))
+        await until(lambda: bool(writer._lock._waiters))
+        answers.set()
+        answered = [await first, await second]
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert begun == [StepKind.TOOL_INTENT, StepKind.TOOL_RESULT]
+    assert ([each.status for each in answered], len(fake.runs)) == ([503, 503], 1)
+    assert isinstance(claim.state.failure(), JobFailed | StoreUnreachable)
+
+
 @pytest.mark.parametrize(
     ("how", "status", "runs"),
     [
@@ -1924,6 +1966,75 @@ def test_an_intent_on_its_way_at_the_claims_end_is_followed_by_its_tool(
     assert (answered.status, len(fake.runs)) == (status, runs)
     kinds = [StepKind.TOOL_INTENT] + [StepKind.TOOL_RESULT] * runs
     assert [step.kind for step in claim.writer.steps] == kinds
+
+
+def test_the_error_of_an_input_check_the_claims_end_gave_up_is_read(clock: Clock) -> None:
+    """Its process dies after the call is answered: asyncio has no unread error to report."""
+
+    class DiesLater(ThreadPoolExecutor):
+        work: Future[Any] | None = None
+
+        def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+            self.work = Future()
+            self.work.set_running_or_notify_cancel()
+            return self.work
+
+    unread: list[str] = []
+
+    async def scenario() -> None:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _, context: unread.append(context["message"])
+        )
+        claim = a_claim(clock, Fake().tool())
+        pool = claim.proxy.checks = DiesLater(1)
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: pool.work is not None)
+        end(claim, "stop")
+        assert (await asking).status == 503
+        assert pool.work is not None
+        pool.work.set_exception(BrokenProcessPool("a process died"))
+        pool.work = None
+        await asyncio.sleep(0.02)
+        gc.collect()
+
+    in_loop(scenario)
+    assert unread == []
+
+
+def test_a_refused_intents_input_is_freed_without_the_cyclic_collector(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task of the refused write keeps the refusal: it holds no frame of the call."""
+    made = runtime_tools._Call
+    calls: list[weakref.ref[Any]] = []
+
+    def call_made(*args: Any) -> Any:
+        call = made(*args)
+        calls.append(weakref.ref(call))
+        return call
+
+    monkeypatch.setattr(runtime_tools, "_Call", call_made)
+
+    async def scenario() -> tuple[int, Any]:
+        claim = a_claim(clock, Fake().tool())
+        turn = claim.writer.turn[StepKind.TOOL_INTENT] = asyncio.Event()
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(calls))
+        await asyncio.sleep(0.02)
+        end(claim, "stop")
+        turn.set()
+        status = (await asking).status
+        del asking
+        await settle(claim)
+        await asyncio.sleep(0)
+        (kept,) = calls
+        return status, kept()
+
+    gc.disable()
+    try:
+        assert in_loop(scenario) == (503, None)
+    finally:
+        gc.enable()
 
 
 @pytest.mark.parametrize(("how", "status"), [("lost", 401), ("deadline", 503)])

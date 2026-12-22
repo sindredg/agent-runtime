@@ -31,6 +31,7 @@ from typing import Any
 import anthropic
 import httpx2
 import pytest
+from asyncpg import CheckViolationError
 from sqlalchemy.exc import DBAPIError
 
 from fake_provider.messages import encode_sse, stream_events
@@ -2956,6 +2957,42 @@ def test_a_request_whose_turn_comes_after_the_claims_end_is_not_written(
     assert (response["error_type"], response["tokens"]) == ("not_sent", 0)
 
 
+@pytest.mark.parametrize("error", [CheckViolationError("refused"), OSError("no route")])
+def test_a_request_behind_the_write_that_fails_the_claim_is_not_written(
+    error: Exception, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The store's writer: the next step has its turn as soon as the failed one gives it up."""
+    begun: list[StepKind] = []
+
+    async def scenario() -> tuple[Claim, list[Answered]]:
+        answers = asyncio.Event()
+
+        async def append_step(engine: Any, **step: Any) -> Step:
+            begun.append(step["kind"])
+            await answers.wait()
+            if len(begun) == 1:
+                raise error
+            return Step(JOB, step["seq"], step["kind"], step["payload"], 3, NOW)
+
+        monkeypatch.setattr(held, "append_step", append_step)
+        claim = a_claim(
+            Upstream(),
+            make_writer=lambda lease: StepWriter(None, lease, last_seq=0),  # type: ignore[arg-type]
+        )
+        writer: Any = claim.writer
+        asking = [asyncio.ensure_future(ask(claim, raw(a_body()))) for _ in range(2)]
+        await until(lambda: bool(writer._lock._waiters))
+        answers.set()
+        answered = [await each for each in asking]
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert begun == [StepKind.MODEL_REQUEST]
+    assert ([each.status for each in answered], claim.upstream.sent) == ([503, 503], [])
+    assert isinstance(claim.state.failure(), JobFailed | StoreUnreachable)
+
+
 @pytest.mark.parametrize(("how", "status"), [*ENDS[1:], ("budget", 400)])
 def test_a_claim_that_ends_as_a_call_is_handed_over_sends_nothing(how: str, status: int) -> None:
     """The end comes after the call's task went on and before the step that sends."""
@@ -3985,6 +4022,67 @@ async def a_request_written_as(claim: Claim, how: str) -> Answered:
     return answered
 
 
+async def a_request_refused_at_its_turn(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """Refused by the writer: the task of the write keeps the refusal."""
+    append = claim.writer.append
+
+    async def turn(kind: StepKind, payload: dict[str, Any], **named: Any) -> Step:
+        end(claim, "deadline")
+        return await append(kind, payload, **named)
+
+    monkeypatch.setattr(claim.writer, "append", turn)
+    answered = await ask(claim, a_large_body())
+    assert claim.writer.steps == []
+    return answered
+
+
+async def a_lease_lost_as_the_request_is_written(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """The claim keeps the error of the call that fails it."""
+    claim.state.failpoints = Failpoints("after_model_request", crash=lambda: end(claim, "lost"))
+    answered = await ask(claim, a_large_body())
+    assert isinstance(claim.state.failure(), LeaseLost)
+    return answered
+
+
+async def an_answer_that_is_not_written(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """As above, once the provider has the body."""
+    claim.writer.fail[StepKind.MODEL_RESPONSE] = [StoreUnreachable("no answer")]
+    answered = await ask(claim, a_large_body())
+    assert isinstance(claim.state.failure(), StoreUnreachable)
+    # The stand-in keeps what it was sent.
+    claim.upstream.sent.clear()
+    return answered
+
+
+async def a_call_cut_at_the_closes_limit(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
+    """The provider does not answer: the call's task is cancelled, and the one that sent it."""
+    claim.upstream.answers = [streamed(b"", asyncio.Event())]
+    asking = asyncio.ensure_future(ask(claim, a_large_body()))
+    await until(lambda: len(claim.upstream.sent) == 1)
+    claim.upstream.sent.clear()
+    await claim.state.close(within=0.01)
+    return await asking
+
+
+async def a_client_that_leaves_during_the_check(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """Nobody is answered. The check goes on in its process, and holds the slot and the body."""
+    real, gone = claim.proxy._check, asyncio.Event()
+
+    async def check(*args: Any) -> Any:
+        gone.set()
+        return await real(*args)
+
+    monkeypatch.setattr(claim.proxy, "_check", check)
+    answered = await ask(claim, a_large_body(), gone=gone)
+    assert claim.state.in_flight == 1
+    await until(lambda: claim.state.in_flight == 0)
+    return answered
+
+
 @pytest.mark.parametrize(
     ("fails", "status"),
     [
@@ -3995,6 +4093,11 @@ async def a_request_written_as(claim: Claim, how: str) -> Answered:
         (a_call_after_the_budget_refusal, 400),
         (a_request_written_as_the_job_is_halted, 400),
         (a_request_written_as_a_call_fails, 503),
+        (a_request_refused_at_its_turn, 400),
+        (a_lease_lost_as_the_request_is_written, 401),
+        (an_answer_that_is_not_written, 200),
+        (a_call_cut_at_the_closes_limit, 200),
+        (a_client_that_leaves_during_the_check, 0),
     ],
 )
 def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
@@ -4003,9 +4106,8 @@ def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
     status: int,
 ) -> None:
     """Through a real pool, once it is shut: a pool's thread that sends bodies holds the
-    last one it tried until it sends another. Counted: the memory the proxy's module
-    allocated and still holds, its copy of the body among it."""
-    in_the_proxy = [tracemalloc.Filter(True, model_proxy.__file__)]
+    last one it tried until it sends another. Counted: all memory allocated since the
+    start and still held, the body as it was sent, as checked and as passed on."""
 
     async def scenario() -> tuple[Answered, int]:
         claim = a_claim(Upstream(), own_checks=True, budget=100 * MIB)
@@ -4015,8 +4117,7 @@ def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
             await claim.proxy.aclose()
         # The loop holds what woke this task until its step ends, a wait's results among it.
         await asyncio.sleep(0)
-        held = tracemalloc.take_snapshot().filter_traces(in_the_proxy)
-        return answered, sum(stat.size for stat in held.statistics("filename"))
+        return answered, tracemalloc.get_traced_memory()[0]
 
     gc.disable()
     tracemalloc.start()
@@ -4027,6 +4128,78 @@ def test_a_refused_calls_body_is_freed_without_the_cyclic_collector(
         gc.enable()
     assert answered.status == status
     assert kept < MIB, kept
+
+
+def unread_errors(scenario: Callable[[], Awaitable[Any]]) -> list[str]:
+    """What asyncio reports of `scenario`: the errors of its tasks and futures nobody read."""
+    unread: list[str] = []
+
+    async def watched() -> None:
+        asyncio.get_running_loop().set_exception_handler(
+            lambda _, context: unread.append(context["message"])
+        )
+        await scenario()
+        await asyncio.sleep(0)
+        gc.collect()
+
+    in_loop(watched)
+    return unread
+
+
+class DiesLater(ThreadPoolExecutor):
+    """Its one check runs until `die`: the process that checks is killed then."""
+
+    work: Future[Any] | None = None
+
+    def submit(self, fn: Callable[..., Any], /, *args: Any, **kwargs: Any) -> Future[Any]:
+        self.work = Future()
+        self.work.set_running_or_notify_cancel()
+        return self.work
+
+    def die(self) -> None:
+        assert self.work is not None
+        self.work.set_exception(BrokenProcessPool("a process died"))
+        self.work = None
+
+
+@pytest.mark.parametrize("how", ["deadline", "stop", "failed", "closed"])
+def test_the_error_of_a_check_the_claims_end_gave_up_is_read(how: str) -> None:
+    """Its process dies after the call is answered."""
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        pool = claim.proxy.checks = DiesLater(1)
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        await until(lambda: pool.work is not None)
+        end(claim, how)
+        assert (await asking).status in (400, 503)
+        pool.die()
+        await asyncio.sleep(0.02)
+
+    assert unread_errors(scenario) == []
+
+
+@pytest.mark.parametrize("turns", range(12))
+def test_a_refusal_of_the_sending_task_is_read_when_the_call_is_cancelled(turns: int) -> None:
+    """The close's time is up while the task that sends the call refuses it."""
+
+    async def scenario() -> None:
+        claim = a_claim(Upstream())
+        claim.state.failpoints = Failpoints(
+            "after_model_request", crash=lambda: end(claim, "failed")
+        )
+        asking = asyncio.ensure_future(ask(claim, raw(a_body())))
+        while claim.state.failure() is None:  # noqa: ASYNC110 - each step of the loop is counted
+            await asyncio.sleep(0)
+        for _ in range(turns):
+            await asyncio.sleep(0)
+        for call in claim.state.tasks:
+            call.cancel()
+        await asking
+        await settle(claim)
+        assert claim.upstream.sent == []
+
+    assert unread_errors(scenario) == []
 
 
 class NotStarting(ThreadPoolExecutor):
@@ -4229,6 +4402,33 @@ def test_a_halt_cuts_a_call_upstream_and_records_its_reservation() -> None:
     assert recorded["cut"] is True
     assert recorded["tokens"] == bound_of(a_body()) + 100
     assert claim.state.reserved == 0
+
+
+@pytest.mark.parametrize("how", ["deadline", "cancelled", "closed"])
+def test_a_cut_calls_record_that_fails_does_not_change_the_claims_end(
+    how: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The claim has ended already. The call's reservation counts as unrecorded."""
+
+    async def scenario() -> Claim:
+        claim = a_claim(Upstream(streamed(b"", asyncio.Event())))
+        claim.writer.fail[StepKind.MODEL_RESPONSE] = [StoreUnreachable("no answer")]
+        asking = asyncio.ensure_future(ask(claim, raw(a_body(max_tokens=100))))
+        await until(lambda: len(claim.upstream.sent) == 1)
+        if how == "closed":
+            await claim.state.close(within=0.01)
+        else:
+            end(claim, how)
+        await asking
+        await settle(claim)
+        return claim
+
+    claim = in_loop(scenario)
+    assert claim.writer.begun == [StepKind.MODEL_REQUEST, StepKind.MODEL_RESPONSE]
+    assert claim.state.failure() is None
+    assert (claim.state.reserved, claim.state.unrecorded) == (0, bound_of(a_body()) + 100)
+    warnings = [r.getMessage() for r in caplog.records if r.levelno >= logging.WARNING]
+    assert warnings == ["cut model call not recorded"]
 
 
 def test_a_halt_while_a_broken_answer_is_recorded_ends_it_with_an_error_event(
