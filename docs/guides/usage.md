@@ -126,5 +126,8 @@ The stack sets both.
 
 `runtime cancel` cancels a job at once if no worker holds it. Otherwise its
 worker normally stops it within a few seconds, unless the job ends first, and
-asks Docker to kill a running tool command. If the worker loses or releases
-the job before that, the next claim cancels it, unless its deadline passes first.
+asks Docker to kill a running tool command.
+
+If the worker loses or releases the job before that, the next claim can still
+cancel it. Once its deadline has passed, the deadline check can fail it first.
+See [Halt](../components/halt.md#a-job-no-worker-holds).
