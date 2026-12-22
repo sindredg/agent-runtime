@@ -101,6 +101,20 @@ READERS = {
 }
 
 
+@pytest.mark.parametrize(
+    ("left", "held"),
+    [(0.001, True), (30, True), (0, False), (-5, False), (31, False), (None, False)],
+)
+def test_the_killed_worker_held_the_lease_when_it_ended(left: float | None, held: bool) -> None:
+    record = good()
+    del record["kill"]["lease_left"]
+    if left is not None:  # Docker did not say when it ended.
+        record["kill"]["lease_left"] = left
+    text = "The killed worker was not confirmed to hold the lease when it ended."
+    problems = [each for each in verdicts.judge(record).values() if each]
+    assert problems == ([] if held else [[text]])
+
+
 @pytest.mark.parametrize("section", READERS)
 def test_a_missing_section_fails_every_line_that_reads_it(section: str) -> None:
     record: Any = good()

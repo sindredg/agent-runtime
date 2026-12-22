@@ -78,6 +78,7 @@ PUSHED = re.compile(r"pushed \d+ files to\b")
 # The CLI's words for a command that ran past its limit. It reports no error then.
 MOVED = "was moved to the background"
 TOOLS = ("Skill", "Write", "Edit", "Bash", "Read", "Glob", "Grep", "TodoWrite")
+LONG_AGO = datetime.min.replace(tzinfo=UTC)
 STOPS = ("end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal")
 
 
@@ -341,6 +342,13 @@ def containers_left(job: UUID) -> int:
     )
 
 
+def ended_at(worker: str) -> datetime:
+    """When Docker saw it end. One that still runs ended in the year 1."""
+    return datetime.fromisoformat(
+        docker_cli("inspect", "--format", "{{.State.FinishedAt}}", worker).strip()
+    )
+
+
 def same_limits(job: Job, first: JobView) -> bool:
     return job.token_budget == first.token_budget and job.deadline == first.deadline
 
@@ -377,6 +385,8 @@ class Run:
     holder: str = ""
     reader: str = ""
     epoch: int = 0
+    # The lease's end by the last read before the kill. Later heartbeats only extend it.
+    lease_until: datetime = LONG_AGO
     posted: JobView | None = field(default=None, repr=False)
     killed: bool = False
     stopped: bool = False
@@ -438,7 +448,9 @@ class Run:
     async def confirm(self) -> None:
         """The kill counts once its worker no longer runs, whatever the kill itself answered."""
         if self.holder not in await to_thread(self.workers.names):
-            self.record["kill"]["count"] = 1
+            kill, ended = self.record["kill"], await to_thread(ended_at, self.holder)
+            kill["lease_left"] = (self.lease_until - ended).total_seconds()
+            kill["count"] = 1
             self.killed = True
             self.progress_at = 0
 
@@ -481,7 +493,11 @@ class Run:
         if self.killed or self.holder == self.reader or not can_kill(job, self.steps, report, data):
             return
         current, steps = await self.read(api, job.id)
-        if current.lease_owner != job.lease_owner or not can_kill(current, steps, report, data):
+        if (
+            not current.lease_expires_at
+            or current.lease_owner != job.lease_owner
+            or not can_kill(current, steps, report, data)
+        ):
             return
         request = steps[-1].seq
         answered = max(
@@ -495,6 +511,7 @@ class Run:
             ),
             default=0,
         )
+        self.lease_until = current.lease_expires_at
         # Written first: a kill whose answer is lost may still have worked.
         self.record["kill"] = r.Kill(
             count=0,

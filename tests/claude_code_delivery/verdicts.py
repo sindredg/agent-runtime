@@ -66,6 +66,8 @@ def takeover(record: Record) -> list[str]:
         and any(c["seq"] == kill["request_seq"] and c["epoch"] == epoch for c in calls)
     ):
         problems.append("The holder was not killed once at the required point with both limits.")
+    if not (kill and 0 < kill.get("lease_left", 0) <= settings.LEASE_SECONDS):
+        problems.append("The killed worker was not confirmed to hold the lease when it ended.")
     if any(c["epoch"] < epoch for c in calls):
         problems.append("A claim before the killed one sent a model request.")
     if (

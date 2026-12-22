@@ -311,6 +311,7 @@ def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
     monkeypatch.setattr(watch, "to_thread", inline)
     monkeypatch.setattr(watch, "snapshot", Mock(return_value=(7, b"x")))
     monkeypatch.setattr(watch, "containers_left", lambda _: 0)
+    monkeypatch.setattr(watch, "ended_at", lambda _: NOW + timedelta(seconds=10))
     for name in PAUSES:
         monkeypatch.setattr(settings, name, 0)
     return watch.Run(workers, "fake"), running
@@ -330,10 +331,13 @@ KILL = r.Kill(
     request_seq=4,
     report_bytes=7,
     session_bytes=1,
+    lease_left=20,
     in_flight=True,
     intents=0,
     limits_kept=True,
 )
+# What it does not say before the kill is confirmed.
+AFTERWARDS = ("lease_left", "in_flight", "intents", "limits_kept")
 
 
 def test_looks_slow_down_after_the_kill_and_containers_get_five_seconds_to_go(
@@ -483,7 +487,9 @@ def test_kill_needs_every_condition() -> None:
     assert not watch.can_kill(second, [*pending[:2], *own], 1, b"x")
 
 
-@pytest.mark.parametrize("fault", ["none", "refused", "no answer", "lost list", "lost read"])
+@pytest.mark.parametrize(
+    "fault", ["none", "refused", "no answer", "lost list", "lost end", "lost read"]
+)
 def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
     fault: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -508,6 +514,12 @@ def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
             raise subprocess.TimeoutExpired("docker", 90)
         return sorted(running)
 
+    def ended_at(worker: str) -> datetime:
+        assert worker == "one"
+        if fails("lost end"):
+            raise subprocess.TimeoutExpired("docker", 90)
+        return NOW + timedelta(seconds=10)
+
     whole: Read = vars(watch)["read"]
 
     async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
@@ -517,13 +529,57 @@ def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
 
     workers.kill_one.side_effect, workers.names.side_effect = kill_one, names
     monkeypatch.setattr(watch, "read", read)
+    monkeypatch.setattr(watch, "ended_at", ended_at)
     watched(run)
     # A refused kill is sent again, to the same worker. No other one is.
     assert sent == ["one"] * (2 if fault == "refused" else 1)
-    known = {k: v for k, v in KILL.items() if k not in ("in_flight", "intents", "limits_kept")}
+    known = {k: v for k, v in KILL.items() if k not in AFTERWARDS}
     assert written == [{**known, "count": 0}] * len(sent)
     assert run.record["kill"] == KILL
     assert sum(run.record["failed_looks"].values()) == (fault != "none")
+
+
+def test_a_kill_after_the_lease_ran_out_hits_a_former_owner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, _ = stage(monkeypatch)
+    whole: Read = vars(watch)["read"]
+    until = iter([NOW, NOW + timedelta(seconds=9)])  # The last read before the kill counts.
+
+    async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
+        found, listed = await whole(engine, job_id)
+        return replace(found, lease_expires_at=next(until, NOW + timedelta(hours=1))), listed
+
+    monkeypatch.setattr(watch, "read", read)
+    watched(run)
+    assert run.record["kill"] == {**KILL, "lease_left": -1}
+
+
+def test_no_kill_is_sent_without_the_end_of_the_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    run, _ = stage(monkeypatch)
+    workers: Any = run.workers
+    open_job = replace(job(), lease_expires_at=None)
+    states = [(open_job, steps()[:4])] * 2 + [(WON, steps())]
+    monkeypatch.setattr(watch, "read", AsyncMock(side_effect=states))
+    watched(run)
+    assert not workers.kill_one.called and "kill" not in run.record
+
+
+@pytest.mark.parametrize(
+    ("shown", "ended"),
+    [
+        ("2026-12-22T14:00:05.123456789Z\n", datetime(2026, 12, 22, 14, 0, 5, 123456, UTC)),
+        ("2026-12-22T14:00:05.5Z\n", datetime(2026, 12, 22, 14, 0, 5, 500000, UTC)),
+        ("0001-01-01T00:00:00Z\n", datetime(1, 1, 1, tzinfo=UTC)),  # It still runs.
+    ],
+)
+def test_docker_says_when_the_worker_ended(
+    shown: str, ended: datetime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    docker = Mock(return_value=shown)
+    monkeypatch.setattr(watch, "docker_cli", docker)
+    assert watch.ended_at("one") == ended
+    docker.assert_called_once_with("inspect", "--format", "{{.State.FinishedAt}}", "one")
 
 
 def test_a_kill_is_still_confirmed_once_the_job_has_ended(monkeypatch: pytest.MonkeyPatch) -> None:

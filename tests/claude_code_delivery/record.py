@@ -83,6 +83,9 @@ class Kill(TypedDict):  # written before the kill is sent
     request_seq: int  # the later request that carries their results
     report_bytes: int  # `report.pl` and the session file when the condition held
     session_bytes: int
+    # Seconds from the worker's end, by Docker, to its lease's end, as last read before the
+    # kill. Above 0 the worker still held the job. Missing if Docker did not say when it ended.
+    lease_left: NotRequired[float]
     # From the first read after the kill. Missing without one, which fails the line.
     in_flight: NotRequired[bool]  # that request had no stored answer
     intents: NotRequired[int]  # `tool_intent` steps of the killed epoch

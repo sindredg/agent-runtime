@@ -36,7 +36,7 @@ def job() -> Job:
         not_before=None,
         lease_owner="one",
         lease_epoch=1,
-        lease_expires_at=None,
+        lease_expires_at=NOW + timedelta(seconds=30),
         takeovers=0,
         cancel_requested=False,
         error=None,
@@ -144,6 +144,7 @@ def good() -> r.Record:
             request_seq=4,
             report_bytes=1,
             session_bytes=1,
+            lease_left=20,
             in_flight=True,
             intents=0,
             limits_kept=True,
@@ -319,6 +320,7 @@ CASES: dict[str, dict[str, Any]] = {
         "kill.request_seq": 5,  # a later step, but no call
         "calls.0.epoch": 0,
         "kill.limits_kept": False,
+        "kill.lease_left": 0,
         "starts.0.resume": True,
         "starts.1.epoch": 3,
         "starts.1.owner": "one",
@@ -418,7 +420,7 @@ def test_a_claim_lost_before_its_first_request_moves_the_judged_pair() -> None:
     assert verdicts.judge(third)["takeover"] and verdicts.judge(third)["forge"]
 
 
-@pytest.mark.parametrize("name", ["in_flight", "intents", "limits_kept"])
+@pytest.mark.parametrize("name", ["in_flight", "intents", "limits_kept", "lease_left"])
 def test_a_kill_without_a_later_read_fails_when_a_judged_field_is_missing(name: str) -> None:
     record = good()
     kill: Any = record["kill"]
