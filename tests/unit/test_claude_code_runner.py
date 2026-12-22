@@ -1441,11 +1441,13 @@ def test_no_call_of_the_claim_starts_once_the_coding_agent_has_ended(
     assert [ended and ended.status for ended in seen] == [503]
 
 
+@pytest.mark.parametrize("fails", [False, True])
 def test_no_call_of_the_claim_starts_once_its_container_is_removed(
-    tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
+    fails: bool, tmp_path: Path, events: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The worker removes it for the workspace's size: no other end comes first. Asked as each
-    removal starts: its guard's comes after the container's, and can take a while."""
+    removal starts: its guard's comes after the container's, and can take a while. A container
+    whose removal fails can go on calling."""
     monkeypatch.setattr(sandboxed, "workspace_size", hangs_after(1, []))
     config = limits(measure_within=0.2, watch_interval=0.05)
     run = a_run(tmp_path, events, runs=True, config=config)
@@ -1454,6 +1456,8 @@ def test_no_call_of_the_claim_starts_once_its_container_is_removed(
     async def removed(name: str) -> None:
         ended = claim_of(run).ended()
         seen.append((name, ended and ended.status))
+        if fails and name == NAME:
+            raise SandboxError("no answer")
         await remove(name)
 
     run.docker.remove = removed  # type: ignore[method-assign]

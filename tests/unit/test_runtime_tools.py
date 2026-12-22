@@ -1786,7 +1786,8 @@ def test_a_claim_that_ends_cuts_the_wait_for_the_inputs_check(
 def test_a_call_that_waits_on_a_claim_refused_for_its_budget_gets_503_at_the_next_end(
     wait: str, then: str, clock: Clock
 ) -> None:
-    """The refusal of a call that comes then, not the model call's: 400, counted."""
+    """503 and not counted, as for a call that comes then. The model call's own refusal is
+    a counted 400."""
     fake = Fake()
 
     async def scenario() -> tuple[Claim, Answered]:

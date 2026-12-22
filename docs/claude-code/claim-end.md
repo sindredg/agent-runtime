@@ -16,7 +16,7 @@ This page says what becomes of them, for [model calls](model-proxy.md) and [runt
 | Stopped | The worker stops |
 | Budget | A model call did not fit in what is left of the token budget |
 | Failed | A call's step could not be written, a call was the 100th counted refusal, or the proxy itself failed |
-| Container gone | The coding agent ended, or its container was removed |
+| Container gone | The coding agent ended, or the removal of its container did, even a failed one |
 
 After any of them no call starts. [The refusal](model-proxy.md#refusals) differs by the end.
 
@@ -30,8 +30,8 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 | At the provider | Cut | Cut | Up to 10 s more, then cut |
 | In the tool | Given up | Up to 10 s more, then given up | Up to 10 s more, then given up |
 
-- The 10 s start once the container and its [guard](claude-code-jobs.md#the-network) are removed, and hold for all that is
-  left of the call. An answer or a result that comes before they are over is recorded as usual.
+- The 10 s start once the removals of the container and its [guard](claude-code-jobs.md#the-network) have ended, even failed
+  ones, and hold for all that is left of the call. An answer or a result that comes before they are over is recorded as usual.
 - The proxy's own watch for a halt, a stop or a lost lease can fail while a call is at the provider or in the tool. The claim
   then ends as failed, and this one call is cut or given up at once: nothing would end it in time any more.
 - A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.

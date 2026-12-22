@@ -705,8 +705,8 @@ class ClaudeCode:
     ) -> None:
         """Remove what the claim made, the last made first: the container, then its guard.
 
-        `over` is set after the container's: its guard's can take a while, and no call
-        starts in it.
+        `over` is set after the container's removal, even a failed one: its guard's can
+        take a while, and no call starts in it.
         """
         for name, creating in reversed(made):
             await self._kill(name, creating)
