@@ -1118,8 +1118,9 @@ class ClaimState:
         await self._first_of(self.over.wait, self.until_cut)
 
     async def until_cut(self) -> None:
-        """Return once the claim is halted, stopped or its lease is lost. A call to the
-        provider ends then. At the claim's other ends `close` gives it its time."""
+        """Return once the claim is halted, stopped or its lease is lost, or a watch for one
+        of these fails: nothing would end a call in time any more. A call to the provider
+        ends then. At the claim's other ends `close` gives it its time."""
         running = self.running
         await self._first_of(running.halt.wait, running.stop.wait, running.lease.wait_lost)
 

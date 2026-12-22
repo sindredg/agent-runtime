@@ -3196,7 +3196,8 @@ def test_a_watch_that_fails_while_a_call_waits_ends_the_claim_with_its_error(
 def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """The call is cut and charged, and the run gets the error."""
+    """The call is cut and charged at once, without the time that it has after another
+    failure: the watch would not cut it any more. The run gets the error."""
 
     async def scenario() -> tuple[Claim, Answered]:
         fails = watch_that_fails(monkeypatch)
@@ -3206,7 +3207,8 @@ def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_err
         # The provider's 200 is passed on, and its stream never ends.
         await until(lambda: bool(sent))
         fails.set()
-        answered = await asking
+        async with asyncio.timeout(model_proxy.END_WAIT_SECONDS / 2):
+            answered = await asking
         await settle(claim)
         return claim, answered
 

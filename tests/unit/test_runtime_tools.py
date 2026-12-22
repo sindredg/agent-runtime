@@ -1335,6 +1335,38 @@ def test_a_halt_while_the_tool_runs_ends_the_claim_and_drops_the_result(clock: C
     assert claim.writer.of(StepKind.TOOL_RESULT) == []
 
 
+def test_a_watch_that_fails_while_the_tool_runs_gives_it_up_and_ends_the_claim(
+    clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At once, without the time that a tool has after another failure: the watch would
+    not end it any more."""
+    fake = Fake(gate=threading.Event())
+
+    async def scenario() -> tuple[Claim, Answered]:
+        fails = asyncio.Event()
+
+        async def wait_lost(self: Lease) -> None:
+            await fails.wait()
+            raise RuntimeError("no timer")
+
+        monkeypatch.setattr(Lease, "wait_lost", wait_lost)
+        claim = a_claim(clock, fake.tool())
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: len(fake.runs) == 1)
+        fails.set()
+        async with asyncio.timeout(model_proxy.END_WAIT_SECONDS / 2):
+            answered = await asking
+        await settle(claim)
+        assert fake.gate is not None
+        fake.gate.set()
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert answered.status == 503
+    assert str(claim.state.failure()) == "no timer"
+    assert claim.writer.of(StepKind.TOOL_RESULT) == []
+
+
 def test_a_claim_that_ends_while_the_tool_runs_drops_its_result_and_the_next_claim_checks(
     clock: Clock,
 ) -> None:

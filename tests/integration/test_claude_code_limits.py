@@ -254,40 +254,54 @@ def test_a_call_unanswered_when_its_worker_is_killed_counts_in_the_next_claim(
     assert second.payload["tokens_used"] == earlier + sent
 
 
-# A held answer through the real command line
+# Two long waits through the real command line, at the same time
 #
 # `claude-code-held` holds its one answer 330 s, past the command line's
-# 300 s watchdog. RUNS jobs run at once, one on each of RUNS workers.
+# 300 s watchdog for a silent stream. RUNS jobs run at once, one on each of
+# RUNS workers. One more job, on a worker of its own, finds the provider busy
+# for BUSY_SECONDS. The command line's ten retries alone would end within
+# 200 s. Under its retry watchdog it asks once more after that, within 320 s.
 HELD_MODEL = "claude-code-held"
 HELD_SECONDS = 330
+BUSY_SECONDS = 220
+HELLO = "claude-code-hello"
 
 
-def test_an_answer_held_past_the_watchdog_ends_the_turn_with_one_request(
-    workers: Workers,
-) -> None:
+def test_a_held_answer_and_a_busy_provider_end_no_job(workers: Workers) -> None:
     async def body(engine: AsyncEngine, docker: Docker) -> list[Run]:
-        jobs = [await submit(engine, PROMPT, HELD_MODEL, LARGE_BUDGET, 900) for _ in range(RUNS)]
+        # The busy one first: when its retries run out, the test ends there.
+        models = [HELLO, *[HELD_MODEL] * RUNS]
+        jobs = [await submit(engine, PROMPT, model, LARGE_BUDGET, 900) for model in models]
+        runs = []
         try:
             for job in jobs:
                 await until_final(engine, job.id, HELD_SECONDS + 300)
-            return [await finish(workers, engine, job.id) for job in jobs]
+                runs.append(await finish(workers, engine, job.id))
+                assert runs[-1].job.status is JobStatus.SUCCEEDED, runs[-1].job.error
+            return runs
         finally:
             for job in jobs:
                 await cancel_and_clear(engine, job.id)
 
-    workers.up(RUNS)
+    workers.up(RUNS + 1)
+    url = f"{workers.fake_provider_url}/_fake/busy"
+    trouble = {"model": HELLO, "status": 529, "seconds": BUSY_SECONDS}
+    assert httpx2.put(url, json=trouble, timeout=10).status_code == 204
     try:
         runs = on_workers(workers, body)
     finally:
+        httpx2.delete(url, timeout=10).raise_for_status()
         workers.up(1)
     for ran in runs:
-        assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
         (ended,) = ran.of(StepKind.CONTAINER_ENDED)
         assert ended.payload["is_error"] is False
-        assert len(ran.requests) == 1
-
-
-HELLO = "claude-code-hello"
+    busy, *held = runs
+    assert [len(ran.requests) for ran in held] == [1] * RUNS
+    # The first call is refused until the provider has time. Then every call is answered.
+    answered = len(busy.answered)
+    refused = len(busy.requests) - answered
+    assert refused
+    assert [r["status"] for r in busy.requests] == [529] * refused + [200] * answered
 
 
 def in_a_job(

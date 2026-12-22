@@ -27,10 +27,13 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 | It waits: for its body, the body's check, room in the budget, or the end and the check of an [interrupted run](runtime-tools.md#the-same-call-again) | Refused at once | Refused at once | Refused at once. The budget alone: see below. |
 | Its `model_request` or `tool_intent` waits for its turn | Not written | Not written | Not written |
 | That step's turn has come | No provider call, no tool | No provider call. The tool runs. | No provider call. The tool runs. |
-| At the provider | Cut | Cut | 10 s, then cut |
-| In the tool | Given up | 10 s, then given up | 10 s, then given up |
+| At the provider | Cut | Cut | Up to 10 s more, then cut |
+| In the tool | Given up | Up to 10 s more, then given up | Up to 10 s more, then given up |
 
-- The 10 s start once the container is gone, and hold for all that is left of the call.
+- The 10 s start once the container is gone, and hold for all that is left of the call. An answer or a result that comes
+  within them is recorded as usual.
+- The proxy's own watch for a halt, a stop or a lost lease can fail while a call is at the provider or in the tool. The claim
+  then ends as failed, and this one call is cut or given up at once: nothing would end it in time any more.
 - A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.
   A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens. Without that record, as after a
   lost lease, the next claim counts its reservation.
