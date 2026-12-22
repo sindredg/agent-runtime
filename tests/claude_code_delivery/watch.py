@@ -6,6 +6,7 @@ import hashlib
 import json
 import posixpath
 import re
+import subprocess
 import time
 from asyncio import to_thread
 from collections.abc import Callable, Iterator
@@ -19,6 +20,7 @@ from uuid import UUID
 
 import httpx2
 
+import claude_code_project as project
 from claude_code_keyed.verdicts import REFUSALS, show
 from claude_code_workers import SKILLS, Workers, docker_cli, read
 from forge_tools.snapshot import SKIPPED
@@ -29,7 +31,7 @@ from runtime.store.jobs import Job
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from skill_hash import skill_hash
-from time_limit import rest, within
+from time_limit import at_most, rest, within
 
 from . import export, forge, probe, settings, verdicts
 from . import record as r
@@ -54,6 +56,9 @@ def read(parts, contents):
                 return ""
             if not contents:
                 return info.st_size
+            # An open file outlives the workspace: its last lines can be read once the job is over.
+            if waits:
+                sys.stdin.read()
             # The job can write on while this reads. Over the limit the last copy stays.
             with open(fd, "rb", closefd=False) as source:
                 data = source.read(LIMIT + 1)
@@ -65,7 +70,7 @@ def read(parts, contents):
     finally:
         os.close(directory)
 
-job, session = sys.argv[1:]
+job, session, *waits = sys.argv[1:]
 print(json.dumps([read([job, "report.pl"], False) or 0,
     read([job, ".home", ".claude", "projects", "-workspace", session + ".jsonl"], True)]))
 """
@@ -325,6 +330,25 @@ def snapshot(worker: str, job: UUID, session: str) -> tuple[int, bytes]:
     return report, base64.b64decode(data)
 
 
+def hold(worker: str, job: UUID, session: str) -> subprocess.Popen[str]:
+    """A reader that keeps the session file open, and reads it once its input ends."""
+    command = ["exec", "--interactive", worker, "python", "-c", FILES]
+    return subprocess.Popen(  # noqa: S603 - fixed command, a name from compose and two ids
+        [*project.LOCAL, *command, str(job), str(UUID(session)), "waits"],
+        env=project.paths(),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+    )
+
+
+def held_bytes(reader: subprocess.Popen[str]) -> bytes:
+    """What the session file holds now, also when the workspace is gone."""
+    answer, _ = reader.communicate(timeout=at_most(settings.READ_SECONDS))
+    return base64.b64decode(json.loads(answer)[1])
+
+
 def steps_file(steps: list[Step]) -> bytes:
     return json.dumps([asdict(s) for s in steps], default=str).encode()
 
@@ -398,6 +422,9 @@ class Run:
     epoch: int = 0
     # The lease's end by the last read before the kill. Later heartbeats only extend it.
     lease_until: datetime = LONG_AGO
+    # The process that keeps the session file open, and the start of its container.
+    held: subprocess.Popen[str] | None = field(default=None, repr=False)
+    held_start: Step | None = field(default=None, repr=False)
     posted: JobView | None = field(default=None, repr=False)
     killed: bool = False
     stopped: bool = False
@@ -458,14 +485,30 @@ class Run:
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:
         """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
-        starts = [s for s in self.steps if s.kind == StepKind.CONTAINER_STARTED]
-        if not (starts and self.reader):
-            return 0, b""
-        session = starts[-1].payload["session_id"]
+        start = next(s for s in reversed(self.steps) if s.kind == StepKind.CONTAINER_STARTED)
+        session = start.payload["session_id"]
         report, data = await to_thread(snapshot, self.reader, job, session)
         if data:
             self.sessions[session] = data
+            with self.look():
+                if self.held_start != start or not self.held or self.held.poll() is not None:
+                    self.release()
+                    self.held, self.held_start = hold(self.reader, job, session), start
         return report, data
+
+    async def last_copy(self) -> None:
+        """The session file as the job left it. An empty or older one replaces nothing."""
+        if self.held and self.held_start:
+            session = self.held_start.payload["session_id"]
+            data = await to_thread(held_bytes, self.held)
+            if len(data) > len(self.sessions[session]):
+                self.sessions[session] = data
+
+    def release(self) -> None:
+        held, self.held = self.held, None
+        if held:
+            with held:  # Closes its pipes and waits for it.
+                held.kill()
 
     async def confirm(self) -> None:
         """The kill counts once its worker no longer runs, whatever the kill itself answered."""
@@ -554,9 +597,10 @@ class Run:
                 # Nobody else cancels it: a cancel whose answer was lost shows here only.
                 self.stopped |= job.status == JobStatus.CANCELLED
                 if over:
-                    # The job can end between two looks. Its last lines hold the push.
+                    # The job can end between two looks, and its last lines can hold the push.
+                    # Its worker has removed the workspace: only an open file still has them.
                     with self.look(), within(settings.READ_SECONDS):
-                        await self.copy(job.id)
+                        await self.last_copy()
                 if over and "kill" in self.record and not self.killed:
                     with self.look(), within(settings.READ_SECONDS):
                         await self.confirm()
@@ -653,7 +697,10 @@ class Run:
             await asyncio.sleep(settings.POLL_SECONDS)
 
         # Also a job that is not as sent: to leave now would end what may be paid for.
-        await self.watch(api, first, until)
+        try:
+            await self.watch(api, first, until)
+        finally:
+            self.release()
         return True
 
     async def submit(self, data: bytes) -> None:

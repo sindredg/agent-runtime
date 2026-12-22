@@ -79,6 +79,8 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - The push is dated by its text in the session file: `pushed 4 files to`. The same text from another command counts too.
 - A change of a file by a shell command after the last test is not seen: `sed -i`, a heredoc or `cp`.
 - The `skills` and `tests` lines rest on the session file, which the job itself can write.
+- The workspace goes with the job. A process that holds the session file open reads its last lines after that.
+  If this read fails, the last earlier copy counts. When the push came after it, a good run fails the `tests` line.
 - The scan does not see a secret in hex, in compressed files or in other encodings.
 - A file missing from the workspace is not reported.
 - It does not judge whether the app is correct.

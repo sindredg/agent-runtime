@@ -10,18 +10,19 @@ import sys
 import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, nullcontext
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import AsyncMock, MagicMock, Mock
 from uuid import UUID
 
 import httpx2
 import pytest
 from test_claude_code_delivery import JOB, MARKER, NOW, good, job, request, step, steps
 
+import claude_code_project
 import time_limit
 from claude_code_delivery import export, settings, watch
 from claude_code_delivery import record as r
@@ -33,6 +34,7 @@ from runtime.store.jobs import Job
 from runtime.store.kinds import JobKind
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
+from runtime.worker.workspace import remove_workspace
 from time_limit import rest
 
 OTHER = UUID(int=2)
@@ -310,6 +312,8 @@ def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
     monkeypatch.setattr(watch, "read", read)
     monkeypatch.setattr(watch, "to_thread", inline)
     monkeypatch.setattr(watch, "snapshot", Mock(return_value=(7, b"x")))
+    monkeypatch.setattr(watch, "hold", lambda *_: MagicMock(poll=lambda: None))
+    monkeypatch.setattr(watch, "held_bytes", lambda _: b"")
     monkeypatch.setattr(watch, "containers_left", lambda _: 0)
     monkeypatch.setattr(watch, "ended_at", lambda _: NOW + timedelta(seconds=10))
     for name in PAUSES:
@@ -655,7 +659,7 @@ def test_the_kill_follows_the_job_past_a_claim_without_a_request(
     workers.kill_one.assert_called_once_with("two")
     assert running == {"one"}
     snapshot: Any = watch.snapshot
-    assert [call.args[0] for call in snapshot.call_args_list] == ["two", "one", "one", "one"]
+    assert [call.args[0] for call in snapshot.call_args_list] == ["two", "one", "one"]
     assert run.record["kill"] == {**KILL, "epoch": 2, "answered_seq": 13, "request_seq": 14}
 
 
@@ -730,55 +734,171 @@ def test_the_last_copy_of_the_newest_session_that_is_not_empty_stays(
         return found, [earlier, *listed]
 
     monkeypatch.setattr(watch, "read", read)
-    # The workspace goes with the job.
+    # A look can fall between the job's end and the read of its status.
     copies = itertools.chain([(7, b"x"), (7, b"xy")], itertools.repeat((0, b"")))
     monkeypatch.setattr(watch, "snapshot", lambda *_: next(copies))
     watched(run)
     assert run.sessions == {str(JOB): b"xy"}
 
 
-@pytest.mark.parametrize("last", ["whole", "empty", "failed"])
-def test_the_session_is_copied_once_more_when_the_job_has_ended(
+@pytest.mark.parametrize("last", ["whole", "empty", "older", "failed"])
+def test_what_the_held_file_has_at_the_jobs_end_replaces_only_less(
     last: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    run, running = stage(monkeypatch)
+    run, _ = stage(monkeypatch)
     run.partial = tmp_path / "partial"
     sealed = Mock()
     monkeypatch.setattr(export, "partial", sealed)
-    ended: list[tuple[str, float]] = []
+    monkeypatch.setattr(watch, "snapshot", Mock(return_value=(7, b"xy")))
+    process = MagicMock(poll=lambda: None)
+    hold = Mock(return_value=process)
+    left: list[float] = []
 
-    async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
-        if "one" in running:
-            return job(), steps()[:4]
-        ended.clear()
-        return WON, steps()  # The job ends before the first look after the kill.
-
-    def snapshot(worker: str, job_id: UUID, session: str) -> tuple[int, bytes]:
-        assert (job_id, session) == (JOB, str(JOB))
-        if "one" in running:
-            return 7, b"x"
-        ended.append((worker, rest()))
+    def held_bytes(reader: Any) -> bytes:
+        assert reader is process
+        left.append(rest())
         if last == "failed":
             raise subprocess.TimeoutExpired("docker", 60)
-        return 0, b"xy" if last == "whole" else b""
+        return {"whole": b"xyz", "empty": b"", "older": b"x"}[last]
 
-    monkeypatch.setattr(watch, "read", read)
-    monkeypatch.setattr(watch, "snapshot", snapshot)
+    monkeypatch.setattr(watch, "hold", hold)
+    monkeypatch.setattr(watch, "held_bytes", held_bytes)
     watched(run)
-    ((worker, left),) = ended
-    assert worker == "two" and left <= settings.READ_SECONDS
-    kept = b"xy" if last == "whole" else b"x"
+    hold.assert_called_once_with("two", JOB, str(JOB))
+    assert len(left) == 1 and left[0] <= settings.READ_SECONDS
+    kept = b"xyz" if last == "whole" else b"xy"
     assert run.sessions == {str(JOB): kept}
     assert sealed.call_args.args[0]["session-0.jsonl"] == kept  # also in the last sealed copy
     assert run.record["failed_looks"] == ({"TimeoutExpired": 1} if last == "failed" else {})
 
 
+@pytest.mark.parametrize("status", [JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED])
+def test_the_last_lines_are_kept_though_the_workspace_goes_with_the_job(
+    status: JobStatus, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    stand_in = (watch.snapshot, watch.hold, watch.held_bytes)
+    run, running = stage(monkeypatch)
+    for name, whole in zip(("snapshot", "hold", "held_bytes"), stand_in, strict=True):
+        monkeypatch.setattr(watch, name, whole)
+    root, opened = tmp_path / "workspaces", tmp_path / "opened"
+    session = root / str(JOB) / ".home/.claude/projects/-workspace" / f"{JOB}.jsonl"
+    session.parent.mkdir(parents=True)
+    session.write_text("first\n")
+    (root / str(JOB) / "report.pl").write_text("print 1")
+    # The reader says when it has the session file open.
+    tells = f"""
+import os, sys
+fstat = os.fstat
+def told(fd):
+    info = fstat(fd)
+    if "waits" in sys.argv and info.st_ino == {session.stat().st_ino}:
+        open({str(opened)!r}, "w").close()
+    return info
+os.fstat = told
+"""
+    here(monkeypatch, root, tells, worker="two")
+    cancelled = status == JobStatus.CANCELLED
+    if cancelled:  # The look before the last one has the calls that reach it.
+        monkeypatch.setattr(settings, "COST_STOP_USD", 0.0001)
+    looks = iter(["running"])
+
+    async def read(engine: Any, job_id: UUID) -> tuple[Job, list[Step]]:
+        if "one" in running:
+            return job(), steps()[:4]
+        if next(looks, None):
+            until = time.monotonic() + 20
+            while not opened.exists():
+                assert time.monotonic() < until, "the reader never opened the session file"
+                await asyncio.sleep(0.01)
+            monkeypatch.setattr(watch, "snapshot", Mock(return_value=(0, b"")))
+            return job(), steps()
+        with session.open("a") as file:
+            file.write("last\n")
+        remove_workspace(root, JOB)
+        assert not session.exists()
+        return replace(WON, status=status), steps()
+
+    monkeypatch.setattr(watch, "read", read)
+    post = AsyncMock(return_value=Mock())
+    try:
+        asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, time.monotonic() + 30))
+    finally:
+        run.release()
+    assert run.record["end"]["status"] == status.value
+    assert post.await_count == run.record["cost"]["stopped"] == cancelled
+    assert run.sessions == {str(JOB): b"first\nlast\n"}
+    assert not run.record["failed_looks"] and not run.record["errors"]
+
+
+def test_the_session_file_is_held_anew_for_each_container_and_after_a_reader_ended(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, _ = stage(monkeypatch)
+    ended = [MagicMock(poll=Mock(return_value=None)) for _ in range(3)]
+    hold = Mock(side_effect=ended)
+    monkeypatch.setattr(watch, "hold", hold)
+    run.reader = "two"
+    first, *_, second = steps()[:5]
+    found = Mock(return_value=(0, b""))
+    monkeypatch.setattr(watch, "snapshot", found)
+    run.steps = [first]
+    asyncio.run(run.copy(JOB))
+    assert not hold.called  # The file is not there yet.
+    found.return_value = (7, b"x")
+    for _ in range(2):
+        asyncio.run(run.copy(JOB))
+    assert hold.call_count == 1
+    ended[0].poll.return_value = 1
+    asyncio.run(run.copy(JOB))
+    assert hold.call_count == 2 and ended[0].kill.called
+    run.steps = [first, second]
+    asyncio.run(run.copy(JOB))
+    assert hold.call_count == 3 and ended[1].kill.called and not ended[2].kill.called
+
+
+def test_a_file_that_cannot_be_held_fails_a_look_and_not_the_copy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    run, _ = stage(monkeypatch)
+    monkeypatch.setattr(watch, "hold", Mock(side_effect=OSError(MARKER)))
+    watched(run)
+    assert run.record["kill"] == KILL and run.sessions == {str(JOB): b"x"}
+    assert set(run.record["failed_looks"]) == {"OSError"}
+
+
+@pytest.mark.parametrize("ends", [True, False])
+def test_the_reader_of_the_held_file_goes_when_the_watch_ends(
+    ends: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run, _ = stage(monkeypatch)
+    run.record["submission"] = good()["submission"]
+    process = subprocess.Popen(  # It waits for its input to end.
+        [sys.executable, "-c", "import sys; sys.stdin.read()"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+    )
+    run.held = process
+
+    async def watch_job(*_: Any) -> None:
+        if not ends:
+            raise TimeoutError
+
+    monkeypatch.setattr(run, "watch", watch_job)
+    with nullcontext() if ends else pytest.raises(TimeoutError):
+        asyncio.run(run.find(listing(JOB), Mock(), NOW, time.monotonic() + 5))
+    assert process.returncode is not None and run.held is None
+
+
 def test_a_job_that_nobody_was_seen_to_hold_is_not_copied(monkeypatch: pytest.MonkeyPatch) -> None:
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(watch, "read", AsyncMock(return_value=(WON, steps())))
+    held_bytes = Mock()
+    monkeypatch.setattr(watch, "held_bytes", held_bytes)
     watched(run)
     snapshot: Any = watch.snapshot
-    assert not snapshot.called and not run.sessions and not run.record["failed_looks"]
+    assert not snapshot.called and not held_bytes.called
+    assert not run.sessions and not run.record["failed_looks"]
 
 
 # `steps` reports 108.2 millionths of a dollar and leaves 620 uncertain.
@@ -1025,15 +1145,23 @@ def test_a_slow_seal_holds_up_nothing_and_only_the_last_waits_for_it(
     assert sealed == [(True, True, 4), (True, True, len(steps()))]
 
 
-def here(monkeypatch: pytest.MonkeyPatch, workspaces: Path, before: str = "") -> None:
-    """The worker's read of a workspace runs here, on this folder and after the code `before`."""
+def here(
+    monkeypatch: pytest.MonkeyPatch, workspaces: Path, before: str = "", worker: str = "reader"
+) -> None:
+    """The worker's reads of a workspace run here, on this folder and after the code `before`."""
 
-    def docker_cli(command: str, worker: str, _python: str, *args: str) -> str:
-        assert (command, worker) == ("exec", "reader")
+    def docker_cli(command: str, name: str, _python: str, *args: str) -> str:
+        assert (command, name) == ("exec", worker)
         return subprocess.run(  # noqa: S603 - the script under test, without a shell
             [sys.executable, *args], capture_output=True, text=True, check=True, timeout=10
         ).stdout
 
+    docker = f"""
+import os, sys
+assert sys.argv[1:5] == ["exec", "--interactive", {worker!r}, "python"], sys.argv
+os.execv(sys.executable, [sys.executable, *sys.argv[5:]])
+"""
+    monkeypatch.setattr(claude_code_project, "LOCAL", [sys.executable, "-c", docker])
     monkeypatch.setattr(watch, "docker_cli", docker_cli)
     files = before + watch.FILES.replace("/workspaces", str(workspaces))
     monkeypatch.setattr(watch, "FILES", files)
