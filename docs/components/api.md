@@ -114,7 +114,7 @@ For JSON submissions and approval answers of 256 KiB or more, one
 [parser process](../adr/0061-isolate-large-json-requests.md) runs at a time.
 A health check can finish during parsing. Storing a large job can still delay requests.
 
-One Linux sample at `a8f78f3` added 52 bytes of resident memory per input byte
+One Linux sample at `a8f78f3` ([PR 622](https://github.com/sindredg/agent-runtime/pull/622)) added 52 bytes of resident memory per input byte
 for a 3 MiB array of empty objects and 23 for a 4 MiB file, including parser startup.
 Shape matters. An [earlier measurement](https://github.com/sindredg/agent-runtime/issues/465)
 suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and can be exceeded.
@@ -144,7 +144,7 @@ sequenceDiagram
 - Each stop in `needs_approval` sends one status event and keeps the stream open.
   `notification_sent` sends only a step event.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
-  database error ended without `end`. `Last-Event-ID` wins when both are given.
+  database error ended without `end`. `Last-Event-ID` wins when both are given ([not tested](https://github.com/sindredg/agent-runtime/issues/506)).
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
   next gets 429. Each poll takes one of the API's 15 database connections (5
   kept, 10 on demand). The limit can be at most 10, so 5 stay for the other routes.

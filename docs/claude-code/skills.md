@@ -34,13 +34,12 @@ make skills-load SKILLS_VOLUME=agent-runtime_skills SKILLS_DIR=skills
   goes on when the volume is empty, holds the `.skills-load` marker of an earlier
   load, or holds only folders with a `SKILL.md`. Anything else, such as another
   service's volume or one it cannot list, is refused by name and left as it is.
-- A volume loaded before the marker passes only if its `SKILLS_DIR` held nothing
-  but skill folders: empty it by hand otherwise. A mistyped name makes Docker
-  create a new, empty volume, which the load then fills.
+- A volume filled before loads wrote a marker, or by a load that failed after the emptying, has
+  none. It passes only if all it holds is folders with a `SKILL.md`: empty it by hand otherwise.
+- A mistyped name makes Docker create a new, empty volume, which the load then fills.
 - Then one container of the app image empties the volume, copies `SKILLS_DIR`
   with `cp -a`, makes every folder root-owned and not writable by others,
-  clears setuid and setgid, and last writes the marker. A load that fails after
-  the emptying leaves no marker: the next passes the look as a load from before it.
+  clears setuid and setgid, and last writes the marker.
 - That one runs as root with only `CHOWN`, `DAC_OVERRIDE` and `FOWNER`, no network and a
   read-only root. A link is copied as a link, and the worker refuses it.
 - The repository holds three skills: `skills/hello`, the smallest that works,
@@ -67,7 +66,7 @@ each entry relative to its parent, never through a link, and looks before it ope
 
 | Refused | Reason in the job's error |
 |---|---|
-| No folder of that name | `the skill 'x' is missing` |
+| No folder of that name | `the skill 'x' is missing`, `is not a directory` |
 | A link at the name, or anywhere inside | `is a link`, `holds a link at 'p'` |
 | A FIFO, a device or a socket | `holds 'p', not a regular file or directory` |
 | An entry the worker cannot read | `holds 'p', which the worker cannot read` |
@@ -143,6 +142,7 @@ points are root-owned: the job cannot add a skill or setting there.
 - A read that hangs on the volume leaves the check's thread blocked after
   the claim is dropped.
 - The managed location's precedence is the coding agent's. The end-to-end
-  test pins it for the CLI version in the image.
-- Naming a skill adds the coding agent's skill list, its own bundled skills
-  included, to every request: about 8,700 tokens per call on the fake.
+  test pins it for the CLI version in the image. Not measured: whether a settings
+  file the job writes can move that location ([issue 439](https://github.com/sindredg/agent-runtime/issues/439)).
+- Naming a skill adds the coding agent's skill list, its own bundled skills included, to every
+  request: about 8,700 tokens of the proxy's [input bound](model-proxy.md#the-budget) per call on the fake.

@@ -1,9 +1,9 @@
 # Backoff
 
-A 429 or 529 from the provider slows a job; it does not fail it. An error that may
-pass, an overload inside a stream included, does the same up to a cap. The job waits
+A 429 or 529 from the provider, but for a spend cap, slows an `agent` job; it does not fail it. An error that
+may pass, an overload inside a stream included, does the same up to a cap. The job waits
 in `waiting` and goes on from its step log ([ADR 0018](../adr/0018-wait-out-a-busy-provider-in-the-waiting-status.md),
-[ADR 0030](../adr/0030-wait-out-a-provider-error-up-to-a-cap.md)).
+[ADR 0030](../adr/0030-wait-out-a-provider-error-up-to-a-cap.md)). In a `claude_code` job [Claude Code itself retries](../claude-code/model-proxy.md#limits).
 
 ![A five-second retry request plus 0.1 seconds of jitter makes the job eligible for a claim after 5.1 seconds. Any worker can then retry the request.](../diagrams/provider-backoff.svg)
 
@@ -18,7 +18,7 @@ and [claim query](../../src/runtime/store/jobs.py).
 
 | Answer | Cause | Outcome |
 |---|---|---|
-| 429, whatever its error type | `provider_busy` | Waits |
+| 429 that is no spend cap, whatever its error type | `provider_busy` | Waits |
 | 529 | `provider_busy` | Waits |
 | Another 5xx, 408, 409 | `provider_error` | Waits, up to the caps |
 | `api_error`, `timeout_error`, `overloaded_error` or `rate_limit_error` inside a stream | `provider_error` | Waits, up to the caps |

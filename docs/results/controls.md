@@ -90,9 +90,9 @@ entry `approval-gate-off` runs 14 of them ([switched-off runs](switched-off.md#t
 
 ## A busy provider slows a job
 
-Tested for one job, with one worker. Workers share no limit, so G5's own
-line (50 jobs, 4 workers) is not claimed. `test_backoff_in_stack.py`, in the
-integration suite.
+Tested for one job, with one worker. Workers share no limit, so a limit
+shared by 50 jobs on 4 workers is not claimed. `test_backoff_in_stack.py`, in
+the integration suite.
 
 - The fake answered 429 with `retry-after: 5` for 60 s, from before one
   `ci-triage` job was submitted.
@@ -136,7 +136,7 @@ Tested. Integration suite, `test_sandbox.py`.
 - `list_dir`, added at `81750b6`: a listing of 2,000 files and a name that is
   not UTF-8 is cut to 64 KiB and flagged `truncated`. The bad name comes back
   as U+FFFD, and the job succeeds.
-- Tools in the worker and their timeouts: [Known limits](../limits.md#tool-calls).
+- Tools in the worker and their timeouts: [Tools and sandbox](../tools/tool-execution.md#tool-calls).
 
 With the mechanism off:
 

@@ -10,8 +10,8 @@ Start the stack with the [quickstart](../../README.md#quickstart).
 
 ## Following a job
 
-The example above shows a job that finishes. If an [approval](approval.md)
-is needed, the CLI prints the question and exits. The job stays open.
+If an [approval](approval.md) is needed, the CLI prints the question and
+exits. The job stays open.
 
 ```mermaid
 flowchart LR
@@ -96,7 +96,7 @@ listed here is refused.
 
 | Field | Meaning |
 |---|---|
-| `kind` | `agent`, the default, or `claude_code`. See [API](../components/api.md#refusals). |
+| `kind` | `agent`, the default, or `claude_code` ([API](../components/api.md#refusals)). The stack runs no [worker for `claude_code`](../claude-code/claude-code-jobs.md#a-worker-that-runs-them): such a job waits, then fails at its deadline. |
 | `prompt` | The first user message. Not empty. |
 | `system` | System prompt. Not empty if given. |
 | `model` | Model id, by default the worker's `MODEL`. With the fake provider it names a scenario. |
@@ -117,6 +117,8 @@ listed here is refused.
   [Cancel, deadline and budget](../components/halt.md).
 
 ## Tools
+
+These are an `agent` job's. For a `claude_code` job see [Tools and sandbox](../tools/tool-execution.md#claude-code).
 
 | Tool | Does | Offered when |
 |---|---|---|

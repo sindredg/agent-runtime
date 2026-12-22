@@ -19,8 +19,8 @@ there, at least once ([ADR 0029](../adr/0029-notify-from-a-row-the-park-writes.m
 
 ## Which calls are asked about
 
-Every call needs approval if the tool sets `needs_approval` or the job
-lists the tool in `needs_approval`. The job cannot turn off the tool’s flag.
+In an `agent` job, a call needs approval if the tool sets `needs_approval` or the
+job lists the tool in `needs_approval`. The job cannot turn off the tool’s flag.
 
 - A name in the spec that is not a tool of the claiming worker fails the job
   there, before anything starts. A misspelt name would gate nothing.
@@ -81,13 +81,17 @@ is `cancelled` instead.
 
 ## Limits
 
+- The gate covers `agent` jobs only. A `claude_code` job takes no `needs_approval`: its own
+  tools and its [runtime tools](../claude-code/runtime-tools.md) run without a person.
 - The gate is per tool, not per call ([ADR 0011](../adr/0011-ask-a-person-before-a-risky-tool-call.md#consequences)).
   The log records that a call was approved or denied, not by whom: the API has
   [no authentication](../limits.md#api).
-- A job that names no tool is asked only about an interrupted call that
+- An `agent` job that names no tool is asked only about an interrupted call that
   nobody can vouch for, such as an interrupted `run_shell` call.
 - Entering a call's result by hand is not built.
 - A question is posted at least once: a kill, a lost answer or a stall past
   the claim's 12 s repeats it. A worker posts one at a time, so a hanging
   receiver delays the rest by up to 10 s each. No authentication; a token in
   an `http` URL crosses the network in clear. Each park is one POST, not capped.
+- Stop workers older than migration 0011 before `migrate`: a question such a worker
+  asks after it is never posted ([issue 190](https://github.com/sindredg/agent-runtime/issues/190)).

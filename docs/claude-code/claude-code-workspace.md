@@ -67,4 +67,4 @@ holds while the worker holds the job.
 - The workspace is removed only once the job is final and its containers are
   gone: [Cleanup](claude-code-jobs.md#cleanup).
 - The removal walks it by path. A link swapped in during that walk is
-  followed: [Known limits](../limits.md#sandbox-and-scope).
+  followed: [Sandbox and scope](../tools/tool-execution.md#sandbox-and-scope).

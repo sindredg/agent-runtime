@@ -1,9 +1,8 @@
 # The Claude API
 
-The fake provider is the default. The Claude API takes its own command,
-and only the [kill runs](../testing/kill-runs.md), the
-[long-job harness](../testing/long-job-grader.md#on-the-claude-api) and the
-[check of a `claude_code` job](#the-check-of-a-claude_code-job) start against it.
+The fake provider is the default. The Claude API takes its own command, and only these start against it:
+the [kill runs](../testing/kill-runs.md), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api) and the
+[check of a `claude_code` job](#the-check-of-a-claude_code-job). The [contract test](../testing/contract-test.md) calls it from the host.
 
 ```mermaid
 flowchart LR
@@ -44,6 +43,10 @@ worker gets it.
 - K3 checks the 600 s deadline (5 s extra for a job reaching it). It must see the container and
   its guard, then see both gone within 5 s of the first look that finds the job ended.
 - K4 reports observations. A requested Write of `hello.txt` does not prove the file was written.
+
+It ran once on the API: [run 48140097443](https://github.com/sindredg/agent-runtime/actions/runs/48140097443) at `3019b1e`, two calls on
+`claude-haiku-5-5`. K1 to K3 passed as they were then: K2 did not yet compare the input with `input_bound`.
+Not covered: another model, and the proxy's changes since, such as the [beta filter](../adr/0062-filter-model-beta-features.md).
 
 The [token budget](../claude-code/model-proxy.md#the-budget) depends on unverified assumptions about how the provider
 counts input. K2 checks reported usage after the call. Neither caps the bill.

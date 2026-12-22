@@ -69,13 +69,18 @@ the fixed error of "cannot tell". The check's answer:
   job's cap, its result with no step, counted as a refusal.
 - **Not done**: a new intent, and the tool runs.
 - **Cannot tell**: a fixed error, "the check could not tell whether the call
-  happened; nothing was sent". No step. Nobody is asked. It counts as a
-  refusal, so a loop of them ends the claim.
+  happened; nothing was sent". That holds for this repeat only: the first call may have been
+  sent ([issue 444](https://github.com/sindredg/agent-runtime/issues/444)). No step, and nobody is asked.
+  It counts as a refusal, so a loop of them ends the claim.
 - A `create_issue` intent from before its fields were checked, with one besides `title` and `body`:
   its issue found, cannot tell; none found, the run refuses the input. Nothing is sent twice.
 
 On a resume the coding agent gets an error for an interrupted call, and
 does not send it again itself. The skill tells the model to send it again.
+
+[Tested](../../tests/integration/test_runtime_tools.py) with a worker stopped at each of the three tool failpoints:
+one issue, and the repeat gets its result. Once each at `35630c0`, on the fake provider and tracker
+([CI run 50906474591](https://github.com/sindredg/agent-runtime/actions/runs/50906474591)). This route is not tried on Gitea.
 
 ## Refusals
 
@@ -107,15 +112,12 @@ own text: `create_issue`'s names the tracker's HTTP status.
 | `tool_intent` | `operation_id`, `name`, `input`, `ends_within` |
 | `tool_result` | `operation_id`, `content`, `is_error`, and `truncated` or `recovered` when set |
 
-A result, from a run, the log or a check, logs `runtime tool call answered`
-with its source, after `runtime tool call checked` for a check. A cap's
-fixed error logs only the refusal line. A check that cannot tell and a found
-result at the cap log both: answered, and refused.
+A result logs `runtime tool call answered` with its source: a run, the log or a check.
 
 ## Adding a tool
 
 A Python package names a factory in the entry point group
-`agent_runtime.tools`. The factory takes the worker's settings and returns
+`agent_runtime.tools`. The factory takes the worker's environment and returns
 its tools. The runtime's own is `create_issue`, offered when the tracker is set.
 `push` and `open_pull_request` come from `packages/forge_tools`: [Forge tools](forge-tools.md).
 
@@ -132,7 +134,8 @@ What a tool's author is trusted with:
   without following links.
 - The route does not enforce `input_schema`: the tool checks its input. A
   field it ignores must be refused: the key counts it, so a second call runs.
-- `idempotent`, `ends_within` and the check are the tool's own claims.
+- `idempotent`, `ends_within` and the check's answer are the tool's own claims
+  ([Tool calls](../tools/tool-execution.md#tool-calls)).
 
 ## Limits
 
@@ -144,7 +147,3 @@ What a tool's author is trusted with:
   should treat that text as untrusted.
 - A tool still running at the claim's end runs on in its thread. Its result
   is dropped; the next claim asks the check.
-- "Not done" from a check, and the bound a tool names, are the tool's
-  claims ([Known limits](../limits.md#tool-calls)).
-- The CLI reads the answer with a pattern, not a JSON parser. An answer
-  other than the route's shape is a failure (exit 2).

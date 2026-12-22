@@ -2,12 +2,13 @@
 
 A `claude_code` job runs a coding agent in one container per claim, behind a guard of its own.
 The worker removes both at every end, so a stop takes seconds and the next claim resumes the
-session, or ends the job if its run succeeded ([ADR 0042](../adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
+session, or ends the job if the log holds its run's success ([ADR 0042](../adr/0042-run-a-claude-code-job-in-one-container-per-claim.md)).
 A [sweep](#cleanup) removes what no claim does ([ADR 0043](../adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md)).
 
 ![A claim removes older containers and ends there if the log holds its run's success. Else it writes the prompt, measures the workspace, checks the skills, appends container_started and starts a guard and a container. The worker removes both at the end, a stop, a halt, a lost lease or a limit.](../diagrams/claude-code-claim.svg)
 
 The workspace, its limits, the session and the worker's writes: [a claude_code job's workspace](claude-code-workspace.md).
+Results: [killed and paused workers](../results/claude-code-kills.md), [budget, deadline and cancel](../results/claude-code-limits.md).
 
 ## A worker that runs them
 
@@ -50,7 +51,7 @@ The workspace, its limits, the session and the worker's writes: [a claude_code j
 - `<seconds>` is the time to the deadline plus 2, rounded up. With no time
   left no container is made, and the job fails at its deadline.
 - The prompt goes in on stdin: a prompt that starts with `-` is not a flag.
-- `<model>` is the spec's `model`, else `DEFAULT_MODEL`. `Skill` is for a job with [skills](skills.md).
+- `<model>` is the spec's `model`, else the worker's `MODEL`. `Skill` is for a job with [skills](skills.md).
 - The guard's [network](#the-network), this kind's limits, and `timeout` as PID 1. The agent cannot
   stop it with a signal, and the scheduling calls the tests try do not slow
   it: [the coding agent's image](claude-code-image.md).
@@ -63,6 +64,7 @@ It joins a guard of its own, built as for a [scoped call](../tools/scope.md#the-
 
 - A guard not ready within 15 s drops the job. The worker reads its address
   at its start: restart it after reattaching it to the network.
+- A guard that ends before its container should cut the network: not tested ([issue 406](https://github.com/sindredg/agent-runtime/issues/406)).
 
 ## Cleanup
 
@@ -76,14 +78,12 @@ It joins a guard of its own, built as for a [scoped call](../tools/scope.md#the-
 | The sweep, on workers of the kind | Containers and guards of final jobs and of lower epochs, then workspaces | Every `SWEEP_INTERVAL_SECONDS` |
 
 - A workspace is removed only once its job's containers are gone. A failed removal, or a container the sweep leaves, keeps it for a later sweep.
+- A container list that fails skips that pass of the workspace sweep.
 - The sweep leaves the live claim's container, and every container of a job the database does not know: another stack's, on a shared daemon.
 - `KEEP_OLDER_CONTAINERS=1`, for failure tests only, stops the next claim and the sweep from removing a lower epoch's container of a job that is not final.
-  That container keeps its workspace mount, network and token, which the proxy refuses by epoch only: never set it on a worker that runs real jobs.
-- A failed container list skips that pass of the workspace sweep.
-- A worker without the kind sees no containers. Its sweep keeps the
-  workspace of every `claude_code` job.
-- A removal sent while another removal of the same container is under way
-  gets Docker's 409. It then waits until the container is gone, up to 10 s.
+  The calls of its token are [refused](../results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) once its lease is over, but it can still write the workspace:
+  never set it on a worker that runs real jobs.
+- A worker without the kind sees no containers. Its sweep keeps the workspace of every `claude_code` job.
 
 ## How it ends
 
@@ -99,18 +99,16 @@ It joins a guard of its own, built as for a [scoped call](../tools/scope.md#the-
 | Lost lease | No step | Held by the next worker |
 | Docker fails otherwise | No step | Dropped: see below |
 
-- A removal that fails is logged, and the outcome is written anyway. The
-  workspace then stays for the sweep, which removes the container first.
+- A removal that fails is logged, and the outcome is written anyway. A later claim or the sweep can try again ([Cleanup](#cleanup)).
 - A workspace end waits for the container's removal. A cancel or the
   deadline meanwhile ends the job that way, not with the workspace's reason.
-- A run that succeeded by the log is not ended by a cancel or the deadline after the claim: [One claim](#one-claim).
 
 ## The outcome
 
 The job succeeds only when the container exits 0 and its last `result` line has `is_error` set to `false`.
 A failed run the worker sees end at or past the deadline fails for it, unless out of memory. Otherwise the first that holds:
 
-1. The result's text, when `is_error` is `true`.
+1. The result's text, when `is_error` is `true`. With no text: "the coding agent ended with an error", with the result's `subtype`.
 2. "the coding agent's container ran out of memory".
 3. "the coding agent ended without a result (exit status N)", with the lines over 1 MiB.
 4. "the coding agent's result does not say is_error is false", after exit 0.
@@ -119,29 +117,34 @@ A failed run the worker sees end at or past the deadline fails for it, unless ou
 Docker can miss an out-of-memory kill. It then reads as item 3 with exit
 status 137, or as item 1 or 5. Docker 29.4.2 on a CI runner (cgroup v2, systemd)
 missed 29 of 300 in [run 47174874157](https://github.com/sindredg/agent-runtime/actions/runs/47174874157)
-of 2026-12-03, cause unknown: [issue 384](https://github.com/sindredg/agent-runtime/issues/384).
+of 2026-12-03, cause unknown ([PR 385](https://github.com/sindredg/agent-runtime/pull/385)).
 
-stdout is read in lines. A line over 1 MiB is skipped and counted. A text
-goes into a step cut to 1000 characters.
+stdout is read in lines. A line over 1 MiB is skipped and counted. That bounds memory, not
+time: a flood of short lines delays the worker's other work ([issue 512](https://github.com/sindredg/agent-runtime/issues/512)).
+A text goes into a step cut to 1000 characters.
 
 ## A Docker daemon that fails
 
 Docker unreachable, a timeout or a 5xx drops the job: no `container_ended` and no
 outcome is written, and the lease runs out. The next claim is a takeover, and the sixth
-takeover fails the job with the [takeover limit](../components/durability.md#takeover-limit). Older
-containers that cannot be removed drop the job the same way.
+takeover fails the job with the [takeover limit](../components/durability.md#takeover-limit).
+
+Older containers that cannot be removed drop the job the same way. One cause, not tested: Docker
+cannot remove a container while a paused worker holds its full output stream ([issue 401](https://github.com/sindredg/agent-runtime/issues/401)).
 
 ## Limits
 
 - Every worker of the kind must use one Docker daemon. A removal reaches only
   the local daemon.
+- A worker stopped just after a run ended can lose its result, and the next claim runs the session
+  again: a success until `container_ended` is written ([issue 503](https://github.com/sindredg/agent-runtime/issues/503)),
+  a failure until the job has failed ([issue 492](https://github.com/sindredg/agent-runtime/issues/492)).
 - A container whose worker died runs until the next claim removes it, or
-  the sweep once the job is final. With no worker of the kind running, it
-  runs until its `timeout`, at least 2 s past the job's deadline.
-- A queued job's container, after a stop whose removal failed, waits for
-  the next claim or its `timeout`.
+  the sweep once the job is final. With no worker of the kind running, it runs until its `timeout`:
+  at least 2 s past the job's deadline, more when Docker is slow to start it ([issue 504](https://github.com/sindredg/agent-runtime/issues/504)).
+- A queued job's container, after a stop whose removal failed, waits for the next claim or its `timeout`.
 - After a database reset with the volume kept, the sweep of a worker without
   the kind can remove a workspace beside a running container.
-- A paused worker can start a container after the next claim's removal, or
-  after the sweep looked for one: see [ADR 0042](../adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences)
+- A paused worker can start a container after the next claim's removal, or after the sweep looked
+  for one. That container can write the workspace until it is removed: see [ADR 0042](../adr/0042-run-a-claude-code-job-in-one-container-per-claim.md#consequences)
   and [ADR 0043](../adr/0043-sweep-a-claude-code-jobs-containers-by-the-database-and-watch-its-workspace.md#consequences).

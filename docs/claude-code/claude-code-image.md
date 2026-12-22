@@ -94,12 +94,15 @@ worker's own container body and command, without a key or a network:
   `timeout` it saw and to PID 1. It does after a hook's pin and idle of
   PID 1 were refused and 50 loops held CPU 0
   (`test_the_deadline_holds_when_the_coding_agent_tries_to_slow_its_timeout`).
+- No entry of the switched-off list leaves the seccomp profile out yet
+  ([issue 396](https://github.com/sindredg/agent-runtime/issues/396)).
 - Killing `tini` ends the container. Orphans are reaped. A removal ends a
   child process.
 
 `DISABLE_AUTOUPDATER` is checked by the unit tests and the stand-in only.
-The job lifecycle, stops, takeovers and cleanup run on the stand-in
-(`tests/claude_stub/`).
+The job lifecycle and cleanup run on the stand-in (`tests/claude_stub/`).
+Kills, takeovers, the deadline and a cancel run on both
+([kill runs](../results/claude-code-kills.md), [limits](../results/claude-code-limits.md)).
 
 ## The limits
 
@@ -124,10 +127,10 @@ that fails in CI raises that default; the rule stays.
 | arm64 | Long | 1024 MiB, 256, 2 CPUs | 252 to 263 MiB | 224 to 240 MiB | 13 | 2.2 to 2.4 s | 0 |
 | arm64 | Long | 256 MiB, 64, 0.5 CPU | 205 to 216 MiB | 177 to 187 MiB | 12 | 2.9 to 3.2 s | 55 to 61 |
 
-Three runs each, CLI 2.1.332, every run passed, all at commit `21a1581`.
-x86-64: CI run 47566118220 on 2026-12-05. arm64: one run on 2026-12-05,
-WSL2 with Docker Desktop 29.1.3. CI prints each run's own x86-64 numbers
-after the integration tests.
+Three runs each, CLI 2.1.332, every run passed, all at `21a1581`, on the branch
+of [PR 392](https://github.com/sindredg/agent-runtime/pull/392). x86-64: CI run
+47566118220 on 2026-12-05. arm64: one run on 2026-12-05, WSL2 with Docker Desktop
+29.1.3. CI prints each run's own x86-64 numbers after the integration tests.
 
 - The peak is higher at the defaults than at a quarter.
 - At a quarter of the CPUs the sessions pass, throttled in about 15 to 60

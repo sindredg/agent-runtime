@@ -38,9 +38,10 @@ The denial is checked in `worker/agent.py`, the rest in `worker/recovery.py`.
 
 ## Operation id
 
-Every tool call has an operation id: the job id and the model's id for the
-call, joined by a colon. It is the same for every run of the call, and the
-tool receives it.
+Every tool call of an `agent` job has an operation id: the job id and the
+model's id for the call, joined by a colon. It is the same for every run of
+the call, and the tool receives it. A `claude_code` job's [runtime tool call](../claude-code/runtime-tools.md#the-same-call-again)
+is keyed by its content, and nobody is asked about it.
 
 A tool declares whether it is `idempotent`, and may bring a `check` that asks
 the system behind it whether the call already happened.
@@ -90,8 +91,8 @@ sequenceDiagram
   the deadline ends it too, and the job ends `cancelled` or `failed`.
 
 `ends_within` does not cover a worker that was paused before the start
-request, or a Docker daemon that acts on a request late. See
-[Known limits](../limits.md#tool-calls).
+request, one whose clock runs slower than the database's, or a Docker daemon
+that acts on a request late. See [the limits of tool calls](tool-execution.md#tool-calls).
 
 ## Before the decision: a tool in the worker
 
@@ -123,7 +124,7 @@ answer refused`.
 A body over 65,536 bytes as JSON, each control character counted as 6, is
 refused and nothing is sent. A page of 50 issues the tool opened then reads
 (3.6 MB at most on Gitea 28.4.0). A longer page answers "cannot tell" in
-every lookup that reaches it ([Known limits](../limits.md#tool-calls)).
+every lookup that reaches it ([limits](tool-execution.md#tool-calls)).
 
 | The lookup finds | The result |
 |---|---|
@@ -140,5 +141,7 @@ request, looked at from its first body byte to the end of its stream.
 
 A step that waits past 10 s cannot tell either, and logs no line. A
 tracker that keeps sending head lines, each within 10 s, holds the lookup
-with no limit on the whole ([Known limits](../limits.md#tool-calls)). A late
+with no limit on the whole ([limits](tool-execution.md#tool-calls)). A late
 answer is never taken as an issue.
+
+Resolving the tracker's name is outside all of these bounds ([issue 466](https://github.com/sindredg/agent-runtime/issues/466)).

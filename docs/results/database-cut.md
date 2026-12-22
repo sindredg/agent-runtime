@@ -9,9 +9,9 @@ and [Halt](../components/halt.md#a-lost-lease).
 
 ## The pass line
 
-Fixed before the runs, in `tests/database_cut.py`. A new action is a model
-call, a container start or a forge request whose step was not written before
-the loss.
+Fixed before the runs, in `tests/database_cut.py`. An action is a model call, a
+container start or, in the `claude_code` case, a create request to the forge. It
+is new when it starts, or reaches the fake, after the loss. Reads of the forge are not logged.
 
 - No new action starts later than 5 s after the loss.
 - Work in flight has ended within 60 s of the loss: a held model answer, a
@@ -37,6 +37,8 @@ Three ways to lose control, with the default 30 s lease renewed every 10 s:
 | Provider | The fake provider | The fake provider | The fake provider |
 | Where | Docker Compose on one machine: Linux aarch64 under WSL2, 8 CPUs, Docker 29.1.3 | The same machine | The same machine |
 
+Of the 6 cases, 5 cut the database and one loses the lease: 15 and 3 runs of the first set, 5 and 1 of the last.
+
 All three commits are on [PR 552](https://github.com/sindredg/agent-runtime/pull/552).
 The round at `ef530e8` ran the worker code that was merged.
 
@@ -55,8 +57,8 @@ lease-lost test, and below 2 at the other cuts.
 ## Times
 
 Seconds from the loss until the work in flight had ended, one number per
-round. No judged run started a new action later than 5 s after the loss, and
-`runtime verify` passed on each of their jobs.
+round. No judged cut test recorded a new action from 5 s after the loss until the database was
+started again, or by the old holder from 5 s after the takeover. `runtime verify` passed on each of their jobs.
 
 | Case | Paused | Stopped | At `ef530e8`, paused and stopped |
 |---|---|---|---|
@@ -70,8 +72,9 @@ round. No judged run started a new action later than 5 s after the loss, and
 - Lease lost: the old holder's command ended 0.42, 0.31 and 0.12 s after the
   takeover, and 0.13 s at `ef530e8`. The old holder started nothing after its unpause.
 - The answer inside the cut ended when it arrived. Its tool call was not started.
-- Calls made after the database was back belong to the claim that took the
-  job over. They are not new actions of the worker that lost control.
+- Each model call made after the database was back came after the takeover, and each
+  container start carried the new claim's epoch. A model call is recorded with
+  its caller's address, not its claim.
 
 ## What failed
 
@@ -84,8 +87,8 @@ The worker that lost control behaved as designed in both runs, by its logs.
 The test now takes a job that another worker ended (`18c8dfc`). The case's
 second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests.
 
-Each job of that set and of the round at `ef530e8` ended `failed` on the fake's
-refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
+Each `claude_code` job of that set and of the round at `ef530e8` ended `failed`
+on the fake's refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
 
 `claude_code` round 1, paused, ended its container 54.0 s after the loss:
 inside the line, but close. The load average was 27, with another test run
@@ -109,7 +112,10 @@ and a `claude_code` container end 90 to 99 s after the loss, once Postgres was b
 - One machine, one Postgres, cuts of 90 s. Each cut outlasted the lease and
   cost its job one takeover ([Known limits](../limits.md#durability)).
 - In 40 of the 42 judged cut tests the cut began 0.7 to 4.1 s after the job
-  was submitted, before its first renewal: the work ended at the claim's own deadline.
+  was submitted, before its first renewal. In 32 of them the work ended at the
+  claim's own deadline; in 8 the answer had arrived first.
+- Not judged: what the old holder does between the database's return and 5 s
+  after the takeover ([#555](https://github.com/sindredg/agent-runtime/issues/555)).
 - The cut tests are not in CI: a set takes about 3.5 hours.
 - A tool that runs as a thread in the worker, and tools the coding agent runs
-  inside its container, are outside both lines ([Known limits](../limits.md#tool-calls)).
+  inside its container, are outside both lines ([Tools and sandbox](../tools/tool-execution.md#tool-calls)).

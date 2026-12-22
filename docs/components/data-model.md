@@ -140,8 +140,8 @@ error, `runtime logs`, the status page and the worker's log name only the catego
 
 `spec` and `payload` are `jsonb`.
 
-- It cannot hold the NUL character, unpaired surrogates, NaN or infinity. The
-  store refuses those before the insert with `InvalidPayload`.
+- It cannot hold the NUL character, unpaired surrogates, NaN or infinity. The store refuses
+  those before the insert with `InvalidPayload`, also more than 100 levels or an integer over 4,300 digits.
 - Object keys must be strings.
 - Numbers have no int or float type. A float written without a fraction,
   such as `1e22`, is read back as an int.

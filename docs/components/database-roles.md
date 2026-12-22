@@ -104,5 +104,6 @@ a grant or a change by the owner or a superuser first, and the stack makes none:
 - `CREATE` on the database passes: a schema named after the role would shadow
   the services' tables, which they name unqualified.
 - It reads `current_user`, not `session_user`.
-- The summary check reads the text of `steps_kind_valid`. A constraint rewritten
-  to name `summary` and refuse it passes. The worker then pays for summaries it cannot store.
+- The summary check and the container step check read the text of `steps_kind_valid`.
+  A constraint rewritten to name a kind and refuse it passes. If the kind is `summary`,
+  the worker pays for summaries it cannot store.

@@ -51,7 +51,7 @@ from the loss ([results](../results/database-cut.md)).
 | What | Who ends the job | How fast |
 |---|---|---|
 | A cancel | The cancel route, in one statement | At once |
-| The deadline | Every worker runs `fail_overdue` each second | Within about a second |
+| The deadline | `fail_overdue`, on every worker | At the next pass that reaches the job: up to 50 jobs a pass, and a second's wait between two |
 | Either, found by a claim | The claim ends the job instead of handing it out | At the next claim |
 
 - `fail_overdue` appends an `error` step to each job it fails, at most 50
@@ -77,10 +77,13 @@ from the loss ([results](../results/database-cut.md)).
 | 404 | No such job |
 
 A cancel writes a `status_changed` step with the status before it, whoever
-makes it: the API, the claim, or the job's worker. A deadline failure has
-its `error` step.
+makes it: the API, the claim, or the job's worker. The step does not say which
+([issue 94](https://github.com/sindredg/agent-runtime/issues/94)). A deadline failure has its `error` step.
 
 ## Token budget
+
+This section is about `agent` jobs. A `claude_code` job's calls are bounded and counted
+by [its proxy](../claude-code/model-proxy.md#the-budget).
 
 The provider counts a call's input, and the count arrives with the answer.
 So the worker bounds the input before it sends the call (`worker/budget.py`).
@@ -114,8 +117,8 @@ bound counts each byte of a result as a token.
 
 ## A job that repeats itself
 
-A job fails when it makes the same tool call and gets the same result 5
-times in a row: the model got nothing new four times
+An `agent` job fails when it makes the same tool call and gets the same result
+5 times in a row: the model got nothing new four times
 ([ADR 0031](../adr/0031-stop-a-job-that-repeats-one-call-with-the-same-result.md)).
 The check comes before each model call, so the call after the fifth is not sent.
 

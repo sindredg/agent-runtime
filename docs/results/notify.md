@@ -35,7 +35,8 @@ Each test's pass line, and its result at each commit:
 | Receiver down 30 s, stopped | No job ends; each arrives within 60 s of the return | 20 of 20, slowest 8.5 s | 20 of 20, slowest 8.0 s | 20 of 20, slowest 9.6 s |
 
 At `e2e5e97` the receiver-down test also had 10 takeovers, after lease renewals
-timed out in 11 s of the run. In the three full runs before it had none ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)).
+timed out in 11 s of the run. The same test had no takeover in the three full runs before
+it, at `e993b32`, `4ed43c0` and `3b38cdf` ([issue 554](https://github.com/sindredg/agent-runtime/issues/554)).
 
 The no-kill test holds every job parked 16 s after the last first arrival,
 past the 12 s a claim pushes a row ahead. A second POST of any question in
@@ -75,6 +76,9 @@ suite `notify-timing`.
 | Stack | `make up`: 1 worker, the fake provider |
 | Where | GitHub-hosted runner, Linux x86_64, 4 CPUs. One clock for the database and the receiver. |
 | Result | 50 of 50 arrived within 5 s of the park step. Median 0.66 s, slowest 0.995 s. |
+
+With a 6 s sleep before each POST the test failed: 5 jobs, local, at `0d52f25`
+([PR 193](https://github.com/sindredg/agent-runtime/pull/193)), arrivals 7 to 31 s after the park.
 
 ## With the mechanism off
 

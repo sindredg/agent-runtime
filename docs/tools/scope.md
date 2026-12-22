@@ -55,7 +55,7 @@ Checked at submit (`src/runtime/scope.py`):
 | Part | Accepted |
 |---|---|
 | `host` | An IPv4 address, an IPv4 range, or a host name. No wildcards. |
-| `ports` | TCP and UDP ports, 1 to 65535, at most 64. Left out: all ports. |
+| `ports` | TCP and UDP ports, 1 to 65535, at most 64. Left out: every port and protocol. |
 | Targets | At most 64 |
 
 Refused at submit:
@@ -81,7 +81,7 @@ In the guard's network namespace, in this order:
 |---|---|
 | Output | Drop the deny list |
 | Output | Allow loopback addresses on the loopback interface, and replies |
-| Output | Allow the scope's targets, with their ports, TCP and UDP |
+| Output | Allow the scope's targets: their ports over TCP and UDP, or every protocol for a target without ports |
 | Output | Drop the rest |
 | Input | Allow loopback and replies |
 | Forward | Drop everything |
@@ -123,4 +123,4 @@ it prints its counter.
 - A name lookup that hangs is given up after 5 s, but its thread runs on
   until the system resolver gives up.
 
-The sandbox's own limits are in [Known limits](../limits.md#sandbox-and-scope).
+The sandbox's own limits are in [Tools and sandbox](tool-execution.md#sandbox-and-scope).

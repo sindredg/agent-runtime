@@ -28,9 +28,11 @@ Tested. `tests/chaos/test_kills.py`, 200 runs.
   passes, with the worker ending its own process: 6 of 6, each resumed with
   one takeover and one issue.
 - Two calls in one response, `tests/chaos/test_two_calls.py`, at `2ada9c7`
-  (PR 532's branch, local arm64 host): 50 of 50 jobs succeeded after 42 kills
-  and 33 takeovers. One run at each of four failpoints, one between the calls:
-  the first call ran once, and the job opened one issue.
+  (PR 532's branch, local arm64 host, 3 workers, the fake provider, seed
+  `20261218`): 50 of 50 jobs succeeded after 42 kills and 33 takeovers. No
+  kill fell between the two calls.
+- One more run of that job at each of four failpoints, one of them between the
+  calls: the first call ran once, and the job opened one issue.
 
 With the mechanism off: with resume switched off, so that the log is not
 replayed, 13 of 20 short runs failed. In 7 the provider was asked turns 0, 1, 0,
@@ -39,7 +41,8 @@ Entry `resume-off-random-kills`.
 
 With a takeover rerunning every call of the response, entry
 `replay-reruns-the-response` at `2ada9c7`, the three failpoint runs that stop
-with a call open fail: the first call gets a second result.
+with a call open fail: the first call gets a second result. Stopped after
+`create_issue` ran, the job also opened two issues for one operation id.
 
 The failpoint runs with resume off, entry `resume-off`, at `11b6792` ([run](https://github.com/sindredg/agent-runtime/actions/runs/44808424822)):
 
@@ -53,10 +56,10 @@ The failpoint runs with resume off, entry `resume-off`, at `11b6792` ([run](http
 
 Tested, with accepted exceptions: a
 [worker paused at the wrong instant](../limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world),
-and the [limits of tool calls](../limits.md#tool-calls).
+and the [limits of tool calls](../tools/tool-execution.md#tool-calls).
 
-- The same 206 runs: no operation id has more than one issue in the tracker,
-  and no approval was needed.
+- The 200 random kills and the six failpoint runs: no operation id has more
+  than one issue in the tracker, and no approval was needed.
 - Worker stopped after the tool ran: the check finds the issue and the
   result is recovered. The tool does not run again.
 - Worker stopped after the intent: the check finds nothing and the call runs
@@ -93,7 +96,11 @@ Tested. `tests/chaos/test_stale_worker.py`.
 
 With the mechanism off: with the epoch check removed from the fence, the
 woken worker wrote an `error` step with its old epoch after the takeover.
-Entry `epoch-check-off`.
+Entry `epoch-check-off`, last run at `f712da4`. Since [ADR 0057](../adr/0057-end-work-in-flight-at-the-lease-deadline.md)
+the lease's deadline can end the waiting call first, and then this test passes without the fence ([#561](https://github.com/sindredg/agent-runtime/issues/561)).
+
+At `0450f06`, the head of [PR 552](https://github.com/sindredg/agent-runtime/pull/552), which has that deadline, the
+same edit failed the fence's integration test in `test_worker_lease.py`. 1 run, local.
 
 ## A job that crashes its worker does not loop forever
 
@@ -102,10 +109,8 @@ Tested. `tests/chaos/test_crash_loop.py`.
 - A job whose tool ends the worker's process: `failed` after 5 takeovers,
   with 6 runs in the tool's own log, all of one operation id.
 
-With the mechanism off: with the limit removed, the job was still running
-after 180 s and had been taken over 29 times. That test ends in its wait,
-not on an assertion. The entry `takeover-cap-off` runs the store test of
-the cap instead, and names the assertion it must fail on.
+With the limit removed, the job was still running after 180 s and had been taken
+over 29 times. Entry `takeover-cap-off` runs a [store test](switched-off.md#limits) instead.
 
 ## The step log cannot be changed without detection
 
@@ -118,8 +123,7 @@ Tested, with [stated limits](../components/step-log-chain.md#what-it-does-not-ca
 - With the triggers off, the owner changed, deleted, reordered, inserted and
   rehashed steps, moved the head and cut the tail. Verify named each of the
   9 cases. The owner cutting the tail and setting the head back is not found.
-- After the chaos run, `runtime verify --all` checked every job in the
-  database, 484, the chaos run's among them: 0 mismatches.
+- After the chaos run, `runtime verify --all` checked all 484 jobs: 0 mismatches.
 
 With the mechanism off:
 

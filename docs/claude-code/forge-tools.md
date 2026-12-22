@@ -23,8 +23,7 @@ holds the CLI ([Skills](skills.md)).
 | `push` | `branch`, `message` (1 to 4,000 characters), `base` (default `main`) | `pushed 4 files to app/todo as 1d6608e05a` |
 | `open_pull_request` | `head`, `base`, `title` (1 to 200), `body` (up to 32 KiB) | `opened pull request 3: <title>` |
 
-Branch names are a bounded subset of git's: 1 to 100 of `A-Z a-z 0-9 . _ / -`
-(`packages/forge_tools/src/forge_tools/names.py`). A pull request's base has no `/`.
+Branch names are a subset of git's: 1 to 100 of `A-Z a-z 0-9 . _ / -`. A pull request's base has no `/`.
 
 ## The snapshot
 
@@ -45,8 +44,7 @@ the copies of them the worker moved aside, and empty directories.
 | A walk past 5 s, or an entry changed while it was read | The error says so |
 
 `branch` equal to `base` in any case is refused before the walk: Gitea would
-commit onto the base. A refusal about one entry, or a path's length or depth,
-names the path; other bounds, no file, the walk's time and a change do not.
+commit onto the base.
 
 ## The commit and the pull request
 
@@ -104,8 +102,8 @@ A repeat: `ends_within`, the check, a rerun and its check, under the CLI's 110 s
 
 `services/fake_forge` speaks the part of Gitea 28.4.0's API the tools use,
 as Gitea does, and records each create request (`GET /_fake/requests`).
-Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake in
-`tests/integration/test_forge_tools.py`, and Gitea in `tests/lab`: [results](../results/forge-tools.md).
+Tests: `tests/unit/test_forge_*.py`, the real image on the fake in `tests/integration/test_forge_tools.py`,
+and the tools without a job on Gitea in `tests/lab`: [results](../results/forge-tools.md).
 
 ## What the operator sets
 
@@ -139,12 +137,14 @@ Tests: the unit tests `tests/unit/test_forge_*.py`, the real image on the fake i
   after "not done". Gitea 28.4.0 reopens a closed one beside an open one.
 - A commit's author is the token's user (measured on Gitea 28.4.0), matched by
   its email. A user Gitea cannot match gets "not done", then Gitea's refusal.
-- The body's 32 KiB is in characters; the route takes 64 KiB as sent. Gitea
-  sends a title and body no longer, plus 6.4 KB: 10 of this tool's, a page of
-  the check's list, fit in 1 MiB. Other clients' large bodies, or a writer's
-  labels or edits on the tool's own, can fill a page: the check cannot tell.
+- The body's 32 KiB is in characters; the route takes 64 KiB as sent. 10 of this tool's pull
+  requests, a page of the check's list, fit in 1 MiB.
+- Other clients' large bodies, a writer's labels or edits, or (not measured) 50 long commit messages can
+  fill a page past 1 MiB: the check [cannot tell](#the-checks) ([issue 468](https://github.com/sindredg/agent-runtime/issues/468)).
+- If the direct lookup finds another request, the check searches up to 100 of the token's user into the base. With more there and no match, it cannot tell ([issue 476](https://github.com/sindredg/agent-runtime/issues/476)).
+- In a SHA-256 repository (not tried) a push that succeeded answers an error ([issue 475](https://github.com/sindredg/agent-runtime/issues/475)).
 - A user with write access who changes or deletes a pull request's base
-  (Gitea 28.4.0 then retargets it to `main`), or renames its head, makes its
-  check "not done": a rerun may open another.
-- A job may make 100 pushes of up to 32 MiB each: the forge holds them.
-- A push publishes what the agent wrote or copied into the workspace.
+  (Gitea 28.4.0 then retargets it to `main`), or renames its head, makes its check "not done".
+  After a changed base a rerun may open another. After the other two it should get a 404,
+  which is not tested ([issue 474](https://github.com/sindredg/agent-runtime/issues/474)).
+- A push publishes what the agent put in the workspace. A job may make 100, of up to 32 MiB each: the forge holds them.

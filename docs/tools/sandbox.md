@@ -24,7 +24,7 @@ the command's arguments, never an image, a mount or a flag.
 |---|---|
 | Network | None. A `run_shell` call of a job with a [scope](scope.md) gets its targets. |
 | Root file system | Read-only, with an in-memory `/tmp` of 16 MiB |
-| Capabilities, system calls | Capabilities: all dropped, and `no-new-privileges`. System calls: Docker's seccomp profile, scheduling and priority calls on the caller only ([ADR 0045](../adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)). |
+| Capabilities, system calls | No capabilities, `no-new-privileges`. A pinned copy of Docker's seccomp profile ([issue 395](https://github.com/sindredg/agent-runtime/issues/395)), scheduling and priority calls on the caller only ([ADR 0045](../adr/0045-let-a-sandboxed-process-change-only-its-own-scheduling.md)). |
 | User | uid 10001, not root |
 | CPU, memory, processes | 1 CPU, 256 MiB with no swap, 64 processes. `nice` and `rtprio` limits 0. |
 | Mount | Only the job's directory of the workspace volume, by `volume-subpath` |
@@ -66,8 +66,8 @@ sequenceDiagram
   followed. A sparse file counts what it uses.
 - The walk stops at 100,000 files and directories, 256 levels and 3 s
   ([ADR 0017](../adr/0017-bound-the-workspace-walk-and-state-what-it-cannot-see.md)). Past the first
-  two, a directory it cannot read or a walk that takes too long, it is not measurable, which
-  counts as over the limit. An entry deleted or replaced during the walk is skipped.
+  the workspace is over its limit. Past 256 levels or 3 s, or at a directory the walk cannot read, it is
+  not measurable, which counts the same. An entry deleted or replaced during the walk is skipped.
 - The limit is soft. A command writes on for up to one interval, plus the
   time a measurement and the kill take.
 - The walk does not see a file deleted while a process holds it open, or a file moved
@@ -94,7 +94,7 @@ flowchart LR
 | `SANDBOX_TIMEOUT_SECONDS` | 30 s | The command's time, from the start request to the exit status. Then the container is killed. |
 | Start bound | 15 s | Docker is not asked to start the command later than this after the measurement's 3 s. Counted, like `ends_within`, from before the intent is written. |
 | Start request | 10 s | One Docker request's timeout |
-| `ends_within` | 60 s | By then the container has ended, also when its worker is gone. Two cases are [not covered](../limits.md#tool-calls). |
+| `ends_within` | 60 s | By then the container has ended, also when its worker is gone. Three cases are [not covered](tool-execution.md#tool-calls). |
 | `call_within` | 70 s | By then the whole call has returned, removal included |
 | Stop margin | 5 s | For the steps before and after the call, and for handing the job back |
 
@@ -146,4 +146,4 @@ keeps the first 64 KiB. The result, at most 64 KiB in all, is in this order:
   the containers that earlier leases of the job left on its host. See
   [Interrupted tool calls](interrupted-calls.md).
 
-What a removal can leave behind is in [Known limits](../limits.md#sandbox-and-scope).
+What a removal can leave behind is in [the sandbox's limits](tool-execution.md#sandbox-and-scope).
