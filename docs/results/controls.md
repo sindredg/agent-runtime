@@ -8,7 +8,7 @@ What a job may reach is on [Scope and sandbox](sandbox.md).
 The budget, approval and tool-output checks around one round of a job. The
 backoff and the repeat stop have their own sections:
 
-![If the next model call does not fit the budget, the job fails. A tool call that needs approval waits for a person. Approved, it runs. Denied, it does not, and the job goes on. Without an answer, the job fails at its deadline. A command's output over 64 KiB is cut before the next round.](../diagrams/job-controls.svg)
+![If the next model call does not fit the budget, the job fails. A tool call that needs approval waits for a person. Approved, it runs. Denied, it does not, and the job goes on. Without an answer, the job fails at its deadline. The next round starts with the result, a command's output cut to 64 KiB.](../diagrams/job-controls.svg)
 
 [Full-size diagram](../diagrams/job-controls.svg)
 

@@ -1,11 +1,11 @@
 # Kill runs
 
-The chaos tests compare the last request of a killed job with that of a job nobody interrupted.
-A real model does not give the same answer twice, so that comparison cannot run on the
-Claude API. The kill runs judge a job by what is left when it is over, so the same runs
+The chaos tests compare the last conversation of a killed job with that of a job nobody
+interrupted. A real model does not give the same answer twice, so that comparison cannot run
+on the Claude API. The kill runs judge a job by what is left when it ends, so the same runs
 work on the fake provider and on a real model.
 
-![If a worker is not on the provider asked for, the run stops before the first test. Otherwise it runs, by default, 3 jobs nobody interrupts, 20 whose worker, if one has the job then, is killed at a random time, and 5 each whose worker stops at after_tool_intent and at after_tool_ran.](../diagrams/kill-runs-jobs.svg)
+![If no worker is running, or one is not on the provider asked for, the run stops before the first test. Otherwise it runs, by default, 3 jobs nobody interrupts, 20 whose worker, if one has the job then, is killed at a random time, and 5 each whose worker stops at after_tool_intent and at after_tool_ran.](../diagrams/kill-runs-jobs.svg)
 
 [Full-size diagram](../diagrams/kill-runs-jobs.svg)
 

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="546" viewBox="0 0 960 546" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · The checks around one round</title><desc id="desc">One round of a job. If the next model call does not fit the budget, the job fails. If it fits, the model is called. A tool call that needs approval waits for a person. An approved call runs, a denied one does not, and if nobody answers the job fails at its deadline. A call that needs no approval does not wait for a person. A command's output over 64 KiB is cut. Then the next round starts at the budget again.</desc>
+<title id="title">agent-runtime · The checks around one round</title><desc id="desc">One round of a job. If the next model call does not fit the budget, the job fails. If it fits, the model is called. A tool call that needs approval waits for a person. An approved call runs, a denied one does not, and if nobody answers the job fails at its deadline. A call that needs no approval does not wait for a person. The result goes into the next round, which starts at the budget again. A command's output over 64 KiB is cut first.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="546" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="546" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -28,9 +28,9 @@
 <path d="M123 180L250 180" fill="none" stroke="#80e6bc" stroke-width="2.2" />
 <path d="M374 180L488 180" fill="none" stroke="#94c7e2" stroke-width="2.2" />
 <path d="M511 180L678 180" fill="none" stroke="#80e6bc" stroke-width="2.2" />
-<path d="M802 180L853 180L863 190L863 318" fill="none" stroke="#94c7e2" stroke-width="2.2" />
-<rect x="790" y="318" width="136" height="92" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
-<path d="M863 410L863 442L853 452L66 452L56 442L56 190L66 180L100 180" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M802 180L835 180L845 190L845 318" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<rect x="764" y="318" width="162" height="92" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M845 410L845 442L835 452L66 452L56 442L56 190L66 180L100 180" fill="none" stroke="#94c7e2" stroke-width="2.2" />
 <path d="M112 191L112 318" fill="none" stroke="#ff9354" stroke-width="2.2" />
 <rect x="80" y="318" width="180" height="72" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
 <path d="M500 191L500 318" fill="none" stroke="#94c7e2" stroke-width="2.2" />
@@ -44,7 +44,7 @@
 <circle cx="374" cy="180" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path d="M500 169L511 180L500 191L489 180Z" fill="#122f45" stroke="#94c7e2" stroke-width="2" />
 <path transform="translate(678 180) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
-<path transform="translate(863 318) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<path transform="translate(845 318) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="802" cy="180" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(100 180) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <path transform="translate(112 318) rotate(90)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
@@ -98,9 +98,9 @@
 <rect x="578.8" y="156" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="594" y="171" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >no</text>
 <text x="740" y="248" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The tool runs</text>
-<text x="858" y="349.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Output cut</text>
-<text x="858" y="372.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >A command's,</text>
-<text x="858" y="392.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >to 64 KiB</text>
+<text x="845" y="349.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >The result</text>
+<text x="845" y="372.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >A command's output</text>
+<text x="845" y="392.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >is cut to 64 KiB</text>
 <rect x="229.4" y="428" width="141.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="300" y="443" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >the next round</text>
 <rect x="118" y="247" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
@@ -114,8 +114,8 @@
 <text x="674" y="345" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >approved</text>
 <rect x="281.1" y="330" width="85.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="324" y="345" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >deadline</text>
-<rect x="506" y="403" width="279.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="512" y="418" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >denied: the call does not run</text>
+<rect x="506" y="403" width="224.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="512" y="418" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >denied: it does not run</text>
 <text x="38" y="514" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >CONTROLS</text>
 <text x="920" y="514" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >With any of these checks switched off, a test fails.</text>
 </svg>

@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="823" viewBox="0 0 960 823" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · A takeover on the Claude API</title><desc id="desc">The last job of the table. The worker sends request 1. The Claude API answers with thinking, text and tool_use. The worker stores the answer, the tool call and its result as steps 2 to 4 and sends request 2. It is killed while it waits. Started again, the worker takes the job over, reads the steps from Postgres and sends request 2 again, with the thinking block from the log. The API answers. The job succeeds with one takeover.</desc>
+<title id="title">agent-runtime · A takeover on the Claude API</title><desc id="desc">The last job of the table. The worker sends request 1. The answer of the Claude API holds a thinking block and a tool call. The worker stores the answer, the call and its result as steps and sends request 2. It is killed while it waits for the answer. Started again, the worker takes the job over, reads the steps from Postgres and sends request 2 again, with the thinking block from the log. The API answers. The job succeeds with one takeover.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="823" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="823" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -143,10 +143,10 @@
 </g>
 <rect x="302.5" y="225" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="350" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Request 1</text>
-<rect x="233.2" y="273" width="233.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="350" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >thinking, text, tool_use</text>
-<rect x="162" y="321" width="132" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="228" y="336" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Steps 2 to 4:</text>
+<rect x="210.1" y="273" width="279.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="350" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >a thinking block, a tool call</text>
+<rect x="175.8" y="321" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="228" y="336" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >The steps:</text>
 <rect x="129.7" y="341" width="196.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="228" y="356" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >answer, call, result</text>
 <rect x="302.5" y="389" width="95.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
