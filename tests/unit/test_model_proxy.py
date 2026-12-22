@@ -25,6 +25,7 @@ from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -3348,46 +3349,69 @@ def test_the_error_of_a_failed_watch_is_kept_without_what_its_frames_hold(
     assert (str(claim.state.failure()), freed) == ("no timer", True)
 
 
-@pytest.mark.parametrize("turns", range(8))
 @pytest.mark.parametrize("refused", [False, True], ids=["answered", "refused"])
 def test_a_watch_that_fails_as_a_call_ends_ends_the_claim_with_its_error(
-    refused: bool, turns: int, monkeypatch: pytest.MonkeyPatch
+    refused: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The answer is recorded once, whichever of the two comes first. The client gets it,
-    or the error event, and it never gets that when the call ended first."""
-    failed: list[bool] = []
+    """The answer is recorded once, whichever of the two comes first. The client gets it when
+    the call ends before the failed watch cuts it, else the error event. A call that ended
+    first is never cut."""
+    ends = "refused" if refused else "answered"
+    unreleased = (
+        b'event: error\ndata: {"type": "error", "error": {"type": "api_error",'
+        b' "message": "the answer could not be recorded"}}\n\n'
+    )
+    exchange = ModelProxy._exchange
 
-    async def scenario() -> tuple[Claim, Answered]:
-        now = asyncio.Event()
+    async def scenario(turns: int) -> tuple[Claim, Answered, list[str]]:
+        """The watch fails `turns` turns after the record is committed, or before, if negative."""
+        order: list[str] = []
+        fails, commits = asyncio.Event(), asyncio.Event()
+
+        async def noted(self: ModelProxy, *args: Any) -> None:
+            try:
+                await exchange(self, *args)
+            except asyncio.CancelledError:
+                order.append("cut")
+                raise
+            except Refused:
+                order.append("refused")
+                raise
+            order.append("answered")
 
         async def wait_lost(self: Lease) -> None:
-            await now.wait()
-            failed.append(True)
+            await fails.wait()
+            order.append("watch")
             raise RuntimeError("no timer")
 
+        monkeypatch.setattr(ModelProxy, "_exchange", noted)
         monkeypatch.setattr(Lease, "wait_lost", wait_lost)
         claim = a_claim(Upstream(streamed(BEFORE_DELTA)) if refused else Upstream())
-        commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
+        claim.writer.hold[StepKind.MODEL_RESPONSE] = commits
         asking = asyncio.ensure_future(ask(claim, raw(a_body())))
         await until(lambda: StepKind.MODEL_RESPONSE in claim.writer.begun)
         if refused:
             # A broken answer whose claim is over by now.
             end(claim, "budget")
-        commit.set()
-        for _ in range(turns):
+        first, second = (fails, commits) if turns < 0 else (commits, fails)
+        first.set()
+        for _ in range(abs(turns)):
             await asyncio.sleep(0)
-        now.set()
+        second.set()
         answered = await asking
         await settle(claim)
-        return claim, answered
+        return claim, answered, order
 
-    claim, answered = in_loop(scenario)
-    (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
-    assert (answered.status, recorded.get("withheld", False)) == (200, refused)
-    whole = answered.body == sse(a_message())
-    assert whole or answered.body.startswith(b"event: error\n")
-    assert (whole or refused) if not failed else not (whole and refused)
-    assert str(claim.state.failure()) == ("no timer" if failed else "None")
+    orders = set()
+    for turns in range(-8, 8):
+        claim, answered, order = in_loop(partial(scenario, turns))
+        orders.add(tuple(order))
+        (recorded,) = claim.writer.of(StepKind.MODEL_RESPONSE)
+        assert (answered.status, recorded.get("withheld", False)) == (200, refused), turns
+        expected = sse(a_message()) if "answered" in order else unreleased
+        assert (turns, order, answered.body) == (turns, order, expected)
+        assert str(claim.state.failure()) == ("no timer" if "watch" in order else "None"), turns
+    assert orders == {(ends,), (ends, "watch"), ("watch", ends), ("watch", "cut")}
 
 
 def test_a_lost_lease_gets_401() -> None:

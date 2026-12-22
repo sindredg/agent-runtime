@@ -32,19 +32,22 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 
 - The 10 s start once the removals of the container and its [guard](claude-code-jobs.md#the-network) have ended, even failed
   ones, and hold for all that is left of the call. An answer or a result that comes before they are over is recorded as usual.
-- The proxy's own watch for a halt, a stop or a lost lease can fail while a call is at the provider or in the tool. The claim
-  then ends as failed, and this one call is cut or given up at once: nothing would end it in time any more.
+- The proxy's own watch can fail: for a halt, a stop or a lost lease while a call is at the provider, for a halt or a lost
+  lease while it is in the tool. The claim then ends as failed, and this one call is cut or given up at once: nothing would
+  end it in time any more.
 - A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.
   A `model_request` with no provider call after it is recorded as `not_sent`, at 0 tokens. Without that record, as after a
   lost lease, the next claim counts its reservation.
-- A model call cut at the provider is recorded at its reservation. After a lost lease no record is begun. One that already
-  waits for its turn is still sent, and the database takes it only while the job runs under this claim.
+- A model call cut at the provider is recorded at its reservation, but not after a lost lease. An answer or a result that
+  is complete in the moment the lease is lost is still sent, and so is a record that waits for its turn by then. The
+  database takes each only while the job runs under this claim.
 - The tool runs so that the next claim finds a result. If its intent alone takes the 10 s, no tool runs, and the next claim
   asks [the tool's check](runtime-tools.md#the-same-call-again).
 - A tool that is given up runs on in its thread and can still finish its change outside. Its result is dropped, and the next
   claim asks the check.
 - A check of a body that already runs ends in its own process. A model call keeps its slot until then.
   A tool's check, the digest of a request and the reading of an answer end in their threads, and are dropped.
-- A repeat of a tool call in flight waits for that call, and ends with it.
+- A repeat of a tool call in flight waits for that call and gets its result. After an error or no result it goes on as
+  [the same call again](runtime-tools.md#the-same-call-again).
 - The budget alone cuts no wait until the container is gone. What the wait brings is refused, and a tool's check that has
   not begun is not asked. Up to five such model calls are still checked, for [the log](model-proxy.md#refusals).

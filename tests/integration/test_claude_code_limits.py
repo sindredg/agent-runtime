@@ -331,8 +331,9 @@ def in_a_job(
             await cancel_and_clear(engine, job.id)
 
     url = f"{workers.fake_provider_url}/_fake/{route}"
-    assert httpx2.put(url, json={"model": HELLO, **trouble}, timeout=10).status_code == 204
     try:
+        # Inside: the fake may be in trouble although its answer was lost.
+        assert httpx2.put(url, json={"model": HELLO, **trouble}, timeout=10).status_code == 204
         return on_workers(workers, body)
     finally:
         httpx2.delete(url, timeout=10).raise_for_status()
