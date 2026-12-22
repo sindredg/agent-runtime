@@ -316,12 +316,12 @@ def test_a_held_answer_and_a_busy_provider_end_no_job(workers: Workers) -> None:
 
 
 def in_a_job(
-    workers: Workers, route: str, trouble: dict[str, Any], deadline_in: float
+    workers: Workers, route: str, trouble: dict[str, Any], deadline_in: float, model: str = HELLO
 ) -> tuple[Run, float]:
     """One job on the fake in `trouble`, and the seconds left to its deadline at its end."""
 
     async def body(engine: AsyncEngine, docker: Docker) -> tuple[Run, float]:
-        job = await submit(engine, PROMPT, HELLO, LARGE_BUDGET, deadline_in)
+        job = await submit(engine, PROMPT, model, LARGE_BUDGET, deadline_in)
         try:
             await until_final(engine, job.id, deadline_in + 30)
             async with engine.connect() as conn:
@@ -333,7 +333,7 @@ def in_a_job(
     url = f"{workers.fake_provider_url}/_fake/{route}"
     try:
         # Inside: the fake may be in trouble although its answer was lost.
-        assert httpx2.put(url, json={"model": HELLO, **trouble}, timeout=10).status_code == 204
+        assert httpx2.put(url, json={"model": model, **trouble}, timeout=10).status_code == 204
         return on_workers(workers, body)
     finally:
         httpx2.delete(url, timeout=10).raise_for_status()
@@ -364,6 +364,55 @@ def test_the_job_retries_a_broken_answer_with_streaming(
         for line in workers.log()
         if line.get("job_id") == str(ran.job.id) and line.get("message") == model_proxy.REFUSED_LINE
     ]
+
+
+# A refused thinking block through the real command line
+#
+# Each answer of `claude-code-thinking` starts with a thinking block. The fault lets two calls
+# with such blocks through and hits the fourth call, which holds three: the fake refuses
+# these from then on.
+THINKING_MODEL = "claude-code-thinking"
+
+
+def thinking(entry: dict[str, Any]) -> list[str]:
+    """The signature of each thinking block the call holds."""
+    return [
+        block["signature"]
+        for message in entry["body"]["messages"]
+        if isinstance(message["content"], list)
+        for block in message["content"]
+        if block["type"] == "thinking"
+    ]
+
+
+def without_thinking(entry: dict[str, Any]) -> list[dict[str, Any]]:
+    """The call's messages, less their thinking blocks."""
+    return [
+        {**message, "content": [b for b in message["content"] if b["type"] != "thinking"]}
+        if isinstance(message["content"], list)
+        else message
+        for message in entry["body"]["messages"]
+    ]
+
+
+def test_a_refused_thinking_block_costs_the_job_one_call_without_tokens(workers: Workers) -> None:
+    stale_thinking = {"kind": "stale_thinking", "count": 1, "after": 2}
+    ran, _ = in_a_job(workers, "fault", stale_thinking, 300, THINKING_MODEL)
+    assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
+    assert [r["status"] for r in ran.requests] == [200, 200, 200, 400, 200, 200, 200]
+    refused, again, *later = ran.requests[3:]
+    assert refused["fault"] == "stale_thinking"
+    stale = thinking(refused)
+    assert len(set(stale)) == 3
+    # The same call again, less the refused blocks and nothing else.
+    assert thinking(again) == []
+    assert again["body"] == {**refused["body"], "messages": without_thinking(refused)}
+    # Thinking since then is sent back, and the refused blocks stay out.
+    assert [len(thinking(r)) for r in later] == [1, 2]
+    assert not set(stale) & set(thinking(later[-1]))
+    # The refusal is recorded, at no tokens.
+    responses = [s.payload for s in ran.of(StepKind.MODEL_RESPONSE) if s.payload["status"] == 400]
+    assert [(r["error_type"], r["tokens"]) for r in responses] == [("invalid_request_error", 0)]
 
 
 def test_a_provider_busy_past_the_deadline_ends_the_job_there(workers: Workers) -> None:

@@ -1,8 +1,9 @@
 """Faults the fake provider answers with, counted per request.
 
 The busy window is timed and says the provider is busy. A fault is counted:
-`PUT /_fake/fault` makes the next `count` requests for one model fail in one
-named way, so a test knows exactly which requests failed and how.
+`PUT /_fake/fault` makes `count` requests for one model fail in one named way,
+the next ones or those after the first `after`. So a test knows exactly which
+requests failed and how.
 """
 
 from typing import Any, Literal, Self
@@ -47,6 +48,12 @@ FaultKind = Literal[
     # The spend cap, as a 429 and as an event inside a stream.
     "spend_cap",
     "stream_spend_cap",
+    # The check on thinking blocks fails for a request that would pass it. In that session
+    # and for that model its blocks stay refused until the fake signs them again. No other
+    # request counts: not one without a block, one that is refused before this check or by
+    # it, or one in a busy window. The context window and the end of the script are looked
+    # at later, so a request past them counts.
+    "stale_thinking",
 ]
 
 
@@ -61,6 +68,9 @@ class Fault(BaseModel):
 
     model: str = Field(min_length=1)
     count: int = Field(ge=1, le=MAX_FAULT_COUNT)
+    # How many of the requests it would hit are let through first. Each gets what it would
+    # get without the fault.
+    after: int = Field(default=0, ge=0, le=MAX_FAULT_COUNT)
     kind: FaultKind
     status: Literal[400, 408, 409, 500, 502, 503, 504] | None = None
     error: Literal["api_error", "timeout_error", "overloaded_error", "rate_limit_error"] | None = (

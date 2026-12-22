@@ -49,7 +49,7 @@ tests have no Sonnet run.
 
 The runs at `88e652a` count `thinking` blocks
 ([Kill runs](../testing/kill-runs.md#recorded-not-judged)). The fake provider
-returns none. On `claude-fable-5-2`:
+returned none. On `claude-fable-5-2`:
 
 | Test | Jobs with a block | Sent one back after a takeover |
 |---|---|---|
