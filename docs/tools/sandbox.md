@@ -6,16 +6,9 @@ The code is `src/runtime/sandbox/runner.py`.
 
 ## One container per call
 
-```mermaid
-flowchart LR
-    W[worker] -->|Docker socket| D[Docker]
-    D -->|starts and removes| C
-    subgraph C[tool container, one per call]
-        T[timeout, PID 1] --> S[the command]
-    end
-    S --> V[/the job's directory<br/>of the workspace volume/]
-    S -. no network .-x N((network))
-```
+![The worker asks Docker to start one container per sandboxed call. In it, timeout is process 1 and starts the command, which has the job's directory and no network. In a run_shell call of a job with a scope, a guard container lets it reach the scope's targets.](../diagrams/sandbox-container.svg)
+
+[Full-size diagram](../diagrams/sandbox-container.svg)
 
 The container is built from fixed settings. The model's input becomes only
 the command's arguments, never an image, a mount or a flag.
@@ -33,7 +26,8 @@ the command's arguments, never an image, a mount or a flag.
 | Log driver | None |
 
 `run_shell` and `list_dir` are offered only when `SANDBOX_IMAGE` is set, as
-it is in the stack. `read_file` and `create_issue` run in the worker process.
+it is in the stack. In a job with a scope, `run_shell` needs `GUARD_IMAGE` too.
+`read_file` and `create_issue` run in the worker process.
 
 ## Workspace size
 
@@ -41,25 +35,9 @@ The job's workspace is on the disk that holds Postgres too. The worker
 measures it and stops a command that makes it too big
 ([ADR 0014](../adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 
-```mermaid
-sequenceDiagram
-    participant W as worker
-    participant V as job workspace
-    participant C as tool container
-    W->>V: measure
-    alt over the limit, or not measurable
-        Note over W: error result, no container
-    else within
-        W->>C: run the command
-        loop every poll interval
-            W->>V: measure
-        end
-        opt over the limit
-            W->>C: kill and remove
-            Note over W: error result, the files stay
-        end
-    end
-```
+![The worker measures the workspace before the call and again and again during it, from set-up to removal, with a wait of 1 s by default. Over the limit, or not measurable, the call gets an error result: no container starts, or Docker is asked to kill and remove it. A command writes on until killed or its time is up.](../diagrams/workspace-limit.svg)
+
+[Full-size diagram](../diagrams/workspace-limit.svg)
 
 - The size is the blocks the files and directories take, measured from the
   worker's mount (`src/runtime/sandbox/workspace.py`). Links are not
@@ -69,7 +47,8 @@ sequenceDiagram
   the workspace is over its limit. Past 256 levels or 3 s, or at a directory the walk cannot read, it is
   not measurable, which counts the same. An entry deleted or replaced during the walk is skipped.
 - The limit is soft. A command writes on for up to one interval, plus the
-  time a measurement and the kill take.
+  time a measurement and the kill take. If Docker does not kill it, its own
+  [time limit](#time-bounds) does.
 - The walk does not see a file deleted while a process holds it open, or a file moved
   behind the walk. Space reserved with `fallocate` in one burst is seen once it is taken.
   None of these is bounded per call. The hard limit is
@@ -79,14 +58,9 @@ sequenceDiagram
 
 ## Time bounds
 
-```mermaid
-flowchart LR
-    M[measure the<br/>workspace<br/>3 s] --> A[start<br/>15 s bound<br/>+ 10 s request]
-    A --> B[command<br/>30 s timeout<br/>+ 2 s margin]
-    B -->|ends_within<br/>60 s| C[removal<br/>10 s]
-    C -->|call_within<br/>70 s| D[steps and<br/>release<br/>5 s]
-    D -->|75 s| E([STOP_GRACE_SECONDS<br/>75 s])
-```
+![The default bounds, from just before the intent: the command's container has ended by 60 s and, if the intent was written in time, the call has returned by 70. In the stack, Docker kills a worker that still runs 75 s after the stop signal. Not covered: a paused worker, a slower worker clock, Docker acting late.](../diagrams/sandbox-time-bounds.svg)
+
+[Full-size diagram](../diagrams/sandbox-time-bounds.svg)
 
 | Bound | With the defaults | Means |
 |---|---|---|
@@ -94,8 +68,8 @@ flowchart LR
 | `SANDBOX_TIMEOUT_SECONDS` | 30 s | The command's time, from the start request to the exit status. Then the container is killed. |
 | Start bound | 15 s | Docker is not asked to start the command later than this after the measurement's 3 s. Counted, like `ends_within`, from before the intent is written. |
 | Start request | 10 s | One Docker request's timeout |
-| `ends_within` | 60 s | By then the container has ended, also when its worker is gone. Three cases are [not covered](tool-execution.md#tool-calls). |
-| `call_within` | 70 s | By then the whole call has returned, removal included |
+| `ends_within` | 60 s | By then the command's container has ended, also when its worker is gone. Three cases are [not covered](tool-execution.md#tool-calls). |
+| `call_within` | 70 s | By then the call has returned, if its intent was written in time. A removal still under way can go on while the worker runs. |
 | Stop margin | 5 s | For the steps before and after the call, and for handing the job back |
 
 - The command also runs under `timeout` inside the container, at the timeout
@@ -103,6 +77,10 @@ flowchart LR
   `timeout` with its own stderr on `/dev/null`.
 - The worker refuses to start unless `call_within` plus the stop margin fits
   in `STOP_GRACE_SECONDS`, and unless it can connect to the Docker socket.
+- The stack sets the worker's `stop_grace_period` to that number. A worker
+  started another way needs it set there too. It does not check that.
+- No bound cuts the write of the intent short. If it and the measurement take
+  over 18 s together, the command does not start.
 - A call that Docker holds up past its bound fails: as a command that did not
   run if the start was never asked for, otherwise as one that may have run.
 - If only what follows the command was held up, the command's result is kept.
@@ -141,7 +119,8 @@ keeps the first 64 KiB. The result, at most 64 KiB in all, is in this order:
 - The worker names the container itself, and removes it by name after every call.
 - That also holds when the call was cancelled: the removal runs in a task
   that a second cancel does not stop.
-- A removal that is not done by the call's bound goes on without the call.
+- A removal that is not done by the call's bound goes on without the call,
+  while the worker runs.
 - A worker that takes over a job with an interrupted sandboxed call removes
   the containers that earlier leases of the job left on its host. See
   [Interrupted tool calls](interrupted-calls.md).
