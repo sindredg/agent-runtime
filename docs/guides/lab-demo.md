@@ -93,24 +93,12 @@ The cases then close their pull requests and delete their branches.
   look up Postgres, the API or the fakes by name. On Docker Desktop 4.55.0 it
   still connected to the API and Postgres by address: the engine did not
   block traffic between the two networks.
-- The lab workers' deny list names both networks, so no scope of a sandboxed
-  command can reach Gitea.
+- The lab workers' deny list names both networks and `agent-runtime_models`,
+  so no scope of a sandboxed command can reach Gitea's network.
 
-```mermaid
-flowchart LR
-    subgraph stack[agent-runtime_default]
-        PG[(postgres)]
-        API[api]
-        FK[fake-provider,<br/>fake-tracker,<br/>fake-receiver,<br/>fake-forge]
-    end
-    subgraph labnet[agent-runtime_lab]
-        G[Gitea]
-    end
-    W[workers] --- stack
-    W --- labnet
-    H[127.0.0.1:3000] --> G
-    G -.->|by address, on<br/>Docker Desktop| stack
-```
+![Two workers join both networks of the demo. Postgres, the API and four fakes are on one, Gitea on the other. On Docker Desktop 4.55.0, Gitea could still reach the first network by address.](../diagrams/lab-networks.svg)
+
+[Full-size diagram](../diagrams/lab-networks.svg)
 
 - While Gitea is up, nothing in front of it checks `Host`. A local program,
   or a page that reaches loopback, meets Gitea's own login and the public

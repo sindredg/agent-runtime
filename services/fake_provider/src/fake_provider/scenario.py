@@ -16,6 +16,10 @@ A scenario with a `summary` section answers a request with `tool_choice`
 A scenario with a `context_window` refuses a request whose input is over it,
 so a job can be played that outgrows its window.
 
+A turn may hold thinking blocks. The fake signs them, and refuses one that is
+sent back after a change to what came before it. `fake_provider.thinking` says
+where that differs from the API.
+
 A turn may report prompt-cache tokens. They come out of the request's input
 estimate, so a request whose turn has more than that is refused.
 """
@@ -44,6 +48,12 @@ class TextBlock(_Strict):
     text: str = Field(min_length=1)
 
 
+class ThinkingBlock(_Strict):
+    """Sent with no text and a signature, as the API sends one with `display` `omitted`."""
+
+    type: Literal["thinking"]
+
+
 def _has_non_finite(value: Any) -> bool:
     if isinstance(value, float):
         return not math.isfinite(value)
@@ -69,7 +79,7 @@ class ToolUseBlock(_Strict):
         return value
 
 
-Block = Annotated[TextBlock | ToolUseBlock, Field(discriminator="type")]
+Block = Annotated[TextBlock | ThinkingBlock | ToolUseBlock, Field(discriminator="type")]
 StopReason = Literal["end_turn", "tool_use", "max_tokens", "refusal"]
 
 
