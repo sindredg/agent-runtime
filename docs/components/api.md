@@ -116,14 +116,14 @@ suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and 
 
 ## The event stream
 
-![The API reads the status and the newer steps, and waits half a second unless the page was full. It sends each step, a status event when a read finds a new stop for approval, a keep-alive after 15 seconds without a step, and an end event once the job is final and every step is sent.](../diagrams/event-stream.svg)
+![The API reads the job's status and newer steps, and sends each step. After a full page it reads on at once. Otherwise, if the job is final, an end event closes the stream. If not, the API announces a new stop for approval, sends a keep-alive if no step came and a 15-second timer ran out, and waits half a second.](../diagrams/event-stream.svg)
 
 [Full-size diagram](../diagrams/event-stream.svg)
 
 - One statement reads status and steps. A final status covers all steps.
-- A read that finds a new stop in `needs_approval` sends one status event and keeps the
-  stream open. A stop answered before the next read shows only in its steps.
-  `notification_sent` sends only a step event.
+- The API sends one status event for a new stop in `needs_approval`, and the stream
+  stays open. It looks for one after a page that is not full. A stop answered before
+  that look shows only in its steps. `notification_sent` sends only a step event.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given ([not tested](https://github.com/sindredg/agent-runtime/issues/506)).
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
