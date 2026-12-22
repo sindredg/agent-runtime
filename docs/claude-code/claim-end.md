@@ -24,11 +24,11 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 
 | Where the call is | Lost, halted | Stopped | Budget, failed, container gone |
 |---|---|---|---|
-| It waits: for its body, the body's check, room in the budget, or the end of an [interrupted run](runtime-tools.md#the-same-call-again) | Refused at once | Refused at once | Refused at once. The budget alone: see below. |
+| It waits: for its body, the body's check, room in the budget, or the end and the check of an [interrupted run](runtime-tools.md#the-same-call-again) | Refused at once | Refused at once | Refused at once. The budget alone: see below. |
 | Its `model_request` or `tool_intent` waits for its turn | Not written | Not written | Not written |
 | That step's turn has come | No provider call, no tool | No provider call. The tool runs. | No provider call. The tool runs. |
 | At the provider | Cut | Cut | 10 s, then cut |
-| In the tool, or in its check | Given up | 10 s, then given up | 10 s, then given up |
+| In the tool | Given up | 10 s, then given up | 10 s, then given up |
 
 - The 10 s start once the container is gone, and hold for all that is left of the call.
 - A step whose turn has come is not cut, also not while it waits for the database: it is written, unless the lease is lost.
@@ -40,7 +40,7 @@ After any of them no call starts. [The refusal](model-proxy.md#refusals) differs
 - A tool that is given up runs on in its thread and can still finish its change outside. Its result is dropped, and the next
   claim asks the check.
 - A check of a body that already runs ends in its own process. A model call keeps its slot until then.
-  The digest of a request and the reading of an answer end in their threads, and are dropped.
+  A tool's check, the digest of a request and the reading of an answer end in their threads, and are dropped.
 - A repeat of a tool call in flight waits for that call, and ends with it.
 - The budget alone cuts no wait until the container is gone. What the wait brings is refused. Up to five such model calls
   are still checked, for [the log](model-proxy.md#refusals).

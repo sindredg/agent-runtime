@@ -48,7 +48,7 @@ from runtime.store.steps import Step, StepKind
 from runtime.worker import model_proxy
 from runtime.worker.budget import ALLOWANCE, BUDGET_FAILURE, over_budget
 from runtime.worker.halt import Halt, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable
+from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable, stored
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     BUDGET_TEXT,
@@ -3166,19 +3166,31 @@ def watch_that_fails(monkeypatch: pytest.MonkeyPatch) -> asyncio.Event:
     return now
 
 
-def test_a_failed_watch_is_not_read_as_the_claims_end(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def scenario() -> Claim:
+@pytest.mark.parametrize("beside", ["nothing", "a stop", "a cancel"])
+def test_a_watch_that_fails_while_a_call_waits_ends_the_claim_with_its_error(
+    beside: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Whatever else happens in the same turn. After a cancel nobody waits for the watch."""
+
+    async def scenario() -> tuple[Claim, Answered | None]:
         fails = watch_that_fails(monkeypatch)
         claim = a_claim(Upstream())
         asking = asyncio.ensure_future(ask(claim, b"{", more=True))
         await until(lambda: claim.state.in_flight == 1)
         fails.set()
-        with pytest.raises(RuntimeError, match="no timer"):
-            await asking
-        return claim
+        if beside == "a stop":
+            end(claim, "stop")
+        if beside == "a cancel":
+            # The watch fails in the loop's next turn, the call hears of the cancel in it.
+            await asyncio.sleep(0)
+            asking.cancel()
+        (answered,) = await asyncio.gather(asking, return_exceptions=True)
+        return claim, answered if isinstance(answered, Answered) else None
 
-    claim = in_loop(scenario)
+    claim, answered = in_loop(scenario)
+    assert str(claim.state.failure()) == "no timer"
     assert (claim.state.in_flight, claim.upstream.sent, claim.writer.steps) == (0, [], [])
+    assert (answered and answered.status) == (None if beside == "a cancel" else 503)
 
 
 def test_a_watch_that_fails_while_a_call_is_upstream_ends_the_claim_with_its_error(
@@ -3217,12 +3229,12 @@ def test_a_watch_that_fails_as_a_call_ends_ends_the_claim_with_its_error(
     async def scenario() -> tuple[Claim, Answered]:
         now = asyncio.Event()
 
-        async def until_cut(self: ClaimState) -> None:
+        async def wait_lost(self: Lease) -> None:
             await now.wait()
             failed.append(True)
             raise RuntimeError("no timer")
 
-        monkeypatch.setattr(ClaimState, "until_cut", until_cut)
+        monkeypatch.setattr(Lease, "wait_lost", wait_lost)
         claim = a_claim(Upstream(streamed(BEFORE_DELTA)) if refused else Upstream())
         commit = claim.writer.hold[StepKind.MODEL_RESPONSE] = asyncio.Event()
         asking = asyncio.ensure_future(ask(claim, raw(a_body())))
@@ -4102,6 +4114,31 @@ async def an_answer_that_is_not_written(claim: Claim, monkeypatch: pytest.Monkey
     return answered
 
 
+async def an_answer_the_store_does_not_take(
+    claim: Claim, monkeypatch: pytest.MonkeyPatch
+) -> Answered:
+    """As above. The store's error holds the step: in its frames, and as the bound values."""
+    append = claim.writer.append
+
+    async def insert(payload: dict[str, Any]) -> Step:
+        raise DBAPIError("INSERT INTO steps", {"payload": json.dumps(payload)}, OSError("gone"))
+
+    async def appended(kind: StepKind, payload: dict[str, Any], **named: Any) -> Step:
+        if kind is StepKind.MODEL_RESPONSE:
+            return await stored(insert(payload), write=True)
+        return await append(kind, payload, **named)
+
+    monkeypatch.setattr(claim.writer, "append", appended)
+    # One event with all of the text.
+    answer = sse(a_message(text="y")).replace(b'"y"', b'"' + b"y" * (4 * MIB) + b'"')
+    claim.upstream.answers = [streamed(answer)]
+    answered = await ask(claim, a_large_body())
+    assert isinstance(claim.state.failure(), StoreUnreachable)
+    claim.upstream.sent.clear()
+    claim.upstream.answers.clear()
+    return answered
+
+
 async def a_call_cut_at_the_closes_limit(claim: Claim, monkeypatch: pytest.MonkeyPatch) -> Answered:
     """The provider does not answer: the call's task is cancelled, and the one that sent it."""
     claim.upstream.answers = [streamed(b"", asyncio.Event())]
@@ -4142,6 +4179,7 @@ async def a_client_that_leaves_during_the_check(
         (a_request_refused_at_its_turn, 400),
         (a_lease_lost_as_the_request_is_written, 401),
         (an_answer_that_is_not_written, 200),
+        (an_answer_the_store_does_not_take, 200),
         (a_call_cut_at_the_closes_limit, 200),
         (a_client_that_leaves_during_the_check, 0),
     ],

@@ -17,7 +17,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Awaitable, Callable, Iterable
+from collections.abc import Awaitable, Callable, Coroutine, Iterable
 from concurrent.futures import Future, ProcessPoolExecutor, ThreadPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -47,7 +47,7 @@ from runtime.tools.sandboxed import SandboxTool
 from runtime.tools.trackers import FakeTracker
 from runtime.worker import model_proxy, runtime_tools
 from runtime.worker.halt import Halt, Halted, HaltReason
-from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable, race
+from runtime.worker.held_job import HeldJob, JobFailed, StepWriter, StoreUnreachable
 from runtime.worker.lease import Lease
 from runtime.worker.model_proxy import (
     DEADLINE_TEXT,
@@ -1856,12 +1856,13 @@ def test_a_claim_that_ends_as_the_check_is_handed_to_its_thread_asks_no_check(
     async def scenario() -> tuple[Claim, Answered]:
         claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
 
-        async def handed(work: Awaitable[Any], **watched: Any) -> tuple[bool, Any]:
-            # Before the first step of any task made after this.
-            asyncio.get_running_loop().call_soon(end, claim, how)
-            return await race(work, **watched)
+        async def handed(state: Any, work: Coroutine[Any, Any, Any]) -> Any:
+            if getattr(work, "__name__", "") == "to_thread":
+                # Before the first step of any task made after this.
+                asyncio.get_running_loop().call_soon(end, claim, how)
+            return await model_proxy._while_held(state, work)
 
-        monkeypatch.setattr(runtime_tools, "race", handed)
+        monkeypatch.setattr(runtime_tools, "_while_held", handed)
         answered = await ask(claim, INPUT)
         await settle(claim)
         return claim, answered
@@ -1921,6 +1922,42 @@ def test_a_check_whose_thread_starts_after_the_claims_end_is_not_asked(
 
     claim, answered = in_loop(scenario)
     assert (answered.status, fake.checks) == (status, [])
+    assert (fake.runs, claim.writer.steps) == ([], [])
+
+
+@pytest.mark.parametrize("runs", [False, True], ids=["waits", "runs"])
+@pytest.mark.parametrize(("how", "status"), CUTS)
+def test_a_claim_that_ends_gives_up_a_check(
+    how: str, status: int, runs: bool, clock: Clock
+) -> None:
+    """Refused at the claim's end, while the check waits for a thread or runs in one."""
+    fake, asked = Fake(check_answer=ToolResult("noted, found")), threading.Event()
+
+    def hold() -> None:
+        asked.wait(10)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim, threads = a_claim(clock, fake.tool(), steps=earlier(intent())), Busy()
+        if runs:
+            fake.on_check = hold
+        else:
+            asyncio.get_running_loop().set_default_executor(threads)
+        asking = asyncio.ensure_future(ask(claim, INPUT))
+        await until(lambda: bool(fake.checks or threads.waiting))
+        end(claim, how)
+        try:
+            answered = await asyncio.wait_for(asking, 3)
+            assert claim.state.tools is not None
+            assert claim.state.tools.in_flight == 0
+        finally:
+            asked.set()
+            if not runs:
+                threads.free()
+            await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, len(fake.checks)) == (status, runs)
     assert (fake.runs, claim.writer.steps) == ([], [])
 
 
@@ -2082,16 +2119,23 @@ def test_the_error_of_an_input_check_the_claims_end_gave_up_is_read(clock: Clock
     assert unread == []
 
 
-def test_a_refused_intents_input_is_freed_without_the_cyclic_collector(
-    clock: Clock, monkeypatch: pytest.MonkeyPatch
+class Input(dict[str, Any]):
+    """An input that a weak reference can follow."""
+
+
+@pytest.mark.parametrize("fails", [False, True], ids=["refused", "fails"])
+def test_the_input_of_an_intent_that_is_not_written_is_freed_without_the_cyclic_collector(
+    fails: bool, clock: Clock, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The task of the refused write keeps the refusal: it holds no frame of the call."""
+    """The write's task keeps its refusal, and the claim its error: neither holds the input."""
     made = runtime_tools._Call
     calls: list[weakref.ref[Any]] = []
+    inputs: list[weakref.ref[Any]] = []
 
-    def call_made(*args: Any) -> Any:
-        call = made(*args)
+    def call_made(name: str, value: dict[str, Any], operation: str) -> Any:
+        call = made(name, Input(value), operation)
         calls.append(weakref.ref(call))
+        inputs.append(weakref.ref(call.input))
         return call
 
     monkeypatch.setattr(runtime_tools, "_Call", call_made)
@@ -2102,14 +2146,19 @@ def test_a_refused_intents_input_is_freed_without_the_cyclic_collector(
         asking = asyncio.ensure_future(ask(claim, INPUT))
         await until(lambda: bool(calls))
         await asyncio.sleep(0.02)
-        end(claim, "stop")
+        if fails:
+            claim.writer.fail[StepKind.TOOL_INTENT] = StoreUnreachable("no answer")
+        else:
+            end(claim, "stop")
         turn.set()
         status = (await asking).status
         del asking
         await settle(claim)
         await asyncio.sleep(0)
-        (kept,) = calls
-        return status, kept()
+        # The stand-in for the store's writer keeps the error it was given.
+        assert isinstance(claim.state.failure(), StoreUnreachable) == fails
+        (kept,), (value,) = calls, inputs
+        return status, kept() or value()
 
     gc.disable()
     try:
@@ -2237,6 +2286,35 @@ def test_a_claim_failed_during_the_check_does_not_run_the_call_again(clock: Cloc
     assert answered.status == 503
     assert len(fake.checks) == 1
     assert (claim.writer.steps, fake.runs) == ([], [])
+
+
+@pytest.mark.parametrize("how", ["stop", "failed", "budget", "closed"])
+@pytest.mark.parametrize(
+    "check_answer",
+    [ToolResult("noted, found"), None, RuntimeError(PRIVATE)],
+    ids=["done", "not-done", "unknown"],
+)
+def test_nothing_that_a_check_finds_is_used_once_the_claim_has_ended(
+    check_answer: Any, how: str, clock: Clock
+) -> None:
+    """The check has its time then. The call is refused like any other, and not counted."""
+    fake = Fake(check_answer=check_answer)
+
+    async def scenario() -> tuple[Claim, Answered]:
+        claim = a_claim(clock, fake.tool(), steps=earlier(intent()))
+        loop = asyncio.get_running_loop()
+
+        def end_now() -> None:
+            loop.call_soon_threadsafe(end, claim, how)
+
+        fake.on_check = end_now
+        answered = await ask(claim, INPUT)
+        await settle(claim)
+        return claim, answered
+
+    claim, answered = in_loop(scenario)
+    assert (answered.status, len(fake.checks)) == (503, 1)
+    assert (claim.writer.steps, fake.runs, claim.state.refusals) == ([], [], 0)
 
 
 def test_a_claim_failed_while_the_body_is_read_starts_no_call(clock: Clock) -> None:

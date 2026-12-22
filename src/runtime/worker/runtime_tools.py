@@ -285,12 +285,13 @@ class ToolClaim:
         """
         admit = self.admit if kind is StepKind.TOOL_INTENT else None
 
-        async def append() -> Step:
+        # Passed, not closed over: a kept error's frame still holds its function (`drop_values`).
+        async def append(payload: dict[str, Any]) -> Step:
             step = await self.state.append(kind, payload, admit=admit)
             self._apply(step)
             return step
 
-        writing = asyncio.ensure_future(append())
+        writing = asyncio.ensure_future(append(payload))
         # Read, so a failure after a cancel is not reported as never retrieved.
         writing.add_done_callback(_error_of)
         return await asyncio.shield(writing)
@@ -490,9 +491,9 @@ class RuntimeTools:
             claim.admit()
             return decide(tool, checked, approved=False)
 
-        # The check runs on in its thread after a halt; it only asks.
-        _, found = await race(asyncio.to_thread(asked), lease=running.lease, halt=running.halt)
-        assert found is not None  # noqa: S101 - race returns the result when it completed
+        # Given up at the claim's end like the waits above, also while it waits for its
+        # thread. One that runs goes on there, and only asks.
+        found = await _while_held(state, asyncio.to_thread(asked))
         extra: dict[str, Any] = {
             "job_id": running.job.id,
             "tool": call.name,
@@ -503,9 +504,9 @@ class RuntimeTools:
             # The reason can hold the check's error: the log only.
             extra["reason"] = found.reason
         log.info(CHECKED_LINE, extra=extra)
+        # Nor is its answer used once the claim is ending for its budget alone.
+        claim.admit()
         if isinstance(found, Recovered):
-            # The claim may have begun to end during the check.
-            claim.admit()
             try:
                 claim.take()
             except Capped:

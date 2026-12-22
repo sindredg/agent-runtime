@@ -34,7 +34,6 @@ import re
 import resource
 import secrets
 import socket
-import traceback
 from collections.abc import Awaitable, Callable, Coroutine, Iterator
 from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
@@ -53,6 +52,7 @@ from uvicorn.protocols.utils import get_remote_addr
 from runtime.config import MODEL_PROXY_SHUTDOWN_SECONDS, ProviderConfig
 from runtime.failpoints import Failpoints
 from runtime.provider.messages import CLAUDE_API_URL, MAX_TOKEN_COUNT, NAME_LENGTH, SPEND_CAP
+from runtime.store.errors import drop_values
 from runtime.store.held import LeaseLost
 from runtime.store.payload import InvalidPayload, check_json
 from runtime.store.steps import Step, StepKind
@@ -904,24 +904,6 @@ def _raise(error: BaseException | None) -> None:
         del error
 
 
-async def _first_of(*waits: Coroutine[Any, Any, Any]) -> None:
-    """Return once one of `waits` is over, with the others ended.
-
-    Raises the error of a wait that failed: it says nothing about the claim, and
-    read as its end it would give up the claim's work for nothing.
-    """
-    waiting = [asyncio.ensure_future(wait) for wait in waits]
-    try:
-        await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        for wait in waiting:
-            wait.cancel()
-        await asyncio.gather(*waiting, return_exceptions=True)
-    for wait in waiting:
-        if not wait.cancelled():
-            wait.result()
-
-
 class ClaimState:
     """What the proxy keeps for one claim while its container runs."""
 
@@ -1129,17 +1111,36 @@ class ClaimState:
 
     async def settled(self) -> None:
         """Return once a call settles or the claim ends."""
-        await _first_of(self._settled.wait(), self.until_ended())
+        await self._first_of(self._settled.wait, self.until_ended)
 
     async def until_ended(self) -> None:
         """Return once the claim is cut (`until_cut`), a call has failed it, or it closes."""
-        await _first_of(self.over.wait(), self.until_cut())
+        await self._first_of(self.over.wait, self.until_cut)
 
     async def until_cut(self) -> None:
         """Return once the claim is halted, stopped or its lease is lost. A call to the
         provider ends then. At the claim's other ends `close` gives it its time."""
         running = self.running
-        await _first_of(running.halt.wait(), running.stop.wait(), running.lease.wait_lost())
+        await self._first_of(running.halt.wait, running.stop.wait, running.lease.wait_lost)
+
+    async def _first_of(self, *waits: Callable[[], Awaitable[Any]]) -> None:
+        """Return once one of `waits` is over, with the others ended."""
+
+        async def watched(wait: Callable[[], Awaitable[Any]]) -> None:
+            try:
+                await wait()
+            except Exception as error:
+                # Nobody would see that end any more. Kept here, in the step that failed: a
+                # caller that is cancelled in the same turn would lose it.
+                self.fail(error)
+
+        waiting = [asyncio.ensure_future(watched(wait)) for wait in waits]
+        try:
+            await asyncio.wait(waiting, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for each in waiting:
+                each.cancel()
+            await asyncio.gather(*waiting, return_exceptions=True)
 
     def spawn(self, work: Coroutine[Any, Any, None]) -> asyncio.Task[None]:
         task = asyncio.ensure_future(work)
@@ -1150,8 +1151,8 @@ class ClaimState:
     def _done(self, task: asyncio.Task[None]) -> None:
         self.tasks.discard(task)
         if (error := _error_of(task)) is not None:
-            # The claim keeps it, but not what its frames hold: the call's body.
-            traceback.clear_frames(error.__traceback__)
+            # The claim keeps it, but not what it holds: the call's body, a step's payload.
+            drop_values(error)
             self.fail(error)
 
     async def close(self, within: float = END_WAIT_SECONDS) -> None:
@@ -1375,8 +1376,6 @@ async def _while_held[T](state: ClaimState, work: Coroutine[Any, Any, T]) -> T:
                 part.cancel()
             await asyncio.gather(working, ending, return_exceptions=True)
         state.check_held()
-        # Over with no end of the claim: the watch itself failed.
-        _raise(_error_of(ending))
         if working.cancelled():
             raise Refused(503, "api_error", "the worker is ending the claim", counted=False)
         return working.result()
@@ -1794,14 +1793,15 @@ class ModelProxy:
         """
         admit = state.check if kind is StepKind.MODEL_REQUEST else None
 
-        async def write() -> Step:
+        # Passed, not closed over: a kept error's frame still holds its function (`drop_values`).
+        async def write(payload: dict[str, Any]) -> Step:
             step = await state.append(kind, payload, tokens=tokens, admit=admit)
             if kind is StepKind.MODEL_RESPONSE:
                 call.recorded = True
                 state.release(call)
             return step
 
-        writing = asyncio.ensure_future(write())
+        writing = asyncio.ensure_future(write(payload))
         if kind is StepKind.MODEL_REQUEST:
             call.request_write = writing
         else:
@@ -1905,16 +1905,12 @@ class ModelProxy:
         if exchange.cancelled():
             # Halted, stopped or lost while upstream: the call is cut.
             await self._cut(state, call)
-            _raise(_error_of(ending))
             raise state.ended() or Refused(503, "api_error", "the call was cut", counted=False)
-        if isinstance(_error_of(exchange), Refused):
-            if not call.at_provider:
-                # Written here and not in the exchange, which the claim's end cuts:
-                # an error of this write ends the claim.
-                await self._record_error(state, call, step.seq, None, "not_sent")
-            # A refusal answers this call alone. The error of a watch ends the claim.
-            _raise(_error_of(ending))
-        _raise(_error_of(exchange) or _error_of(ending))
+        if isinstance(_error_of(exchange), Refused) and not call.at_provider:
+            # Written here and not in the exchange, which the claim's end cuts:
+            # an error of this write ends the claim.
+            await self._record_error(state, call, step.seq, None, "not_sent")
+        _raise(_error_of(exchange))
 
     async def _cut(self, state: ClaimState, call: Call) -> None:
         """Record a call cut short: its reservation as its tokens, while the lease holds.
