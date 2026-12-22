@@ -26,21 +26,26 @@ The workflow takes the whole route on the fake first. A fault there ends the run
 It refuses a second attempt, another model and another branch. When the harness takes over 5 minutes to
 set up, it submits nothing.
 
+All reads of Docker and Gitea share one time limit, and the export has its own. So a slow read can cost a part
+of the evidence, not the export.
+
 ## What has to hold
 
 | Line | Holds when |
 |---|---|
 | submission | One POST gave one job, stored as it was sent. |
-| takeover | One kill, before any tool call to the forge. The next claim resumes the same session on the other worker and counts every earlier token. |
+| takeover | One kill of the lease's holder, before any tool call to the forge. The next claim resumes the same session on the other worker and counts all earlier tokens. |
 | limits | The job succeeded within its first deadline and token budget. |
 | skills | Both starts had the repository's skills, and the session opened `app-builder`. |
 | forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
 | delivery | The four expected files are there, and the sample is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
-| answer | The last answer names the pull request. |
+| answer | The first 1,000 characters of the last answer name the pull request, by its number or by its address in this repository. |
 | after | The job's containers are gone, two workers held the key, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
+The killed worker held the lease if it ended before the lease did, by the last read before the kill.
+
 A test that did not pass counts as a change: only a later pass makes up for it.
 Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
 before its first model call: the kill then waits for the next claim.
@@ -54,9 +59,9 @@ before the kill in the first request after it, unchanged. The Claude API shows n
   A hit withholds all but the record and the hashes, the encrypted files too. A failed read of Gitea leaves
   the last whole bundle as it was.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
-- From a run that is cut or cannot encrypt its files at the end: the last encrypted copy of the steps and
-  session files, if one was made. The harness tries about once a minute and at the job's end, with a line of
-  counts in the log.
+- From a run that is cut, or that cannot write or encrypt all of them at the end: the last encrypted copy of
+  the steps and session files, if one was made. The harness tries about once a minute and at the job's end,
+  with a line of counts in the log.
 
 ## Cost
 
