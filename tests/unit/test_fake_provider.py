@@ -659,6 +659,18 @@ def test_a_fault_answers_exactly_the_next_requests_for_its_model() -> None:
     assert log[1]["error"] == "api_error"
 
 
+def test_a_fault_can_let_the_first_requests_for_its_model_through() -> None:
+    api = fault_client()
+    fault = {"model": "two", "count": 2, "after": 3, "kind": "status", "status": 500}
+    assert api.put("/_fake/fault", json=fault).status_code == 204
+    models = ["two", "other", "two", "two", "two", "two", "two"]
+    statuses = [
+        api.post("/v1/messages", json=request(model=model), headers=HEADERS).status_code
+        for model in models
+    ]
+    assert statuses == [200, 200, 200, 200, 500, 500, 200]
+
+
 @pytest.mark.parametrize(
     ("status", "kind"),
     [
@@ -772,6 +784,7 @@ def test_a_fault_can_be_cleared_and_replaced() -> None:
         {"count": 1, "kind": "status", "status": 500},
         {"model": "two", "kind": "status", "status": 500},
         {"model": "two", "count": 0, "kind": "status", "status": 500},
+        {"model": "two", "count": 1, "after": -1, "kind": "status", "status": 500},
         {"model": "two", "count": 1, "kind": "status"},
         {"model": "two", "count": 1, "kind": "status", "status": 418},
         {"model": "two", "count": 1, "kind": "status", "status": 529},

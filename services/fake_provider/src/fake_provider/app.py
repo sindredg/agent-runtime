@@ -16,7 +16,7 @@ of what the provider was really asked.
 with 429 `rate_limit_error` or 529 `overloaded_error` for a number of seconds,
 the way the Claude API does when it is rate limited or overloaded.
 
-`PUT /_fake/fault` makes the next N requests for one model fail in one named
+`PUT /_fake/fault` makes a number of requests for one model fail in one named
 way (`fake_provider.faults`). Each stays in the log with what it was answered.
 
 A thinking block that a request sends back is checked as the API checks it
@@ -167,7 +167,8 @@ def create_app(
     counter = iter(range(1, 2**62))
     # The busy window: its settings, and when it ends on the monotonic clock.
     busy: list[tuple[Busy, float]] = []
-    # The faults still to answer with, per model: the fault and how many are left.
+    # The faults still to answer with, per model: the fault and how many requests are left,
+    # those it lets through first among them.
     pending_faults: dict[str, tuple[Fault, int]] = {}
     # The signatures of the thinking blocks a `stale_thinking` fault refused, by session and
     # model: jobs with the same words hold blocks with the same signature. Requests that name
@@ -189,17 +190,19 @@ def create_app(
             pending_faults[model] = (fault, left - 1)
         else:
             del pending_faults[model]
-        return fault
+        return fault if left <= fault.count else None
 
     def refused_thinking(body: dict[str, Any], entry: dict[str, Any]) -> str | None:
         """The text of the 400 for the request's thinking blocks, or None.
 
         A request that holds such blocks and passes the check takes a `stale_thinking`
         fault: its blocks are stale from then on."""
+        held = signatures(body)
+        if not held:
+            return None
         session, model = entry["session_id"], body["model"]
         text = refused_block(body, stale.get((session, model), set()))
-        held = signatures(body)
-        if text is None and held and (fault := next_fault(model, stale_thinking=True)) is not None:
+        if text is None and (fault := next_fault(model, stale_thinking=True)) is not None:
             entry["fault"] = fault.kind
             stale.setdefault((session, model), set()).update(held)
             text = refused_block(body, held)
@@ -450,8 +453,10 @@ def create_app(
 
     @app.put("/_fake/fault", status_code=204)
     async def set_fault(fault: Annotated[Fault, Body()]) -> None:
-        """Answer the next `count` requests for `model` with this fault. Replaces its last one."""
-        pending_faults[fault.model] = (fault, fault.count)
+        """Answer `count` requests for `model` with this fault, once it has let `after` of them
+        through. Replaces the model's last fault. `FaultKind` says which requests leave a
+        `stale_thinking` fault: these count for neither number."""
+        pending_faults[fault.model] = (fault, fault.after + fault.count)
 
     @app.delete("/_fake/fault", status_code=204)
     async def clear_faults() -> None:

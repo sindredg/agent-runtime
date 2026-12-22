@@ -468,17 +468,22 @@ def test_the_clis_attribution_never_counts_where_it_comes_first() -> None:
         assert refused_at(post(fake, body(messages, system=system))) == (1, 0)
 
 
-@pytest.mark.parametrize("system", [["Build apps."], [None], [{"text": 5}], {"text": "x"}, 5])
-def test_a_system_prompt_of_another_shape_is_answered_and_counts(system: Any) -> None:
-    """The fake does not check the shape of `system`: such a request gets its answer."""
+@pytest.mark.parametrize("part", ["system", "tools"])
+@pytest.mark.parametrize(
+    "shape", [["Build apps."], [None], [{"text": 5}], {"text": "x"}, 5, {}, 0, False]
+)
+def test_a_prompt_of_another_shape_is_answered_and_counts(part: str, shape: Any) -> None:
+    """The fake checks the shape of neither part: such a request gets its answer."""
     fake = client()
     first = [{"role": "user", "content": "Build it."}]
-    answered = post(fake, body(first, system=system))
+    answered = post(fake, body(first, **{part: shape}))
     assert answered.status_code == 200
     answer = answered.json()
     messages = [*first, {"role": "assistant", "content": answer["content"]}, results(answer)]
-    assert post(fake, body(messages, system=system)).status_code == 200
+    assert post(fake, body(messages, **{part: shape})).status_code == 200
+    # Another value is a change, and so is none.
     assert refused_at(post(fake, body(messages))) == (1, 0)
+    assert refused_at(post(fake, body(messages, **{part: None}))) == (1, 0)
 
 
 def test_the_role_of_an_earlier_message_counts() -> None:
@@ -523,6 +528,18 @@ def test_a_stale_fault_refuses_the_blocks_of_one_request_for_good_and_no_later_o
         (400, None),
     ]
     assert log[1]["error"] == log[2]["error"] == f"messages.1.content.0: {REFUSED}"
+
+
+def test_a_stale_fault_lets_the_first_requests_that_hold_thinking_through() -> None:
+    fake = client()
+    fault = {"model": MODEL, "count": 1, "after": 2, "kind": "stale_thinking"}
+    assert fake.put("/_fake/fault", json=fault).status_code == 204
+    # The first request holds no block and does not count. The next two get their answers.
+    messages = conversation(fake, turns=3)
+    assert refused_at(post(fake, body(messages))) == (1, 0)
+    assert post(fake, body(without_thinking(messages))).status_code == 200
+    log = fake.get("/_fake/requests").json()
+    assert [entry.get("fault") for entry in log] == [None, None, None, "stale_thinking", None]
 
 
 def test_a_stale_fault_counts_the_requests_that_hold_thinking() -> None:

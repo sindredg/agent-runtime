@@ -316,12 +316,12 @@ def test_a_held_answer_and_a_busy_provider_end_no_job(workers: Workers) -> None:
 
 
 def in_a_job(
-    workers: Workers, route: str, trouble: dict[str, Any], deadline_in: float
+    workers: Workers, route: str, trouble: dict[str, Any], deadline_in: float, model: str = HELLO
 ) -> tuple[Run, float]:
     """One job on the fake in `trouble`, and the seconds left to its deadline at its end."""
 
     async def body(engine: AsyncEngine, docker: Docker) -> tuple[Run, float]:
-        job = await submit(engine, PROMPT, HELLO, LARGE_BUDGET, deadline_in)
+        job = await submit(engine, PROMPT, model, LARGE_BUDGET, deadline_in)
         try:
             await until_final(engine, job.id, deadline_in + 30)
             async with engine.connect() as conn:
@@ -333,7 +333,7 @@ def in_a_job(
     url = f"{workers.fake_provider_url}/_fake/{route}"
     try:
         # Inside: the fake may be in trouble although its answer was lost.
-        assert httpx2.put(url, json={"model": HELLO, **trouble}, timeout=10).status_code == 204
+        assert httpx2.put(url, json={"model": model, **trouble}, timeout=10).status_code == 204
         return on_workers(workers, body)
     finally:
         httpx2.delete(url, timeout=10).raise_for_status()
@@ -368,8 +368,9 @@ def test_the_job_retries_a_broken_answer_with_streaming(
 
 # A refused thinking block through the real command line
 #
-# Each answer of `claude-code-thinking` starts with a thinking block. The fault
-# hits the fourth call, which holds three: the fake refuses these from then on.
+# Each answer of `claude-code-thinking` starts with a thinking block. The fault lets two calls
+# with such blocks through and hits the fourth call, which holds three: the fake refuses
+# these from then on.
 THINKING_MODEL = "claude-code-thinking"
 
 
@@ -395,33 +396,8 @@ def without_thinking(entry: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_a_refused_thinking_block_costs_the_job_one_call_without_tokens(workers: Workers) -> None:
-    fault = f"{workers.fake_provider_url}/_fake/fault"
-
-    async def body(engine: AsyncEngine, docker: Docker) -> Run:
-        job = await submit(engine, PROMPT, THINKING_MODEL, LARGE_BUDGET, 300)
-        try:
-            await until_steps(engine, job.id, calling, 120)
-            session = (await read(engine, job.id))[1][0].payload["session_id"]
-
-            def calls() -> int:
-                return sum(r.get("session_id") == session for r in workers.requests())
-
-            async with asyncio.timeout(120):
-                # The fake has the third call, and holds its answer for 10 s.
-                while calls() < 3:  # noqa: ASYNC110
-                    await asyncio.sleep(0.2)
-            put = {"model": THINKING_MODEL, "count": 1, "kind": "stale_thinking"}
-            assert httpx2.put(fault, json=put, timeout=10).status_code == 204
-            assert calls() == 3, "the fault came after the third answer"
-            await until_final(engine, job.id, 330)
-            return await finish(workers, engine, job.id)
-        finally:
-            await cancel_and_clear(engine, job.id)
-
-    try:
-        ran = on_workers(workers, body)
-    finally:
-        httpx2.delete(fault, timeout=10).raise_for_status()
+    stale_thinking = {"kind": "stale_thinking", "count": 1, "after": 2}
+    ran, _ = in_a_job(workers, "fault", stale_thinking, 300, THINKING_MODEL)
     assert ran.job.status is JobStatus.SUCCEEDED, ran.job.error
     assert [r["status"] for r in ran.requests] == [200, 200, 200, 400, 200, 200, 200]
     refused, again, *later = ran.requests[3:]

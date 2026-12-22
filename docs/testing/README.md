@@ -120,7 +120,8 @@ The names come from `main`'s list, and no job of that start holds a secret.
 - A request over the scenario's `context_window` gets 400 before any turn is picked.
 - A turn's `cache_read_tokens` and `cache_creation_tokens` (default 0) are reported and taken off `input_tokens`. A request whose turn has more than its input estimate gets 400.
 - `PUT /_fake/busy` answers 429 or 529 for a time, for one model or all
-  ([Backoff](../components/backoff.md)). `PUT /_fake/fault` fails the next N requests for one model in one named way.
+  ([Backoff](../components/backoff.md)). `PUT /_fake/fault` fails N requests for one model in one named way,
+  from the next one or after some that it lets through.
 - A turn can hold a thinking block. The fake signs it and, as the API does, answers 400 when one comes back after a change to
   what was before it. [Its module](../../services/fake_provider/src/fake_provider/thinking.py) lists where it differs from the API.
 - The fault `stale_thinking` refuses the thinking blocks of a request that would pass this check, also in later requests of

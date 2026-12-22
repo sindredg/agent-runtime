@@ -1,8 +1,9 @@
 """Faults the fake provider answers with, counted per request.
 
 The busy window is timed and says the provider is busy. A fault is counted:
-`PUT /_fake/fault` makes the next `count` requests for one model fail in one
-named way, so a test knows exactly which requests failed and how.
+`PUT /_fake/fault` makes `count` requests for one model fail in one named way,
+the next ones or those after the first `after`. So a test knows exactly which
+requests failed and how.
 """
 
 from typing import Any, Literal, Self
@@ -66,6 +67,8 @@ class Fault(BaseModel):
 
     model: str = Field(min_length=1)
     count: int = Field(ge=1, le=MAX_FAULT_COUNT)
+    # How many requests get their answer before the first that fails.
+    after: int = Field(default=0, ge=0, le=MAX_FAULT_COUNT)
     kind: FaultKind
     status: Literal[400, 408, 409, 500, 502, 503, 504] | None = None
     error: Literal["api_error", "timeout_error", "overloaded_error", "rate_limit_error"] | None = (

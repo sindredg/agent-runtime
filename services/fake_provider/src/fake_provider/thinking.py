@@ -61,13 +61,16 @@ def _compared(value: Any) -> bytes:
 
 
 def _blocks(content: Any) -> Any:
-    """A plain string is one text block."""
-    return [{"type": "text", "text": content}] if isinstance(content, str) else content or []
+    """A plain string is one text block, and a value that is left out is no block."""
+    if isinstance(content, str):
+        return [{"type": "text", "text": content}]
+    return [] if content is None else content
 
 
 def _system(value: Any) -> Any:
-    """`system` as it counts: without the CLI's attribution where it comes first. The fake
-    takes a `system` of any shape, so another one than text or blocks counts as it is."""
+    """`system` as it counts: without the CLI's attribution where it comes first.
+
+    The fake takes a `system` or `tools` of any shape, so another one counts as it is."""
     blocks = _blocks(value)
     first = blocks[0] if isinstance(blocks, list) and blocks else None
     text = first.get("text") if isinstance(first, dict) else None
@@ -77,7 +80,7 @@ def _system(value: Any) -> Any:
 
 def _thinking(body: dict[str, Any]) -> Iterator[tuple[str, str, str]]:
     """Each thinking block of a checked request: its place, its signature, and the one that fits."""
-    tools = body.get("tools") or []
+    tools = [] if body.get("tools") is None else body["tools"]
     if isinstance(tools, list):
         tools = [t for t in tools if not (isinstance(t, dict) and t.get("defer_loading"))]
     before = hashlib.sha256(_compared([_system(body.get("system")), tools]))
@@ -107,7 +110,12 @@ def sign(body: dict[str, Any], content: list[dict[str, Any]]) -> set[str]:
 
 def signatures(body: dict[str, Any]) -> set[str]:
     """The signatures of the thinking blocks a checked request holds."""
-    return {sent for _, sent, _ in _thinking(body)}
+    return {
+        str(block.get("signature"))
+        for message in body["messages"]
+        for block in _blocks(message.get("content"))
+        if block.get("type") == "thinking"
+    }
 
 
 def refused_block(body: dict[str, Any], stale: set[str]) -> str | None:
