@@ -92,8 +92,8 @@
 <text x="48" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >fake.json</text>
 <text x="714" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >api.json</text>
 <text x="147" y="276" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Fake provider</text>
-<text x="147" y="299" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Stands in for the API</text>
-<text x="147" y="319" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >in the other suites</text>
+<text x="147" y="299" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >By default it stands in for</text>
+<text x="147" y="319" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >the API in the other suites</text>
 <text x="813" y="276" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claude API</text>
 <text x="813" y="299" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >The real answers,</text>
 <text x="813" y="319" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >from a paid run</text>

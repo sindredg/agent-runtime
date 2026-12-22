@@ -117,8 +117,8 @@
 <text x="118" y="301" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >suite</text>
 <text x="118" y="321" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >switched-off-all</text>
 <text x="395" y="352" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >62 entries, one job each</text>
-<text x="395" y="377" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Edit the code, start the stack</text>
-<text x="395" y="398" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >the entry needs, run its tests</text>
+<text x="395" y="377" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Edit the code, start a stack</text>
+<text x="395" y="398" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >if needed, run the tests</text>
 <text x="610" y="112" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >183 tests judged</text>
 <text x="662" y="158.26999999999998" font-family="Arial,Helvetica,sans-serif" font-size="21" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >179 failed</text>
 <text x="662" y="181.26999999999998" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >On the assertion the list</text>

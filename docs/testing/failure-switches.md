@@ -5,7 +5,7 @@ The suites are on [Testing](README.md).
 
 ## How a kill run works
 
-![The test submits a job and kills the worker that holds it with docker kill. A worker takes the job over when the lease runs out. The test waits for the end, reads the request log and the issues of the two fakes, and compares them with a job nobody interrupted.](../diagrams/kill-run-steps.svg)
+![The test submits a job and kills the worker that holds it, if one does, with docker kill. An unfinished job is taken over when the lease runs out. After the end the test reads the two fakes' records and compares the last conversation with that of a job nobody interrupted.](../diagrams/kill-run-steps.svg)
 
 [Full-size diagram](../diagrams/kill-run-steps.svg)
 

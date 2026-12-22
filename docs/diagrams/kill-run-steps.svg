@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="641" viewBox="0 0 960 641" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · How a kill run works</title><desc id="desc">A test submits a job and kills the worker that holds it with docker kill, at a time drawn from a seed. If no worker holds it then, no kill is sent. A worker takes the job over when the lease runs out and goes on with its model calls and create_issue. The test waits for the job to end. Then it reads the request log of the fake provider and the list of issues of the fake tracker, and compares them with a job nobody interrupted.</desc>
+<title id="title">agent-runtime · How a kill run works</title><desc id="desc">A test submits a job and kills the worker that holds it with docker kill, at a time drawn from a seed. If no worker holds it then, no kill is sent. If the job is not over, a worker takes it over when the lease runs out and goes on with its model calls and create_issue. The test waits for the job to end. Then it reads the request log of the fake provider and the list of issues of the fake tracker. The last conversation has to be that of a job nobody interrupted, and no operation may have more issues than one plus its approved reruns.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="641" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="641" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -40,7 +40,7 @@
 <circle cx="106" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(453 298) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="106" cy="298" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
-<rect x="315.4" y="314" width="275.3" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<rect x="296.9" y="314" width="312.2" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
 <path transform="translate(800 406) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="453" cy="406" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(453 454) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
@@ -106,9 +106,9 @@
 </g>
 <rect x="218.1" y="225" width="122.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="279.5" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Submit a job</text>
-<rect x="171.9" y="273" width="215.1" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="279.5" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >docker kill its worker</text>
-<text x="453" y="335" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >A worker takes the job over</text>
+<rect x="135" y="273" width="289" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="279.5" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >docker kill its worker, if any</text>
+<text x="453" y="335" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >An unfinished job is taken over</text>
 <text x="453" y="355" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >when the lease runs out</text>
 <rect x="505.1" y="381" width="242.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="626.5" y="396" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Model calls, create_issue</text>

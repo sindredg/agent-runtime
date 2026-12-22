@@ -1,8 +1,8 @@
 # The contract test
 
-The fake provider stands in for the Claude API in every other suite. The
-contract test checks that stand-in against the API itself. It needs a key,
-so it is never part of CI. A recorded run starts from the Manual runs
+By default the fake provider stands in for the Claude API in the other
+suites. The contract test checks that stand-in against the API itself. It
+needs a key, so it is never part of CI. A recorded run starts from the Manual runs
 workflow and waits for a reviewer ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)):
 
 ```sh

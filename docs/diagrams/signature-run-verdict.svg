@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="632" viewBox="0 0 960 632" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · How the signature run is judged</title><desc id="desc">How the run of the entry thinking-signature-changed is judged from its one record, in this order. A record that is missing, incomplete or void makes it INCONCLUSIVE. If the API answered a job that sent a changed block, or a job failed another way, it is a FINDING. If fewer than 3 jobs sent a changed block, it is INCONCLUSIVE. If the test did not end as the list says, it is a FINDING. Otherwise it is a PASS: at least 3 jobs sent a changed block, each was refused, and every other job passed.</desc>
+<title id="title">agent-runtime · How the signature run is judged</title><desc id="desc">How the run of the entry thinking-signature-changed is judged from its one record, in this order. No usable record of this run, or a void run, makes it INCONCLUSIVE. If the API answered a job that sent a changed block, or a job failed another way, it is a FINDING. If fewer than 3 jobs sent a changed block, it is INCONCLUSIVE. If the test did not end as the list says, it is a FINDING. Otherwise it is a PASS: at least 3 jobs sent a changed block, each was refused, and every other job passed.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="632" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="632" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -94,8 +94,8 @@
 </g>
 <text x="480" y="112" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The run's one record</text>
 <text x="480" y="136" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >5 jobs, each stored signature changed</text>
-<text x="394" y="203" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is the record missing,</text>
-<text x="394" y="225" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >incomplete or void?</text>
+<text x="394" y="203" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >Is there no usable record,</text>
+<text x="394" y="225" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="end" letter-spacing="-0.25" >or is the run void?</text>
 <rect x="517.2" y="184" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="537" y="199" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >yes</text>
 <rect x="426" y="241.5" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />

@@ -6,7 +6,7 @@ the evidence for a guarantee: that is in [Results](README.md).
 
 The last job of the table, drawn:
 
-![The Claude API answers request 1 with thinking, text and tool_use, and the worker stores the steps. It is killed while it waits for request 2. Started again, it reads the steps and sends request 2 again with the thinking block. The API answers and the job succeeds.](../diagrams/api-takeover.svg)
+![The Claude API answers request 1 with thinking, text and tool_use, and the worker stores the steps. It is killed while it waits for the answer to request 2. Started again, it reads the steps and sends request 2 again with the thinking block. The API answers and the job succeeds.](../diagrams/api-takeover.svg)
 
 [Full-size diagram](../diagrams/api-takeover.svg)
 
