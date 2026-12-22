@@ -61,6 +61,7 @@ hash chain. It does not test the delivered app.
 - [A claude_code job's workspace](claude-code/claude-code-workspace.md)
 - [The model proxy](claude-code/model-proxy.md)
 - [Runtime tools](claude-code/runtime-tools.md)
+- [When a claim ends](claude-code/claim-end.md)
 - [Forge tools](claude-code/forge-tools.md)
 - [Skills](claude-code/skills.md)
 

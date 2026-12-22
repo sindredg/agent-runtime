@@ -37,10 +37,15 @@ def usable(result: object) -> ToolResult:
 
 
 async def wait_unless_stopped(
-    seconds: float, stop: asyncio.Event, lease: Lease, halt: Halt
+    seconds: float,
+    stop: asyncio.Event,
+    lease: Lease,
+    halt: Halt,
+    failed: Callable[[BaseException], None] | None = None,
 ) -> bool:
-    """Wait `seconds`. False if `stop` was set first. Raises LeaseLost or Halted."""
-    done, _ = await race(asyncio.sleep(seconds), lease=lease, halt=halt, stop=stop)
+    """Wait `seconds`. False if `stop` was set first. Raises LeaseLost or Halted.
+    `failed` is `race`'s."""
+    done, _ = await race(asyncio.sleep(seconds), lease=lease, halt=halt, stop=stop, failed=failed)
     return done
 
 
@@ -50,17 +55,18 @@ async def wait_out(
     lease: Lease,
     halt: Halt,
     job_id: UUID,
+    failed: Callable[[BaseException], None] | None = None,
 ) -> bool:
     """Wait until `left_now` says no time is left. False if `stop` was set first.
 
     The wait runs on the worker's own clock and `left_now` reads the clock
     that counts, which can run faster meanwhile, so it is asked again after
     each wait. Each ask is raced too: a database that does not answer does
-    not hide a halt.
+    not hide a halt. `failed` is `race`'s.
     """
     waited = False
     while True:
-        asked, left = await race(left_now(), lease=lease, halt=halt, stop=stop)
+        asked, left = await race(left_now(), lease=lease, halt=halt, stop=stop, failed=failed)
         if not asked:
             return False
         assert left is not None  # noqa: S101 - race returns the result when it completed
@@ -72,7 +78,7 @@ async def wait_out(
                 extra={"job_id": job_id, "seconds": round(left, 1)},
             )
             waited = True
-        if not await wait_unless_stopped(left, stop, lease, halt):
+        if not await wait_unless_stopped(left, stop, lease, halt, failed):
             return False
 
 

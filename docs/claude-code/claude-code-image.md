@@ -36,7 +36,7 @@ sums, each in its `ADD` and in the check before unpacking. Each sum is of
 the `.tgz` file whose npm `integrity` (sha512) matched.
 
 The [weekly check](../limits.md) compares both platform versions with the npm stable tag.
-It reports this pin until the tag, 2.1.352 on 2026-12-21, catches up. Claude Sonnet 5.6 and
+It reports this pin while the tag, 2.1.352 on 2026-12-21, names another version. Claude Sonnet 5.6 and
 Opus 5.6 [need 2.1.354](https://code.claude.com/docs/en/model-config) or later.
 
 ## The processes
@@ -69,6 +69,7 @@ Opus 5.6 [need 2.1.354](https://code.claude.com/docs/en/model-config) or later.
 | `DISABLE_AUTOUPDATER=1` | No update of its own binary |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_API_KEY` | Calls go to the worker's [model proxy](model-proxy.md#the-containers-settings) with the claim's token |
 | `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | Raised to 30 min, the CLI's highest: the proxy holds the events until the whole answer is read |
+| `CLAUDE_CODE_RETRY_WATCHDOG`, `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK` | How it repeats a failed call: [ADR 0063](../adr/0063-hold-back-a-broken-model-answer.md) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL` | The job's model, for the agent's side calls |
 
 The worker sets them for any `CLAUDE_CODE_IMAGE`. The variables are
@@ -81,7 +82,8 @@ The agent's tools run in the container, outside the runtime's approval
 ## What the tests show
 
 `tests/integration/test_claude_code_image.py` runs this image through the
-worker's own container body and command, without a key or a network:
+worker's own container body and command, without a key. It has no network, or
+only the fake provider's:
 
 - A prompt that starts with `-` reaches the agent on stdin.
 - The agent makes its home, and its session file where the worker looks. A

@@ -90,8 +90,8 @@ What a tool container can reach or leave: [Tools and sandbox](tools/tool-executi
   taken over 5 times, and a [restore](guides/backup.md#limits) forgets the tokens spent and the
   cancels made after its backup.
 - An `agent` job can make up to 37 calls that end in a counted provider error. A busy answer (429, 529) is
-  not counted, and its waits have no cap ([Backoff](components/backoff.md#the-caps)). In a `claude_code` job the CLI retries a
-  429 or 5xx, and the runtime's only bound is the deadline ([model proxy](claude-code/model-proxy.md#limits)).
+  not counted, and its waits have no cap ([Backoff](components/backoff.md#the-caps)). In a `claude_code` job the CLI
+  retries, a 429 or 529 until the deadline unless told not to ([ADR 0063](adr/0063-hold-back-a-broken-model-answer.md)).
 - A response whose step was refused is not counted when the count itself is refused,
   when the failure is refused too, when its usage cannot be read, or in a
   `claude_code` claim already ending.
