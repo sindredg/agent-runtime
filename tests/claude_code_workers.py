@@ -65,7 +65,7 @@ BUILD_SECONDS = 900
 SKILLS = REPO_ROOT / "skills"
 
 
-NO_IMAGE = "Build the coding agent's image first: the run on the Claude API builds nothing."
+NO_IMAGE = "Build the coding agent's image first: this run builds nothing."
 
 
 def docker_cli(*args: str) -> str:

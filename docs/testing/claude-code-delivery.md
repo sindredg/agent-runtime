@@ -15,6 +15,13 @@ same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md)).
 | This machine | `make claude-code-delivery` | None: the fake provider |
 | Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, from `main` | One job on `claude-sonnet-5-6` |
 
+On this machine, build the coding agent's image first. `CLAUDE_CODE_TEST_IMAGE` names another tag:
+
+```sh
+docker build --tag agent-runtime-claude-code:test images/claude-code
+make claude-code-delivery
+```
+
 The workflow takes the whole route on the fake first. A fault there ends the run before any step has the key.
 It refuses a second attempt, another model and another branch. When the harness takes over 5 minutes to
 set up, it submits nothing.
