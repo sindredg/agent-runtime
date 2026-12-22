@@ -2,7 +2,7 @@
 
 Status: accepted, 2026-11-19.
 
-![A manual run on the fake provider needs no key. A run on the Claude API is refused unless its branch is main or must-fail/* and a reviewer approves. Then one step gets the key. Both leave their results in the run log.](../diagrams/manual-run-key.svg)
+![A manual run on the fake provider needs no key. One on the Claude API is refused unless its branch is main or must-fail/* and a reviewer approves. Then one step gets the key. Both leave their results in the run log.](../diagrams/manual-run-key.svg)
 
 [Full-size diagram](../diagrams/manual-run-key.svg)
 

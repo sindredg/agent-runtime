@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="602" viewBox="0 0 960 602" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · A switched-off run, from the list</title><desc id="desc">A person starts Manual runs with the suite switched-off and one name from the list. A run that is not started from main is refused. From main, the run edits the checkout, where each edit has to match once, starts the stack with the fake provider, and runs the listed tests with a junit XML report. If each test ended as the list says, the run is green: the tests can fail. If not, it is red: a finding for the results page.</desc>
+<title id="title">agent-runtime · A switched-off run, from the list</title><desc id="desc">A person starts Manual runs with the suite switched-off and one name from the list. Main's workflow refuses a run from another branch. From main, the run edits the checkout, where each edit has to match once, starts the stack with the fake provider, and runs the listed tests with a junit XML report. If each test ended as the list says, the run is green: the tests that must fail did. If not, it is red: a finding for the results page.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="602" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="602" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -82,7 +82,8 @@
 <text x="400" y="116" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Started from main?</text>
 <rect x="510.3" y="120" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="525.5" y="135" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
-<text x="692" y="150.66" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="692" y="139.16" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Refused</text>
+<text x="692" y="162.16" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >by main's workflow</text>
 <rect x="406" y="199" width="39.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="412" y="214" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >yes</text>
 <text x="52" y="333.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Edit the checkout</text>
@@ -98,7 +99,7 @@
 <rect x="550.3" y="432" width="30.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="565.5" y="447" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >no</text>
 <text x="88" y="451.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Green</text>
-<text x="88" y="474.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the tests can fail</text>
+<text x="88" y="474.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the tests that must fail did</text>
 <text x="692" y="451.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Red</text>
 <text x="692" y="474.15999999999997" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >a finding for the results page</text>
 <text x="38" y="570" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >THE LIST</text>
