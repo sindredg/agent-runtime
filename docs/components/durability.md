@@ -15,21 +15,10 @@ worker's [database writes](#fencing). An external service can still
 
 ## When a worker goes away
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker 1
-    participant D as postgres
-    participant W2 as worker 2
-    W1->>D: claim (epoch 1), steps, renewals
-    Note over W1: killed, paused or cut off
-    Note over D: lease_expires_at passes
-    W2->>D: claim: running with an expired lease (epoch 2, takeovers + 1)
-    W2->>D: read the step log, continue
-    Note over W1: wakes up, if it was only paused
-    W1->>D: step or renewal under epoch 1
-    D-->>W1: no row changed
-    Note over W1: drops the job: no write, no tool, workspace untouched
-```
+The figure above shows a takeover. The next claim raises `lease_epoch` and
+`takeovers`, and the second worker reads the step log. A worker that was only
+paused drops the job when it wakes: its own deadline has passed, or its write
+is refused.
 
 What the second worker does depends on where the log ends:
 
@@ -70,13 +59,9 @@ One `UPDATE` in `store/jobs.py` ([ADR 0002](../adr/0002-postgres-as-the-job-queu
 
 ## Fencing
 
-```mermaid
-flowchart TD
-    W[A worker writes to its job] --> U["One UPDATE of the job row:<br/>WHERE status = running<br/>AND lease_epoch = the worker's epoch"]
-    U --> Q{A row changed?}
-    Q -->|yes| OK[The write is stored and committed]
-    Q -->|no| L[LeaseLost: the worker drops the job]
-```
+![The row of a running job holds epoch 2. A write under epoch 2 changes the row and is committed. A write under epoch 1 changes no row: its worker gets LeaseLost and drops the job.](../diagrams/write-fence.svg)
+
+[Full-size diagram](../diagrams/write-fence.svg)
 
 - Every write of a worker to its job is one statement in `store/held.py`: a
   step with its token count, a renewal, the move out of `running`, a failure.
@@ -96,7 +81,7 @@ status and the workspace alone.
 | In flight when the lease is lost | What happens to it |
 |---|---|
 | A model call | Cancelled when a heartbeat is refused, or at the worker's deadline. It may still be billed. |
-| A sandboxed command | Killed, and its containers removed |
+| A sandboxed command | The worker asks Docker to kill it and remove its containers |
 | A tool in the worker process | Runs on in its thread. Its result is dropped. |
 
 Past the deadline an answer is given up even if nobody took the job: the

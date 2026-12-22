@@ -10,14 +10,9 @@ The [API](../../src/runtime/api/app.py) queues jobs and streams saved events.
 
 Keep the API on `127.0.0.1`. It checks `Host` but has no authentication.
 
-```mermaid
-flowchart LR
-    R[request] --> H{Host in<br/>API_ALLOWED_HOSTS?}
-    H -->|no| X[400]
-    H -->|yes| C{a change, with an Origin<br/>that is not the API's own?}
-    C -->|yes| Y[403]
-    C -->|no| OK[the route]
-```
+![A request without exactly one Host whose name is in API_ALLOWED_HOSTS gets 400. A write with an Origin that is not the API's own gets 403. Every other request passes both checks.](../diagrams/request-checks.svg)
+
+[Full-size diagram](../diagrams/request-checks.svg)
 
 - A DNS rebinding page sends its own name in `Host`. The API refuses it.
 - Cross-site forms send the other site's `Origin`. A write requires an exact
@@ -121,28 +116,14 @@ suggests about 2 GiB for a 72 MiB array. That estimate depends on the input and 
 
 ## The event stream
 
-```mermaid
-sequenceDiagram
-    participant C as client
-    participant A as api
-    participant D as postgres
-    C->>A: GET /jobs/{id}/events
-    loop until the job is final
-        A->>D: status and the steps above the last seq, in one statement
-        A-->>C: event step, id = seq, once per step
-        opt the job stopped in needs_approval
-            A-->>C: event status
-        end
-        opt 15 s without a step
-            A-->>C: keep-alive comment
-        end
-    end
-    A-->>C: event end, with the final status
-```
+![The API reads the job's status and newer steps, and sends each step. After a full page it reads on at once. Otherwise, if the job is final, an end event closes the stream. If not, the API tells once of a stop for approval, sends a keep-alive if no step came and a 15-second timer ran out, and waits half a second.](../diagrams/event-stream.svg)
+
+[Full-size diagram](../diagrams/event-stream.svg)
 
 - One statement reads status and steps. A final status covers all steps.
-- Each stop in `needs_approval` sends one status event and keeps the stream open.
-  `notification_sent` sends only a step event.
+- Each stream tells once of a stop in `needs_approval`, in a status event, and stays
+  open. It looks for one after a page that is not full. A stop answered before
+  that look shows only in its steps. `notification_sent` sends only a step event.
 - `Last-Event-ID` or `?after=` continues a broken stream, also one a
   database error ended without `end`. `Last-Event-ID` wins when both are given ([not tested](https://github.com/sindredg/agent-runtime/issues/506)).
 - At most `API_MAX_EVENT_STREAMS` (default 10) streams are open at once; the
