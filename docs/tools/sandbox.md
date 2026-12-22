@@ -35,7 +35,7 @@ The job's workspace is on the disk that holds Postgres too. The worker
 measures it and stops a command that makes it too big
 ([ADR 0014](../adr/0014-limit-a-jobs-workspace-with-a-watcher.md)).
 
-![The worker measures the workspace before the call and again and again during it, from set-up to removal, with a wait of 1 s by default. Over the limit, or not measurable, the call gets an error result: no container starts, or Docker is asked to kill and remove it. A command writes on until killed or its time is up.](../diagrams/workspace-limit.svg)
+![The worker measures the workspace before and repeatedly during the call, from set-up to removal, with a wait of 1 s by default. Over the limit, or not measurable, it gets an error result: no container starts, or Docker is asked to kill and remove it. A command writes on until killed or out of time. Its files stay.](../diagrams/workspace-limit.svg)
 
 [Full-size diagram](../diagrams/workspace-limit.svg)
 
