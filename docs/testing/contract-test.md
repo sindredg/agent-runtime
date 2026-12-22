@@ -78,7 +78,7 @@ test on made-up answers that fail its asserts: none of their text is printed.
 
 | Entry | Why it is not modelled |
 |---|---|
-| `block type thinking` | The worker sends every block back unchanged, which the API accepted ([API runs](../results/api.md)). Only `claude-code-thinking.json` has such blocks, for `claude_code` jobs. |
+| `block type thinking` | The worker sends each back unchanged, which the API accepted ([API runs](../results/api.md)). The compared scenario has none; `claude-code-thinking.json` does, for the CLI. |
 | `tool_use block field caller` | The worker does not read it and sends the block back unchanged. |
 | `more than one tool_use block in a response` | `two-calls.json` (unit tests) and `ci-triage-two-calls.json` (chaos tests) have two calls in a turn. A job with a trigger fails on them ([ADR 0037](../adr/0037-ask-for-one-tool-call-per-response-in-a-job-that-summarises.md)). |
 | `message field container` | The worker does not read it. It was `null` in the run of 2026-11-19. |

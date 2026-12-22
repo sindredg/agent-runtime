@@ -40,7 +40,8 @@ The refusal has no error code. The proxy looks for five texts in the message of 
 
 They come from the provider's [list of errors](https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting#errors)
 and the CLI's [own](https://code.claude.com/docs/en/errors#invalid-data-in-redacted-thinking-block). All are about thinking that is
-sent back. The CLI sees the token alone: in the tests its next call held no thinking. Its documentation names only the first text.
+sent back. The CLI sees the token alone: in the tests its next call held no thinking. The page that gives the token names only
+the first text.
 
 The rest stays: the status, the passed headers, a counted refusal, and a step with the error type and 0 tokens.
 
