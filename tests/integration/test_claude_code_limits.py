@@ -402,12 +402,17 @@ def test_a_refused_thinking_block_costs_the_job_one_call_without_tokens(workers:
         try:
             await until_steps(engine, job.id, calling, 120)
             session = (await read(engine, job.id))[1][0].payload["session_id"]
+
+            def calls() -> int:
+                return sum(r.get("session_id") == session for r in workers.requests())
+
             async with asyncio.timeout(120):
-                # The fake has the third call, and holds its answer for 5 s.
-                while sum(r.get("session_id") == session for r in workers.requests()) < 3:  # noqa: ASYNC110
+                # The fake has the third call, and holds its answer for 10 s.
+                while calls() < 3:  # noqa: ASYNC110
                     await asyncio.sleep(0.2)
             put = {"model": THINKING_MODEL, "count": 1, "kind": "stale_thinking"}
             assert httpx2.put(fault, json=put, timeout=10).status_code == 204
+            assert calls() == 3, "the fault came after the third answer"
             await until_final(engine, job.id, 330)
             return await finish(workers, engine, job.id)
         finally:

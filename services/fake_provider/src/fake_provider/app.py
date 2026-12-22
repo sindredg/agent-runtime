@@ -169,14 +169,11 @@ def create_app(
     busy: list[tuple[Busy, float]] = []
     # The faults still to answer with, per model: the fault and how many are left.
     pending_faults: dict[str, tuple[Fault, int]] = {}
-    # The signatures of the thinking blocks a `stale_thinking` fault refused, each with its
-    # request's session and model: jobs with the same words hold blocks with the same
-    # signature. Requests that name no session count as one. Kept until the fake signs such
-    # a block for another answer there, or the faults are cleared.
-    stale: set[tuple[str | None, str, str]] = set()
-
-    def stale_in(session: str | None, model: str) -> set[str]:
-        return {signature for s, m, signature in stale if (s, m) == (session, model)}
+    # The signatures of the thinking blocks a `stale_thinking` fault refused, by session and
+    # model: jobs with the same words hold blocks with the same signature. Requests that name
+    # no session count as one. Kept until the fake signs such a block for another answer
+    # there, or the faults are cleared.
+    stale: dict[tuple[str | None, str], set[str]] = {}
 
     def next_fault(model: Any, stale_thinking: bool = False) -> Fault | None:
         """The fault this request gets, counted off. None for a request without one.
@@ -200,11 +197,11 @@ def create_app(
         A request that holds such blocks and passes the check takes a `stale_thinking`
         fault: its blocks are stale from then on."""
         session, model = entry["session_id"], body["model"]
-        text = refused_block(body, stale_in(session, model))
+        text = refused_block(body, stale.get((session, model), set()))
         held = signatures(body)
         if text is None and held and (fault := next_fault(model, stale_thinking=True)) is not None:
             entry["fault"] = fault.kind
-            stale.update((session, model, signature) for signature in held)
+            stale.setdefault((session, model), set()).update(held)
             text = refused_block(body, held)
         return text
 
@@ -270,8 +267,8 @@ def create_app(
 
         The input estimate goes into the log entry as soon as it is known, so
         a request refused after it is measured (a thinking block, over the window,
-        past the script, an unexpected summary request) keeps it too. A faulted or busy
-        answer comes before this, so its entry has no `input_estimate`.
+        past the script, an unexpected summary request) keeps it too. A busy answer and
+        every fault but `stale_thinking` come before this: no `input_estimate`.
         """
         if "x-api-key" not in headers and "authorization" not in headers:
             raise RequestError(401, "authentication_error", "x-api-key header is required")
@@ -348,7 +345,7 @@ def create_app(
         # A block signed again is a new one, so the fault no longer covers it. That is
         # decided here, also for an answer that its client does not wait for.
         signed = sign(body, message["content"])
-        stale.difference_update((entry["session_id"], name, each) for each in signed)
+        stale.get((entry["session_id"], name), set()).difference_update(signed)
         return name, {"turn": turn}, message, scenario.turns[turn].delay_seconds
 
     @app.get("/healthz")

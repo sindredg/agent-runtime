@@ -2056,9 +2056,10 @@ class ModelProxy:
                     passed["x-should-retry"] = "false"
                 text = f"the provider refused the call (status {status})"
                 message = _error_message(body) or ""
-                if status in REQUEST_ERRORS and message.lower().startswith(PASSED_MESSAGE):
+                told = message.lower()
+                if status in REQUEST_ERRORS and told.startswith(PASSED_MESSAGE):
                     text = message
-                elif status == 400 and any(told in message.lower() for told in REFUSED_THINKING):
+                elif status == 400 and any(known in told for known in REFUSED_THINKING):
                     text = THINKING_MESSAGE
                 body = _error_body(_short(kind) or "api_error", text)
                 head = (("content-type", "application/json"), *passed.items())

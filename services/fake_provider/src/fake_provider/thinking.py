@@ -66,10 +66,12 @@ def _blocks(content: Any) -> Any:
 
 
 def _system(value: Any) -> Any:
-    """The blocks of `system`, without the CLI's attribution where it comes first."""
+    """`system` as it counts: without the CLI's attribution where it comes first. The fake
+    takes a `system` of any shape, so another one than text or blocks counts as it is."""
     blocks = _blocks(value)
-    first = blocks[0].get("text") if blocks else None
-    attributed = isinstance(first, str) and first.startswith(ATTRIBUTION)
+    first = blocks[0] if isinstance(blocks, list) and blocks else None
+    text = first.get("text") if isinstance(first, dict) else None
+    attributed = isinstance(text, str) and text.startswith(ATTRIBUTION)
     return blocks[1:] if attributed else blocks
 
 

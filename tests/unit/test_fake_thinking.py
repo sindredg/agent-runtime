@@ -468,6 +468,19 @@ def test_the_clis_attribution_never_counts_where_it_comes_first() -> None:
         assert refused_at(post(fake, body(messages, system=system))) == (1, 0)
 
 
+@pytest.mark.parametrize("system", [["Build apps."], [None], [{"text": 5}], {"text": "x"}, 5])
+def test_a_system_prompt_of_another_shape_is_answered_and_counts(system: Any) -> None:
+    """The fake does not check the shape of `system`: such a request gets its answer."""
+    fake = client()
+    first = [{"role": "user", "content": "Build it."}]
+    answered = post(fake, body(first, system=system))
+    assert answered.status_code == 200
+    answer = answered.json()
+    messages = [*first, {"role": "assistant", "content": answer["content"]}, results(answer)]
+    assert post(fake, body(messages, system=system)).status_code == 200
+    assert refused_at(post(fake, body(messages))) == (1, 0)
+
+
 def test_the_role_of_an_earlier_message_counts() -> None:
     fake = client()
     start = [{"role": "user", "content": "Build it."}, {"role": "user", "content": "Be quick."}]

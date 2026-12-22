@@ -1,10 +1,10 @@
 {
-  "description": "For the coding agent: five commands and the end, each answer after a thinking block. The third answer waits 5 s, so a test can set a fault for the call after it.",
+  "description": "For the coding agent: five commands and the end, each answer after a thinking block. The third answer waits 10 s, so a test can set a fault for the call after it.",
   "turn_from": "last_call",
   "turns": [
     {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo one", "description": "First"}}]},
     {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo two", "description": "Second"}}]},
-    {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo three", "description": "Third"}}], "delay_seconds": 5},
+    {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo three", "description": "Third"}}], "delay_seconds": 10},
     {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo four", "description": "Fourth"}}]},
     {"content": [{"type": "thinking"}, {"type": "tool_use", "name": "Bash", "input": {"command": "echo five", "description": "Fifth"}}]},
     {"content": [{"type": "thinking"}, {"type": "text", "text": "Five commands ran. The job is done."}]}
