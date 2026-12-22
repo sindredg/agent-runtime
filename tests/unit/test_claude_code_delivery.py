@@ -480,7 +480,7 @@ def in_copy(*blocks: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def together(*calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Calls of one message: the file has all of them before the first result."""
+    """Calls of one message, all of them written before the first result."""
     return [each[0] for each in calls] + [each[1] for each in calls]
 
 
@@ -571,6 +571,16 @@ def test_calls_of_one_message_are_dated_by_their_results() -> None:
     assert not passes(*tested, *together(wrote("x"), PUSHED))
     assert passes(*together(wrote("w"), ran("t"), PUSHED))
     assert not passes(*together(ran("t"), wrote("w"), PUSHED))
+
+
+def test_a_call_after_the_result_of_an_earlier_one_of_its_message_is_dated_the_same() -> None:
+    # The test's result stands before the other calls of its message.
+    (edit, edited), (push, pushed) = wrote("x"), PUSHED
+    assert passes(*wrote("w"), *ran("t"), edit, push, pushed, edited)
+    assert not passes(*wrote("w"), *ran("t"), edit, push, edited, pushed)
+    # Call, result, call, result.
+    assert passes(*ran("t"), *PUSHED)
+    assert not passes(*wrote("x"), *PUSHED)
 
 
 def test_a_test_in_another_folder_says_nothing_about_the_workspace() -> None:

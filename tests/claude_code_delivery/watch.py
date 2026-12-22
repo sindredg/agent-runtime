@@ -147,8 +147,8 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
     plain: set[str] = set()  # runs without a `cd`: the line of the result names their folder
     passed: dict[str, int] = {}
     edits: dict[str, str] = {}  # the paths of Write and Edit calls without a result so far
-    # The calls of one message are all written before the first result. So a change, a test and
-    # the push are each dated by their result.
+    # The calls of one message can all be written before the first result. So a change, a test
+    # and the push are each dated by their result.
     changes: dict[str, int] = {}
     push = None
     for index, (folder, block) in enumerate(session_blocks(sessions)):
