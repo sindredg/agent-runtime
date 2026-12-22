@@ -13,9 +13,7 @@ again only when that is known to be safe
 
 The denial is checked in `worker/agent.py`, the rest in `worker/recovery.py`.
 
-- The question is an `approval_requested` step. If a worker stopped after it
-  wrote one and before it parked the job, that question is still open: the job
-  waits on it, and no second one is written.
+- The question is an `approval_requested` step.
 - An answer counts only for the question it names
   ([ADR 0012](../adr/0012-an-answer-names-its-question.md)). A denial from
   before answers named their question still counts for its call.
