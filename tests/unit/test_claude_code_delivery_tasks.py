@@ -493,6 +493,7 @@ def test_a_good_run_of_each_task_passes_and_not_as_another_task(name: str) -> No
         lost = (task.kills, task.stop_tool) == (other.kills, other.stop_tool)
         assert ("takeover" not in lines) is lost
         assert ("delivery" not in lines) is (task.files == other.files)
+        assert (not lines) is (lost and task.files == other.files)
 
 
 # One broken rule each on a good run of `markdown` or `site`: claims 1 to 3 killed, 4 delivers.
