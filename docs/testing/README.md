@@ -1,26 +1,12 @@
 # Testing
 
-Twelve suites, each with its own needs. Nothing here calls a paid API except the contract test,
+Thirteen suites, each with its own needs. Nothing here calls a paid API except the contract test,
 `make kills-claude`, `make long-job-claude`, `make claude-code-check-claude`, `make claude-code-delivery-claude` and a
 switched-off entry of the Claude API, which are started by hand ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
-```mermaid
-flowchart LR
-    U[tests/unit] --> N[nothing]
-    I[tests/integration] --> S[make up:<br/>Postgres, api, worker, fakes]
-    E[tests/escape] --> IMG[the sandbox and guard images,<br/>no stack]
-    C[tests/chaos] --> CS[make chaos:<br/>three workers, 2 s lease,<br/>failure switches]
-    L[tests/lab] --> LS[make lab:<br/>Gitea, two workers,<br/>a failpoint]
-    R[tests/kills] --> RS[make kills:<br/>three workers, 6 s lease,<br/>a failpoint]
-    R -.->|make kills-claude| KEY
-    G[tests/long, tests/long_job] --> GS[make long, make long-job:<br/>two workers, no sandbox,<br/>a context window]
-    G -.->|make long-job-claude| KEY
-    T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] & CK[tests/claude_code_kills] --> S
-    K --> KEY[a Claude API key]
-    CC -.->|make claude-code-check-claude| KEY
-    D[tests/claude_code_delivery] --> DS[make claude-code-delivery:<br/>Gitea, two workers, a kill]
-    D -.->|make claude-code-delivery-claude| KEY
-```
+![unit needs no stack and no image, escape two images. integration, notify_timing, contract and three claude_code suites need the stack of make up. chaos, kills, lab, long and long_job start a stack of their own. contract always needs a Claude API key, four others only in their run on the Claude API.](../diagrams/suite-needs.svg)
+
+[Full-size diagram](../diagrams/suite-needs.svg)
 
 ## Suites
 
