@@ -46,7 +46,7 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 
 ## Limits
 
-- **The job is small.** It takes under two minutes, and the model wrote the app in one answer. It says nothing about a job that runs for hours.
+- **The job is small.** It takes under two minutes. It says nothing about a job that runs for hours.
 - Three runs show that it can work, not how often.
 - The kill came before the push in all three. A worker lost right after a push is tested on [the fake provider only](forge-tools.md).
 - The checks of the app are not part of this repository.
