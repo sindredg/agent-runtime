@@ -1,16 +1,13 @@
 """One submission and the watch over it: the POST, the looks, the kill and the job's end."""
 
 import asyncio
-import base64
 import hashlib
 import itertools
 import json
 import os
 import secrets
-import shutil
 import subprocess
 import sys
-import threading
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, nullcontext
@@ -27,9 +24,8 @@ from test_claude_code_delivery import JOB, MARKER, NOW, good, job, request, step
 
 import claude_code_project
 import time_limit
-from claude_code_delivery import export, settings, watch
 from claude_code_delivery import record as r
-from claude_code_delivery.forge import Forge
+from claude_code_delivery import settings, watch
 from claude_code_workers import Workers
 from integration.test_api import Api
 from runtime.api.models import JobSubmission, JobView
@@ -754,12 +750,9 @@ def test_the_last_copy_of_the_newest_session_that_is_not_empty_stays(
 
 @pytest.mark.parametrize("last", ["whole", "empty", "older", "failed"])
 def test_what_the_held_file_has_at_the_jobs_end_replaces_only_less(
-    last: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    last: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run, _ = stage(monkeypatch)
-    run.partial = tmp_path / "partial"
-    sealed = Mock()
-    monkeypatch.setattr(export, "partial", sealed)
     monkeypatch.setattr(watch, "snapshot", Mock(return_value=(7, b"xy")))
     process = MagicMock(poll=lambda: None)
     hold = Mock(return_value=process)
@@ -779,7 +772,6 @@ def test_what_the_held_file_has_at_the_jobs_end_replaces_only_less(
     assert len(left) == 1 and left[0] <= settings.READ_SECONDS
     kept = b"xyz" if last == "whole" else b"xy"
     assert run.sessions == {str(JOB): kept}
-    assert sealed.call_args.args[0]["session-0.jsonl"] == kept  # also in the last sealed copy
     assert run.record["failed_looks"] == ({"TimeoutExpired": 1} if last == "failed" else {})
 
 
@@ -1131,159 +1123,6 @@ def test_a_line_of_counts_comes_each_minute_after_the_kill_and_at_the_end(
     end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed yes"
     lines = capsys.readouterr().out.splitlines()
     assert lines == [f"{counts} no", *[f"{counts} yes"] * after, end]
-
-
-def test_the_files_so_far_are_sealed_with_each_line(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    run.partial = tmp_path / "partial"
-    sealed = Mock()
-    monkeypatch.setattr(export, "partial", sealed)
-    watched(run)
-    held = []
-    for call in sealed.call_args_list:
-        files, *where = call.args
-        assert files["session-0.jsonl"] == b"x"
-        assert where == [settings.CERTIFICATE, run.partial]
-        held.append(len(json.loads(files["steps.json"])))
-    # One at the start, one after the kill, and the whole job at its end.
-    assert held == [4, 4, len(steps())]
-
-
-@pytest.mark.parametrize("which", ["key", "token"])
-@pytest.mark.parametrize("place", ["steps", "session"])
-def test_no_sealed_copy_with_a_secret_stays_and_none_follows(
-    which: str, place: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The step can be cut at any time: the workflow uploads the copy that is there."""
-    run, _ = stage(monkeypatch)
-    run.repository = Forge("owner/name", "a" * 40, secrets.token_hex(20))
-    secret = KEY if which == "key" else run.repository.token
-    run.partial = tmp_path / "partial"
-    sealed: list[bool] = []
-
-    def seal(files: dict[str, bytes], _: Path, folder: Path) -> None:
-        sealed.append(any(secret.encode() in data for data in files.values()))
-        folder.mkdir(exist_ok=True)
-
-    monkeypatch.setattr(export, "partial", seal)
-
-    async def follow() -> None:
-        assert run.partial
-        await run.seal(run.partial, None)
-        assert run.partial.exists() and not run.leaked
-        if place == "steps":
-            run.steps = [step(1, StepKind.TOOL_RESULT, content=secret)]
-        else:
-            run.sessions = {"one": base64.b64encode(b"x" + secret.encode())}
-        await run.seal(run.partial, None)
-        assert run.leaked and not run.partial.exists()
-        run.steps, run.sessions = [], {}
-        await run.seal(run.partial, None)
-        assert not run.partial.exists()
-
-    asyncio.run(follow())
-    assert sealed == [False] and not run.record["failed_looks"]
-
-
-@pytest.mark.parametrize("place", ["steps", "first", "second"])
-def test_every_file_of_a_sealed_copy_is_scanned(
-    place: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    sealed = Mock()
-    monkeypatch.setattr(export, "partial", sealed)
-    seen = [step(1, StepKind.TOOL_RESULT, content=KEY if place == "steps" else "")]
-    sessions = {
-        each: base64.b64encode(KEY.encode() if place == each else b"x")
-        for each in ("first", "second")
-    }
-    assert watch.seal_so_far(seen, sessions, tmp_path / "partial", [KEY])
-    sealed.assert_not_called()
-
-
-def test_a_sealed_copy_that_cannot_be_removed_is_a_failed_look(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    run.steps = [step(1, StepKind.TOOL_RESULT, content=KEY)]
-    folder = tmp_path / "partial"
-    folder.mkdir()
-    with monkeypatch.context() as patch:
-        patch.setattr(shutil, "rmtree", Mock(side_effect=remove_fails))
-        asyncio.run(run.seal(folder, None))
-    assert run.record["failed_looks"] == {"OSError": 1}
-    assert run.leaked and folder.exists()
-    run.steps = []
-    asyncio.run(run.seal(folder, None))  # The next copy tries the removal again.
-    assert not folder.exists()
-
-
-def test_no_copy_is_sealed_after_an_earlier_one_that_finds_a_secret(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    sealed = Mock()
-    monkeypatch.setattr(export, "partial", sealed)
-
-    async def earlier() -> None:
-        run.leaked = True
-
-    async def follow() -> None:
-        await run.seal(tmp_path / "partial", asyncio.create_task(earlier()))
-
-    asyncio.run(follow())
-    sealed.assert_not_called()
-
-
-def test_a_scan_that_fails_makes_no_sealed_copy(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    sealed = Mock()
-    monkeypatch.setattr(export, "partial", sealed)
-    monkeypatch.setattr(export, "holds", Mock(side_effect=OSError(MARKER)))
-    asyncio.run(run.seal(tmp_path / "partial", None))
-    sealed.assert_not_called()
-    assert run.record["failed_looks"] == {"OSError": 1}
-
-
-def test_a_seal_that_fails_is_a_failed_look(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    run.partial = tmp_path / "partial"
-    monkeypatch.setattr(export, "partial", Mock(side_effect=OSError(MARKER)))
-    watched(run)
-    assert run.record["failed_looks"] == {"OSError": 3}
-
-
-def test_a_slow_seal_holds_up_nothing_and_only_the_last_waits_for_it(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = stage(monkeypatch)
-    monkeypatch.setattr(watch, "to_thread", asyncio.to_thread)
-    monkeypatch.setattr(settings, "PROGRESS_SECONDS", 0)
-    run.partial = tmp_path / "partial"
-    counted, busy = threading.Event(), threading.Lock()
-    sealed = []
-
-    def partial(files: dict[str, bytes], *_: Any) -> None:
-        alone = busy.acquire(blocking=False)
-        sealed.append((alone, counted.wait(3), len(json.loads(files["steps.json"]))))
-        time.sleep(0.1)  # A watch that does not wait for the last one has ended by then.
-        if alone:
-            busy.release()
-
-    def left(_: UUID) -> int:
-        counted.set()  # the job has ended, and its containers are counted
-        return 0
-
-    monkeypatch.setattr(export, "partial", partial)
-    monkeypatch.setattr(watch, "containers_left", left)
-    watched(run)
-    # The first held up neither a look nor that count. The last one has the job's end.
-    assert sealed == [(True, True, 4), (True, True, len(steps()))]
 
 
 def here(

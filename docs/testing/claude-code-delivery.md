@@ -60,9 +60,7 @@ before the kill in the first request after it, unchanged. The Claude API shows n
   the last whole bundle as it was.
 - A bundle that cannot be checked stays behind, and so does the diff if no scan has read the repository.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
-- From a run that is cut, or that cannot write or encrypt all of them at the end: the last encrypted copy of
-  the steps and session files, if one was made. The harness tries about once a minute and at the job's end,
-  with a line of counts in the log. With the key or a token in the files, the copy goes and none follows.
+- From a run that is cut before its export: only the log, with a line of counts about once a minute.
 
 ## Cost
 
@@ -83,7 +81,6 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - The workspace goes with the job. A process that holds the session file open reads its last lines after that.
   If this read fails, the last earlier copy counts. When the push came after it, a good run fails the `tests` line.
 - The time limits hold for commands and requests, not for the harness's own work on the files, such as the scan.
-- An encrypted copy that cannot be removed after a hit can still leave. It was scanned clean when it was made.
 - The scan does not see a secret in hex, in compressed files or in other encodings.
 - A file missing from the workspace is not reported.
 - It does not judge whether the app is correct.

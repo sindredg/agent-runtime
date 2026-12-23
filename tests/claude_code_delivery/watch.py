@@ -9,7 +9,7 @@ import re
 import subprocess
 import time
 from asyncio import to_thread
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,7 +33,7 @@ from runtime.store.steps import Step, StepKind
 from skill_hash import skill_hash
 from time_limit import at_most, rest, within
 
-from . import export, forge, probe, settings, verdicts
+from . import forge, probe, settings, verdicts
 from . import record as r
 
 # Open each directory in turn. Nothing the job wrote may redirect a read in the worker.
@@ -357,20 +357,6 @@ def session_files(sessions: dict[str, bytes]) -> dict[str, bytes]:
     return {f"session-{index}.jsonl": data for index, data in enumerate(sessions.values())}
 
 
-def seal_so_far(
-    steps: list[Step], sessions: dict[str, bytes], folder: Path, secrets: Sequence[str]
-) -> bool:
-    """Seal the files so far, unless there is a secret in them. Says whether one was found.
-
-    The step can be cut at any time, and the workflow then uploads this copy as it is.
-    """
-    files = {"steps.json": steps_file(steps), **session_files(sessions)}
-    if any(export.holds(data, secrets) for data in files.values()):
-        return True
-    export.partial(files, settings.CERTIFICATE, folder)
-    return False
-
-
 def containers_left(job: UUID) -> int:
     return len(
         docker_cli(
@@ -416,7 +402,6 @@ class Run:
     provider: str
     repository: forge.Forge | None = None
     began: float = field(default_factory=time.monotonic)  # the fixture, before its set-up
-    partial: Path | None = None  # the folder of the sealed copy so far
     record: r.Record = field(init=False)
     steps: list[Step] = field(default_factory=list, repr=False)
     sessions: dict[str, bytes] = field(default_factory=dict, repr=False)
@@ -437,8 +422,6 @@ class Run:
     killed: bool = False
     stopped: bool = False
     progress_at: float = 0
-    sealing: asyncio.Task[None] | None = field(default=None, repr=False)
-    leaked: bool = False  # a sealed copy was withheld for a secret: no other is made
 
     def __post_init__(self) -> None:
         self.record = r.Record(
@@ -473,15 +456,9 @@ class Run:
         async with asyncio.timeout(settings.READ_SECONDS):
             return await read(api.engine, job)
 
-    def progress(self, job: Job, *, last: bool = False) -> None:
-        """A line of counts and a sealed copy of the files: both outlive a step that is cut.
-
-        While one copy is still being sealed no other is started. The last waits for it.
-        """
+    def progress(self, job: Job) -> None:
+        """A line of counts: the log outlives a step that is cut."""
         self.progress_at = time.monotonic() + settings.PROGRESS_SECONDS
-        earlier = self.sealing
-        if self.partial and (last or not earlier or earlier.done()):
-            self.sealing = asyncio.create_task(self.seal(self.partial, earlier))
         with self.look():
             count, cost = len(self.record["calls"]), self.record["cost"]
             show(
@@ -490,16 +467,6 @@ class Run:
                 f" uncertain_usd {cost['uncertain_usd']:.2f}"
                 f" killed {'yes' if self.killed else 'no'}"
             )
-
-    async def seal(self, folder: Path, earlier: asyncio.Task[None] | None) -> None:
-        if earlier:
-            await earlier
-        with self.look():
-            if not self.leaked:
-                files = (self.steps, {**self.sessions}, folder, self.secrets())
-                self.leaked = await to_thread(seal_so_far, *files)
-            if self.leaked:  # Known before the removal, which is tried again at each later copy.
-                await to_thread(export.withhold, folder)
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:
         """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
@@ -664,12 +631,10 @@ class Run:
                     )
                     self.record["end"] = end
                     # Reading Gitea can take minutes. A step cut there still leaves the job's end.
-                    self.progress(job, last=True)
+                    self.progress(job)
                     await asyncio.sleep(settings.GONE_SECONDS)
                     with attempt(self.record, "containers"):
                         end["containers_left"] = await to_thread(tried, containers_left, job.id)
-                    if self.sealing:
-                        await self.sealing
                     return
                 if time.monotonic() >= self.progress_at:
                     self.progress(job)

@@ -547,7 +547,6 @@ def test_the_fake_job_builds_the_image_before_the_claude_code_check() -> None:
 
 FREE_DELIVERY = "Delivery run on the fake provider"
 PAID_DELIVERY = "Delivery run on the Claude API"
-CUT_FILES = "Files of a delivery run that was cut"
 FOLDER = delivery.RECORDS.relative_to(ROOT).as_posix()
 DELIVERY_IF = "inputs.suite == 'claude-code-delivery'"
 BOTH_SUITES = "if: startsWith(inputs.suite, 'claude-code')"
@@ -583,23 +582,6 @@ def test_delivery_runs_for_free_first_and_uploads_only_checked_files(provider: s
     assert "retention-days: 7" in upload
 
 
-@pytest.mark.parametrize("provider", delivery.PROVIDERS)
-def test_delivery_uploads_the_sealed_copy_of_a_run_that_was_cut(provider: str) -> None:
-    job = workflow_job(provider)
-    upload = step_text(job, CUT_FILES)
-    # First: a cancelled run can go on, and it removes this copy once `checked` is there.
-    run = FREE_DELIVERY if provider == "fake" else PAID_DELIVERY
-    assert job.index(run) < job.index(CUT_FILES) < job.index("- name: Delivered files")
-    assert f"if: always() && {DELIVERY_IF}\n" in upload
-    assert "uses: actions/upload-artifact@" in upload
-    assert "name: claude-code-delivery-${{ inputs.provider }}-partial\n" in upload
-    assert f"path: {FOLDER}/${{{{ inputs.provider }}}}/partial/\n" in upload
-    assert "include-hidden-files: true" in upload
-    # A run that ended by itself leaves none.
-    assert "if-no-files-found: ignore" in upload
-    assert "retention-days: 7" in upload
-
-
 def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
     job = claude_job()
     assert "id: free_delivery\n" in step_text(job, FREE_DELIVERY)
@@ -608,8 +590,7 @@ def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
     assert f"if: >- always() && ({' || '.join(ended)}) uses:" in " ".join(upload.split())
     assert "uses: actions/upload-artifact@" in upload
     assert "name: claude-code-delivery-fake\n" in upload
-    folders = upload.split("path: |\n")[1].split("          include-hidden-files")[0]
-    assert folders.split() == [f"{FOLDER}/fake/partial/", f"{FOLDER}/fake/checked/"]
+    assert f"path: {FOLDER}/fake/checked/\n" in upload
     assert "include-hidden-files: true" in upload
     assert "if-no-files-found: ignore" in upload
     assert "retention-days: 7" in upload

@@ -54,12 +54,8 @@ async def followed(run: Run) -> None:
         await run.submit(settings.JOB_FILE.read_bytes())
 
 
-def save(run: Run, work: Path) -> bool:
-    """Each raw file by itself: one that cannot be written costs no other.
-
-    Says whether all that the partial copy can hold was written: the steps and the sessions.
-    """
-    before = len(run.record["errors"])
+def save(run: Run, work: Path) -> None:
+    """Each raw file by itself: one that cannot be written costs no other."""
     raw = work / "raw"
     raw.mkdir(mode=0o700)
     with attempt(run.record, "steps file"):
@@ -67,23 +63,10 @@ def save(run: Run, work: Path) -> bool:
     for name, data in session_files(run.sessions).items():
         with attempt(run.record, "session file"):
             (raw / name).write_bytes(data)
-    whole = len(run.record["errors"]) == before
     with attempt(run.record, "refusals"):
         (raw / "refusals.json").write_text(json.dumps(run.refusals))
     with attempt(run.record, "worker logs file"):
         (raw / "workers.json").write_text(json.dumps(run.logs))
-    return whole
-
-
-def held_hits(run: Run, secrets: Sequence[str]) -> int:
-    """Hits in what the partial copy is made from, also when a file of it could not be written."""
-    found = 0
-    with attempt(run.record, "steps scan"):
-        found += export.holds(steps_file(run.steps), secrets)
-    for data in run.sessions.values():
-        with attempt(run.record, "session scan"):
-            found += export.holds(data, secrets)
-    return found
 
 
 def publish(run: Run, work: Path, checked: Path, names: Sequence[str]) -> int:
@@ -114,17 +97,11 @@ def report(record: Record, secrets: Sequence[str]) -> None:
 
 def finish(run: Run, work: Path) -> None:
     record = run.record
-    checked, partial = work.parent / "checked", work.parent / "partial"
-    secrets = run.secrets()
-    whole = False
+    checked, secrets = work.parent / "checked", run.secrets()
     with attempt(record, "raw"):
-        whole = save(run, work)
-    if found := max(held_hits(run, secrets), int(run.leaked)):
-        record["key"]["hits"] = found
-        with attempt(record, "withhold"):
-            export.withhold(partial)
+        save(run, work)
     with attempt(record, "scan"):
-        record["key"]["hits"] = max(found, tried(export.hits, work, secrets))
+        record["key"]["hits"] = tried(export.hits, work, secrets)
     with attempt(record, "record"):
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     names: tuple[str, ...] = PUBLIC
@@ -138,13 +115,6 @@ def finish(run: Run, work: Path) -> None:
     with attempt(record, "publish"):
         record["key"]["hits"] = publish(run, work, checked, names)
         published = True
-    with attempt(record, "partial"):
-        # It goes once its files are published whole, and when a hit withholds them.
-        # Else it can be the only copy of them that leaves the runner.
-        published_whole = whole and (checked / "raw.cms").is_file()
-        # A hit that was counted is enough: another scan could fail.
-        if published_whole or record["key"]["hits"] > 0 or export.hits(work, secrets):
-            export.withhold(partial)
     with attempt(record, "print"):
         report(record, secrets)
         if published:
@@ -161,8 +131,6 @@ def test_delivery(delivery: Run) -> None:
         if folder.exists():
             folder.rename(folder.with_name(f"{delivery.provider}-{uuid4()}"))
         work.mkdir(mode=0o700, parents=True)
-        (folder / "partial").mkdir(mode=0o700)
-        delivery.partial = folder / "partial"
     wait = settings.WAIT_SECONDS[delivery.provider]
     end = delivery.began + settings.SUBMIT_WITHIN_SECONDS + wait + settings.EVIDENCE_SECONDS
     with within(end - time.monotonic()):

@@ -12,7 +12,7 @@ succeeds at its deadline leaves 20. All reads share one limit from the set-up's
 begin, and the export has its own (`time_limit.py`). So what is slow costs a part
 of the evidence, not the export. The watch is cut one read after its wait. The
 free run's step is shorter than the job's deadline, so its wait is too. A step that
-is cut before the evidence is written leaves only the last sealed copy in `partial`.
+is cut before the evidence is written leaves only its log.
 """
 
 from collections.abc import Mapping
@@ -24,8 +24,7 @@ HERE = Path(__file__).parent
 JOB_FILE = HERE / "job.json"
 OVERLAY = HERE / "compose.delivery.yml"
 # <provider>/work holds raw files, never published as they are. The workflow uploads
-# <provider>/checked, which holds only what passed the scan, and <provider>/partial:
-# the raw files so far, encrypted, until `checked` holds them or a hit withholds them.
+# <provider>/checked, which holds only what passed the scan.
 RECORDS = REPO_ROOT / ".claude-code-delivery"
 
 PROVIDERS = ("fake", "claude")
@@ -54,7 +53,7 @@ SLOW_POLL_SECONDS = 1.0
 # One look's database read, and then its commands together. Without an answer by then
 # the look has failed.
 READ_SECONDS = 60
-# Between two lines of counts, each with a sealed copy of the files so far.
+# Between two lines of counts.
 PROGRESS_SECONDS = 60
 # The job's containers are counted at least this long after its end, once a look has seen it.
 GONE_SECONDS = 5

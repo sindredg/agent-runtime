@@ -736,33 +736,12 @@ def test_a_name_that_leaves_the_folder_is_not_exported(tmp_path: Path) -> None:
 def test_the_files_are_staged_beside_their_folder(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    work, checked, partial = (tmp_path / name for name in ("work", "checked", "partial"))
+    work, checked = tmp_path / "work", tmp_path / "checked"
     work.mkdir()
-    partial.mkdir()
     (work / "record.json").write_text("{}")
-    monkeypatch.setattr(export, "seal", lambda raw, certificate, out: out.write_bytes(b"sealed"))
     # The system's own folder can be on another file system, and no rename crosses that.
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path / "missing"))
     assert export.publish(work, checked, ["record.json"], [secrets.token_hex(20)]) == 0
-    export.partial({"steps.json": b"[]"}, tmp_path / "test.crt", partial)
-    assert (partial / "raw.cms").read_bytes() == b"sealed"
-
-
-def test_a_copy_that_comes_after_the_folder_was_withheld_does_not_land(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The run leaves a copy behind that hangs. It can end after the last scan."""
-    partial = tmp_path / "partial"
-    partial.mkdir()
-
-    def late(raw: Path, certificate: Path, out: Path) -> None:
-        out.write_bytes(b"sealed")
-        export.withhold(partial)
-
-    monkeypatch.setattr(export, "seal", late)
-    with pytest.raises(FileNotFoundError):
-        export.partial({"steps.json": b"[]"}, tmp_path / "test.crt", partial)
-    assert not list(tmp_path.iterdir())
 
 
 def openssl(folder: Path, *args: str) -> bytes:
@@ -813,25 +792,3 @@ def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
     with opened(tmp_path / "raw.cms", tmp_path) as archive:
         member = archive.extractfile("raw/session")
         assert member is not None and member.read() == data
-
-
-def test_a_partial_copy_is_sealed_and_replaced_whole(tmp_path: Path) -> None:
-    keys, run = tmp_path / "keys", tmp_path / "run"
-    keys.mkdir()
-    (run / "partial").mkdir(parents=True)
-    cert = certificate(keys)
-    for data in (b"first", b"second"):
-        export.partial({"steps.json": data}, cert, run / "partial")
-        # The sealed file only: no plain copy stays beside it.
-        assert [path.relative_to(run).as_posix() for path in sorted(run.rglob("*"))] == [
-            "partial",
-            "partial/raw.cms",
-        ]
-        with opened(run / "partial" / "raw.cms", keys) as archive:
-            member = archive.extractfile("raw/steps.json")
-            assert member is not None and member.read() == data
-    before = (run / "partial" / "raw.cms").read_bytes()
-    with pytest.raises(subprocess.CalledProcessError):
-        export.partial({"steps.json": b"third"}, keys / "missing.crt", run / "partial")
-    assert (run / "partial" / "raw.cms").read_bytes() == before
-    assert [path.name for path in run.iterdir()] == ["partial"]

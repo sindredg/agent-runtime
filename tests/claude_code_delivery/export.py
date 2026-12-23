@@ -4,11 +4,10 @@ import base64
 import hashlib
 import io
 import os
-import shutil
 import subprocess
 import tarfile
 import tempfile
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 
 from time_limit import at_most
@@ -93,26 +92,6 @@ def seal(raw: Path, certificate: Path, out: Path) -> None:
             timeout=at_most(90),
         )
     out.write_bytes(encrypted.stdout)
-
-
-def partial(files: Mapping[str, bytes], certificate: Path, folder: Path) -> None:
-    """Seal these files as `folder`/raw.cms. An earlier one is replaced whole or not at all.
-
-    A folder that is gone was withheld: a copy that comes late fails, and does not make it again.
-    """
-    with tempfile.TemporaryDirectory(dir=folder.parent) as temp:
-        raw, sealed = Path(temp) / "raw", Path(temp) / "raw.cms"
-        raw.mkdir()
-        for name, data in files.items():
-            (raw / name).write_bytes(data)
-        seal(raw, certificate, sealed)
-        sealed.replace(folder / sealed.name)
-
-
-def withhold(folder: Path) -> None:
-    """Remove a sealed copy, if there is one."""
-    if folder.exists():
-        shutil.rmtree(folder)
 
 
 def set_aside(work: Path, *, scanned: bool) -> bool:

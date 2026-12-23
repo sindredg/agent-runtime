@@ -513,7 +513,7 @@ def test_what_the_watch_leaves_behind_gets_one_read_more(
 def test_a_thread_that_hangs_after_the_watch_does_not_hold_up_the_evidence(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`asyncio.run` waits five minutes for a thread, such as one that seals a copy."""
+    """`asyncio.run` waits five minutes for a thread, such as one that reads Docker."""
     run, submit = ready_run(monkeypatch)
     release = Event()
 
@@ -817,8 +817,7 @@ def test_a_raw_file_that_cannot_be_written_costs_no_other(
         run.refusals = [bad]
     elif failed == "workers.json":
         run.logs = [bad]
-    whole = test_delivery.save(run, tmp_path)
-    assert whole is (failed in ("refusals.json", "workers.json"))  # the partial copy lacks them
+    test_delivery.save(run, tmp_path)
     assert run.record["errors"] == [(label, "TypeError")]
     left = {path.name for path in (tmp_path / "raw").iterdir() if path.stat().st_size}
     names = ("steps.json", "session-0.jsonl", "session-1.jsonl", "refusals.json", "workers.json")
@@ -827,10 +826,8 @@ def test_a_raw_file_that_cannot_be_written_costs_no_other(
 
 def finished(run: watch.Run, folder: Path) -> Path:
     """`finish` on the good record, with real files and scans. Returns `checked`."""
-    work, partial = folder / "work", folder / "partial"
+    work = folder / "work"
     work.mkdir(exist_ok=True)
-    partial.mkdir()
-    (partial / "raw.cms").write_bytes(b"sealed")
     test_delivery.finish(run, work)
     return folder / "checked"
 
@@ -913,7 +910,6 @@ def test_a_bundle_that_cannot_be_checked_costs_no_other_file(
     ]
     assert run.record["key"]["hits"] == 0
     assert (tmp_path / "unchecked" / "delivery.bundle").exists() is not leaves
-    assert not (tmp_path / "partial").exists()
 
 
 @pytest.mark.parametrize("there", ["delivery.bundle", "mirror.git"])
@@ -957,40 +953,6 @@ def test_a_hit_counted_before_the_bundle_was_set_aside_still_withholds_the_files
     assert run.record["key"]["hits"] == 1
 
 
-@pytest.mark.parametrize("held", [0, 3])
-def test_a_secret_in_an_earlier_sealed_copy_counts_as_a_hit(
-    held: int, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The copy itself was removed when the secret was found."""
-    run, _ = ready_run(monkeypatch)
-    run.record = good()
-    run.leaked = True
-    monkeypatch.setattr(test_delivery, "held_hits", Mock(return_value=held))
-    (tmp_path / "work").mkdir()
-    test_delivery.finish(run, tmp_path / "work")
-    checked = tmp_path / "checked"
-    assert {path.name for path in checked.iterdir()} == {"record.json", "SHA256SUMS"}
-    assert json.loads((checked / "record.json").read_text())["key"]["hits"] == (held or 1)
-
-
-def test_a_sealed_copy_with_a_secret_goes_before_the_long_work_on_the_files(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """The step can be cut during the scan. The workflow then uploads the copy that is there."""
-    run, _ = ready_run(monkeypatch)
-    run.record = good()
-    monkeypatch.setattr(test_delivery, "held_hits", Mock(return_value=1))
-    there: list[bool] = []
-
-    def scan(*_: Any) -> int:
-        there.append((tmp_path / "partial").exists())
-        return 0
-
-    monkeypatch.setattr(export, "hits", scan)
-    finished(run, tmp_path)
-    assert there and not any(there)
-
-
 @pytest.mark.parametrize("place", ["steps", "sessions", "refusals", "worker log"])
 @pytest.mark.parametrize("which", ["key", "token"])
 def test_a_secret_in_any_raw_file_withholds_all_but_the_record(
@@ -1023,42 +985,34 @@ def test_a_secret_in_any_raw_file_withholds_all_but_the_record(
     assert printed[:10] == [*lines, json.dumps(record, sort_keys=True)]
 
 
-def save_and_fail(run: watch.Run, work: Path) -> bool:
+save = test_delivery.save
+
+
+def save_and_fail(run: watch.Run, work: Path) -> None:
     save(run, work)
     raise TypeError(MARKER)
 
 
-save = test_delivery.save
-
-
 @pytest.mark.parametrize(
-    ("case", "files", "kept"),
+    ("case", "files"),
     [
-        ("whole", {"record.json", "raw.cms", "SHA256SUMS"}, False),
-        # Without the final raw files it is the only copy of them that leaves the runner.
-        ("no seal", {"record.json", "SHA256SUMS"}, True),
-        ("no publish", None, True),
-        ("no hits", None, True),  # Nothing says that the files are clean, or that they are not.
-        # A hit withholds the sealed raw files, this copy of them too.
-        ("hit", {"record.json", "SHA256SUMS"}, False),
-        # The sealed files lack one, or nothing says that they are whole.
-        ("steps file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
-        ("session file", {"record.json", "raw.cms", "SHA256SUMS"}, True),
-        ("raw", {"record.json", "raw.cms", "SHA256SUMS"}, True),
-        ("refusals", {"record.json", "raw.cms", "SHA256SUMS"}, False),
-        ("session file and hit", {"record.json", "SHA256SUMS"}, False),
-        # The partial copy has what the last file lacks.
-        ("steps file with the key", {"record.json", "SHA256SUMS"}, False),
-        ("session file with the key", {"record.json", "SHA256SUMS"}, False),
-        # One look that saw the key is enough. Every later scan fails.
-        ("no hits and a session with the key", None, False),
-        ("no scan after a hit", None, False),
+        ("whole", {"record.json", "raw.cms", "SHA256SUMS"}),
+        ("no seal", {"record.json", "SHA256SUMS"}),
+        ("no publish", None),
+        ("no hits", None),  # Nothing says that the files are clean, or that they are not.
+        ("hit", {"record.json", "SHA256SUMS"}),
+        ("no scan after a hit", None),
+        # The sealed files lack one. The others still leave.
+        ("steps file", {"record.json", "raw.cms", "SHA256SUMS"}),
+        ("session file", {"record.json", "raw.cms", "SHA256SUMS"}),
+        ("refusals", {"record.json", "raw.cms", "SHA256SUMS"}),
+        ("raw", {"record.json", "raw.cms", "SHA256SUMS"}),
+        ("session file and hit", {"record.json", "SHA256SUMS"}),
     ],
 )
-def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
+def test_what_leaves_when_a_step_of_the_export_fails_or_the_scan_hits(
     case: str,
     files: set[str] | None,
-    kept: bool,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -1066,18 +1020,13 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
     run.record = good()
     run.record["key"]["hits"] = -1
     run.steps, run.sessions = steps(), {"one": b"x", "two": b"y"}
-    bad: Any = object()  # no JSON
-    key = run.workers.env["CLAUDE_API_KEY"]
     if case == "refusals":
+        bad: Any = object()  # no JSON
         run.refusals = [bad]
     elif case == "raw":
         monkeypatch.setattr(test_delivery, "save", save_and_fail)
-    if case.endswith(" with the key"):
-        run.sessions["two"] = key.encode()
-        if case.startswith("steps"):
-            run.sessions["two"], run.steps = b"y", [step(1, StepKind.TOOL_RESULT, content=key)]
-    elif case.endswith("hit"):
-        run.refusals = [key]
+    elif case.endswith("and hit") or case == "hit":
+        run.refusals = [run.workers.env["CLAUDE_API_KEY"]]
     unwritten = {"steps": "steps.json", "session": "session-1.jsonl"}.get(case.split(" file")[0])
     write = Path.write_bytes
 
@@ -1097,8 +1046,7 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
     checked = finished(run, tmp_path)
     published = {path.name for path in checked.iterdir()} if checked.exists() else None
     assert published == files
-    assert (tmp_path / "partial" / "raw.cms").exists() is kept
-    hit = case.endswith(("hit", " with the key"))
+    hit = case.endswith("hit")
     assert run.record["key"]["hits"] == (-1 if case == "no hits" else hit)
     if published:
         record = json.loads((checked / "record.json").read_text())
@@ -1106,8 +1054,7 @@ def test_the_partial_copy_stays_only_while_it_is_the_last_one_and_clean(
     failed = {
         "no seal": ["seal"],
         "no publish": ["publish"],
-        "no hits": ["scan", "publish", "partial"],
-        "no hits and a session with the key": ["scan", "publish"],
+        "no hits": ["scan", "publish"],
         "no scan after a hit": ["publish"],
     }
     errors = [(label, "TimeoutExpired") for label in failed.get(case, [])]
@@ -1134,8 +1081,7 @@ def test_a_secret_in_the_record_never_reaches_the_log(
     lines = printed.out.splitlines()
     assert [line.split()[0] for line in lines] == list(verdicts.judge(good()))
     assert run.record["errors"] == [("publish", "ValueError"), ("print", "ValueError")]
-    # Nothing is published, and the sealed copy so far is withheld as after any other hit.
-    assert not checked.exists() and not (tmp_path / "partial").exists()
+    assert not checked.exists()
 
 
 def test_the_verdicts_come_before_a_clean_record(capsys: pytest.CaptureFixture[str]) -> None:
@@ -1241,26 +1187,6 @@ def test_reads_that_used_up_their_limit_take_none_of_the_exports(
     job, read, exported = left
     assert max(job, read) < 0
     assert 160 < exported <= 180
-
-
-def test_the_job_runs_with_a_folder_for_its_partial_copy(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    run, _ = ready_run(monkeypatch)
-    folders = []
-    monkeypatch.setattr(settings, "RECORDS", tmp_path)
-
-    def run_job(run: watch.Run) -> None:
-        assert run.partial and run.partial.is_dir()  # A copy does not make it.
-        folders.append(run.partial)
-
-    monkeypatch.setattr(test_delivery, "run_job", run_job)
-    monkeypatch.setattr(run, "finish", lambda work: None)
-    monkeypatch.setattr(test_delivery, "finish", lambda run, work: run.record.update(good()))
-    test_delivery.test_delivery(run)
-    # Beside `work`, which is scanned whole, and `checked`.
-    assert folders == [tmp_path / "fake" / "partial"]
-    assert (tmp_path / "fake" / "work").is_dir()
 
 
 @pytest.mark.parametrize("provider", ["fake", "claude"])
