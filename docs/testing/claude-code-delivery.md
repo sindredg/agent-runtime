@@ -2,7 +2,7 @@
 
 One `claude_code` job builds an app, loses one or more workers and delivers one pull request to a
 Gitea on the same host. The free run and the run on the Claude API submit the same bytes and take the
-same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md)). The figure shows the task `dashboard`.
+same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md), [ADR 0066](../adr/0066-lose-several-workers-in-one-delivery-run.md)). The figure shows the task `dashboard`.
 
 ![The harness asks free questions, submits one job, and kills the worker that holds it once the build has progressed. The other worker resumes and delivers. The harness reads the result in Gitea.](../diagrams/claude-code-delivery.svg)
 
