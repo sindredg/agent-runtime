@@ -65,3 +65,6 @@ uv run --frozen --no-env-file python tests/claude_code_project.py cleanup
 
 This removes the local test workers and their labelled volumes. Unlabelled
 volumes and guards with no identifiable test job stay in place.
+
+Run one `claude_code` suite at a time on a Docker daemon, this check included. They share one Compose project,
+so one suite's cleanup removes another's workers and volumes. The database and the volumes are new for each.

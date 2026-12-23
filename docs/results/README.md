@@ -18,6 +18,7 @@ The table with one line per guarantee is in the [README](../../README.md#results
 - [A worker that loses its database or its lease](database-cut.md): Postgres paused or stopped, a worker paused past its lease.
 
 Jobs on a real model. The README's Recorded evidence column does not rest on them:
+[Apps delivered by Claude Code](app-delivery.md), [The same jobs without the runtime](without-the-runtime.md),
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
@@ -45,6 +46,18 @@ Most rows of the README's table are from one run of the suites below at
 | Pause, stop | The default 30 s, renewed every 10 s | `ci-triage-stall`: two answers 10 s late |
 
 How the random-kill chaos test works, and the stack's switches: [Failure switches](../testing/failure-switches.md).
+
+## Random kills at `1235b1d`
+
+`CHAOS_RUNS=200 make chaos` on 2026-12-23: one run, 24 passed, on the same machine with 3 workers and the fake provider.
+
+| Random kills | Seed | Succeeded | Kills sent | Takeovers |
+|---|---|---|---|---|
+| One call in an answer | `20261113` | 200 of 200 | 181 | 119 |
+| Two calls in an answer | `20261218` | 200 of 200 | 166 | 101 |
+| A call that needs approval | `20261113` | 200 of 200 | 260 | 140 |
+
+Five renewals of the 2 s lease timed out without a planned cause. Other programs used the machine during the run.
 
 ## The suites
 

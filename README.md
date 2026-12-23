@@ -41,8 +41,6 @@ A worker holds a job under a lease and keeps renewing it, saving each risky call
 
 [![After Worker 1 crashes and its lease expires, Worker 2 finds operation ID abc123 in issue #42 and saves the missing result without opening a second issue.](docs/diagrams/issue-recovery.svg)](docs/diagrams/issue-recovery.svg)
 
-Run `make lab` to try the [Gitea demo](docs/guides/lab-demo.md) with its own IDs.
-
 If the check is inconclusive, an `agent` job [waits for a person](docs/tools/interrupted-calls.md) while a [`claude_code` runtime tool](docs/claude-code/runtime-tools.md) returns an error.
 [Duplicate writes remain possible](docs/limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world) if a paused worker sends a request after losing its lease.
 
@@ -52,10 +50,15 @@ Mechanisms are checked under kills, database cuts and escape attempts, with [swi
 
 | Check | Recorded outcome |
 |---|---|
-| [Worker kill recovery](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded across 169 kill signals (143 takeovers); stale workers wrote no steps. |
-| [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded with matching file listings; stale containers got [HTTP 401](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover). |
-| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API, fake tracker | All 5 Sonnet jobs recovered with one issue per operation ID (0 duplicates in 206 fake-provider runs). |
-| [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · negative control | Every run produced duplicate issues in 5 of 5 jobs, on both the fake provider and Haiku. |
+| **On the Claude API** | |
+| [App delivery](docs/results/app-delivery.md) · Claude Code | 8 of 9 runs lost one to five workers, built an app and opened exactly one pull request. The other one did not push, and [two runs failed a check](docs/results/app-delivery.md). |
+| [The same jobs without the runtime](docs/results/without-the-runtime.md) · control | A small restart script finished 5 of 5 jobs on one machine, each with one pull request. These jobs do not show a gain from the runtime. |
+| [Long job](docs/results/long-job-real-model.md) · Sonnet | One 27-minute job passed after 15 summaries and three takeovers. An earlier one on Haiku finished, but missed 2 of 12 violations. |
+| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Sonnet, fake tracker | All 5 jobs recovered after a crash, with one issue per operation ID. |
+| **On the fake provider or without a model** | The fake provider is a scripted stand-in for the model, so hundreds of kills can be repeated from a seed. |
+| [Worker kill recovery](docs/results/README.md#random-kills-at-1235b1d) | All 600 jobs in three random-kill tests succeeded, with 607 kills and 360 takeovers. |
+| [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake forge | All 30 interrupted builds succeeded, and their file listings in turn 6 matched. [Later changes are not checked](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping). |
+| [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · negative control | 5 of 5 jobs opened duplicate issues, here and on Haiku. |
 | [Sandbox and network scope](docs/results/sandbox.md) | 23 of 23 escape tests passed, with [limits](docs/tools/tool-execution.md#sandbox-and-scope). |
 | [Step log integrity](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) | `runtime verify` caught 9 of 9 tampering cases and passed 484 unchanged jobs, with [limits](docs/components/step-log-chain.md#what-it-does-not-catch). |
 
@@ -68,27 +71,24 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 
 | Mechanism | Recorded evidence | Real model |
 |---|---|---|
-| **Recovery** | What happened when a worker crashed, lost its lease or lost the database. | |
+| **Recovery** | What happened when a worker crashed, lost its lease or lost access to Postgres. | |
 | Worker recovery | [200 of 200 jobs succeeded](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs on three models, one test on a fourth](docs/results/kill-runs.md#runs) |
 | Interrupted issue creation | [No operation ID produced two issues in 206 runs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [No duplicate issues per operation ID in the baseline runs](docs/results/kill-runs.md#runs) |
-| Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | None |
+| Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | [Exactly one pull request in 8 of 9 runs, none in the other](docs/results/app-delivery.md) |
 | Stale worker | [The stale worker wrote no steps after takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | Lost lease | [The old worker, unpaused, started no model call or container, and its command ended within 0.5 s of the takeover](docs/results/database-cut.md#times) in 4 of 4 runs | None |
 | Lost database | [From 5 s into a cut until its end no new model call or container, and work in flight over within 60 s](docs/results/database-cut.md). 13 of 15 runs, then 3 of 3 and 5 of 5 | None |
 | Context summaries | [Same requests after 12 planned kills](docs/results/long-job.md) | [Sonnet passed the control, Haiku missed two violations](docs/results/long-job-real-model.md) |
-| Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) | None |
+| Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping), and a stale container's calls [got HTTP 401](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) in three runs | [9 of 9 jobs went on after a lost worker, 8 delivered, and two runs failed a check](docs/results/app-delivery.md) |
 | **Limits and cost** | What happened when a job reached a limit, repeated itself or kept crashing its worker. | |
 | Budget, deadline and cancellation | [Agent jobs](docs/results/controls.md#budget-deadline-and-cancel) ended, and [Claude Code containers](docs/results/claude-code-limits.md) were gone, within 5 s of a deadline or cancel. Both kinds stayed inside the budget, with [limits](docs/limits.md#halt-and-budget) | [Two budget tests](docs/results/api.md#the-runs) |
 | Repeated tool calls | [Stopped at the fifth identical result](docs/results/controls.md#a-job-that-repeats-itself) | None |
 | Repeated worker crashes | [Job failed after five takeovers](docs/results/durability.md#a-job-that-crashes-its-worker-does-not-loop-forever) | None |
 | Rate limiting | [One job waited out 60 seconds of HTTP 429 responses](docs/results/controls.md#a-busy-provider-slows-a-job) without a shared rate limit across workers. | None |
 | Tool output | [100 MB truncated to 64 KiB](docs/results/controls.md#bad-tool-output) | None |
-| **Security and approval** | What an agent could reach, which calls waited for a person, and which changes to the step log were found. | |
-| Sandbox and network scope | [23 of 23 escape tests passed](docs/results/sandbox.md) with [limits](docs/tools/tool-execution.md#sandbox-and-scope) | None |
+| **Approval** | Which calls waited for a person. The sandbox and the step log are in the table above. | |
 | Approval | [134 issues for 134 approvals](docs/results/controls.md#approval-before-a-tool-call) | [One approved call and one denied](docs/results/api.md#the-runs) |
 | Approval notifications | [Every question arrived in three tests of 20 jobs each](docs/results/notify.md) | None |
-| Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) | None |
-| Step log integrity | [Verify named each of 9 tampering cases and passed 484 unchanged jobs](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/components/step-log-chain.md#what-it-does-not-catch) | None |
 
 </details>
 
@@ -114,12 +114,12 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 - **Check the limits** · [Test reports](docs/results/README.md) · [Known limits](docs/limits.md) · [OWASP APTS](docs/security/apts.md)
 
 <details>
-<summary>Commands for testing, logs, backups and cleanup</summary>
+<summary>Commands for the lab, testing, backups and cleanup</summary>
 
 | Command | Purpose |
 |---|---|
 | `make up-claude` | Start the stack with the worker using the paid Claude API |
-| `make logs` | Follow service logs |
+| `make lab` | Try this crash on a local Gitea ([demo](docs/guides/lab-demo.md)) |
 | `make test` | Run unit tests ([Testing](docs/testing/README.md)) |
 | `make backup` | Back up Postgres to `backups/` ([Backup and restore](docs/guides/backup.md)) |
 | `make restore BACKUP=<file>` | Restore a backup into an empty database |
