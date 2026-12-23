@@ -351,7 +351,7 @@ class Twin:
             return any(s.payload.get("held") for s in self.steps)
         # All that the rule reads of a job.
         job = cast(Job, SimpleNamespace(status=JobStatus.RUNNING, lease_epoch=number))
-        rest = (self.task.answers, [kill["start"] for kill in kills])
+        rest = (self.task.answers, range(1, number))  # Every start before this one has ended.
         if not watch.can_kill(job, self.steps, 1, b"-", *rest):
             return False  # The files are read only while a call is in flight.
         files = self.files()

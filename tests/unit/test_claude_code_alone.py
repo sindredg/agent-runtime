@@ -385,6 +385,15 @@ def test_an_answer_that_comes_while_the_files_are_read_stops_the_kill(
     assert not made.due()
 
 
+def test_a_start_that_ran_out_of_memory_does_not_end_the_kills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = a_twin(monkeypatch, "dashboard", [asked(1, 1), answered(2, 1), asked(3, 2)])
+    made.record["starts"] *= 2
+    made.look()
+    assert made.record["kills"] == [] and made.due()
+
+
 def test_a_call_whose_own_tool_wrote_the_file_is_no_moment_for_a_kill(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

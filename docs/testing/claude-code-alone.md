@@ -33,8 +33,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 | A model's answer | Held back until it is whole | Passed on as it comes, one piece late. A tool can run before the answer is whole |
 
 - The restart script starts a new container only if the last one was killed. It resumes the session if there is one, in the same workspace.
-- One that ran out of memory counts as killed too, where the runtime fails the job. `starts` holds one more than `kills`, and one more
-  again for each such restart.
+- One that ran out of memory counts as killed too, where the runtime fails the job. In a twin that ended by itself, `starts` holds one
+  more than `kills`, and one more again for each such restart.
 - It does not wait for a lease. That is an advantage of the script: it saves time after each kill.
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
   The times of each start show how many.
@@ -87,7 +87,8 @@ There is no pass line for how a job went. A twin fails only when its measurement
 - The kills are too few, or one hit at another moment.
 - A part of the record is missing, or a step of the harness failed.
 - The scan found the key or the forge's token in a file. Then only the record and the hashes leave.
-- The list's time or cost stop ended it. The [delivery run's cost stops](claude-code-delivery.md#cost) count for all twins together.
+- The list's time or cost stop ended it, or an earlier agent may still have run uncounted. The
+  [delivery run's cost stops](claude-code-delivery.md#cost) count for all twins together.
 
 ## What it cannot show
 
