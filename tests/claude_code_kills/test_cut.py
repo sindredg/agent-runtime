@@ -1,12 +1,12 @@
-"""SC-009 for a `claude_code` job: a cut database starts nothing new, and its container ends.
+"""SC-009 for a `claude_code` job: a cut database starts nothing new, and the job goes on after it.
 
 Two workers of the test's own run the coding agent's real image with the
 default lease (30 s, heartbeat 10 s, `compose.default-lease.yml`). The job
 runs the scenario `claude-code-held`: its first answer is held 330 s. Once
 the fake provider has the call, the stack's database is cut for 90 s,
 paused or stopped (`tests/database_cut.py`, which holds the pass line).
-Once it is back the test cancels the job, waits for its end and runs
-`runtime verify` on it.
+Once it is back the other worker takes the job over, and the held answer
+comes again. The job has to succeed, and `runtime verify` to pass on it.
 
 The cut stops the database of the whole stack, so this test runs only by
 `make claude-code-cut` (marker `cut`), not with the kill runs. A failed run
@@ -14,7 +14,6 @@ keeps its logs (`logs.py`).
 """
 
 import asyncio
-import contextlib
 import json
 import time
 from collections.abc import Iterator
@@ -60,7 +59,7 @@ from database_cut import (
     verify,
 )
 from runtime.sandbox.docker import Docker
-from runtime.store.jobs import InvalidTransition, cancel_job
+from runtime.store.jobs import JobStatus
 from runtime.store.steps import Step, StepKind
 from stack_helpers import docker
 
@@ -74,6 +73,8 @@ BUDGET = 1_000_000
 # The job's deadline, past the held answer.
 DEADLINE = 900
 SECONDS = 300
+# From the database's return: the takeover, the answer held once more, the end.
+FINISH_SECONDS = 600
 
 
 @pytest.fixture(scope="module")
@@ -145,12 +146,7 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
                     seen["cut"] = done
                     # The pool's connections did not outlive a stopped database.
                     await engine.dispose()
-                    async with engine.begin() as conn:
-                        # Once the database is back, the other worker can take the
-                        # job over and end it first: a job that ended needs no cancel.
-                        with contextlib.suppress(InvalidTransition):
-                            await cancel_job(conn, job.id)
-                    seen["final"] = await until_final(engine, job.id, 120)
+                    seen["final"] = await until_final(engine, job.id, FINISH_SECONDS)
                     seen["steps"] = (await read(engine, job.id))[1]
                 finally:
                     await cancel_and_clear(engine, job.id)
@@ -181,7 +177,12 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
             old_epoch=seen["epoch"],
             takeover_at=takeover(texts, job_id, seen["epoch"]),
         )
+        final = seen["final"]
         problems = measured.problems()
+        if (final.status, final.takeovers) != (JobStatus.SUCCEEDED, 1):
+            problems.append(
+                f"the job ended {final.status} after {final.takeovers} takeovers: {final.error}"
+            )
         line = {
             "test": "cut",
             "form": form,
@@ -192,8 +193,9 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
             "load_average": round(load, 2),
             "container_clock_minus_host_seconds": seen["offset"],
             "job": job_id,
-            "status": seen["final"].status.value,
-            "takeovers": seen["final"].takeovers,
+            "status": final.status.value,
+            "error": final.error,
+            "takeovers": final.takeovers,
             "verify_status": status,
             "containers": seen["running"],
             **done.record(),
