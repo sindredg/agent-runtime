@@ -59,7 +59,7 @@ of the evidence, not the export.
 |---|---|
 | submission | One POST gave one job, stored as it was sent. |
 | takeover | The task's number of workers was lost, a killed one with its lease. Each next claim resumed the session on another worker and counted all earlier tokens. |
-| limits | The job succeeded within its first deadline and token budget. A test of its own may run out of memory: the record says so in `oom_killed`. |
+| limits | The job succeeded within its first deadline and token budget, with exit 0 and no error. A test of its own may have run out of memory. |
 | skills | Every judged start had the repository's skills, and the session opened `app-builder`. |
 | forge | One new commit on the base and one open pull request, both by the bot in the last claim (`markdown-push`: the push in the first). The base did not move. |
 | delivery | The task's files are there: four, and five in the `site` tasks. The file it was given is unchanged. |
