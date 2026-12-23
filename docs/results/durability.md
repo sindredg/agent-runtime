@@ -5,7 +5,7 @@ The evidence for the durability guarantees and the step log, from the run at
 a mechanism off are from `1f57ee4`, unless a line names another commit. The
 mechanisms are in [Durability](../components/durability.md) and [Hash chain](../components/step-log-chain.md).
 
-![Of 200 kill runs, 143 had the job taken over in the middle, 26 had a kill sent and no takeover needed, and in 31 no worker held the job at the kill time. All 200 jobs succeeded.](../diagrams/kill-outcomes.svg)
+![Of 200 runs of the random-kill chaos test, 143 had the job taken over in the middle, 26 had a kill sent and no takeover needed, and in 31 no worker held the job at the kill time. All 200 jobs succeeded.](../diagrams/kill-outcomes.svg)
 
 [Full-size diagram](../diagrams/kill-outcomes.svg)
 

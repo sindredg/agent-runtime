@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="810" viewBox="0 0 960 810" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · How a worker gets on the Claude API</title><desc id="desc">make up puts the worker on the fake provider: no key, no cost. Six make targets put a worker on the Claude API, where calls cost money. up-claude is the normal stack; the integration and chaos suites refuse to run on it. kills-claude is the kill runs. switched-off takes an entry of the Claude API if SWITCHED_OFF_PROVIDER is claude. long-job-claude is the long-job harness. These four take the key from .env or the shell; mode graded of the long job needs it in the shell. claude-code-check-claude is one claude_code job, claude-code-delivery-claude one delivered app. Both need the key in the shell. up-claude has a default model, and an entry names its own. The others have to be given one: the long job only claude-haiku-5-5, the delivery only claude-sonnet-5-6. The Manual runs workflow can start the last five, once a reviewer approves. Not drawn: the contract test.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="810" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="810" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="782" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 796L19 796" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 791L14 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 796L485 796" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 791L480 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 796L951 796" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 791L946 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–81   /   HOW A WORKER GETS ON THE CLAUDE API</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 746L925 746" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="92" width="392" height="64" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
+<path d="M426 124L790 124" fill="none" stroke="#80e6bc" stroke-width="2.2" />
+<rect x="34" y="188" width="392" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 230L744 230" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="292" width="392" height="64" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 324L744 324" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="372" width="392" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 414L744 414" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="472" width="392" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 514L744 514" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="572" width="392" height="64" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 604L744 604" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="652" width="392" height="64" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 684L744 684" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M744 230L744 684" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M744 457L790 457" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(790 124) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="426" cy="124" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
+<circle cx="426" cy="230" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="324" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="414" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="514" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="604" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="684" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(790 457) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<g transform="translate(850 122) scale(1.03)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(850 456) scale(1.03)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<text x="50" y="120" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make up</text>
+<text x="50" y="142" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The stack</text>
+<rect x="509.8" y="100" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="115" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#80e6bc" text-anchor="middle" letter-spacing="-0.4" >no key, no cost</text>
+<text x="850" y="190" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Fake provider</text>
+<text x="50" y="216" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make up-claude</text>
+<text x="50" y="238" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The stack. The integration and chaos</text>
+<text x="50" y="258" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >suites refuse to run on it</text>
+<rect x="495.9" y="206" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="221" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: .env or shell</text>
+<rect x="491.3" y="236" width="187.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="251" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: CLAUDE_MODEL</text>
+<text x="50" y="320" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make kills-claude</text>
+<text x="50" y="342" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The kill runs</text>
+<rect x="495.9" y="300" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="315" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: .env or shell</text>
+<rect x="495.9" y="330" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="345" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: KILLS_MODEL</text>
+<text x="50" y="400" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make switched-off</text>
+<text x="50" y="422" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >An entry of the Claude API, with</text>
+<text x="50" y="442" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >SWITCHED_OFF_PROVIDER=claude</text>
+<rect x="495.9" y="390" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="405" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: .env or shell</text>
+<rect x="495.9" y="420" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="435" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: the entry's</text>
+<text x="50" y="500" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make long-job-claude</text>
+<text x="50" y="522" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The long-job harness. Mode graded</text>
+<text x="50" y="542" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >needs the key in the shell</text>
+<rect x="495.9" y="490" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="505" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: .env or shell</text>
+<rect x="449.8" y="520" width="270.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="535" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: claude-haiku-5-5 only</text>
+<text x="50" y="600" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make claude-code-check-claude</text>
+<text x="50" y="622" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >One claude_code job</text>
+<rect x="532.8" y="580" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="595" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: shell</text>
+<rect x="440.5" y="610" width="289" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="625" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: CLAUDE_CODE_CHECK_MODEL</text>
+<text x="50" y="680" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make claude-code-delivery-claude</text>
+<text x="50" y="702" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >One delivered app</text>
+<rect x="532.8" y="660" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="675" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: shell</text>
+<rect x="445.1" y="690" width="279.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="705" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: claude-sonnet-5-6 only</text>
+<text x="850" y="524" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claude API</text>
+<text x="850" y="547" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >its calls</text>
+<text x="850" y="567" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >cost money</text>
+<text x="38" y="778" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MANUAL RUNS</text>
+<text x="920" y="778" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The workflow can start the last five, once a reviewer approves.</text>
+</svg>
