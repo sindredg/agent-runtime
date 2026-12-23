@@ -6,6 +6,7 @@ takes the two models of its harness only, and its numbers only as digits.
 Neither job restores or saves the uv cache.
 """
 
+import hashlib
 import os
 import subprocess
 from pathlib import Path
@@ -13,6 +14,7 @@ from typing import Any
 
 import pytest
 
+from claude_code_alone import twin
 from claude_code_delivery import settings as delivery
 from runtime.api.models import JobSubmission
 
@@ -656,7 +658,7 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     }
     assert ends == {"fake": 21 * 60, "claude": 78 * 60}
     assert ends["fake"] <= (free - 7) * 60 and ends["claude"] <= (paid - 7) * 60
-    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
+    whole = "|| inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
     assert whole in job.split("    steps:")[0]
     # A slow set-up or free run cannot take the paid step's time.
     start = minutes(step_text(job, "Start the stack for the claude-code check"))
@@ -667,8 +669,80 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     assert f"steps alone may take {steps} minutes" in job
 
 
+FREE_ALONE = "Run without the runtime on the fake provider"
+PAID_ALONE = "Run without the runtime on the Claude API"
+ALONE_FILES = "Files of the run without the runtime"
+ALONE_IF = "if: inputs.suite == 'claude-code-alone'\n"
+
+
+@pytest.mark.parametrize(
+    ("twins", "models"),
+    [
+        (twin.TWINS, ["claude-sonnet-5-6"]),
+        ("markdown-haiku markdown-haiku", ["claude-haiku-5-5"]),
+        ("dashboard markdown-haiku", []),
+        # The harness would take its own list, and who approves the job would not see it.
+        ("", []),
+    ],
+)
+def test_without_the_runtime_every_twin_takes_the_model_on_the_first_attempt(
+    twins: str, models: list[str]
+) -> None:
+    job = claude_job()
+    name = "Check the run without the runtime"
+    assert ALONE_IF in step_text(job, name)
+    script = check_step(job, name)
+    environ = {"CLAUDE_CODE_ALONE_TWINS": twins, "GITHUB_RUN_ATTEMPT": "1"}
+    every = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5")
+    assert [m for m in every if run_check(script, {**environ, "MODEL": m})] == models
+    for model in every:
+        assert not run_check(script, {**environ, "MODEL": model, "GITHUB_RUN_ATTEMPT": "2"})
+
+
+def test_without_the_runtime_the_free_run_comes_first_and_one_step_has_the_key() -> None:
+    job = claude_job()
+    for each in (job, workflow_job("fake")):
+        free, upload = step_text(each, FREE_ALONE), step_text(each, ALONE_FILES)
+        assert ALONE_IF in free and "make claude-code-alone\n" in free and "secrets." not in free
+        assert each.index("Build the coding agent's image") < each.index(FREE_ALONE)
+        assert "CLAUDE_CODE_ALONE_TWINS: ${{ inputs.alone_twins }}\n" in each
+        # Only what passed the scan. The raw files are in `work`, beside it.
+        assert f"path: {twin.RECORDS.relative_to(ROOT)}/*/*/checked/\n" in upload
+        assert "if: always() && inputs.suite == 'claude-code-alone'\n" in upload
+        assert "include-hidden-files: true" in upload and "if-no-files-found: error" in upload
+    assert job.index("Refuse a claude-code run off main") < job.index(FREE_ALONE)
+    assert job.index(FREE_ALONE) < job.index(PAID_ALONE) < job.index(ALONE_FILES)
+    paid = step_text(job, PAID_ALONE)
+    assert ALONE_IF in paid and "CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}" in paid
+    assert 'make claude-code-alone-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"\n' in paid
+    assert WORKFLOW.read_text().count("claude-code-alone-claude") == 1
+    # Who approves the paid job sees the twins.
+    assert "format('claude-code-alone {0}', inputs.alone_twins)" in job.split("    steps:")[0]
+    done = subprocess.run(  # noqa: S603 - fixed program and path
+        ["git", "check-ignore", "-q", str(twin.RECORDS / "fake/1-dashboard/work/raw")],  # noqa: S607
+        cwd=ROOT,
+        check=False,
+        timeout=30,
+    )
+    assert done.returncode == 0
+
+
+def test_without_the_runtime_the_time_for_all_twins_ends_before_the_step_and_the_job() -> None:
+    job = claude_job()
+    free, paid = (minutes(step_text(job, name)) for name in (FREE_ALONE, PAID_ALONE))
+    # What is left of a step is for the last evidence, `make` and the clean-up.
+    assert {"fake": (free - 10) * 60, "claude": (paid - 15) * 60} == twin.SERIES_SECONDS
+    # On the Claude API one twin at its longest wait leaves time for others.
+    longest = delivery.WAIT_SECONDS["claude"] + twin.CACHE_SECONDS
+    assert 3 * longest < twin.SERIES_SECONDS["claude"]
+    steps = 12 + 12 + free + paid
+    assert f"those without the runtime {steps}.\n" in job
+    assert "${{ inputs.suite == 'claude-code-alone' && 330\n" in job and steps <= 330 - 25
+
+
 CHECK = "claude-code-check-claude"
 DELIVERY = "claude-code-delivery-claude"
+ALONE = "claude-code-alone-claude"
 
 
 def coding_recipe(
@@ -703,12 +777,17 @@ def coding_recipe(
     )
     for program in ("docker", "uv"):
         (stub / program).chmod(0o755)
+    # A specification that is there, so nothing is fetched.
+    spec = tmp_path / "spec.txt"
+    spec.write_text("spec")
     done = subprocess.run(  # noqa: S603 - fixed program, the model is the input under test
         [  # noqa: S607
             "make",
             "--no-print-directory",
             "--old-file=up",
             target,
+            f"DELIVERY_SPEC={spec}",
+            f"DELIVERY_SPEC_SHA256={hashlib.sha256(b'spec').hexdigest()}",
             *([] if model is None else [f"CLAUDE_CODE_CHECK_MODEL={model}"]),
         ],
         cwd=ROOT,
@@ -750,7 +829,7 @@ CLEANUP = "uv python tests/claude_code_project.py cleanup provider= key=no"
         "claude-haiku-5-5$(shell touch {tmp}/injected)",
     ],
 )
-@pytest.mark.parametrize("target", [CHECK, DELIVERY])
+@pytest.mark.parametrize("target", [CHECK, DELIVERY, ALONE])
 def test_keyed_coding_recipe_refuses_another_or_no_model_before_the_test(
     tmp_path: Path, model: str | None, target: str
 ) -> None:
@@ -762,15 +841,22 @@ def test_keyed_coding_recipe_refuses_another_or_no_model_before_the_test(
     assert not injected
 
 
-def test_delivery_recipe_refuses_a_model_of_no_task(tmp_path: Path) -> None:
-    code, called, _ = coding_recipe(tmp_path, "claude-sonnet-5-5", target=DELIVERY)
+@pytest.mark.parametrize("target", [DELIVERY, ALONE])
+def test_delivery_recipe_refuses_a_model_of_no_task(tmp_path: Path, target: str) -> None:
+    code, called, _ = coding_recipe(tmp_path, "claude-sonnet-5-5", target=target)
     assert code != 0
     assert called == [GUARD]
 
 
 @pytest.mark.parametrize(
     ("target", "model"),
-    [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL), ("claude-code-delivery", None)],
+    [
+        (CHECK, "claude-haiku-5-5"),
+        (DELIVERY, delivery.MODEL),
+        ("claude-code-delivery", None),
+        (ALONE, delivery.MODEL),
+        ("claude-code-alone", None),
+    ],
 )
 def test_coding_recipe_stops_when_the_count_refuses(
     tmp_path: Path, target: str, model: str | None
@@ -787,6 +873,7 @@ def test_coding_recipe_stops_when_the_count_refuses(
         (CHECK, "claude-haiku-5-5", "keyed"),
         (CHECK, "claude-sonnet-5-5", "keyed"),
         (DELIVERY, delivery.MODEL, "delivery"),
+        (ALONE, delivery.MODEL, "alone"),
     ],
 )
 def test_keyed_coding_recipe_runs_the_count_then_the_test_and_builds_nothing(
@@ -806,22 +893,27 @@ def test_keyed_coding_recipe_runs_the_count_then_the_test_and_builds_nothing(
     assert 'env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline' in recipe
 
 
-def test_free_delivery_needs_the_stack_and_runs_the_count_test_and_cleanup(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("suite", "needs"), [("delivery", "claude-code-delivery-spec up"), ("alone", "up")]
+)
+def test_the_free_run_needs_the_stack_and_runs_the_count_test_and_cleanup(
+    tmp_path: Path, suite: str, needs: str
+) -> None:
     makefile = (ROOT / "Makefile").read_text()
-    assert ".PHONY: claude-code-delivery claude-code-delivery-claude\n" in makefile
-    recipe = makefile.split("\nclaude-code-delivery: claude-code-delivery-spec up\n")[1].split(
-        "\n\n"
-    )[0]
-    assert "--tb=short --show-capture=no tests/claude_code_delivery" in recipe
+    target = f"claude-code-{suite}"
+    assert f".PHONY: {target} {target}-claude\n" in makefile
+    recipe = makefile.split(f"\n{target}: {needs}\n")[1].split("\n\n")[0]
+    assert f"--tb=short --show-capture=no tests/claude_code_{suite}" in recipe
     assert 'env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline' in recipe
-    code, called, _ = coding_recipe(tmp_path, None, target="claude-code-delivery")
+    code, called, _ = coding_recipe(tmp_path, None, target=target)
     assert code == 0
     assert called == [GUARD, "uv pytest -v -s provider=fake key=no", CLEANUP]
 
 
 @pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
 @pytest.mark.parametrize(
-    ("target", "model"), [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL)]
+    ("target", "model"),
+    [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL), (ALONE, delivery.MODEL)],
 )
 def test_the_keyed_recipe_also_cleans_up_after_failure(
     tmp_path: Path, target: str, model: str, test_exit: str, cleanup_exit: int
@@ -833,15 +925,16 @@ def test_the_keyed_recipe_also_cleans_up_after_failure(
     assert called == [GUARD, "uv pytest -v -s provider=claude key=yes", CLEANUP]
 
 
+@pytest.mark.parametrize("target", ["claude-code-delivery", "claude-code-alone"])
 @pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
 def test_the_free_recipe_also_cleans_up_after_failure(
-    tmp_path: Path, test_exit: str, cleanup_exit: int
+    tmp_path: Path, test_exit: str, cleanup_exit: int, target: str
 ) -> None:
     # The step with the key follows this one, so a failed free run has to fail.
     code, called, _ = coding_recipe(
         tmp_path,
         None,
-        target="claude-code-delivery",
+        target=target,
         test_exit=test_exit,
         cleanup_exit=cleanup_exit,
     )

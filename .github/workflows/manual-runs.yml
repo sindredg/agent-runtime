@@ -2,7 +2,8 @@
 # kill runs and their must-fail run, on the fake provider or the Claude API,
 # the contract test, the switched-off runs of scripts/switched_off.py
 # (ADR 0021), the long-job harness of tests/long_job, the one-job check
-# of tests/claude_code_keyed and the delivery run of tests/claude_code_delivery.
+# of tests/claude_code_keyed, the delivery run of tests/claude_code_delivery
+# and the same jobs without the runtime (tests/claude_code_alone).
 # Each switched-off entry names its provider. An entry on the Claude API runs
 # in a job with the key (ADR 0022). The long-job harness runs in the
 # `long-job` job. `switched-off-all` runs every entry of the fake provider,
@@ -29,9 +30,10 @@ on:
           switched-off-rehearsal (an entry of the Claude API on the fake provider),
           switched-off-all (every entry of the fake provider, whatever provider is picked),
           long-job (the long-job harness), claude-code (one job on claude-haiku-5-5 or
-          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-6, or on
-          claude-haiku-5-5 with the delivery_task markdown-haiku).
-          Both coding suites run on the Claude API from main only
+          claude-sonnet-5-5), claude-code-delivery (one app on claude-sonnet-5-6, or on
+          claude-haiku-5-5 with the delivery_task markdown-haiku), or claude-code-alone
+          (the same apps without the runtime, on the same models).
+          The coding suites run on the Claude API from main only
         type: choice
         options:
           - kills
@@ -44,6 +46,7 @@ on:
           - long-job
           - claude-code
           - claude-code-delivery
+          - claude-code-alone
       switched_off:
         description: >-
           For the switched-off suites. From main only. Provider and model have to be
@@ -165,6 +168,12 @@ on:
           - markdown-haiku
           - site
           - site-kills
+      alone_twins:
+        description: >-
+          For suite claude-code-alone: delivery tasks of one model, run one after the
+          other (docs/testing/claude-code-alone.md)
+        type: string
+        default: dashboard dashboard dashboard markdown markdown-push
 
 permissions:
   contents: read
@@ -189,7 +198,8 @@ jobs:
       SWITCHED_OFF: ${{ inputs.switched_off }}
       # make reads it from the environment.
       CLAUDE_CODE_DELIVERY_TASK: ${{ inputs.delivery_task }}
-      # The coding agent's image for both coding suites, built as CI builds it.
+      CLAUDE_CODE_ALONE_TWINS: ${{ inputs.alone_twins }}
+      # The coding agent's image for the coding suites, built as CI builds it.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       - name: Refuse the contract test
@@ -303,6 +313,24 @@ jobs:
             claude-code-delivery-${{ inputs.provider }}${{ inputs.delivery_task != 'dashboard'
             && format('-{0}', inputs.delivery_task) || '' }}
           path: .claude-code-delivery/${{ inputs.provider }}/checked/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      - name: Run without the runtime on the fake provider
+        if: inputs.suite == 'claude-code-alone'
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-alone
+          echo "::$token::"
+      # Of the free run and the paid one, each twin that was published.
+      - name: Files of the run without the runtime
+        if: always() && inputs.suite == 'claude-code-alone'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: claude-code-alone-${{ inputs.provider }}
+          path: .claude-code-alone/*/*/checked/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
@@ -431,12 +459,15 @@ jobs:
 
   claude:
     # The reviewer of the environment sees this name: for a switched-off run
-    # it says which entry's edit runs with the key, for a delivery run which task.
+    # it says which entry's edit runs with the key, for a delivery run which task,
+    # and for the run without the runtime which twins.
     name: >-
       ${{ inputs.suite == 'switched-off'
       && format('switched-off {0}', inputs.switched_off)
       || inputs.suite == 'claude-code-delivery'
-      && format('claude-code-delivery {0}', inputs.delivery_task) || inputs.suite }}
+      && format('claude-code-delivery {0}', inputs.delivery_task)
+      || inputs.suite == 'claude-code-alone'
+      && format('claude-code-alone {0}', inputs.alone_twins) || inputs.suite }}
       on ${{ inputs.model }}
     if: >-
       inputs.provider == 'claude' && inputs.suite != 'switched-off-rehearsal'
@@ -451,15 +482,18 @@ jobs:
         ${{ inputs.suite == 'claude-code-delivery'
         && format('claude-api-{0}', inputs.delivery_task) || 'claude-api' }}
       cancel-in-progress: false
-    # The delivery run's steps alone may take 137 minutes.
-    timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 162 || 120 }}
+    # The delivery run's steps alone may take 137 minutes, those without the runtime 304.
+    timeout-minutes: >-
+      ${{ inputs.suite == 'claude-code-alone' && 330
+      || inputs.suite == 'claude-code-delivery' && 162 || 120 }}
     env:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
       # make reads it from the environment.
       CLAUDE_CODE_DELIVERY_TASK: ${{ inputs.delivery_task }}
-      # The coding agent's image for both coding suites, built before the key's step.
+      CLAUDE_CODE_ALONE_TWINS: ${{ inputs.alone_twins }}
+      # The coding agent's image for the coding suites, built before the key's step.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
       # A switched-off run is evidence for main's code: the list, the edit and
@@ -470,7 +504,7 @@ jobs:
         run: |
           echo "A switched-off run starts from main only." >&2
           exit 1
-      # Both coding suites record a run of main.
+      # The coding suites record a run of main.
       - name: Refuse a claude-code run off main
         if: startsWith(inputs.suite, 'claude-code') && github.ref != 'refs/heads/main'
         run: |
@@ -504,6 +538,23 @@ jobs:
           case "$GITHUB_RUN_ATTEMPT" in
             1) ;;
             *) echo "A second attempt would submit again. Start a new run." >&2; exit 1;;
+          esac
+      # The harness refuses a name that is no task, in the free run before the paid one.
+      - name: Check the run without the runtime
+        if: inputs.suite == 'claude-code-alone'
+        run: |
+          [ -n "$CLAUDE_CODE_ALONE_TWINS" ] || { echo "Name the twins." >&2; exit 1; }
+          for twin in $CLAUDE_CODE_ALONE_TWINS; do
+            case "$twin $MODEL" in
+              "markdown-haiku claude-haiku-5-5") ;;
+              "markdown-haiku "*) echo "This twin takes claude-haiku-5-5 only." >&2; exit 1;;
+              *" claude-sonnet-5-6") ;;
+              *) echo "These twins take claude-sonnet-5-6 only." >&2; exit 1;;
+            esac
+          done
+          case "$GITHUB_RUN_ATTEMPT" in
+            1) ;;
+            *) echo "A second attempt would pay again. Start a new run." >&2; exit 1;;
           esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -622,6 +673,38 @@ jobs:
             claude-code-delivery-${{ inputs.provider }}${{ inputs.delivery_task != 'dashboard'
             && format('-{0}', inputs.delivery_task) || '' }}
           path: .claude-code-delivery/${{ inputs.provider }}/checked/
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
+      # Every twin for free first, as above. A twin that fails here ends the job.
+      - name: Run without the runtime on the fake provider
+        if: inputs.suite == 'claude-code-alone'
+        timeout-minutes: 40
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-alone
+          echo "::$token::"
+      # Only this step of the run without the runtime gets the key.
+      - name: Run without the runtime on the Claude API
+        if: inputs.suite == 'claude-code-alone'
+        timeout-minutes: 240
+        env:
+          CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}
+        run: |
+          exec 2>&1
+          token=$(openssl rand -hex 16)
+          echo "::stop-commands::$token"
+          make claude-code-alone-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"
+          echo "::$token::"
+      # Of the free run and the paid one, each twin that was published.
+      - name: Files of the run without the runtime
+        if: always() && inputs.suite == 'claude-code-alone'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: claude-code-alone-${{ inputs.provider }}
+          path: .claude-code-alone/*/*/checked/
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 7
