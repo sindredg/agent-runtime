@@ -113,7 +113,7 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 - **Check the limits** · [Test reports](docs/results/README.md) · [Known limits](docs/limits.md) · [OWASP APTS](docs/security/apts.md)
 
 <details>
-<summary>Commands for testing, logs, backups and cleanup</summary>
+<summary>Commands for the lab, testing, backups and cleanup</summary>
 
 | Command | Purpose |
 |---|---|
