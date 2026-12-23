@@ -6,7 +6,7 @@ times, went on, and opened exactly one pull request. None pushed twice.
 So the [delivery runs](app-delivery.md) do not show that a job needs the runtime to survive a kill on one machine. They show
 that the runtime recovers.
 
-![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime records a push before it runs.](../diagrams/claude-code-alone.svg)
+![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime can find a push again after a restart, by the operation ID it saved.](../diagrams/claude-code-alone.svg)
 
 [Full-size diagram](../diagrams/claude-code-alone.svg) · [What is the same and what differs](../testing/claude-code-alone.md) · [Results](README.md)
 
@@ -49,13 +49,14 @@ The first is a rule in code. The second is one good decision of one model, in on
 
 ## What this says
 
-- **The model and the coding agent do most of it.** The agent saves its session to disk, and the model picks the work up again. Both sides use that.
-- **The app's quality is the model's.** With the runtime, Haiku [missed one example and did not push](app-delivery.md#a-longer-job-a-markdown-converter).
-- **The runtime's part** is what the script does not have. A second worker takes over by itself. A push is recorded before it runs, so another worker can look it up. Every step stays readable.
+- **Both sides rely on the model and the coding agent.** The agent saves its session to disk, and the model picks the work up again.
+- **The runtime does not make the app right.** With it, the one run on Haiku [missed one example and did not push](app-delivery.md#a-longer-job-a-markdown-converter), as its job says.
+- **The runtime's part** is what the script does not have. A second worker takes over by itself. A push has a saved operation ID, so another worker can look it up. Every step stays readable.
 - **Budget and deadline.** A takeover carries on with the tokens already counted and the first deadline. That is [no hard cap on spending](../limits.md#halt-and-budget).
 - **A stale worker** can no longer write steps, and its container's new calls are refused. A request that it had already begun [can still reach the outside](../limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world).
 
-These five jobs needed none of that. Other tests check it: [kills and stale workers](claude-code-kills.md), [forge tools](forge-tools.md), [budget and deadline](claude-code-limits.md) and [a lost database](database-cut.md).
+The five script runs reached the same result without these parts. In the paired `markdown-push` run the runtime did use its
+record of the push. Other tests check the parts one by one: [kills and stale workers](claude-code-kills.md), [forge tools](forge-tools.md), [budget and deadline](claude-code-limits.md) and [a lost database](database-cut.md).
 
 ## Limits
 

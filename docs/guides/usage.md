@@ -108,7 +108,7 @@ listed here is refused.
   [Approval](approval.md#which-calls-are-asked-about).
 - `token_budget` and the deadline are enforced as described in
   [Cancel, deadline and budget](../components/halt.md).
-- The default of 1,000,000 tokens is too low for a `claude_code` job that builds a larger program. The
+- A `claude_code` job can need more than the default of 1,000,000 tokens. The
   [recorded converter builds](../results/app-delivery.md) used 2.0 to 4.1 million, cached input included.
 
 ## Tools

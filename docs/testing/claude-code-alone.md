@@ -3,7 +3,7 @@
 The same jobs as in [the delivery run](claude-code-delivery.md), with the coding agent started by a small
 restart script instead of the runtime. Beside the delivery run it shows what the runtime adds and what it costs: [Results](../results/without-the-runtime.md).
 
-![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime records a push before it runs.](../diagrams/claude-code-alone.svg)
+![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime can find a push again after a restart, by the operation ID it saved.](../diagrams/claude-code-alone.svg)
 
 [Testing](README.md) · [Full-size diagram](../diagrams/claude-code-alone.svg) · [The delivery run](claude-code-delivery.md)
 
