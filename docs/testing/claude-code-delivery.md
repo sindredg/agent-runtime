@@ -41,7 +41,7 @@ of the evidence, not the export.
 | delivery | The four expected files are there, and the sample is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
-| after | The job's containers are gone, at least 5 seconds after its end. Only two workers hold the key before the submission and after the job, and the scan finds no secret. |
+| after | The job's containers are gone at least 5 seconds after its end. Only two workers held the key before and after the job, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
 The killed worker held the lease if it ended before the lease did, by the last read before the kill.

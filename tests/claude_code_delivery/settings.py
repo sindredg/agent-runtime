@@ -57,9 +57,9 @@ READ_SECONDS = 60
 PROGRESS_SECONDS = 60
 # The job's containers are counted at least this long after its end, once a look has seen it.
 GONE_SECONDS = 5
-# The free questions, and the reads of the key holders, the containers left, Gitea and
-# the workers' logs, are tried again when they fail: this often in all, with a pause
-# between, and all tries together end after the last number.
+# The free questions, the reads of the key holders, the containers left, Gitea and the
+# workers' logs, and the scan, the encryption and the publishing are tried again when they
+# fail: this often in all, with a pause between. All tries together end after the last number.
 TRIES = 3
 TRY_PAUSE_SECONDS = 5
 TRY_WITHIN_SECONDS = 120
