@@ -68,6 +68,7 @@ started again, or by the old holder from 5 s after the takeover. `runtime verify
 | A scoped sandboxed command | 28.8, 28.1, 28.5 | 28.7, 29.0, 28.8 | 29.0, 29.0 |
 | `claude_code`, first set | 54.0, failed, failed | 31.9, failed, failed | |
 | `claude_code`, again | 28.2, 28.7, 28.6 | 28.8, 28.7, 28.9 | 26.8, 28.8 |
+| `claude_code`, and the job finishes | 27.0, 22.9 | 25.7 | |
 
 - Lease lost: the old holder's command ended 0.42, 0.31 and 0.12 s after the
   takeover, and 0.13 s at `ef530e8`. The old holder started nothing after its unpause.
@@ -88,11 +89,24 @@ The test now takes a job that another worker ended (`18c8dfc`). The case's
 second set, 3 rounds at that commit, passed 3 of 3 runs, 6 of 6 tests.
 
 Each `claude_code` job of that set and of the round at `ef530e8` ended `failed`
-on the fake's refusals, after the takeover ([#556](https://github.com/sindredg/agent-runtime/issues/556)).
+on the fake's refusals, after the takeover. The test did not check how the job ended.
 
 `claude_code` round 1, paused, ended its container 54.0 s after the loss:
 inside the line, but close. The load average was 27, with another test run
 on the same machine.
+
+## The job finishes after the cut
+
+The fake now gives a resumed session the held answer again, and the test requires more: the job
+ends `succeeded`, after exactly one takeover. All runs at `6c00f34`, 2026-12-23, on the same machine:
+
+| Form | Takeover after the loss | The job | Load average at the cut |
+|---|---|---|---|
+| Paused | 90.2 s | Succeeded, 1 takeover, `runtime verify` passed | 6.4 |
+| Stopped | 93.9 s | Succeeded, 1 takeover, `runtime verify` passed | 7.1 |
+| Paused | 90.9 s | Succeeded, 1 takeover, `runtime verify` passed | 12.3 |
+
+With the fake's old behaviour the test fails, paused, one run: the job ended `failed` after 1 takeover, on the refused call.
 
 ## Switched off
 
@@ -111,7 +125,7 @@ and a `claude_code` container end 90 to 99 s after the loss, once Postgres was b
 
 - One machine, one Postgres, cuts of 90 s. Each cut outlasted the lease and
   cost its job one takeover ([Known limits](../limits.md#durability)).
-- In 40 of the 42 judged cut tests the cut began 0.7 to 4.1 s after the job
+- In 40 of the 42 judged cut tests of the first three sets the cut began 0.7 to 4.1 s after the job
   was submitted, before its first renewal. In 32 of them the work ended at the
   claim's own deadline; in 8 the answer had arrived first.
 - Not judged: what the old holder does between the database's return and 5 s

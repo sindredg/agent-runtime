@@ -1,5 +1,6 @@
 {
-  "description": "For the coding agent through its worker's proxy: one answer held 330 s, past the command line's 300 s watchdog.",
+  "description": "For the coding agent through its worker's proxy: one answer held 330 s, past the command line's 300 s watchdog. A session that lost its worker during the answer gets it again.",
+  "turn_from": "last_call",
   "turns": [
     {
       "content": [
