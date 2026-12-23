@@ -1,26 +1,17 @@
 # The Claude API
 
 The fake provider is the default. The Claude API takes its own command, and only these start against it:
-the [kill runs](../testing/kill-runs.md), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api), the
+the [kill runs](../testing/kill-runs.md), a [switched-off entry of its own](../testing/kill-runs.md#a-switched-off-run-on-the-claude-api), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api), the
 [check of a `claude_code` job](#the-check-of-a-claude_code-job) and the [delivery run](../testing/claude-code-delivery.md). The [contract test](../testing/contract-test.md) calls it from the host.
 
-```mermaid
-flowchart LR
-    U[make up] --> F[worker on the fake provider]
-    C[make up-claude] -->|adds compose/docker-compose.claude.yml| A[worker on the Claude API]
-    K[CLAUDE_API_KEY, CLAUDE_MODEL in .env] --> C
-    F --> T[make integration, make chaos]
-    A -->|refused before the first test| T
-    KC[make kills-claude KILLS_MODEL=...] -->|adds compose/docker-compose.claude.yml| KA[kill runs on the Claude API]
-    K --> KC
-    G[claude-api environment secret,<br/>Manual runs workflow] --> KC & LJ & CC & DR
-    LJ[make long-job-claude LONG_JOB_MODEL=...] -->|adds compose/docker-compose.claude.yml| LA[long-job harness on the Claude API]
-    CC[make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL=...] -->|adds tests/claude_code_keyed/compose.claude.yml| CA[one claude_code job on the Claude API]
-    DR[make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6] -->|adds tests/claude_code_delivery/compose.delivery.yml<br/>and tests/claude_code_keyed/compose.claude.yml| DA[one delivered app on the Claude API]
-```
+![make up uses the fake provider and needs no key. Six make targets put a worker on the Claude API, where each job costs money. up-claude, kills-claude, switched-off and long-job-claude take the key from .env or the shell, the claude_code check, the delivery and a graded long job only from the shell.](../diagrams/claude-api-commands.svg)
+
+[Full-size diagram](../diagrams/claude-api-commands.svg)
 
 - The stack reads `CLAUDE_API_KEY` through `compose/docker-compose.claude.yml` only, so it can stay in `.env`.
   The long-job harness in mode `graded` also counts tokens with it, so that run needs it in the environment.
+- The check and the delivery run start workers of their own.
+  `tests/claude_code_keyed/compose.claude.yml` puts these on the Claude API, with the key.
 - Recorded runs get the key, and the long-job harness its private `LONG_JOB_SEED`, from the
   `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer
   approves ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).

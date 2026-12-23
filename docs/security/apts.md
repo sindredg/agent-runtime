@@ -7,19 +7,9 @@ Testing Standard) is written for a whole testing platform. This runtime is
 one layer of such a platform: it runs an agent's jobs, holds their scope,
 asks a person before a gated call, and keeps the step log.
 
-```mermaid
-flowchart TB
-    subgraph P[a testing platform: what APTS covers]
-        O[operators, reports,<br/>impact scoring]
-        subgraph R[this runtime]
-            S[scope and deny list<br/>SE-001, SE-006, SE-009, SE-012]
-            B[sandbox and tool set<br/>SC-019, SC-020, AR-020]
-            H[halt and approval<br/>SC-009, HO-001, HO-003]
-            L[step log<br/>AR-001, AR-002, AR-012]
-        end
-        A[the agent's own reasoning]
-    end
-```
+![APTS covers a whole testing platform. The runtime is one layer of it: scope and deny list, sandbox and tool set, halt and approval, and the step log. Operators, reports, impact scoring and the agent's reasoning are outside the runtime.](../diagrams/apts-layer.svg)
+
+[Full-size diagram](../diagrams/apts-layer.svg)
 
 The requirements were read at commit
 [`9e4b4d8`](https://github.com/OWASP/APTS/tree/9e4b4d841a014f5d631b52b24ae48df2bf01c9dd)
@@ -80,15 +70,16 @@ containers reach their worker. Details: [Scope](../tools/scope.md#the-deny-list)
 | SC-020 | [\_\_init\_\_.py:15](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/tools/__init__.py#L15), [agent.py:244](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/worker/agent.py#L244) | [test_worker.py:133](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/tests/integration/test_worker.py#L133) |
 | AR-020 | [runner.py:345](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/sandbox/runner.py#L345) | [Scope and sandbox](../results/sandbox.md), [test_scope_in_stack.py:35](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/tests/integration/test_scope_in_stack.py#L35) |
 
-The workspace has a soft size limit, not a disk quota: a command writes on
-until the next measurement ([Sandbox](../tools/sandbox.md#workspace-size)). The hard
+The workspace has a soft size limit, not a disk quota: a command over it writes on
+until a measurement finds it and Docker kills it, at the latest until its own time
+limit ([Sandbox](../tools/sandbox.md#workspace-size)). The hard
 limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 
 ## Halt and approval
 
 | Requirement | What it asks | What the runtime does | Status |
 |---|---|---|---|
-| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and deadline kill a running command. From 5 s into a database cut to its end no model call or container started, and running ones ended within 54 s. | tested, for a cancel and a deadline. In part for a lost lease or database: [what is not judged](../results/database-cut.md#what-these-results-do-not-show). |
+| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and deadline have Docker kill the command. From 5 s into a database cut to its end no model call or container started; running ones ended within 54 s. | tested, for a cancel and a deadline. In part for a lost lease or database: [what is not judged](../results/database-cut.md#what-these-results-do-not-show). |
 | HO-001, HO-010 | A person's approval before high-risk or irreversible actions | In an `agent` job, each call of a tool that its definition or the spec marks for approval waits for a person. The answer names the question. | tested |
 | HO-003 | A time limit per decision, and a safe default when nobody answers | A job that waits for an answer is failed at its deadline and the call never runs. One deadline per job. | tested |
 | HO-006 | An operator's pause, with the state kept for resuming | No pause command. A waiting job holds no worker, and a stopped worker hands its job back at a step boundary. | gap |

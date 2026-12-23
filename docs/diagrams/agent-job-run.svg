@@ -1,0 +1,230 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="1010" viewBox="0 0 960 1010" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · How an agent job runs</title><desc id="desc">The CLI posts a job to the API, which inserts it as queued. With --follow the CLI then reads the job's events. A worker claims the job: it is running, and lease_epoch goes up by one. The worker reads the step log and the time to the deadline once. In each turn it stores a model_request, calls the provider, gets the message as a stream and stores the model_response with the tokens used. Tool calls go one at a time. For each one that runs, a tool_intent is stored, the tool runs in the worker or in a container, and a tool_result is stored. Meanwhile the worker renews the lease every HEARTBEAT_SECONDS and reads cancel_requested every second. At the end one write sets the job's new status, with an error step if the job failed. A worker that lost its lease or cannot reach Postgres drops the job instead. The API sends each step as an event, and an end event once the job is final.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="1010" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="1010" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="982" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 996L19 996" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 991L14 1001" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 996L485 996" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 991L480 1001" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 996L951 996" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 991L946 1001" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)">
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–80   /   HOW AN AGENT JOB RUNS</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="424" y="678" width="490" height="158" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<rect x="412" y="432" width="514" height="416" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<path d="M92 204L92 940" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M262 204L262 940" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M470 204L470 940" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M690 204L690 940" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<path d="M868 204L868 940" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
+<rect x="34" y="470" width="350" height="178" fill="#0e2235" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path d="M35 946L925 946" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M92 250L262 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M262 250L470 250" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M92 318L262 318" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 338L470 338" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 406L470 406" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 488L470 488" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 536L868 536" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M868 584L690 584" fill="none" stroke="#ff9354" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path d="M690 652L470 652" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 734L470 734" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 816L470 816" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M690 916L470 916" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path d="M262 916L92 916" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<circle cx="92" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="262" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="470" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<circle cx="690" cy="204" r="4" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="868" cy="204" r="4" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(262 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="92" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 250) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="262" cy="250" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(262 318) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="92" cy="318" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 338) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="338" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 406) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="406" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 488) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="488" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(868 536) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="536" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(690 584) rotate(180)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="868" cy="584" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<path transform="translate(470 652) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="652" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 734) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="734" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<rect x="617" y="748" width="146" height="34" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<path transform="translate(470 816) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="816" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(470 916) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="690" cy="916" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path transform="translate(92 916) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
+<circle cx="262" cy="916" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M424 678H786.6V694L776.6 704H424Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
+<path d="M412 432H541.6V448L531.6 458H412Z" fill="#122f45" stroke="#416178" stroke-width="1.2" />
+<g transform="translate(92 120) scale(0.75)">
+<g transform="translate(0 7) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<g transform="translate(262 120) scale(0.75)">
+<g transform="translate(0 9) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<g transform="translate(470 120) scale(0.75)">
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<g transform="translate(690 120) scale(0.75)">
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(868 120) scale(0.75)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<g transform="translate(82 556) scale(0.62)">
+<g transform="translate(0 10) scale(1)">
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<ellipse cx="0" cy="-15" rx="27" ry="27" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-15" rx="20" ry="20" fill="#193f59" stroke="#94c7e2" stroke-width="1.2" />
+<path d="M0 -29V-15L10 -8" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<circle cx="0" cy="-15" r="2.6" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<rect x="124.8" y="225" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="177" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >POST /jobs</text>
+<rect x="276.9" y="225" width="178.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="366" y="240" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >insert job, queued</text>
+<rect x="106.4" y="273" width="141.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="177" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >with --follow:</text>
+<rect x="106.4" y="293" width="141.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="177" y="308" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >GET .../events</text>
+<rect x="504.8" y="293" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="308" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >claim: running,</text>
+<rect x="504.8" y="313" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="328" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >lease_epoch + 1</text>
+<rect x="495.5" y="361" width="168.9" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="376" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >read the step log</text>
+<rect x="486.3" y="381" width="187.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="396" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >and time left, once</text>
+<rect x="514" y="463" width="132" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="478" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model_request</text>
+<rect x="699.1" y="511" width="159.7" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="779" y="526" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >the conversation</text>
+<rect x="722.2" y="559" width="113.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="779" y="574" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >the message</text>
+<rect x="504.8" y="607" width="150.5" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="622" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model_response,</text>
+<rect x="523.2" y="627" width="113.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="642" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >tokens_used</text>
+<rect x="523.2" y="709" width="113.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="724" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >tool_intent</text>
+<text x="690" y="769" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >the tool runs</text>
+<rect x="523.2" y="791" width="113.6" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="806" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >tool_result</text>
+<text x="435" y="696" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >each tool call that runs, one at a time</text>
+<text x="423" y="450" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >turn by turn</text>
+<rect x="486.3" y="871" width="187.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="886" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >new status, with an</text>
+<rect x="481.7" y="891" width="196.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="580" y="906" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >error step if failed</text>
+<rect x="115.6" y="871" width="122.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="177" y="886" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >step events,</text>
+<rect x="106.4" y="891" width="141.2" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="177" y="906" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >end once final</text>
+<text x="92" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >CLI</text>
+<text x="262" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >API</text>
+<text x="470" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<text x="690" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ff9354" text-anchor="middle" letter-spacing="-0.25" >Worker</text>
+<text x="868" y="186" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Provider</text>
+<text x="48" y="493" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >the worker, beside the turns</text>
+<text x="126" y="530" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Every HEARTBEAT_SECONDS</text>
+<text x="126" y="552" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >renews the lease</text>
+<text x="126" y="598" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Every second</text>
+<text x="126" y="620" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >reads cancel_requested</text>
+<text x="38" y="978" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >FENCED</text>
+<text x="920" y="978" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >After the claim, a run's writes to Postgres count only under its lease_epoch.</text>
+</svg>

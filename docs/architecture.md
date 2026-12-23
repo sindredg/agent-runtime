@@ -31,41 +31,14 @@ The [index](README.md) lists the other pages.
 In a `claude_code` job the coding agent runs its own loop in a container:
 [One claim](claude-code/claude-code-jobs.md#one-claim).
 
-```mermaid
-sequenceDiagram
-    participant C as CLI
-    participant A as api
-    participant D as postgres
-    participant W as worker
-    participant P as provider
-    C->>A: POST /jobs
-    A->>D: insert job (queued)
-    C->>A: GET /jobs/{id}/events
-    W->>D: claim (running, lease_epoch + 1)
-    W->>D: read the step log and the time to the deadline, once
-    par every HEARTBEAT_SECONDS
-        W->>D: renew the lease (fenced)
-    and every second
-        W->>D: read cancel_requested
-    and until the job ends, parks, is released or is halted
-        W->>D: step model_request (fenced)
-        W->>P: POST /v1/messages (stream)
-        P-->>W: assistant message
-        W->>D: step model_response with tokens_used (fenced)
-        opt the message calls tools, one at a time
-            W->>D: step tool_intent (fenced)
-            W->>W: run the tool, in the worker or in a container
-            W->>D: step tool_result (fenced)
-        end
-    end
-    W->>D: leave running (to waiting if the provider was busy or failed),<br/>or fail with the error step (fenced)
-    A-->>C: one event per step, then end
-```
+![The CLI submits a job. A worker claims it and reads the step log once. In each turn it stores a model_request, calls the provider and stores the model_response. A tool call has its intent stored before it runs and its result after. Beside the turns the worker renews the lease and reads cancel_requested.](diagrams/agent-job-run.svg)
 
-The loop ends when the model ends its turn, when a call needs a person, when
-the provider is busy or failed, when the worker is told to stop, when the job
-is halted, or when it [repeats one call](components/halt.md#a-job-that-repeats-itself)
-with the same result five times.
+[Full-size diagram](diagrams/agent-job-run.svg)
+
+The loop ends when the model ends its turn, a call needs a person, the job must wait for the provider,
+is halted or fails, or the worker is told to stop, loses its lease or cannot reach Postgres. A job fails, for
+example, if it [repeats one call](components/halt.md#a-job-that-repeats-itself) with the same result five times
+or the budget cannot cover its next call.
 
 With `SUMMARY_TRIGGER` set, a response at the trigger is followed by a summary
 request instead. Its answer is a `summary` step, and the next context window
