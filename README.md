@@ -1,35 +1,27 @@
 # agent-runtime
 
-agent-runtime runs AI agents on long jobs. If a worker crashes, another one can take over the job.
-Postgres keeps a log of the steps, and a shared workspace keeps the files.
-You set a token budget and a deadline for each job.
+A durable execution runtime for long AI agent jobs, built on Postgres and Docker.
+If a worker crashes, another one takes over the job and checks a risky action before trying it again.
+A job runs the built-in Python agent loop (`agent`) or [Claude Code](docs/claude-code/claude-code-jobs.md) in a container (`claude_code`).
 
-[Quickstart](#quickstart) · [Documentation](docs/README.md) · [Architecture](docs/architecture.md) · [Results](#results) · [Known limits](docs/limits.md)
-
-## How it works
+[Quickstart](#quickstart) · [Results](#results) · [How it works](#how-it-works) · [Architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Known limits](docs/limits.md)
 
 ![The CLI submits a job through the API. A worker claims it from Postgres, starts Docker containers and calls the model provider directly or through its proxy.](docs/diagrams/runtime-overview.svg)
 
-The default stack uses a local fake provider. The [Claude API](docs/guides/claude-api.md) is the only live
-provider. The worker uses the SDK for its default Python loop (`agent`) and its proxy for [Claude Code](docs/claude-code/claude-code-jobs.md) (`claude_code`). [Full-size diagram](docs/diagrams/runtime-overview.svg)
+The default stack uses a local fake provider; the [Claude API](docs/guides/claude-api.md) is the only live provider. [Full-size diagram](docs/diagrams/runtime-overview.svg)
 
-| Component | Role |
-|---|---|
-| [Job](docs/components/job-statuses.md) | A task with a prompt, optional files, a token budget and a deadline. |
-| [CLI](docs/guides/usage.md) | Submits jobs, follows progress and sends approval decisions to the API. |
-| [Runtime API](docs/components/api.md) | Queues jobs in Postgres, streams events and handles approvals and cancellations. |
-| [Postgres](docs/components/data-model.md) | Stores the queue, job status, leases and step log. |
-| [Worker](docs/components/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
-| [Agent loop](docs/components/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
-| [Model provider](docs/components/model-provider.md) | Answers model requests from the worker, using scripted replies by default. |
-| [Model proxy](docs/claude-code/model-proxy.md) | Runs in the worker and forwards coding agent requests with the worker's credentials. |
-| [Tools and sandbox](docs/tools/tool-execution.md) | Determine which actions run in the worker and which run in Docker. |
-| [Workspace](docs/components/workspace.md) | Preserves files and any saved agent session between claims. |
+## What it enforces
+
+- **Lease-fenced takeover:** workers hold Postgres leases with monotonic epochs, blocking stale writes and answering stale `claude_code` containers with HTTP 401 ([Durability](docs/components/durability.md)).
+- **Intent-logged side effects:** risky calls save an operation ID before running, so a takeover checks the remote system first or parks for a person ([Interrupted calls](docs/tools/interrupted-calls.md)).
+- **Sandboxed tools and scope:** shell and directory calls run in per-call Docker containers with seccomp and optional network-namespace guards, mapped to [OWASP APTS](docs/security/apts.md) ([Tools](docs/tools/tool-execution.md)).
+- **Tamper-evident step log:** steps are hash-chained in Postgres under split database roles (`owner` and `app`) and checked with `runtime verify` ([Step log chain](docs/components/step-log-chain.md)).
+- **Limits and approvals:** token budgets, deadlines, repeat-call stops, cancellations and human approval gates with webhook notifications ([Limits](docs/components/halt.md), [Approval](docs/guides/approval.md)).
+- **For `agent` jobs only:** network scope, approvals, repeat-call stops and waiting for a person. A `claude_code` job runs in [one container per claim](docs/claude-code/claude-code-jobs.md#the-network) that reaches only its worker.
 
 ## Quickstart
 
-Requires Linux with GNU `stat`, Docker with Compose, Make and [uv](https://docs.astral.sh/uv/).
-No API key is needed for the default stack.
+Requires Linux with GNU `stat`, Docker with Compose, Make and [uv](https://docs.astral.sh/uv/). No API key is needed for the default stack.
 
 ```sh
 git clone https://github.com/sindredg/agent-runtime.git
@@ -38,45 +30,41 @@ make up
 uv run runtime submit examples/hello.json --follow
 ```
 
-The [example](examples/hello.json) reads `hello.txt`. Look for
-`Hello from the workspace.` in the tool result and `succeeded` at the end.
+The [example](examples/hello.json) reads `hello.txt`; look for `Hello from the workspace.` in the tool result and `succeeded` at the end.
 [Walk through the six recorded steps](docs/components/agent-loop.md#follow-the-quickstart). Run `make down` to stop the stack and keep the data.
 
-**Keep the API on localhost.** It [has no authentication](docs/limits.md#api). Workers share one Docker host,
-one Postgres instance and a workspace volume.
+**Keep the API on localhost.** It [has no authentication](docs/limits.md#api), and workers share one Docker host, one Postgres instance and a workspace volume.
 
 ## Example: a worker crashes after opening an issue
 
-A worker holds a job for a limited time, its lease, and keeps renewing it. Before it opens an issue, it
-saves what it is about to do. Here, Worker 1 opens the issue and crashes before it saves the result. Its
-lease runs out. Worker 2 sees the unfinished call and looks for its operation ID in Gitea before trying again.
+A worker holds a job under a lease and keeps renewing it, saving each risky call before running it. Here, Worker 1 opens an issue and crashes before saving the result; once its lease runs out, Worker 2 sees the unfinished call and checks Gitea for its operation ID before retrying.
 
 [![After Worker 1 crashes and its lease expires, Worker 2 finds operation ID abc123 in issue #42 and saves the missing result without opening a second issue.](docs/diagrams/issue-recovery.svg)](docs/diagrams/issue-recovery.svg)
 
 Run `make lab` to try the [Gitea demo](docs/guides/lab-demo.md) with its own IDs.
 
-If the check is inconclusive, an `agent` job [waits for a person](docs/tools/interrupted-calls.md). A [`claude_code` runtime tool](docs/claude-code/runtime-tools.md) returns an error instead.
-[Duplicate writes remain possible](docs/limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world)
-if a paused worker sends a request after losing its lease.
+If the check is inconclusive, an `agent` job [waits for a person](docs/tools/interrupted-calls.md) while a [`claude_code` runtime tool](docs/claude-code/runtime-tools.md) returns an error.
+[Duplicate writes remain possible](docs/limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world) if a paused worker sends a request after losing its lease.
 
 ## Results
 
-The [recorded runs](docs/results/README.md) do not measure throughput scaling.
+Mechanisms are checked under kills, database cuts and escape attempts, with [switched-off runs](docs/results/switched-off.md) showing the tests fail when a guard is disabled. The [recorded runs](docs/results/README.md) do not measure throughput scaling.
 
-| Recorded run | Outcome |
+| Check | Recorded outcome |
 |---|---|
-| [Python agent](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded across 169 kill signals, with 143 jobs needing a takeover. |
-| [Claude Code](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded, and each build's own file listing matched the expected one. |
-| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API, fake issue tracker | All five Sonnet jobs recovered with one issue per operation ID. |
+| [Worker kill recovery](docs/results/durability.md#a-job-survives-a-worker-stopping) · fake provider | All 200 jobs succeeded across 169 kill signals (143 takeovers); stale workers wrote no steps. |
+| [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake provider and forge | All 30 interrupted builds succeeded with matching file listings; stale containers got [HTTP 401](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover). |
+| [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Claude API, fake tracker | All 5 Sonnet jobs recovered with one issue per operation ID (0 duplicates in 206 fake-provider runs). |
+| [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · negative control | Every run produced duplicate issues in 5 of 5 jobs, on both the fake provider and Haiku. |
+| [Sandbox and network scope](docs/results/sandbox.md) | 23 of 23 escape tests passed, with [limits](docs/tools/tool-execution.md#sandbox-and-scope). |
+| [Step log integrity](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) | `runtime verify` caught 9 of 9 tampering cases and passed 484 unchanged jobs, with [limits](docs/components/step-log-chain.md#what-it-does-not-catch). |
 
 <details>
 <summary>Detailed results, test conditions and failure cases</summary>
 
 Runs by commit · [Most suites at `e2e5e97`](docs/results/README.md#the-run) · [`claude_code` at `d024d0f`](docs/results/README.md#the-claude_code-rows) · [Database cuts in PR 552](docs/results/database-cut.md#the-runs)
 
-Rows are for `agent` jobs unless they name Claude Code, except push and pull request
-(`claude_code`) and lost database (both). A `claude_code` job has
-[no scope and no approval gate](docs/claude-code/claude-code-jobs.md#one-claim).
+Rows are for `agent` jobs unless they name Claude Code, except push and pull request (`claude_code`) and lost database (both). A `claude_code` job has [no scope and no approval gate](docs/claude-code/claude-code-jobs.md#one-claim).
 
 | Mechanism | Recorded evidence | Real model |
 |---|---|---|
@@ -102,10 +90,22 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 | Stale Claude Code container | [Stale calls returned HTTP 401 in three runs](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) | None |
 | Step log integrity | [Verify named each of 9 tampering cases and passed 484 unchanged jobs](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) with [limits](docs/components/step-log-chain.md#what-it-does-not-catch) | None |
 
-With [intent logging disabled](docs/results/kill-runs.md#with-the-intent-write-switched-off),
-every run produced duplicates in five of five jobs, on the fake provider and on Haiku.
-
 </details>
+
+## How it works
+
+| Component | Role |
+|---|---|
+| [Job](docs/components/job-statuses.md) | A task with a prompt, optional files, a token budget and a deadline. |
+| [CLI](docs/guides/usage.md) | Submits jobs, follows progress and sends approval decisions to the API. |
+| [Runtime API](docs/components/api.md) | Queues jobs in Postgres, streams events and handles approvals and cancellations. |
+| [Postgres](docs/components/data-model.md) | Stores the queue, job status, leases and step log. |
+| [Worker](docs/components/durability.md) | Claims one job at a time, renews its lease and enforces its limits. |
+| [Agent loop](docs/components/agent-loop.md) | Sends context to the model, runs requested tools and feeds the results back. |
+| [Model provider](docs/components/model-provider.md) | Answers model requests from the worker, using scripted replies by default. |
+| [Model proxy](docs/claude-code/model-proxy.md) | Runs in the worker and forwards coding agent requests with the worker's credentials. |
+| [Tools and sandbox](docs/tools/tool-execution.md) | Determine which actions run in the worker and which run in Docker. |
+| [Workspace](docs/components/workspace.md) | Preserves files and any saved agent session between claims. |
 
 ## Documentation
 
