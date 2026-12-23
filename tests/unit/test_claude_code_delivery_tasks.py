@@ -106,6 +106,20 @@ def test_another_specification_starts_nothing(
     assert not seen and not docker.called
 
 
+@pytest.mark.parametrize("name", settings.TASKS)
+def test_a_paid_run_on_another_tasks_model_starts_nothing(
+    name: str, spec: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery, _, seen = delivery_fixture("claude", monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", name)
+    (other,) = settings.USD_PER_MILLION.keys() - {settings.TASKS[name].model}
+    monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", other)
+    with pytest.raises(ValueError) as raised:
+        next(delivery)
+    assert str(raised.value) == settings.BAD_MODEL
+    assert not seen
+
+
 @pytest.mark.parametrize("provider", settings.PROVIDERS)
 @pytest.mark.parametrize("name", settings.TASKS)
 def test_the_set_up_has_the_tasks_workers_stop_point_and_scenario(
