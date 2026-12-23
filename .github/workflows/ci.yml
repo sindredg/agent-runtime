@@ -183,9 +183,10 @@ jobs:
           CLAUDE_API_KEY=check docker compose \
             -f tests/integration/compose.claude-code-worker.yml \
             -f tests/claude_code_delivery/compose.delivery.yml config --quiet
-          export ALONE_PROVIDER_URL=check ALONE_MODEL=check ALONE_HOLD_TOOL= ALONE_JOB=check
+          export ALONE_PROVIDER_URL=check ALONE_MODEL=check ALONE_HOLD_TOOL='' ALONE_JOB=check
+          export ALONE_LEFT_USD=check ALONE_RATES=check
           export DELIVERY_FORGE_URL=check DELIVERY_FORGE_REPO=check DELIVERY_FORGE_TOKEN=check
-          CLAUDE_API_KEY=check ALONE_WORKSPACES=check ALONE_SCENARIOS= docker compose \
+          CLAUDE_API_KEY=check ALONE_WORKSPACES=check ALONE_SCENARIOS='' docker compose \
             -f tests/claude_code_alone/compose.alone.yml config --quiet
       # Builds the image and fails unless every service becomes healthy and
       # the one-shot migrate service exits 0.

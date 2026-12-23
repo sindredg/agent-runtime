@@ -658,7 +658,11 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     }
     assert ends == {"fake": 21 * 60, "claude": 78 * 60}
     assert ends["fake"] <= (free - 7) * 60 and ends["claude"] <= (paid - 7) * 60
-    whole = "|| inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
+    whole = (
+        "    timeout-minutes: >-\n"
+        "      ${{ inputs.suite == 'claude-code-alone' && 330\n"
+        "      || inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
+    )
     assert whole in job.split("    steps:")[0]
     # A slow set-up or free run cannot take the paid step's time.
     start = minutes(step_text(job, "Start the stack for the claude-code check"))

@@ -1,6 +1,7 @@
 """The comparison run without the runtime: its gateway, its kills, its restart and its limits."""
 
 import asyncio
+import hashlib
 import inspect
 import json
 import os
@@ -20,6 +21,7 @@ from claude_code_delivery import forge, settings, verdicts, watch
 from claude_code_delivery import record as r
 from claude_code_workers import SKILLS
 from fake_provider.messages import encode_sse, stream_events
+from runtime.provider.messages import SPEND_CAP
 from runtime.store.steps import StepKind
 from runtime.tools.base import ToolResult
 
@@ -46,6 +48,20 @@ ANSWER = b"".join(encode_sse(*event) for event in stream_events(MESSAGE))
 ASKED = {"model": settings.MODEL, "max_tokens": 50, "messages": [], "stream": True}
 BODY = json.dumps(ASKED).encode()
 
+
+@pytest.fixture(autouse=True)
+def spec(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """A small text in the place of the fetched specification."""
+    path = tmp_path / "spec.txt"
+    path.write_text("made up\n")
+    monkeypatch.setattr(settings, "SPEC_FILE", path)
+    monkeypatch.setattr(settings, "SPEC_SHA256", hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+LIMIT = {"LEFT_USD": "25", "RATES": json.dumps(settings.USD_PER_MILLION[settings.MODEL])}
+# What the gateway's last call left of its limit.
+balance: list[float] = []
+
 # The gateway
 
 
@@ -68,10 +84,13 @@ def through(
     leaves: bool = False,
     body: bytes = BODY,
     answers: Mapping[str, str] | None = None,
+    left: float = 25,
+    gone: bool = False,
 ) -> tuple[list[dict[str, Any]], list[httpx2.Request], str]:
     """One model call through the gateway: what the agent got, what the provider got, the log.
 
-    With `leaves` the provider does not finish, and the agent goes once it has the first piece."""
+    With `leaves` the provider does not finish, and the agent goes once it has the first piece.
+    With `gone` it goes right after its request."""
     seen: list[httpx2.Request] = []
     sent: list[dict[str, Any]] = []
     first = asyncio.Event()
@@ -81,12 +100,14 @@ def through(
         return httpx2.Response(status, headers=answers, stream=Pieces(pieces, not leaves))
 
     async def call() -> None:
+        if gone:
+            first.set()
         asked = [{"type": "http.request", "body": body}]
 
         async def receive() -> dict[str, Any]:
             if asked:
                 return asked.pop()
-            await (first.wait() if leaves else asyncio.Event().wait())
+            await (first.wait() if leaves or gone else asyncio.Event().wait())
             return {"type": "http.disconnect"}
 
         async def send(event: dict[str, Any]) -> None:
@@ -97,7 +118,7 @@ def through(
         client = httpx2.AsyncClient(transport=httpx2.MockTransport(provider))
         env = {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_BASE_URL": "http://provider"}
         env |= {"WORKSPACE": "/none", "HOLD_TOOL": "", "MODEL": settings.MODEL}
-        app = gateway.Gateway(env, client)
+        app = gateway.Gateway({**env, **LIMIT, "LEFT_USD": str(left)}, client)
         headers = {
             "x-api-key": "start-2",
             "anthropic-beta": "effort-2025-11-24,not-passed-on",
@@ -111,6 +132,7 @@ def through(
         }
         async with asyncio.timeout(10):
             await app(scope, receive, send)
+        balance.append(app.left)
 
     asyncio.run(call())
     return sent, seen, capsys.readouterr().out
@@ -133,6 +155,7 @@ def test_a_whole_answer_passes_unchanged_and_its_usage_is_priced(
     cost = verdicts.cost([call], False, settings.MODEL)
     assert cost["reported_usd"] == pytest.approx((100 * 2 + 20 * 4 + 3 * 0.1 + 7 * 10) / 1e6)
     assert cost["uncertain_usd"] == 0
+    assert balance[-1] == pytest.approx(25 - cost["reported_usd"])
     assert KEY not in log
 
 
@@ -145,34 +168,63 @@ def test_a_cut_answer_is_counted_apart_at_the_most_it_can_cost(
     pieces: list[bytes], leaves: bool, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _, _, log = through(capsys, pieces, leaves=leaves)
-    (call,) = watch.calls(twin.steps(log, JOB))
+    made = twin.steps(log, JOB)
+    # Only the first of the two is a call that a kill hit.
+    assert made[-1].payload.get("gone", False) is leaves
+    (call,) = watch.calls(made)
     assert call["cut"] and call["tokens"] == call["input_bound"] + 50
     cost = verdicts.cost([call], False, settings.MODEL)
     assert cost["reported_usd"] == 0
     assert cost["uncertain_usd"] == pytest.approx((call["input_bound"] * 4 + 50 * 10) / 1e6)
+    assert balance[-1] == pytest.approx(25 - cost["uncertain_usd"])
 
 
-def test_a_refusal_passes_with_its_status_and_costs_nothing(
+def test_a_call_that_could_pass_the_cost_stop_is_not_sent_and_ends_the_series(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    body = json.dumps({"type": "error", "error": {"type": "overloaded_error"}}).encode()
-    kept = {"content-type": "application/json", "retry-after": "3"}
-    # These name the account behind the key.
-    dropped = {"anthropic-organization-id": "made-up", "set-cookie": "made-up"}
-    sent, _, log = through(capsys, [body], status=529, answers={**kept, **dropped})
-    assert sent[0]["status"] == 529 and sent[-1]["body"] == body
-    assert sent[0]["headers"] == [(k.encode(), v.encode()) for k, v in kept.items()]
+    sent, seen, log = through(capsys, [ANSWER], left=0.0001, gone=True)
+    assert sent == [] and seen == []
+    # The harness counts the call and stops the agent, whose call waits until then.
+    calls = watch.calls(twin.steps(log, JOB))
+    series = twin.Series("claude", KEY, time.monotonic() + 60)
+    series.uncertain = settings.COST_STOP_TOTAL_USD - 0.0001
+    cost = verdicts.cost(calls, False, settings.MODEL)
+    assert cost["uncertain_usd"] >= 0.0001 and series.over(cost)
+
+
+@pytest.mark.parametrize(
+    ("status", "details", "retry"),
+    [(529, None, None), (429, None, None), (429, {"error_code": SPEND_CAP}, b"false")],
+    ids=["busy", "rate limit", "spend cap"],
+)
+def test_a_refusal_reaches_the_agent_as_from_the_worker_and_costs_nothing(
+    status: int,
+    details: dict[str, str] | None,
+    retry: bytes | None,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    error = {"type": "overloaded_error", "message": "private_marker", "details": details}
+    body = json.dumps({"type": "error", "error": error}).encode()
+    # The last two name the account behind the key.
+    given = {"retry-after": "3", "anthropic-organization-id": "made-up", "set-cookie": "made-up"}
+    sent, _, log = through(capsys, [body], status=status, answers=given)
+    headers = dict(sent[0]["headers"])
+    assert sent[0]["status"] == status and headers[b"retry-after"] == b"3"
+    assert headers.get(b"x-should-retry") == retry
+    assert not {b"anthropic-organization-id", b"set-cookie"} & set(headers)
+    assert b"overloaded_error" in sent[1]["body"] and b"private_marker" not in sent[1]["body"]
     (call,) = watch.calls(twin.steps(log, JOB))
-    assert (call["status"], call["tokens"], call["cut"]) == (529, 0, False)
+    assert (call["status"], call["tokens"], call["cut"]) == (status, 0, False)
+    assert balance[-1] == 25
 
 
 def test_a_call_that_never_reached_the_provider_costs_nothing(
     capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(httpx2.AsyncClient, "send", AsyncMock(side_effect=httpx2.ConnectError("")))
-    with pytest.raises(httpx2.ConnectError):
-        through(capsys, [])
-    (call,) = watch.calls(twin.steps(capsys.readouterr().out, JOB))
+    sent, _, log = through(capsys, [])
+    assert sent[0]["status"] == 502 and balance[-1] == 25
+    (call,) = watch.calls(twin.steps(log, JOB))
     assert call["answered"] and (call["status"], call["tokens"], call["cut"]) == (None, 0, False)
 
 
@@ -211,7 +263,8 @@ def test_a_tool_runs_once_for_each_call_and_the_held_answer_is_never_sent(
     value = {"branch": "app/a"}
 
     async def calls() -> list[list[dict[str, Any]]]:
-        app = gateway.Gateway({**env, "WORKSPACE": "/w", "HOLD_TOOL": "push", "MODEL": ""})
+        given = {**env, **LIMIT, "WORKSPACE": "/w", "HOLD_TOOL": "push", "MODEL": ""}
+        app = gateway.Gateway(given)
         answers = []
         for _ in range(3):
             events = [
@@ -256,8 +309,12 @@ def asked(seq: int, start: int) -> str:
     return line(seq, "model_request", start, request=seq, reserved=0, tokens_used=0, **sizes)
 
 
-def answered(seq: int, start: int, *, cut: bool = False, status: int = 200) -> str:
+def answered(
+    seq: int, start: int, *, cut: bool = False, status: int = 200, gone: bool = False
+) -> str:
     end = {"status": status, "tokens": 130, "cut": cut, "usage": {} if cut else MESSAGE["usage"]}
+    if gone:
+        end["gone"] = True
     return line(seq, "model_response", start, request=seq - 1, **end)
 
 
@@ -318,12 +375,13 @@ def test_an_answer_that_comes_while_the_files_are_read_stops_the_kill(
     ("end", "in_flight"),
     [
         ([], True),
-        ([answered(6, 1, cut=True)], True),
+        ([answered(6, 1, cut=True, gone=True)], True),
+        ([answered(6, 1, cut=True)], False),
         ([answered(6, 1)], False),
         # The agent only waited to try again.
         ([answered(6, 1, status=529)], False),
     ],
-    ids=["no answer", "cut", "whole", "refused"],
+    ids=["no answer", "cut by the kill", "cut by the provider", "whole", "refused"],
 )
 def test_a_kill_records_whether_a_call_was_still_in_flight(
     end: list[str], in_flight: bool, monkeypatch: pytest.MonkeyPatch
@@ -473,6 +531,23 @@ def test_an_agent_that_nobody_watches_any_more_is_killed_and_its_last_calls_coun
         asyncio.run(made.run(docker))
     docker.kill.assert_awaited_once()
     assert made.record["uncertain_calls"] == 1 and made.record["cost"]["uncertain_usd"] > 0
+    assert not made.series.over(made.record["cost"])
+
+
+def test_without_a_last_count_of_the_calls_no_later_twin_starts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = a_twin(monkeypatch, "dashboard", [])
+    monkeypatch.setattr(made, "prepare", lambda: False)
+    monkeypatch.setattr(made, "look", Mock(side_effect=OSError))
+    address = {twin.NETWORK: {"IPAddress": "172.30.0.2"}}
+    state = {"NetworkSettings": {"Networks": address}, "State": {"Running": True}}
+    with pytest.raises(OSError):
+        asyncio.run(made.run(AsyncMock(inspect=AsyncMock(return_value=state))))
+    following = a_twin(monkeypatch, "dashboard", [])
+    following.series = made.series
+    assert restarts(monkeypatch, following, [0]) == []
+    assert following.record["ended"] == "series"
 
 
 # The cost stop and the time
@@ -544,6 +619,7 @@ def test_a_reached_stop_kills_the_agent_and_starts_nothing_more(
     asyncio.run(made.follow(docker, "container", time.monotonic() + 60))
     docker.kill.assert_awaited_once_with("container", "KILL")
     assert made.record["ended"] == "series" and made.record["kills"] == []
+    assert made.record["cost"]["stopped"]
     # Nor does the next twin of the list.
     following = a_twin(monkeypatch, "dashboard", [])
     following.series = made.series

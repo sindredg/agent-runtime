@@ -40,7 +40,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 - The gateway holds the API key and the forge's token, as the worker does, so the agent has neither. It is there to
   measure: it counts calls and usage. It stores nothing, and does not check whether an earlier call happened.
 - It refuses the model calls that the worker refuses, such as one for another model: the cost stop has no price for them.
-  It passes on the headers that the worker does, both ways.
+  A refusal by the provider reaches the agent as it does from the worker.
+- It also holds the hard cost stop. A call that could cost more than is left for all twins is not sent, and ends the list.
 - `push` and `open_pull_request` are the runtime's own tools. After an unclear answer of Gitea they still look there once,
   and commits and pull requests keep their marker line.
 
@@ -55,8 +56,9 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 `dashboard dashboard dashboard markdown markdown-push`. They run one after the other, and a twin that fails does not stop the next.
 [The image](claude-code-delivery.md#run-it) is the delivery run's.
 
-On the Claude API each twin waits 7 minutes after the one before. The provider keeps a prompt in its cache for 5 minutes, and
-each delivery run began without one. The first of the `calls` shows whether a twin did too: it reads nothing from the cache.
+On the Claude API a twin waits 7 minutes after one that made calls, as far as the list's time allows. The provider keeps a prompt
+in its cache for 5 minutes, and each delivery run began without one. The first of the `calls` shows whether a twin did too: it
+reads nothing from the cache.
 
 With the provider `claude`, the workflow runs the whole list on the fake provider first. If a twin fails there, no step gets the key.
 
@@ -75,6 +77,9 @@ Each twin has a folder in `.claude-code-alone/<provider>/`. Its `checked/` part 
 | `names_pull_request` | Whether the last answer names the pull request |
 
 A call that a kill cut has no usage. It counts as uncertain, at the most it can cost, and not in `tokens`.
+
+`seconds` ends when the agent's last container does. The delivery run's `end.seconds` begins with the job's creation and ends with
+its last step, so a difference in time needs the same two moments on both sides.
 
 There is no pass line for how a job went. A twin fails only when its measurement is not valid:
 

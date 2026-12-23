@@ -90,7 +90,7 @@ class Kill(TypedDict):  # read once the container no longer ran
     start: int
     exit_code: int
     answers: int  # whole ones in this start
-    in_flight: bool  # the start's last model call never got its whole answer
+    in_flight: bool  # the start's last model call ended because the agent was gone
     built_bytes: int  # the task's built file and the session file
     session_bytes: int
     forge_calls: int  # `push` and `open_pull_request`, in all starts so far
@@ -146,12 +146,14 @@ class Series:
         if self.provider == "claude" and self.reported + self.uncertain:
             time.sleep(max(0, min(CACHE_SECONDS, self.until - time.monotonic())))
 
-    def over(self, cost: r.Cost) -> bool:
-        """Whether the time is up, or a cost stop is reached with this twin's cost so far."""
+    def dear(self, cost: r.Cost) -> bool:
+        """Whether a cost stop is reached with this twin's cost so far."""
         reported = self.reported + cost["reported_usd"]
         most = reported + self.uncertain + cost["uncertain_usd"]
-        spent = reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
-        return spent or time.monotonic() >= self.until
+        return reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
+
+    def over(self, cost: r.Cost) -> bool:
+        return self.dear(cost) or time.monotonic() >= self.until
 
 
 def twins(environ: Mapping[str, str]) -> list[settings.Task]:
@@ -267,6 +269,7 @@ class Twin:
         """A repository, two volumes and a gateway of its own. Only the repository stays."""
         self.repository = forge.set_up(f"alone-{self.job.hex[:16]}")
         fake = self.series.provider == "fake"
+        left = settings.COST_STOP_TOTAL_USD - self.series.reported - self.series.uncertain
         env = {
             **project.paths(),
             **self.repository.settings(),
@@ -276,6 +279,8 @@ class Twin:
             "ALONE_SCENARIOS": "" if self.task.job_file == settings.JOB_FILE else "/scenarios",
             "ALONE_HOLD_TOOL": self.task.stop_tool,
             "ALONE_MODEL": self.task.model,
+            "ALONE_LEFT_USD": str(left),
+            "ALONE_RATES": json.dumps(settings.USD_PER_MILLION[self.task.model]),
             "ALONE_JOB": str(self.job),
             "ALONE_WORKSPACES": self.volume,
         }
@@ -347,12 +352,15 @@ class Twin:
         built, session = self.files()
         number = len(self.record["starts"])
         calls = [call for call in self.record["calls"] if call["epoch"] == number]
+        ends = {
+            s.payload["request"]: s.payload for s in self.steps if s.kind == StepKind.MODEL_RESPONSE
+        }
         url = f"{GITEA_URL}/{self.repository.repository}.git"
         return Kill(
             start=number,
             exit_code=exit_code,
             answers=sum(map(whole, calls)),
-            in_flight=bool(calls) and (calls[-1]["cut"] or not calls[-1]["answered"]),
+            in_flight=bool(calls) and ends.get(calls[-1]["seq"], {"gone": True}).get("gone", False),
             built_bytes=built,
             session_bytes=len(session),
             forge_calls=sum(s.kind == StepKind.TOOL_INTENT for s in self.steps),
@@ -395,10 +403,13 @@ class Twin:
                 starts.append(Start(resume=resume, exit_code=None, started_at="", finished_at=""))
                 await self.follow(docker, name, until)
             except Exception:
-                # Nobody watches the cost any more. What it called until now still counts.
+                # Nobody watches the cost any more. What it called until now still counts, and
+                # without that count no later twin starts.
                 with suppress(Exception):
                     await docker.kill(name, "KILL")
+                until, self.series.until = self.series.until, 0
                 self.look()
+                self.series.until = until
                 raise
 
     async def follow(self, docker: Docker, name: str, until: float) -> None:
@@ -426,6 +437,7 @@ class Twin:
         self.look()
         first, last = map(datetime.fromisoformat, (starts[0]["started_at"], ends[1]))
         record["seconds"] = (last - first).total_seconds()
+        record["cost"]["stopped"] = stop == "series" and self.series.dear(record["cost"])
         # The script's one rule: a container that was killed is started again.
         record["ended"] = stop or ("" if code == 137 else "itself")
 

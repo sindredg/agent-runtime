@@ -29,6 +29,8 @@ services:
       FORGE_TOKEN: ${DELIVERY_FORGE_TOKEN:?}
       HOLD_TOOL: ${ALONE_HOLD_TOOL?}
       MODEL: ${ALONE_MODEL:?}
+      LEFT_USD: ${ALONE_LEFT_USD:?}
+      RATES: ${ALONE_RATES:?}
       WORKSPACE: /workspaces/${ALONE_JOB:?}
     networks: [agent, lab]
     ports: !reset []

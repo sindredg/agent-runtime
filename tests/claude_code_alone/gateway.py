@@ -4,7 +4,8 @@ A container of its own runs this file from the runtime's image. It holds the API
 the forge's token, passes each model call on, and runs `push` and `open_pull_request`
 once for each call. It remembers nothing: a call that is sent again is made again.
 
-It is also the measuring device. Each event is one line of JSON on stdout, in the shape
+It also holds the hard cost stop, because the harness only looks at the cost now and then.
+And it is the measuring device. Each event is one line of JSON on stdout, in the shape
 of the runtime's steps, so that the same code counts both sides.
 """
 
@@ -39,6 +40,8 @@ class Gateway:
         self.upstream = proxy.ModelProxy(provider, client=client)
         self.tools = {tool.name: tool for tool in runtime_tools(env)}
         self.workspace, self.only = Path(env["WORKSPACE"]), env["MODEL"]
+        # What all twins may still cost, and dollars for a million tokens of each kind.
+        self.left, self.rates = float(env["LEFT_USD"]), json.loads(env["RATES"])
         # The tool whose first success is never answered: the harness then kills the agent.
         self.hold = env["HOLD_TOOL"]
         self.seq = 0
@@ -89,11 +92,17 @@ class Gateway:
         sizes = {"input_bound": bound, "max_tokens": limit, "max_tokens_asked": limit}
         budget = {"reserved": 0, "tokens_used": 0}
         seq = self.log("model_request", start, request=self.seq + 1, **sizes, **budget)
+        dearest = {"cache_creation_input_tokens": bound, "output_tokens": limit}
+        most = self.price(dearest)
+        if most >= self.left:
+            # Not sent. The harness reads the line above, counts the same and kills the agent.
+            return await proxy._until_gone(receive)
+        self.left -= most  # Before anything is awaited, so calls at once cannot pass together.
         state = cast(proxy.ClaimState, SimpleNamespace(log_dropped_beta=lambda: None))
         request = self.upstream.client.build_request(
             "POST", url, headers=self.upstream._upstream_headers(state, headers), content=raw
         )
-        relay = asyncio.ensure_future(self.relay(start, seq, bound + limit, request, send))
+        relay = asyncio.ensure_future(self.relay(start, seq, bound + limit, most, request, send))
         gone = asyncio.ensure_future(proxy._until_gone(receive))
         await asyncio.wait({relay, gone}, return_when=asyncio.FIRST_COMPLETED)
         gone.cancel()
@@ -102,40 +111,69 @@ class Gateway:
         with suppress(asyncio.CancelledError):
             await relay
 
+    def price(self, usage: Mapping[str, int]) -> float:
+        """In dollars, as `verdicts.cost` of the delivery run counts it."""
+        counts = {kind: usage.get(kind, 0) for kind in self.rates}
+        more = max(0, usage.get("iterations", 0) - sum(counts.values()))
+        priced = sum(counts[kind] * rate for kind, rate in self.rates.items())
+        return float(priced + more * max(self.rates.values())) / 1e6
+
     async def relay(
-        self, start: int, seq: int, most: int, request: httpx2.Request, send: proxy.Send
+        self,
+        start: int,
+        seq: int,
+        tokens: int,
+        most: float,
+        request: httpx2.Request,
+        send: proxy.Send,
     ) -> None:
         """The answer as it comes, one piece late: a whole one is logged before the agent has
         its end. A broken one is logged as cut, at the most it can have cost."""
-        end: dict[str, Any] = {"status": None, "tokens": most, "cut": True}
-        data, last = bytearray(), b""
+        end: dict[str, Any] = {"status": None, "tokens": tokens, "cut": True}
+        data, last, refusal = bytearray(), b"", None
         try:
             response = await self.upstream.client.send(request, stream=True)
             try:
                 end["status"] = status = response.status_code
-                kept = [(k, v) for k, v in response.headers.raw if k.lower() in PASSED]
-                await send({"type": "http.response.start", "status": status, "headers": kept})
-                async for piece in response.aiter_raw():
-                    if last:
-                        await send({"type": "http.response.body", "body": last, "more_body": True})
-                    data += piece
-                    last = piece
+                pieces = response.aiter_raw()
+                if status != 200:
+                    body = await proxy._read_capped(pieces, proxy.MAX_ERROR_BODY)
+                    end |= {"tokens": 0, "cut": False, "error_type": proxy._error_type(body)}
+                    refusal = proxy.provider_refusal(status, response.headers, body)
+                else:
+                    kept = [(k, v) for k, v in response.headers.raw if k.lower() in PASSED]
+                    await send({"type": "http.response.start", "status": 200, "headers": kept})
+                    async for piece in pieces:
+                        if last:
+                            part = {"type": "http.response.body", "body": last, "more_body": True}
+                            await send(part)
+                        data += piece
+                        last = piece
             finally:
                 await response.aclose()
-            if status != 200:
-                end |= {"tokens": 0, "cut": False, "error_type": proxy._error_type(bytes(data))}
-            else:
+            if refusal is None:
                 parsed = proxy.parse_stream(bytes(data))
                 if parsed.tokens is not None and parsed.whole:
                     end |= {"tokens": parsed.tokens, "cut": False}
                 # Only the names of the tools it calls: the log holds no text of the model.
                 used = [{k: block.get(k) for k in ("type", "name")} for block in parsed.content]
                 end |= {"usage": parsed.usage, "stop_reason": parsed.stop_reason, "content": used}
-        except proxy.UNSENT_ERRORS:
-            end |= {"tokens": 0, "cut": False}  # It never reached the provider.
+        except httpx2.HTTPError as error:
+            if isinstance(error, proxy.UNSENT_ERRORS):
+                end |= {"tokens": 0, "cut": False}
+            if end["status"] == 200:
+                raise  # The agent has a part of the answer, and now sees it break.
+            text = "the provider could not be reached"
+            raise proxy.Refused(502, "api_error", text, counted=False) from None
+        except asyncio.CancelledError:
+            end["gone"] = True  # The agent left. The provider did not break it off.
             raise
         finally:
             self.log("model_response", start, request=seq, **end)
+            if not end["cut"]:
+                self.left += most - self.price(end.get("usage", {}))
+        if refusal is not None:
+            return await proxy._send_reply(send, refusal)
         await send({"type": "http.response.body", "body": last})
 
     async def tool(
