@@ -558,7 +558,8 @@ jobs:
           echo "::stop-commands::$token"
           make claude-code-delivery
           echo "::$token::"
-      # The uploads further down take the paid run's folder only.
+      # The upload further down takes the paid run's folder only. A run cut before its files
+      # are published leaves none here.
       - name: Files of a free delivery run that failed or was cut
         if: >-
           always() && (steps.free_delivery.outcome == 'failure'

@@ -291,12 +291,6 @@ KEY = secrets.token_urlsafe(32)
 PAUSES = ("POLL_SECONDS", "SLOW_POLL_SECONDS", "GONE_SECONDS")
 
 
-def remove_fails(path: Path, ignore_errors: bool = False) -> None:
-    """`shutil.rmtree` of a folder that cannot be removed."""
-    if not ignore_errors:
-        raise OSError(MARKER)
-
-
 def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
     """A watched job that runs on worker "one" until that is killed, then ends on "two".
 
@@ -1120,9 +1114,9 @@ def test_a_line_of_counts_comes_each_minute_after_the_kill_and_at_the_end(
     monkeypatch.setattr(settings, "USD_PER_MILLION", rates)
     watched(run)
     counts = "epoch 1 calls 2 tokens 10 reported_usd 0.05 uncertain_usd 0.62 killed"
-    end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed yes"
+    end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed yes job succeeded"
     lines = capsys.readouterr().out.splitlines()
-    assert lines == [f"{counts} no", *[f"{counts} yes"] * after, end]
+    assert lines == [f"{counts} no job running", *[f"{counts} yes job running"] * after, end]
 
 
 def here(

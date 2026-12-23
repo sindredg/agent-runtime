@@ -41,7 +41,7 @@ of the evidence, not the export.
 | delivery | The four expected files are there, and the sample is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
-| after | The job's containers are gone when they are counted, at least 5 seconds after its end. Two workers held the key, and the scan found no secret. |
+| after | The job's containers are gone, at least 5 seconds after its end. Only two workers hold the key before the submission and after the job, and the scan finds no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
 The killed worker held the lease if it ended before the lease did, by the last read before the kill.
@@ -55,12 +55,13 @@ before the kill in the first request after it, unchanged. The Claude API shows n
 
 ## What leaves the runner
 
-- The record, the delivered files and a Git bundle of every branch, after a scan for the key and the tokens.
+- The record, the delivered files and a Git bundle of every branch, after a scan for the key and the forge's token.
   A hit withholds all but the record and the hashes, the encrypted files too. A failed read of Gitea leaves
   the last whole bundle as it was.
 - A bundle that cannot be checked stays behind, and so does the diff if no scan has read the repository.
 - The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
-- From a run that is cut before its export: only the log, with a line of counts about once a minute.
+- Only the log, with a line of counts about once a minute, from a run whose files are not published: it was cut,
+  or the scan or the export failed. If only the encryption fails, the raw exchanges are missing.
 
 ## Cost
 

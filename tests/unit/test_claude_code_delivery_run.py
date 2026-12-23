@@ -17,7 +17,7 @@ from functools import partial
 from pathlib import Path
 from threading import Event
 from typing import Any
-from unittest.mock import AsyncMock, Mock
+from unittest.mock import DEFAULT, AsyncMock, Mock
 
 import httpx2
 import pytest
@@ -786,7 +786,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
     assert [place for place, value in written.items() if value in shown] == []
     raw = {f"raw/{name}.json" for name in ("steps", "refusals", "workers")}
     assert files == {"record.json", "raw/session-0.jsonl", *raw}
-    assert order == ["seal", "publish", "print"]
+    assert order == [*["seal"] * settings.TRIES, "publish", "print"]
     assert published == list(test_delivery.PUBLIC)  # without `raw.cms`
     assert not run.record["answer"]["names_pull_request"]
     assert run.record["thinking"] == {"before": 1, "kept": 1, "refused": 0}
@@ -845,21 +845,34 @@ def test_an_error_before_the_export_is_in_the_published_record(
     }
     module, name = steps_taken[failed]
     whole = getattr(module, name)
-    left = [ValueError(MARKER)]
+    left = [ValueError(MARKER)] * (settings.TRIES if failed == "seal" else 1)
 
-    def fails_once(*args: Any) -> Any:
+    def fails(*args: Any) -> Any:
         answer = whole(*args)
         if left:
             raise left.pop()
         return answer
 
-    monkeypatch.setattr(module, name, fails_once)
+    monkeypatch.setattr(module, name, fails)
     checked = finished(run, tmp_path)
     assert run.record["errors"] == [(failed, "ValueError")]
     assert run.record["key"]["hits"] == 0
     published = json.loads((checked / "record.json").read_text())
     assert published["errors"] == [[failed, "ValueError"]]
     assert published["key"]["hits"] == 0
+
+
+def test_an_encryption_that_fails_is_tried_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    run, _ = ready_run(monkeypatch)
+    run.record = good()
+    expired = subprocess.TimeoutExpired("openssl", 90)
+    tries = Mock(side_effect=[expired, expired, DEFAULT], wraps=export.seal)
+    monkeypatch.setattr(export, "seal", tries)
+    checked = finished(run, tmp_path)
+    assert run.record["errors"] == []
+    assert tries.call_count == settings.TRIES and (checked / "raw.cms").stat().st_size
 
 
 def a_bundle(work: Path) -> None:

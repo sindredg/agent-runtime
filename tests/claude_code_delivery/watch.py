@@ -465,7 +465,7 @@ class Run:
                 f"epoch {job.lease_epoch} calls {count} tokens {job.tokens_used}"
                 f" reported_usd {cost['reported_usd']:.2f}"
                 f" uncertain_usd {cost['uncertain_usd']:.2f}"
-                f" killed {'yes' if self.killed else 'no'}"
+                f" killed {'yes' if self.killed else 'no'} job {job.status.value}"
             )
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:

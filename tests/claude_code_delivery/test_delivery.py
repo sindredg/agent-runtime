@@ -43,7 +43,7 @@ def run_job(run: Run) -> None:
         if time.monotonic() - run.began > settings.SUBMIT_WITHIN_SECONDS:
             record["errors"].append(("setup", "TooSlow"))
         elif record["key"]["holders_before"] == settings.WORKERS:
-            # `asyncio.run` waits for threads after the hard end, one that seals a copy for example.
+            # `asyncio.run` waits for threads after the hard end, one that reads Docker for example.
             limit = settings.WAIT_SECONDS[run.provider] + 2 * settings.READ_SECONDS
             whole(limit, asyncio.run, followed(run))
 
@@ -106,7 +106,7 @@ def finish(run: Run, work: Path) -> None:
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     names: tuple[str, ...] = PUBLIC
     with attempt(record, "seal"):
-        export.seal(work / "raw", settings.CERTIFICATE, work / "raw.cms")
+        tried(export.seal, work / "raw", settings.CERTIFICATE, work / "raw.cms")
         names = (*PUBLIC, "raw.cms")
     published = False
     if record["errors"]:
