@@ -782,6 +782,14 @@ def opened(sealed: Path, folder: Path) -> tarfile.TarFile:
     return tarfile.open(fileobj=io.BytesIO(openssl(folder, "cms", "-decrypt", *CMS, *key)))
 
 
+def test_a_failed_encryption_is_an_error_and_leaves_no_file(tmp_path: Path) -> None:
+    (tmp_path / "raw").mkdir()
+    (tmp_path / "no.crt").write_text("no certificate")
+    with pytest.raises(subprocess.CalledProcessError):
+        export.seal(tmp_path / "raw", tmp_path / "no.crt", tmp_path / "raw.cms")
+    assert not (tmp_path / "raw.cms").exists()
+
+
 def test_sealed_tar_opens_with_the_test_key(tmp_path: Path) -> None:
     raw = tmp_path / "raw"
     raw.mkdir()
