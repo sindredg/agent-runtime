@@ -82,10 +82,10 @@ def test_the_api_needs_the_named_model_and_a_key(
         "CLAUDE_API_KEY": key,
     }
     if not refused:
-        assert settings.provider(environ) == chosen
+        assert settings.provider(environ, settings.MODEL) == chosen
         return
     with pytest.raises(ValueError) as raised:
-        settings.provider(environ)
+        settings.provider(environ, settings.MODEL)
     assert str(raised.value) == refused  # One of the fixed sentences: no value is quoted.
 
 
@@ -99,6 +99,7 @@ def delivery_fixture(
     monkeypatch.setenv("CLAUDE_CODE_CHECK_PROVIDER", provider)
     monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", settings.MODEL)
     monkeypatch.setenv("CLAUDE_API_KEY", MARKER)
+    monkeypatch.delenv("CLAUDE_CODE_DELIVERY_TASK", raising=False)
     workers = Mock(spec=Workers, env={})
     seen: dict[str, Any] = {}
 
@@ -161,7 +162,7 @@ def test_the_workers_call_the_runs_own_provider(
     # Compose takes the last file that sets it.
     text = "".join(path.read_text() for path in seen["files"])
     assert re.findall(r"^ +ANTHROPIC_BASE_URL: (\S+)$", text, re.M)[-1] == url
-    workers.up.assert_called_once_with(settings.WORKERS)
+    workers.up.assert_called_once_with(2)
     # From the fixture's own begin, so that Gitea's start counts.
     assert before <= run.began <= seen["gitea_at"]
     assert run.provider == provider and not run.record["errors"]
@@ -171,11 +172,11 @@ def test_preflight_refuses_each_failed_question_and_an_extra_holder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     before = good()["preflight"]
-    assert probe.ready(before)
+    assert probe.ready(before, 2) and not probe.ready(before, 3)
     bad: dict[str, Any] = {"workers_match": False, "wrong": ["login"]}
     for name in before:
         changed: Any = {**before, name: bad.get(name, [False, False])}
-        assert not probe.ready(changed), name
+        assert not probe.ready(changed, 2), name
     workers = Workers("database", {"CLAUDE_API_KEY": MARKER}, "")
     # The killed worker still counts, among the workers and among the holders.
     monkeypatch.setattr(
@@ -229,7 +230,7 @@ def check_two(
     def docker_cli(command: str, *args: str) -> str:
         if command == "exec":
             asked.append(args[0])
-            assert args[-3:] == ("bot", settings.MODEL, ",".join(sorted(FORWARDED_BETAS)))
+            assert args[-3:] == ("bot", "the-model", ",".join(sorted(FORWARDED_BETAS)))
             return json.dumps({**of(args[0], answers), "refusals": [args[0]]})
         return json.dumps(
             [
@@ -242,7 +243,7 @@ def check_two(
         )
 
     monkeypatch.setattr(probe, "docker_cli", docker_cli)
-    return probe.check(workers, REPOSITORY, refusals), asked, refusals
+    return probe.check(workers, REPOSITORY, refusals, 2, "the-model"), asked, refusals
 
 
 @pytest.mark.parametrize(
@@ -264,7 +265,7 @@ def test_a_refused_free_question_is_named_without_its_value(
     assert record["preflight"]["workers_match"]  # what was wrong is an answer, not a setting
     assert record["preflight"]["wrong"] == ([name] if name else [])
     refused = verdicts.judge(record)["submission"]
-    assert refused == ([f"Both workers did not pass every check: {name}."] if name else [])
+    assert refused == ([f"Not every worker passed every check: {name}."] if name else [])
     assert MARKER not in json.dumps(record)
 
 
@@ -313,7 +314,7 @@ def test_a_worker_with_another_setting_is_asked_nothing(
     change: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     found, workers, _ = check_two(monkeypatch, change, ["one"])
-    assert not found["workers_match"] and not probe.ready(found)
+    assert not found["workers_match"] and not probe.ready(found, 2)
     assert not workers  # It may hold another provider or another key.
 
 
@@ -385,7 +386,12 @@ def test_the_free_questions_send_the_agents_shape_and_survive_a_busy_provider(
 def ready_run(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, AsyncMock]:
     """A run whose free questions all pass, and the submission it would make."""
     workers = Workers("database", {"CLAUDE_API_KEY": secrets.token_urlsafe(32)}, "")
-    run = watch.Run(workers, "fake", forge.Forge("owner/name", "a" * 40, secrets.token_hex(20)))
+    run = watch.Run(
+        workers,
+        "fake",
+        settings.DASHBOARD,
+        forge.Forge("owner/name", "a" * 40, secrets.token_hex(20)),
+    )
     run.record["key"] = r.Key(holders_before=-1, holders_after=-1, hits=-1)
     monkeypatch.setattr(workers, "log", lambda: [])
     monkeypatch.setattr(workers, "requests", lambda: [])
@@ -424,7 +430,10 @@ def test_only_a_ready_run_submits_and_only_once(
     busy = [refused] * {"busy once": 1, "refused": 3}.get(found, 0)
     answers = itertools.chain(busy, itertools.repeat(ready))
 
-    def check(workers: Workers, repository: forge.Forge, refusals: list[str]) -> r.Preflight:
+    def check(
+        workers: Workers, repository: forge.Forge, refusals: list[str], count: int, model: str
+    ) -> r.Preflight:
+        assert model == run.task.model
         refusals.append("asked")
         return next(answers)
 
@@ -446,7 +455,8 @@ def test_a_free_question_that_raises_is_asked_again(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(probe, "check", check)
     test_delivery.run_job(run)
     assert check.call_count == settings.TRIES == 3
-    check.assert_called_with(run.workers, run.repository, run.refusals)
+    model = settings.MODEL
+    check.assert_called_with(run.workers, run.repository, run.refusals, 2, model)
     submit.assert_awaited_once()
     assert not run.record["errors"]
 
@@ -596,7 +606,7 @@ def test_a_section_that_cannot_be_read_fails_its_own_lines_only(
     if failed == "nothing":
         assert run.record == good()
         sample = json.loads(settings.JOB_FILE.read_bytes())["files"]["sample.tsv"].encode()
-        read.assert_called_once_with(run.repository, ["a", "b"], sample, tmp_path)
+        read.assert_called_once_with(run.repository, run.task, ["a", "b"], sample, tmp_path)
 
 
 @pytest.mark.parametrize("failures", [0, 2, 3])
@@ -699,7 +709,7 @@ def test_an_owner_that_no_look_saw_comes_from_its_workers_log(
     monkeypatch.setattr(forge, "read", Mock(return_value=(good()["forge"], None)))
     run.finish(tmp_path)
     assert [start["owner"] for start in run.record["starts"]] == ["one", owner]
-    same = "Two different owners did not start and resume one session."
+    same = "Different owners did not start and resume one session."
     assert (same in verdicts.takeover(run.record)) is (owner != "two")
     assert not run.record["errors"]
 
@@ -729,7 +739,9 @@ def test_output_omits_written_text_even_if_sealing_fails(
         return written.setdefault(place, f"private_{len(written)}_")
 
     workers = Workers("database", {"CLAUDE_API_KEY": text("key")}, "")
-    run = watch.Run(workers, "fake", forge.Forge("owner/name", "a" * 40, text("token")))
+    run = watch.Run(
+        workers, "fake", settings.DASHBOARD, forge.Forge("owner/name", "a" * 40, text("token"))
+    )
     run.record = good()
     run.steps = steps()
     run.steps[2].payload.update(
@@ -788,7 +800,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
     assert order == ["seal", "publish", "print"]
     assert published == list(test_delivery.PUBLIC)  # without `raw.cms`
     assert not run.record["answer"]["names_pull_request"]
-    assert run.record["thinking"] == {"before": 1, "kept": 1, "refused": 0}
+    assert run.record["thinking"] == [{"before": 1, "kept": 1, "refused": 0}]
     assert run.record["errors"] == [("seal", "ValueError")]
 
 
@@ -805,7 +817,7 @@ def test_output_omits_written_text_even_if_sealing_fails(
 def test_a_raw_file_that_cannot_be_written_costs_no_other(
     failed: str, label: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    run = watch.Run(Mock(spec=Workers), "fake", steps=steps())
+    run = watch.Run(Mock(spec=Workers), "fake", settings.DASHBOARD, steps=steps())
     run.sessions = {"one": b"x", "two": b"y"}
     bad: Any = object()  # neither JSON nor bytes
     if failed == "steps.json":
@@ -1195,7 +1207,7 @@ def test_only_the_fake_is_asked_what_a_request_held(
     monkeypatch.setattr(probe, "holders", lambda _: 2)  # The real one asks this host's Docker.
     workers = Mock(spec=Workers)
     workers.requests.return_value = [sent("one", "a", session=str(JOB))]
-    run = watch.Run(workers, provider, steps=steps())
+    run = watch.Run(workers, provider, settings.DASHBOARD, steps=steps())
     run.finish(Path())
     assert workers.requests.call_count == (provider == "fake")
     assert ("thinking" in run.record) == (provider == "fake")

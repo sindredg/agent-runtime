@@ -11,6 +11,7 @@ import tarfile
 import tempfile
 from collections.abc import Callable
 from contextlib import nullcontext
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -19,7 +20,7 @@ from unittest.mock import Mock
 import httpx2
 import pytest
 
-from claude_code_delivery import export, forge
+from claude_code_delivery import export, forge, settings
 from claude_code_delivery.forge import Forge, git
 from claude_code_delivery.record import Delivery, ForgeRead
 from lab.conftest import ADMIN, BOT
@@ -296,7 +297,11 @@ def read_local(
     operations = ["push"] if change == "unknown" else ["push", "open"]
     sample = b"different" if change == "changed" else SAMPLE
     return forge.read(
-        Forge(REPO, base, secrets.token_hex(20), OWN), operations, sample, tmp_path / "work"
+        Forge(REPO, base, secrets.token_hex(20), OWN),
+        settings.DASHBOARD,
+        operations,
+        sample,
+        tmp_path / "work",
     )
 
 
@@ -483,7 +488,9 @@ def test_a_failed_try_leaves_the_last_whole_one_and_nothing_of_its_own(
     monkeypatch.setattr(forge, "git", called)
     monkeypatch.setattr(forge, "GITEA_URL", other.as_uri())
     with pytest.raises(RuntimeError):
-        forge.read(Forge(REPO, "a" * 40, secrets.token_hex(20)), [], SAMPLE, work)
+        forge.read(
+            Forge(REPO, "a" * 40, secrets.token_hex(20)), settings.DASHBOARD, [], SAMPLE, work
+        )
     assert called.call_args.args[1] == fails
     assert contents(work) == before
 
@@ -536,6 +543,19 @@ def test_a_missing_sample_is_not_the_submitted_one(
     _, delivery = read_local(tmp_path, monkeypatch, "no sample")
     assert delivery is not None and len(delivery["files"]) == 3
     assert not delivery["sample_as_submitted"]
+
+
+def test_the_task_names_the_files_and_the_one_that_stays_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    other = replace(settings.DASHBOARD, built="lib/two", given="lib/one")
+    monkeypatch.setattr(settings, "DASHBOARD", other)
+    for sample, same in ((b"file\n", True), (b"other\n", False)):
+        monkeypatch.setitem(globals(), "SAMPLE", sample)
+        _, delivery = read_local(tmp_path / str(same), monkeypatch)
+        assert delivery and delivery["sample_as_submitted"] is same
+        found = {file["path"] for file in delivery["files"]}
+        assert found == {"README.md", "test.pl", "lib/one", "lib/two"}
 
 
 def test_the_diff_alone_turns_the_base_into_the_delivery(

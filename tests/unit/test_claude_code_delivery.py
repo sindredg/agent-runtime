@@ -102,11 +102,12 @@ def steps() -> list[Step]:
 def good() -> r.Record:
     calls = watch.calls(steps())
     return r.Record(
-        format=1,
+        format=2,
         errors=[],
         failed_looks={},
         run=r.Run(
             provider="fake",
+            task="dashboard",
             commit="0" * 40,
             model=settings.MODEL,
             image="image",
@@ -137,20 +138,22 @@ def good() -> r.Record:
             r.Start(seq=5, epoch=2, owner="two", session=str(JOB), resume=True, skills=SKILLS),
         ],
         calls=calls,
-        cost=verdicts.cost(calls, stopped=False),
-        kill=r.Kill(
-            count=1,
-            epoch=1,
-            answered_seq=3,
-            request_seq=4,
-            report_bytes=1,
-            session_bytes=1,
-            lease_left=20,
-            in_flight=True,
-            intents=0,
-            limits_kept=True,
-        ),
-        thinking=r.Thinking(before=4, kept=4, refused=0),
+        cost=verdicts.cost(calls, stopped=False, model=settings.MODEL),
+        kills=[
+            r.Kill(
+                count=1,
+                epoch=1,
+                answered_seq=3,
+                request_seq=4,
+                report_bytes=1,
+                session_bytes=1,
+                lease_left=20,
+                in_flight=True,
+                intents=0,
+                limits_kept=True,
+            )
+        ],
+        thinking=[r.Thinking(before=4, kept=4, refused=0)],
         operations=watch.operations(steps()),
         end=r.End(
             status="succeeded",
@@ -191,7 +194,7 @@ def good() -> r.Record:
         delivery=r.Delivery(
             files=[
                 r.File(path=p, mode="100644", size=1, sha256="file")
-                for p in settings.EXPECTED_FILES
+                for p in settings.DASHBOARD.files
             ],
             other_files=1,
             sample_as_submitted=True,
@@ -212,11 +215,11 @@ def test_retried_529_needs_no_usage_and_cost_counts_the_unanswered_reservation()
 
 def test_tokens_that_only_the_iterations_show_cost_the_highest_rate() -> None:
     (answer,) = (c for c in good()["calls"] if c["seq"] == 2)
-    named = verdicts.cost([answer], stopped=False)["reported_usd"]
+    named = verdicts.cost([answer], stopped=False, model=settings.MODEL)["reported_usd"]
     total = sum(answer["usage"].values())
     for iterations, more in ((total - 1, 0), (total, 0), (total + 7, 7)):
         answer["usage"]["iterations"] = iterations
-        reported = verdicts.cost([answer], stopped=False)["reported_usd"]
+        reported = verdicts.cost([answer], stopped=False, model=settings.MODEL)["reported_usd"]
         assert reported == pytest.approx(named + more * 10 / 1e6)
 
 
@@ -257,7 +260,7 @@ def test_a_retried_call_passes_and_only_an_uncertain_charge_is_added(ended: str)
     call = next(c for c in record["calls"] if c["seq"] == 20)
     assert call["withheld"] is payload.get("withheld", False)
     assert call["error_type"] == payload.get("error_type")
-    record["cost"] = verdicts.cost(record["calls"], stopped=False)
+    record["cost"] = verdicts.cost(record["calls"], stopped=False, model=settings.MODEL)
     record["end"]["tokens_used"] += tokens
     assert not any(verdicts.judge(record).values())
     assert record["cost"]["reported_usd"] == before["reported_usd"]
@@ -302,7 +305,9 @@ def test_a_call_keeps_what_was_sent_reserved_and_counted() -> None:
 
 
 def test_missing_sections_fail_all_nine_lines() -> None:
-    lines = verdicts.judge(r.Record(format=1, run=good()["run"], errors=[], failed_looks={}))
+    lines = verdicts.judge(
+        r.Record(format=2, run=good()["run"], kills=[], errors=[], failed_looks={})
+    )
     assert len(lines) == 9 and all(lines.values())
 
 
@@ -315,13 +320,13 @@ CASES: dict[str, dict[str, Any]] = {
         "preflight.wrong": ["login"],
     },
     "takeover": {
-        "kill.count": 0,
-        "kill.intents": 1,
-        "kill.answered_seq": 0,
-        "kill.request_seq": 5,  # a later step, but no call
+        "kills.0.count": 0,
+        "kills.0.intents": 1,
+        "kills.0.answered_seq": 0,
+        "kills.0.request_seq": 5,  # a later step, but no call
         "calls.0.epoch": 0,
-        "kill.limits_kept": False,
-        "kill.lease_left": 0,
+        "kills.0.limits_kept": False,
+        "kills.0.lease_left": 0,
         "starts.0.resume": True,
         "starts.1.epoch": 3,
         "starts.1.owner": "one",
@@ -396,7 +401,7 @@ def later_kill() -> r.Record:
         each["epoch"] += 1
     lost = r.Start(seq=0, epoch=1, owner="two", session="", resume=False, skills={})
     record["starts"].insert(0, lost)
-    record["kill"]["epoch"] = record["end"]["takeovers"] = 2
+    record["kills"][0]["epoch"] = record["end"]["takeovers"] = 2
     return record
 
 
@@ -424,7 +429,7 @@ def test_a_claim_lost_before_its_first_request_moves_the_judged_pair() -> None:
 @pytest.mark.parametrize("name", ["in_flight", "intents", "limits_kept", "lease_left"])
 def test_a_kill_without_a_later_read_fails_when_a_judged_field_is_missing(name: str) -> None:
     record = good()
-    kill: Any = record["kill"]
+    kill: Any = record["kills"][0]
     del kill[name]
     failed = [line for line, reasons in verdicts.judge(record).items() if reasons]
     assert failed == ([] if name == "in_flight" else ["takeover"])  # that one is counted only

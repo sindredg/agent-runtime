@@ -70,6 +70,7 @@ hash chain. It does not test the delivered app.
 - [Testing](testing/README.md)
 - [The contract test](testing/contract-test.md)
 - [The delivery run](testing/claude-code-delivery.md)
+- [The run without the runtime](testing/claude-code-alone.md)
 - [Failure switches](testing/failure-switches.md)
 - [Kill runs](testing/kill-runs.md)
 - [Long job](testing/long-job.md)

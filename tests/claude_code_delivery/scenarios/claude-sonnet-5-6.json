@@ -1,0 +1,283 @@
+{
+  "description": "Build stand-ins for a Markdown converter and a website builder, slowly enough for five kills, and deliver them to Gitea. It pushes twice: a resumed session gets the turn after an interrupted push.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Skill",
+          "input": {
+            "skill": "app-builder"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/markdown.pl",
+            "content": "use strict;\nuse warnings;\nlocal $/ = \"\";\nwhile (my $text = <STDIN>) {\n    chomp $text;\n    print \"<p>$text</p>\\n\";\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/test.pl",
+            "content": "use strict;\nuse warnings;\nmy $html = `printf 'aaa\\\\n\\\\nbbb\\\\n' | perl markdown.pl`;\ndie \"Conversion failed\\n\" if $? || $html ne \"<p>aaa</p>\\n<p>bbb</p>\\n\";\nprint \"ok\\n\";\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/README.md",
+            "content": "# Paragraphs to HTML\n\nRun `perl markdown.pl < input.md > output.html` to convert paragraphs. This stand-in knows no other rule of `spec.txt`.\n`perl site.pl SOURCE OUT` converts each page of one folder.\nRun `perl test.pl` to check two paragraphs.\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/site.pl",
+            "content": "use strict;\nuse warnings;\nmy ($source, $out) = @ARGV;\nopendir(my $folder, $source) or die \"$source: $!\\n\";\nfor my $name (map { /^(.+)\\.md$/ } readdir $folder) {\n    open(STDIN, \"<\", \"$source/$name.md\") or die \"$name.md: $!\\n\";\n    open(STDOUT, \">\", \"$out/$name.html\") or die \"$name.html: $!\\n\";\n    system(\"perl\", \"markdown.pl\") and die \"Conversion failed\\n\";\n}\n"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 1 .. 20' spec.txt",
+            "description": "Read lines 1 to 20 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 21 .. 40' spec.txt",
+            "description": "Read lines 21 to 40 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 41 .. 60' spec.txt",
+            "description": "Read lines 41 to 60 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 61 .. 80' spec.txt",
+            "description": "Read lines 61 to 80 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 81 .. 100' spec.txt",
+            "description": "Read lines 81 to 100 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 101 .. 120' spec.txt",
+            "description": "Read lines 101 to 120 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 121 .. 140' spec.txt",
+            "description": "Read lines 121 to 140 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 141 .. 160' spec.txt",
+            "description": "Read lines 141 to 160 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 161 .. 180' spec.txt",
+            "description": "Read lines 161 to 180 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 181 .. 200' spec.txt",
+            "description": "Read lines 181 to 200 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 8,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl -ne 'print if 201 .. 220' spec.txt",
+            "description": "Read lines 201 to 220 of the specification"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl test.pl",
+            "description": "Check two paragraphs"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/markdown-abc123\", \"message\": \"Convert paragraphs to HTML\"}\nEOF",
+            "description": "Push the converter"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl push <<'EOF'\n{\"branch\": \"app/markdown-abc123\", \"message\": \"Convert paragraphs to HTML\"}\nEOF",
+            "description": "Push the converter again"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 3,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "perl /etc/claude-code/.claude/skills/runtime-tools/runtime-tool.pl open_pull_request <<'EOF'\n{\"head\": \"app/markdown-abc123\", \"base\": \"main\", \"title\": \"Convert paragraphs to HTML\", \"body\": \"The stand-in converts paragraphs. `perl test.pl` passed.\"}\nEOF",
+            "description": "Open the pull request"
+          }
+        }
+      ]
+    },
+    {
+      "delay_seconds": 3,
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "text",
+          "text": "Pull request 1 adds the paragraph converter. Its test passed."
+        }
+      ]
+    }
+  ]
+}

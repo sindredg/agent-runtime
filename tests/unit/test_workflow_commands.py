@@ -6,11 +6,13 @@ stored text stops workflow commands while it prints, with a token made in
 the step.
 """
 
+import hashlib
 import importlib
 import importlib.util
 import io
 import json
 import logging
+import os
 import re
 import subprocess
 import sys
@@ -25,6 +27,7 @@ import pytest
 from hypothesis import example, given
 from hypothesis import strategies as st
 
+from claude_code_delivery import settings as delivery
 from runtime.logs import JsonFormatter, json_safe, text_safe
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -377,6 +380,8 @@ TARGETS = (
     "claude-code-check-claude",
     "claude-code-delivery",
     "claude-code-delivery-claude",
+    "claude-code-alone",
+    "claude-code-alone-claude",
     "claude-code-kills",
     "claude-code-cut",
 )
@@ -386,7 +391,7 @@ PRINTS = re.compile(
     r"\bpytest\b"
     rf"|\bmake ({'|'.join(map(re.escape, TARGETS))})(?![\w-])"
     r"|\bdocker\b.*\blogs\b"
-    r"|\.(chaos|kills|long|long-job|notify-timing|contract|claude-code-delivery)/"
+    r"|\.(chaos|kills|long|long-job|notify-timing|contract|claude-code-delivery|claude-code-alone)/"
 )
 # The steps with a `run` that print nothing from the stack or the tests:
 # lint of the repository's own files, setup, checks of inputs, and stops.
@@ -503,6 +508,11 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "CLAUDE_API_KEY=check docker compose \\",
             "  -f tests/integration/compose.claude-code-worker.yml \\",
             "  -f tests/claude_code_delivery/compose.delivery.yml config --quiet",
+            "export ALONE_PROVIDER_URL=check ALONE_MODEL=check ALONE_HOLD_TOOL='' ALONE_JOB=check",
+            "export ALONE_LEFT_USD=check ALONE_RATES=check",
+            "export DELIVERY_FORGE_URL=check DELIVERY_FORGE_REPO=check DELIVERY_FORGE_TOKEN=check",
+            "CLAUDE_API_KEY=check ALONE_WORKSPACES=check ALONE_SCENARIOS='' docker compose \\",
+            "  -f tests/claude_code_alone/compose.alone.yml config --quiet",
             "",
         ),
     ),
@@ -553,13 +563,33 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "Check the delivery run": (
         (
-            'case "$MODEL" in',
-            "  claude-sonnet-5-6) ;;",
-            '  *) echo "The delivery run takes claude-sonnet-5-6 only." >&2; exit 1;;',
+            'case "$CLAUDE_CODE_DELIVERY_TASK $MODEL" in',
+            '  "markdown-haiku claude-haiku-5-5") ;;',
+            '  "markdown-haiku "*) echo "This task takes claude-haiku-5-5 only." >&2; exit 1;;',
+            '  *" claude-sonnet-5-6") ;;',
+            '  *) echo "This task takes claude-sonnet-5-6 only." >&2; exit 1;;',
             "esac",
             'case "$GITHUB_RUN_ATTEMPT" in',
             "  1) ;;",
             '  *) echo "A second attempt would submit again. Start a new run." >&2; exit 1;;',
+            "esac",
+            "",
+        ),
+    ),
+    "Check the run without the runtime": (
+        (
+            '[ -n "$CLAUDE_CODE_ALONE_TWINS" ] || { echo "Name the twins." >&2; exit 1; }',
+            "for twin in $CLAUDE_CODE_ALONE_TWINS; do",
+            '  case "$twin $MODEL" in',
+            '    "markdown-haiku claude-haiku-5-5") ;;',
+            '    "markdown-haiku "*) echo "This twin takes claude-haiku-5-5 only." >&2; exit 1;;',
+            '    *" claude-sonnet-5-6") ;;',
+            '    *) echo "These twins take claude-sonnet-5-6 only." >&2; exit 1;;',
+            "  esac",
+            "done",
+            'case "$GITHUB_RUN_ATTEMPT" in',
+            "  1) ;;",
+            '  *) echo "A second attempt would pay again. Start a new run." >&2; exit 1;;',
             "esac",
             "",
         ),
@@ -816,8 +846,10 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("ci.yml", "lab", "Pull the Gitea image") in wrapped
     for job in ("fake", "claude"):
         assert ("manual-runs.yml", job, "Delivery run on the fake provider") in wrapped
+        assert ("manual-runs.yml", job, "Run without the runtime on the fake provider") in wrapped
     assert ("manual-runs.yml", "claude", "Delivery run on the Claude API") in wrapped
-    assert len(wrapped) == 58
+    assert ("manual-runs.yml", "claude", "Run without the runtime on the Claude API") in wrapped
+    assert len(wrapped) == 61
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
@@ -1233,3 +1265,119 @@ def test_the_wrapper_stops_and_resumes_with_one_new_token_each_time() -> None:
     first, resume = tokens()
     assert resume == f"::{first}::"
     assert tokens()[0] != first
+
+
+# The delivery task
+
+
+def manual_runs() -> Any:
+    import yaml  # Installed with yamllint.
+
+    text = (ROOT / ".github" / "workflows" / "manual-runs.yml").read_text()
+    return yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506 - the base loader makes text only
+
+
+def test_the_workflow_and_make_know_the_harness_tasks_and_specification() -> None:
+    task = manual_runs()["on"]["workflow_dispatch"]["inputs"]["delivery_task"]
+    assert task["options"] == list(delivery.TASKS)
+    assert task["default"] == delivery.DASHBOARD.name
+    makefile = (ROOT / "Makefile").read_text()
+    assert f"DELIVERY_SPEC = {delivery.SPEC_FILE.relative_to(ROOT)}\n" in makefile
+    assert f"DELIVERY_SPEC_SHA256 = {delivery.SPEC_SHA256}\n" in makefile
+
+
+@pytest.mark.parametrize("job", ["fake", "claude"])
+def test_the_delivery_task_reaches_make_as_a_variable_only(job: str) -> None:
+    definition = manual_runs()["jobs"][job]
+    assert definition["env"]["CLAUDE_CODE_DELIVERY_TASK"] == "${{ inputs.delivery_task }}"
+    assert not [s for s in definition["steps"] if "delivery_task" in s.get("run", "")]
+
+
+def test_only_another_delivery_task_runs_beside_a_paid_run() -> None:
+    jobs = manual_runs()["jobs"]
+    assert jobs["claude"]["concurrency"] == {
+        "group": "${{ inputs.suite == 'claude-code-delivery'"
+        " && format('claude-api-{0}', inputs.delivery_task) || 'claude-api' }}",
+        "cancel-in-progress": "false",
+    }
+    # Who approves the paid job sees which task it is.
+    assert "format('claude-code-delivery {0}', inputs.delivery_task)" in jobs["claude"]["name"]
+    assert jobs["long-job"]["concurrency"]["group"] == "claude-api"
+
+
+def test_the_files_of_another_task_than_the_dashboard_carry_its_name() -> None:
+    task = (
+        "${{ inputs.delivery_task != 'dashboard' && format('-{0}', inputs.delivery_task) || '' }}"
+    )
+    names = [step.given["name"] for _, step in every_step() if "delivery" in str(step.given)]
+    assert names == [
+        "claude-code-delivery-${{ inputs.provider }}" + task,
+        "claude-code-delivery-fake" + task,
+        "claude-code-delivery-${{ inputs.provider }}" + task,
+    ]
+
+
+def fetch_spec(tmp_path: Path, task: str, sha256: str | None = None) -> tuple[int, list[str]]:
+    """Run the fetch with a stub curl. Returns the exit code and each curl call."""
+    stub = tmp_path / "bin"
+    stub.mkdir(exist_ok=True)
+    called = tmp_path / "called"
+    (stub / "curl").write_text(
+        "#!/bin/sh\n"
+        'if [ -n "$CLAUDE_API_KEY$ANTHROPIC_API_KEY" ]; then key=yes; else key=no; fi\n'
+        f'echo "$1 key=$key" >> {called}\n'
+        f"printf spec > {tmp_path}/spec/spec.txt\n"
+    )
+    (stub / "curl").chmod(0o755)
+    done = subprocess.run(  # noqa: S603 - fixed program, arguments from the tests
+        [  # noqa: S607
+            "make",
+            "--no-print-directory",
+            "claude-code-delivery-spec",
+            f"CLAUDE_CODE_DELIVERY_TASK={task}",
+            f"DELIVERY_SPEC={tmp_path}/spec/spec.txt",
+            *([] if sha256 is None else [f"DELIVERY_SPEC_SHA256={sha256}"]),
+        ],
+        cwd=ROOT,
+        env={
+            **os.environ,
+            "PATH": f"{stub}:{os.environ['PATH']}",
+            "DOCKER_GID": "0",
+            "CLAUDE_API_KEY": "not-a-real-key",
+            "ANTHROPIC_API_KEY": "not-a-real-key",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=30,
+    )
+    return done.returncode, called.read_text().splitlines() if called.exists() else []
+
+
+@pytest.mark.parametrize("task", ["", "dashboard"])
+def test_the_dashboard_fetches_nothing(tmp_path: Path, task: str) -> None:
+    assert fetch_spec(tmp_path, task) == (0, [])
+
+
+@pytest.mark.parametrize("task", ["markdown-x", "$(shell touch {tmp}/injected)"])
+def test_an_unknown_task_is_refused_before_the_stack_starts(tmp_path: Path, task: str) -> None:
+    code, calls = fetch_spec(tmp_path, task.format(tmp=tmp_path))
+    assert code != 0 and not calls
+    assert not (tmp_path / "injected").exists()
+    ((needs, _),) = makefile_rules((ROOT / "Makefile").read_text())["claude-code-delivery"]
+    assert needs == ("claude-code-delivery-spec", "up")
+
+
+@pytest.mark.parametrize("task", [name for name in delivery.TASKS if name != "dashboard"])
+def test_a_markdown_task_fetches_the_specification_once_without_the_key(
+    tmp_path: Path, task: str
+) -> None:
+    sha256 = hashlib.sha256(b"spec").hexdigest()
+    assert fetch_spec(tmp_path, task, sha256) == (0, ["--fail key=no"])
+    assert fetch_spec(tmp_path, task, sha256) == (0, ["--fail key=no"])
+
+
+def test_a_specification_with_another_hash_stops_the_run(tmp_path: Path) -> None:
+    code, calls = fetch_spec(tmp_path, "markdown")
+    assert code != 0
+    assert calls == ["--fail key=no"]

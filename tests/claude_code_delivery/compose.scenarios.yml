@@ -1,0 +1,14 @@
+# On top of docker-compose.yml, for the free delivery run of every task but `dashboard`
+# (tests/claude_code_delivery): the stack's fake provider answers from this
+# directory's scenario instead of the packaged ones. `make up` brings those back.
+services:
+  fake-provider:
+    environment:
+      FAKE_SCENARIO_DIR: /scenarios
+    volumes:
+      - type: bind
+        source: ./tests/claude_code_delivery/scenarios
+        target: /scenarios
+        read_only: true
+        bind:
+          create_host_path: false

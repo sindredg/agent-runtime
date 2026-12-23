@@ -36,6 +36,9 @@ dist/
 # Raw files and checked results of delivery runs.
 .claude-code-delivery/
 
+# The same of the runs without the runtime.
+.claude-code-alone/
+
 # Results written by the timed notification run.
 .notify-timing/
 

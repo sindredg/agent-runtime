@@ -1,0 +1,79 @@
+# The comparison run without the runtime (tests/claude_code_alone). It has the test
+# workers' project name, so their cleanup also removes this gateway, which holds the key.
+# The stack from `make up` and the lab's Gitea (compose/docker-compose.lab.yml) run first.
+# The harness starts the coding agent's containers itself, on the network `agent`.
+name: agent-runtime-claude-code-worker
+
+services:
+  gateway:
+    # The checks and limits of a service of the stack, and the same image.
+    extends:
+      file: ../../docker-compose.yml
+      service: fake-provider
+    command:
+      - uvicorn
+      - --factory
+      - gateway:create
+      - --app-dir=/alone
+      - --host=0.0.0.0
+      - --port=8000
+      - --lifespan=off
+      - --no-access-log
+      # As the model proxy: the coding agent keeps a connection across its tool steps.
+      - --timeout-keep-alive=75
+    environment:
+      ANTHROPIC_BASE_URL: ${ALONE_PROVIDER_URL:?}
+      ANTHROPIC_API_KEY: ${CLAUDE_API_KEY:?}
+      FORGE_URL: ${DELIVERY_FORGE_URL:?}
+      FORGE_REPO: ${DELIVERY_FORGE_REPO:?}
+      FORGE_TOKEN: ${DELIVERY_FORGE_TOKEN:?}
+      HOLD_TOOL: ${ALONE_HOLD_TOOL?}
+      MODEL: ${ALONE_MODEL:?}
+      LEFT_USD: ${ALONE_LEFT_USD:?}
+      RATES: ${ALONE_RATES:?}
+      WORKSPACE: /workspaces/${ALONE_JOB:?}
+    networks: [agent, lab]
+    ports: !reset []
+    volumes:
+      - workspaces:/workspaces
+      - type: bind
+        source: ./gateway.py
+        target: /alone/gateway.py
+        read_only: true
+        bind:
+          create_host_path: false
+
+  # Its own, with the scenarios of the run's task: the stack's stays as it is.
+  # Started on the fake provider only.
+  fake-provider:
+    extends:
+      file: ../../docker-compose.yml
+      service: fake-provider
+    environment:
+      FAKE_SCENARIO_DIR: ${ALONE_SCENARIOS?}
+    networks: [lab]
+    ports: !reset []
+    volumes:
+      - type: bind
+        source: ../claude_code_delivery/scenarios
+        target: /scenarios
+        read_only: true
+        bind:
+          create_host_path: false
+
+networks:
+  # The gateway is the only other member. No route out, and none to the host.
+  agent:
+    name: agent-runtime_alone
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+  # Gitea, and the way to the provider.
+  lab:
+    name: agent-runtime_lab
+    external: true
+
+volumes:
+  workspaces:
+    name: ${ALONE_WORKSPACES:?}
+    external: true

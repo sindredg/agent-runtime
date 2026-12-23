@@ -1,0 +1,50 @@
+{
+  "description": "For the coding agent, whose worker is killed while a command runs (tests/claude_code_kills/test_cut_command.py): a command that writes the app and a note in /tmp, waits 90 s and would then write the README; a command that says what is there and writes the README; list every workspace file with its SHA-256; end.",
+  "turn_from": "last_call",
+  "turns": [
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "echo note > /tmp/note && mkdir -p app/src && printf 'def hello():\\n    return \"hello\"\\n' > app/src/hello.py && sleep 90 && printf 'Written by the first command.\\n' > README.md",
+            "description": "Write the app, wait, write its README"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "for path in /tmp/note README.md app/src/hello.py; do [ -e \"$path\" ] && echo \"$path there\" || echo \"$path gone\"; done; printf '# App\\n\\nSays hello.\\n' > README.md",
+            "description": "See what is there, then write the README"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "tool_use",
+          "name": "Bash",
+          "input": {
+            "command": "find . -path ./.home -prune -o -path ./.runtime -prune -o -type f -print0 | sort -z | xargs -0 sha256sum",
+            "description": "List the workspace"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {
+          "type": "text",
+          "text": "The app and its README are written. The job is done."
+        }
+      ]
+    }
+  ]
+}

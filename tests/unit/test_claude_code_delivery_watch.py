@@ -80,7 +80,7 @@ def served(
 def test_lost_answer_never_reposts(
     row: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     watched = AsyncMock()
     monkeypatch.setattr(run, "watch", watched)
     monkeypatch.setattr(settings, "WAIT_SECONDS", {"fake": 0})
@@ -119,7 +119,7 @@ def test_lost_answer_never_reposts(
 def test_an_answered_post_is_announced_first_and_compared_with_the_row(
     answer: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     data = settings.JOB_FILE.read_bytes()
     other = {"id": OTHER, "deadline": NOW, "token_budget": 1}
     rows: list[JobView] = []
@@ -166,7 +166,7 @@ def test_an_answered_post_is_announced_first_and_compared_with_the_row(
 def test_a_server_that_does_not_start_is_recorded_as_no_post(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     monkeypatch.setattr(watch, "serving", Mock(side_effect=OSError(MARKER)))
     with pytest.raises(OSError, match=MARKER):
         asyncio.run(run.submit(settings.JOB_FILE.read_bytes()))
@@ -193,7 +193,7 @@ def test_the_wait_is_the_providers_own(
         yield Api(Mock(post=AsyncMock(side_effect=httpx2.ReadTimeout("lost"))), Mock())
 
     monkeypatch.setattr(watch, "serving", serving)
-    run = watch.Run(Workers("database", {}, ""), provider)
+    run = watch.Run(Workers("database", {}, ""), provider, settings.DASHBOARD)
     find = AsyncMock(return_value=False)
     monkeypatch.setattr(run, "find", find)
     before = time.monotonic()
@@ -207,7 +207,7 @@ def test_the_wait_is_the_providers_own(
 def test_a_failed_read_or_comparison_does_not_end_the_watch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     run.record["submission"] = good()["submission"]
     sent = Mock()
     first = JobView.model_validate(job()).model_dump(mode="json")
@@ -242,7 +242,7 @@ def listing(*jobs: UUID) -> Api:
 
 
 def test_two_jobs_are_counted_and_none_is_adopted(monkeypatch: pytest.MonkeyPatch) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     run.record["submission"] = {**good()["submission"], "jobs": 0, "as_sent": False}
     watched = AsyncMock()
     monkeypatch.setattr(run, "watch", watched)
@@ -255,7 +255,7 @@ def test_two_jobs_are_counted_and_none_is_adopted(monkeypatch: pytest.MonkeyPatc
 def test_a_missing_row_is_looked_for_a_minute_and_at_last_once(
     last: bool, looks: int, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     run.record["submission"] = good()["submission"]
     monkeypatch.setattr(asyncio, "sleep", AsyncMock())
     clock = Mock(side_effect=[0, 59, 59, 60, 4_000])
@@ -269,7 +269,7 @@ def test_a_missing_row_is_looked_for_a_minute_and_at_last_once(
 def test_a_job_list_that_stays_unread_never_reads_as_no_submission(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     monkeypatch.setattr(settings, "WAIT_SECONDS", {"fake": 0})
     servers = served(monkeypatch, Mock(side_effect=httpx2.ConnectError(MARKER)))
     with pytest.raises(TimeoutError):
@@ -319,7 +319,7 @@ def stage(monkeypatch: pytest.MonkeyPatch) -> tuple[watch.Run, set[str]]:
     monkeypatch.setattr(watch, "ended_at", lambda _: NOW + timedelta(seconds=10))
     for name in PAUSES:
         monkeypatch.setattr(settings, name, 0)
-    return watch.Run(workers, "fake"), running
+    return watch.Run(workers, "fake", settings.DASHBOARD), running
 
 
 def watched(run: watch.Run) -> None:
@@ -421,7 +421,7 @@ def test_a_database_read_without_an_answer_is_a_failed_look(
     monkeypatch.setattr(watch, "read", read)
     watched(run)
     assert run.record["failed_looks"] == {"TimeoutError": 1}
-    assert run.record["kill"] == KILL
+    assert run.record["kills"] == [KILL]
 
 
 def test_a_failed_count_of_containers_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -492,20 +492,20 @@ def test_the_commands_of_one_look_share_its_limit(monkeypatch: pytest.MonkeyPatc
 
 def test_kill_needs_every_condition() -> None:
     running, pending = job(), steps()[:4]
-    assert watch.can_kill(running, pending, 1, b"x")
-    assert not watch.can_kill(replace(running, status=JobStatus.QUEUED), pending, 1, b"x")
-    assert not watch.can_kill(replace(running, lease_epoch=2), pending, 1, b"x")
-    assert not watch.can_kill(running, pending, 0, b"x")
-    assert not watch.can_kill(running, pending, 1, b"")
-    assert not watch.can_kill(running, pending[:-1], 1, b"x")
+    assert watch.can_kill(running, pending, 1, b"x", 1)
+    assert not watch.can_kill(replace(running, status=JobStatus.QUEUED), pending, 1, b"x", 1)
+    assert not watch.can_kill(replace(running, lease_epoch=2), pending, 1, b"x", 1)
+    assert not watch.can_kill(running, pending, 0, b"x", 1)
+    assert not watch.can_kill(running, pending, 1, b"", 1)
+    assert not watch.can_kill(running, pending[:-1], 1, b"x", 1)
     intent = step(0, StepKind.TOOL_INTENT)
-    assert not watch.can_kill(running, [intent, *pending], 1, b"x")
+    assert not watch.can_kill(running, [intent, *pending], 1, b"x", 1)
     answer = step(5, StepKind.MODEL_RESPONSE, request=4)
-    assert not watch.can_kill(running, [*pending, answer], 1, b"x")
+    assert not watch.can_kill(running, [*pending, answer], 1, b"x", 1)
     # An earlier claim that only started its container leaves the kill possible.
     second, own = replace(running, lease_epoch=2), [replace(s, lease_epoch=2) for s in pending]
-    assert watch.can_kill(second, [pending[0], *own], 1, b"x")
-    assert not watch.can_kill(second, [*pending[:2], *own], 1, b"x")
+    assert watch.can_kill(second, [pending[0], *own], 1, b"x", 1)
+    assert not watch.can_kill(second, [*pending[:2], *own], 1, b"x", 1)
 
 
 @pytest.mark.parametrize(
@@ -523,7 +523,7 @@ def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
 
     def kill_one(name: str) -> None:
         sent.append(name)
-        written.append({**run.record["kill"]})
+        written.append({**run.record["kills"][0]})
         if fails("refused"):
             raise subprocess.CalledProcessError(1, "docker")
         running.discard(name)
@@ -556,7 +556,7 @@ def test_one_fault_around_the_kill_still_leaves_one_recorded_kill(
     assert sent == ["one"] * (2 if fault == "refused" else 1)
     known = {k: v for k, v in KILL.items() if k not in AFTERWARDS}
     assert written == [{**known, "count": 0}] * len(sent)
-    assert run.record["kill"] == KILL
+    assert run.record["kills"] == [KILL]
     assert sum(run.record["failed_looks"].values()) == (fault != "none")
 
 
@@ -573,7 +573,7 @@ def test_a_kill_after_the_lease_ran_out_hits_a_former_owner(
 
     monkeypatch.setattr(watch, "read", read)
     watched(run)
-    assert run.record["kill"] == {**KILL, "lease_left": -1}
+    assert run.record["kills"] == [{**KILL, "lease_left": -1}]
 
 
 def test_no_kill_is_sent_without_the_end_of_the_lease(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -583,7 +583,7 @@ def test_no_kill_is_sent_without_the_end_of_the_lease(monkeypatch: pytest.Monkey
     states = [(open_job, steps()[:4])] * 2 + [(WON, steps())]
     monkeypatch.setattr(watch, "read", AsyncMock(side_effect=states))
     watched(run)
-    assert not workers.kill_one.called and "kill" not in run.record
+    assert not workers.kill_one.called and not run.record["kills"]
 
 
 @pytest.mark.parametrize(
@@ -625,7 +625,7 @@ def test_a_kill_is_still_confirmed_once_the_job_has_ended(monkeypatch: pytest.Mo
     workers.kill_one.side_effect = kill_one
     monkeypatch.setattr(watch, "read", read)
     watched(run)
-    assert run.record["kill"] == KILL
+    assert run.record["kills"] == [KILL]
     assert run.record["failed_looks"] == {"TimeoutExpired": 1}
     assert 0 < min(left) <= max(left) <= settings.READ_SECONDS
 
@@ -642,7 +642,8 @@ def test_a_refused_kill_is_never_sent_to_the_next_holder(monkeypatch: pytest.Mon
     watched(run)
     workers.kill_one.assert_called_once_with("one")
     assert run.holder == "one"
-    assert run.record["kill"]["count"] == 0 and "limits_kept" not in run.record["kill"]
+    (kill,) = run.record["kills"]
+    assert kill["count"] == 0 and "limits_kept" not in kill
 
 
 def test_the_kill_follows_the_job_past_a_claim_without_a_request(
@@ -661,7 +662,7 @@ def test_the_kill_follows_the_job_past_a_claim_without_a_request(
     assert running == {"one"}
     snapshot: Any = watch.snapshot
     assert [call.args[0] for call in snapshot.call_args_list] == ["two", "one", "one"]
-    assert run.record["kill"] == {**KILL, "epoch": 2, "answered_seq": 13, "request_seq": 14}
+    assert run.record["kills"] == [{**KILL, "epoch": 2, "answered_seq": 13, "request_seq": 14}]
 
 
 def test_the_last_worker_is_read_and_never_killed(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -703,12 +704,12 @@ def test_kill_rechecks_owner_once_and_reads_again(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(watch, "read", read)
     for _ in late:
         asyncio.run(run.observe(NO_API, job()))
-        assert not workers.kill_one.called and "kill" not in run.record
+        assert not workers.kill_one.called and not run.record["kills"]
     asyncio.run(run.observe(NO_API, job()))
     workers.kill_one.assert_called_once_with("one")
     snapshot: Any = watch.snapshot
-    snapshot.assert_called_with("two", JOB, str(JOB))
-    kill = run.record["kill"]
+    snapshot.assert_called_with("two", JOB, str(JOB), "report.pl")
+    (kill,) = run.record["kills"]
     assert (kill["answered_seq"], kill["request_seq"]) == (5, 10)
     # The first worker's own call came before the kill reached it. The next one already works.
     called = (step(12, StepKind.TOOL_INTENT), step(13, StepKind.TOOL_INTENT, 2))
@@ -762,7 +763,7 @@ def test_what_the_held_file_has_at_the_jobs_end_replaces_only_less(
     monkeypatch.setattr(watch, "hold", hold)
     monkeypatch.setattr(watch, "held_bytes", held_bytes)
     watched(run)
-    hold.assert_called_once_with("two", JOB, str(JOB))
+    hold.assert_called_once_with("two", JOB, str(JOB), "report.pl")
     assert len(left) == 1 and left[0] <= settings.READ_SECONDS
     kept = b"xyz" if last == "whole" else b"xy"
     assert run.sessions == {str(JOB): kept}
@@ -859,7 +860,7 @@ def test_a_file_that_cannot_be_held_fails_a_look_and_not_the_copy(
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(watch, "hold", Mock(side_effect=OSError(MARKER)))
     watched(run)
-    assert run.record["kill"] == KILL and run.sessions == {str(JOB): b"x"}
+    assert run.record["kills"] == [KILL] and run.sessions == {str(JOB): b"x"}
     assert set(run.record["failed_looks"]) == {"OSError"}
 
 
@@ -906,7 +907,7 @@ def test_look_error_then_cost_stop_still_watches_to_final(
     limit: str, usd: float, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(watch, "to_thread", inline)
-    run = watch.Run(Mock(spec=Workers), "fake")
+    run = watch.Run(Mock(spec=Workers), "fake", settings.DASHBOARD)
     final = replace(job(), status=JobStatus.CANCELLED, error=MARKER)
     read = AsyncMock(side_effect=[ValueError(MARKER), (job(), steps()), (final, steps())])
     monkeypatch.setattr(watch, "read", read)
@@ -1039,7 +1040,7 @@ def test_a_limit_that_changed_for_one_look_shows_at_the_end(
     states = [(job(), open_call)] * 2 + [(replace(job(), **change), open_call), (job(), open_call)]
     monkeypatch.setattr(watch, "read", AsyncMock(side_effect=[*states, (WON, steps())]))
     watched(run)
-    assert not run.record["kill"]["limits_kept"] and not run.record["end"]["limits_kept"]
+    assert not run.record["kills"][0]["limits_kept"] and not run.record["end"]["limits_kept"]
     assert not run.record["failed_looks"]
 
 
@@ -1047,7 +1048,7 @@ def test_an_answer_the_rules_cannot_read_does_not_hide_the_end(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(watch, "to_thread", inline)
-    run = watch.Run(Workers("database", {}, ""), "fake")
+    run = watch.Run(Workers("database", {}, ""), "fake", settings.DASHBOARD)
     final = replace(job(), status=JobStatus.SUCCEEDED)
     monkeypatch.setattr(watch, "read", AsyncMock(return_value=(final, steps())))
     monkeypatch.setattr(watch, "calls", Mock(side_effect=KeyError(MARKER)))
@@ -1113,13 +1114,13 @@ def test_a_line_of_counts_comes_each_minute_after_the_kill_and_at_the_end(
     assert settings.PROGRESS_SECONDS == 60
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(settings, "PROGRESS_SECONDS", seconds)
-    rates = {name: 1000 * rate for name, rate in settings.USD_PER_MILLION.items()}
-    monkeypatch.setattr(settings, "USD_PER_MILLION", rates)
+    rates = {name: 1000 * rate for name, rate in settings.USD_PER_MILLION[settings.MODEL].items()}
+    monkeypatch.setitem(settings.USD_PER_MILLION, settings.MODEL, rates)
     watched(run)
     counts = "epoch 1 calls 2 tokens 10 reported_usd 0.05 uncertain_usd 0.62 killed"
-    end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed yes job succeeded"
+    end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed 1 job succeeded"
     lines = capsys.readouterr().out.splitlines()
-    assert lines == [f"{counts} no job running", *[f"{counts} yes job running"] * after, end]
+    assert lines == [f"{counts} 0 job running", *[f"{counts} 1 job running"] * after, end]
 
 
 def here(
@@ -1179,11 +1180,11 @@ def test_a_look_into_the_workspace_follows_no_link(
     here(monkeypatch, workspace.parent)
     if report is None:
         with pytest.raises(subprocess.CalledProcessError):  # A failed look, which is counted.
-            watch.snapshot("reader", JOB, str(OTHER))
+            watch.snapshot("reader", JOB, str(OTHER), "report.pl")
         return
-    assert watch.snapshot("reader", JOB, str(OTHER)) == (report, data)
+    assert watch.snapshot("reader", JOB, str(OTHER), "report.pl") == (report, data)
     with pytest.raises(ValueError, match="badly formed"):  # The id becomes part of a path.
-        watch.snapshot("reader", JOB, f"../{OTHER}")
+        watch.snapshot("reader", JOB, f"../{OTHER}", "report.pl")
 
 
 @pytest.mark.parametrize("over", [0, 1])
@@ -1197,7 +1198,7 @@ def test_a_session_file_over_32_mib_is_not_read(
     size = 32 * 1024 * 1024 + over
     os.truncate(session, size)
     here(monkeypatch, tmp_path)
-    report, data = watch.snapshot("reader", JOB, str(OTHER))
+    report, data = watch.snapshot("reader", JOB, str(OTHER), "report.pl")
     assert (report, len(data)) == (0, 0 if over else size)
 
 
@@ -1220,7 +1221,7 @@ def grown(fd):
 os.fstat = grown
 """
     here(monkeypatch, tmp_path, grows)
-    assert watch.snapshot("reader", JOB, str(OTHER)) == (0, b"")
+    assert watch.snapshot("reader", JOB, str(OTHER), "report.pl") == (0, b"")
     assert session.stat().st_size == 8 * 1024**3
     session.unlink()
 
@@ -1277,9 +1278,12 @@ def test_thinking_is_compared_between_the_two_requests_around_the_kill(
         sent("two", *after),
         sent("two", "a", "b", "c", "d"),
     ]
-    assert watch.thinking(log, "ours") == {"before": 3, "kept": kept, "refused": 0}
+    first = {"before": 3, "kept": kept, "refused": 0}
+    assert watch.thinking(log, "ours") == [first]
+    # Each takeover is compared by itself.
+    again = [*log, sent("three", "a", "b")]
+    assert watch.thinking(again, "ours") == [first, {"before": 4, "kept": 2, "refused": 0}]
     log[-1]["status"] = 400
-    assert watch.thinking(log, "ours")["refused"] == 1
+    assert watch.thinking(log, "ours") == [{**first, "refused": 1}]
     # The kill was the end of it.
-    assert watch.thinking(log[:5], "ours") == {"before": 3, "kept": 0, "refused": 0}
-    assert watch.thinking([], "ours") == {"before": 0, "kept": 0, "refused": 0}
+    assert watch.thinking(log[:5], "ours") == watch.thinking([], "ours") == []
