@@ -17,11 +17,11 @@ delivery run of the same task:
 
 | Job | Kills | Pull requests | Checks of the app | Time | Tokens | Reported cost |
 |---|---|---|---|---|---|---|
-| `dashboard`, script | 1, 1, 1 | 1, 1, 1 | @D@ | 88, 71, 78 s | 213,326, 161,548, 222,575 | $0.30, $0.25, $0.26 |
+| `dashboard`, script | 1, 1, 1 | 1, 1, 1 | 469, 469, 469 of 469 | 88, 71, 78 s | 213,326, 161,548, 222,575 | $0.30, $0.25, $0.26 |
 | `dashboard`, runtime | 1, 1, 1 | 1, 1, 1 | 468, 469, 469 of 469 | 103, 113, 111 s | 196,693, 167,808, 263,663 | $0.27, $0.26, $0.29 |
-| `markdown`, script | 3 | 1 | @M@ | 21 min | 2,664,498 | $1.50 |
+| `markdown`, script | 3 | 1 | 652 of 652 examples | 21 min | 2,664,498 | $1.50 |
 | `markdown`, runtime | 3 | 1 | 652 of 652 examples | 27 min | 2,151,388 | $2.06 |
-| `markdown-push`, script | 1, after the push | 1 | @P@ | 32 min | 2,612,354 | $1.52 |
+| `markdown-push`, script | 1, after the push | 1 | 652 of 652 examples | 32 min | 2,612,354 | $1.52 |
 | `markdown-push`, runtime | 1, after the push | 1 | 652 of 652 examples | 13 min | 2,406,624 | $1.40 |
 
 | | |
@@ -31,6 +31,7 @@ delivery run of the same task:
 | Seed | None: a kill waits for progress, not for a drawn time |
 | Where | GitHub Actions, Linux x86_64, one machine, no workers |
 
+- **The apps** were checked like those of the delivery runs. Both converters also passed 200 of 200 documents that the job never saw, and 3 of 3 hostile inputs within 10 s.
 - **Time is not a comparison.** The two sides do not start and end at the same moment, and one long answer of the model takes minutes. After a kill the script went on within about 3 s. The runtime first waits until the lease is up, at most 30 s.
 - **Cost.** The calls that the kills cut off report no cost. For the five jobs they add at most $11.01.
 
