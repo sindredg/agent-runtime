@@ -239,6 +239,7 @@ class Twin:
     log: str = field(default="", repr=False)
     steps: list[Step] = field(default_factory=list, repr=False)
     progress_at: float = 0
+    refused: bool = False  # the gateway refused a call for its price
     aim: int = 0  # the model call that the last kill was meant to hit
     record: Record = field(init=False)
 
@@ -333,7 +334,10 @@ class Twin:
         record["calls"], record["cost"] = calls, verdicts.cost(calls, False, self.task.model)
         record["tokens"] = sum(call["tokens"] for call in calls if whole(call))
         record["uncertain_calls"] = sum(c["cut"] or not c["answered"] for c in calls)
-        self.series.stopped |= any(step.payload.get("denied") for step in self.steps)
+        self.refused = any(step.payload.get("denied") for step in self.steps)
+        self.series.stopped |= self.refused
+        self.series.over(record["cost"])
+        record["cost"]["stopped"] = self.series.stopped
         if time.monotonic() >= self.progress_at:
             self.progress_at = time.monotonic() + settings.PROGRESS_SECONDS
             counts = f"start {len(record['starts'])} killed {len(record['kills'])}"
@@ -464,11 +468,10 @@ class Twin:
         if due:
             record["kills"].append(self.killed(code))
         self.look()
-        if self.series.stopped:  # Maybe by a call that was refused after the look before.
+        if self.refused:  # Maybe after the look before.
             stop = "series"
         first, last = map(datetime.fromisoformat, (starts[0]["started_at"], ends[1]))
         record["seconds"] = (last - first).total_seconds()
-        record["cost"]["stopped"] = self.series.stopped
         # The script's one rule: a container that was killed is started again.
         record["ended"] = stop or ("" if code == 137 else "itself")
 

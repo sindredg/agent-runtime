@@ -735,7 +735,7 @@ def test_a_reached_stop_kills_the_agent_and_starts_nothing_more(
     assert following.record["ended"] == "series" and following.record["cost"]["stopped"]
 
 
-def test_a_twin_that_ended_right_after_a_refused_call_is_not_valid(
+def test_only_a_refused_call_spoils_a_twin_that_ended_by_itself(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     made = a_twin(monkeypatch, "dashboard", [asked(1, 1)])
@@ -745,6 +745,13 @@ def test_a_twin_that_ended_right_after_a_refused_call_is_not_valid(
     docker = AsyncMock(inspect=AsyncMock(return_value={"State": state}))
     asyncio.run(made.follow(docker, "container", time.monotonic() + 60))
     assert made.record["ended"] == "itself" and twin.problems(made.record) == []
+    assert not made.record["cost"]["stopped"]
+    # Its last answer reaches the list's cost stop: the list ends, and this twin is whole.
+    made.series.reported = settings.COST_STOP_USD
+    asyncio.run(made.follow(docker, "container", time.monotonic() + 60))
+    assert made.record["ended"] == "itself" and twin.problems(made.record) == []
+    assert made.record["cost"]["stopped"]
+    made.series = twin.Series("claude", KEY, time.monotonic() + 60)
     refused = {"status": None, "tokens": 0, "cut": False, "error_type": "not_sent", "denied": True}
     log = [asked(1, 1), line(2, "model_response", 1, request=1, **refused)]
     monkeypatch.setattr(claude_code_project, "local_docker", lambda *_: "\n".join(log))
