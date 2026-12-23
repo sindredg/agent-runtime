@@ -113,6 +113,9 @@ process and CPU defaults. One runs each tool once, with orphaned processes;
 one reads a 128,000-byte file 30 times. Each session's last step prints the
 container's cgroup numbers. The rest of each default is for the build's tools.
 
+`/tmp` is in memory, 128 MiB, and counts toward the container's memory. It has no setting. A full
+`/tmp` cuts what a command prints, so a test's output can look like a failure.
+
 A run passes with exit status 0, a result that is not an error, no tool call
 that failed, no process refused by the `pids` limit and none killed for memory. Both
 sessions pass three runs at the defaults and three at a quarter. A quarter
