@@ -78,6 +78,12 @@ prepare_workspace(root, job, spec.get("files", {}))
 print(json.dumps(prepare_start(root, job, session, spec["prompt"])))
 """
 
+WRITTEN = """
+import os, sys
+path = os.path.join("/workspaces", *sys.argv[1:])
+print(os.lstat(path).st_mtime if os.path.lexists(path) else "inf")
+"""
+
 
 class Start(TypedDict):
     resume: bool
@@ -91,6 +97,7 @@ class Kill(TypedDict):  # read once the container no longer ran
     exit_code: int
     answers: int  # whole ones in this start
     in_flight: bool  # the model call that the kill was meant to hit ended by it
+    after_writing: bool  # that call began after the built file was last written
     built_bytes: int  # the task's built file and the session file
     session_bytes: int
     forge_calls: int  # `push` and `open_pull_request`, in all starts so far
@@ -145,7 +152,7 @@ class Series:
 
     def rest(self) -> None:
         """Each delivery run began without a cached prompt, so a twin does too."""
-        if self.provider == "claude" and self.reported + self.uncertain:
+        if self.provider == "claude" and self.reported + self.uncertain and not self.closed:
             time.sleep(max(0, min(CACHE_SECONDS, self.until - time.monotonic())))
 
     def over(self, cost: r.Cost) -> bool:
@@ -199,7 +206,7 @@ def planned(task: settings.Task, kill: Kill) -> bool:
     if task.stop_tool:
         return kill["branches"] == 2 and not kill["push_seen"]
     written = kill["built_bytes"] > 0 and kill["session_bytes"] > 0
-    called = kill["answers"] >= task.answers and kill["in_flight"]
+    called = kill["answers"] >= task.answers and kill["in_flight"] and kill["after_writing"]
     return written and called and kill["forge_calls"] == 0
 
 
@@ -350,7 +357,16 @@ class Twin:
         files = self.files()
         self.look()  # That took a moment.
         self.aim = self.steps[-1].seq
-        return watch.can_kill(job, self.steps, *files, *rest)
+        return watch.can_kill(job, self.steps, *files, *rest) and self.after_writing()
+
+    def after_writing(self) -> bool:
+        """Whether the call aimed at began after the built file was last written.
+
+        Here the agent runs a tool as soon as that part of an answer has come. The worker passes
+        an answer on once it is whole, so there no call in flight has written anything yet."""
+        ids = ("exec", self.gateway, "python", "-c", WRITTEN, str(self.job), self.task.built)
+        written = float(watch.tried(project.local_docker, *ids))
+        return any(s.seq == self.aim and written < s.created_at.timestamp() for s in self.steps)
 
     def killed(self, exit_code: int) -> Kill:
         self.look()
@@ -367,6 +383,7 @@ class Twin:
             exit_code=exit_code,
             answers=sum(map(whole, calls)),
             in_flight=self.aim > 0 and ends.get(self.aim, {"gone": True}).get("gone", False),
+            after_writing=self.after_writing(),
             built_bytes=built,
             session_bytes=len(session),
             forge_calls=sum(s.kind == StepKind.TOOL_INTENT for s in self.steps),
@@ -392,6 +409,7 @@ class Twin:
         while not self.record["ended"]:
             if self.series.over(self.record["cost"]):
                 self.record["ended"] = "series"
+                self.record["cost"]["stopped"] = self.series.closed
                 return
             number, resume, model = len(starts) + 1, self.prepare(), spec["model"]
             left, skills = max(1, until - time.monotonic()), spec["skills"]

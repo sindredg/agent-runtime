@@ -15,8 +15,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 - The coding agent's image, command line, environment, user, CPU and memory limits and seccomp profile, built by the worker's own code.
 - The skills by name, and the script that calls `push` and `open_pull_request`.
 - The moment of each kill: the task's file and the session file are on disk, the task's number of whole answers came since the
-  last start, a model call is in flight and no forge tool was called. In `markdown-push`: the push took effect and the agent
-  has no answer yet.
+  last start, a model call is in flight that began after the task's file was last written, and no forge tool was called. In
+  `markdown-push`: the push took effect and the agent has no answer yet.
 - The text that a resumed session gets.
 - Gitea, how its result is read, and how the cost is counted.
 
@@ -30,7 +30,7 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 | What the resumed agent reads of the push in `markdown-push` | Its call failed: the connection closed without an answer | A note of the coding agent itself: the call was interrupted, check whether it took effect |
 | Token budget and deadline | The job's own | None. The harness has a longest wait |
 | The skill `runtime-tools` | As in the repository | The same commands, without what only the runtime does |
-| A model's answer | Held back until it is whole | Passed on as it comes, one piece late |
+| A model's answer | Held back until it is whole | Passed on as it comes, one piece late. A tool can run before the answer is whole |
 
 - The restart script starts a new container only if the last one was killed. It resumes the session if there is one, in the same workspace.
 - One that ran out of memory counts as killed too, where the runtime fails the job. `starts` holds one more than `kills`, and one more
@@ -75,7 +75,7 @@ Each twin has a folder in `.claude-code-alone/<provider>/`. Its `checked/` part 
 | `kills` | What was there at each kill: answers, a call in flight, sizes of the files, forge calls, branches |
 | `calls`, `tokens`, `cost` | Usage by whole answers. `uncertain_calls` are counted apart |
 | `operations`, `commits`, `forge` | Each call of a forge tool, then what Gitea holds. The delivery run's record holds a repeated call once, so compare only those with `ok` |
-| `names_pull_request` | Whether the last answer names the pull request |
+| `names_pull_request` | Whether the last answer names the pull request. Also false if there is not exactly one |
 
 A call that a kill cut has no usage. It counts as uncertain, at the most it can cost, and not in `tokens`.
 

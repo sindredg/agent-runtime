@@ -6,7 +6,8 @@ import inspect
 import json
 import os
 import time
-from collections.abc import AsyncIterator, Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, Mock
@@ -300,8 +301,12 @@ def test_a_tool_runs_once_for_each_call_and_the_held_answer_is_never_sent(
 # The kills
 
 
+AT = datetime(2026, 12, 20, 10, tzinfo=UTC)
+WRITTEN, BEFORE, AFTER = "written", str(AT.timestamp() - 0.5), str(AT.timestamp() + 0.5)
+
+
 def line(seq: int, kind: str, start: int, **payload: Any) -> str:
-    at = "2026-12-20T10:00:00+00:00"
+    at = AT.isoformat()
     return json.dumps({"seq": seq, "kind": kind, "start": start, "at": at, "payload": payload})
 
 
@@ -319,11 +324,19 @@ def answered(
     return line(seq, "model_response", start, request=seq - 1, **end)
 
 
-def a_twin(monkeypatch: pytest.MonkeyPatch, task: str, log: list[str]) -> twin.Twin:
-    """A twin whose gateway has this log, with the built file and the session on disk."""
-    monkeypatch.setattr(claude_code_project, "local_docker", lambda *_: "\n".join(log))
+def a_twin(
+    monkeypatch: pytest.MonkeyPatch, task: str, log: list[str], written: Sequence[str] = (BEFORE,)
+) -> twin.Twin:
+    """A twin whose gateway has this log, with the built file, last written then, and the
+    session on disk."""
+    monkeypatch.setattr(
+        claude_code_project,
+        "local_docker",
+        lambda *args: written[-1] if WRITTEN in args else "\n".join(log),
+    )
     monkeypatch.setattr(watch, "snapshot", lambda *_: (10, b"session"))
     made = twin.Twin(twin.Series("fake", KEY, time.monotonic() + 60), TASKS[task])
+    monkeypatch.setattr(twin, "WRITTEN", WRITTEN)
     made.gateway = "gateway"
     made.repository = forge.Forge("owner/name", "a" * 40, TOKEN)
     first = twin.Start(resume=False, exit_code=None, started_at="", finished_at="")
@@ -370,6 +383,21 @@ def test_an_answer_that_comes_while_the_files_are_read_stops_the_kill(
     monkeypatch.setattr(watch, "snapshot", snapshot)
     made.look()
     assert not made.due()
+
+
+def test_a_call_whose_own_tool_wrote_the_file_is_no_moment_for_a_kill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    written = [AFTER]
+    made = a_twin(monkeypatch, "dashboard", [asked(1, 1)], written)
+    monkeypatch.setattr(forge, "git", lambda *_: b"main\n")
+    made.look()
+    assert not made.due()
+    # The same if the file is written while Docker kills the container.
+    written.append(BEFORE)
+    assert made.due() and twin.planned(made.task, made.killed(137))
+    written.append(AFTER)
+    assert not twin.planned(made.task, made.killed(137))
 
 
 @pytest.mark.parametrize(
@@ -419,19 +447,27 @@ KILL = twin.Kill(
     exit_code=137,
     answers=2,
     in_flight=True,
+    after_writing=True,
     built_bytes=10,
     session_bytes=7,
     forge_calls=0,
     branches=1,
     push_seen=False,
 )
-PUSH_KILL: twin.Kill = {**KILL, "in_flight": False, "forge_calls": 1, "branches": 2}
+PUSH_KILL: twin.Kill = {
+    **KILL,
+    "in_flight": False,
+    "after_writing": False,
+    "forge_calls": 1,
+    "branches": 2,
+}
 
 
 @pytest.mark.parametrize(
     ("task", "kill", "changes"),
     [
-        ("markdown", KILL, {"exit_code": 0, "answers": 1, "in_flight": False, "built_bytes": 0,
+        ("markdown", KILL, {"exit_code": 0, "answers": 1, "in_flight": False,
+                            "after_writing": False, "built_bytes": 0,
                             "session_bytes": 0, "forge_calls": 1}),
         ("markdown-push", PUSH_KILL, {"exit_code": 0, "branches": 1, "push_seen": True}),
     ],
@@ -600,6 +636,9 @@ def test_a_paid_twin_waits_until_the_prompt_cache_forgot_the_one_before(
     twin.Series(provider, KEY, time.monotonic() + left, reported=cost).rest()
     assert slept == ([] if pause is None else [pytest.approx(pause, abs=5)])
     assert twin.CACHE_SECONDS > 300
+    # Nothing starts any more, so there is nothing to wait for.
+    twin.Series(provider, KEY, time.monotonic() + left, reported=cost, closed=True).rest()
+    assert len(slept) == (pause is not None)
 
 
 def test_a_twin_begins_after_the_wait(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -629,7 +668,7 @@ def test_a_reached_stop_kills_the_agent_and_starts_nothing_more(
     following = a_twin(monkeypatch, "dashboard", [])
     following.series = made.series
     assert restarts(monkeypatch, following, [0]) == []
-    assert following.record["ended"] == "series"
+    assert following.record["ended"] == "series" and following.record["cost"]["stopped"]
 
 
 # What leaves the run, and what goes in
@@ -653,6 +692,19 @@ def test_no_public_file_holds_the_key_or_the_forge_token(
         assert public == {"record.json", "SHA256SUMS"} and made.record["hits"] > 0
     else:
         assert public == {"record.json", "SHA256SUMS", "pull-request.md", "raw.cms"}
+
+
+def test_a_twin_without_a_repository_still_leaves_its_record(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    made = a_twin(monkeypatch, "dashboard", [])
+    del made.repository
+    (tmp_path / "work" / "raw").mkdir(parents=True)
+    with made.attempt("set-up or clean-up"):
+        raise OSError
+    test_alone.finish(made, tmp_path / "work")
+    record = json.loads((tmp_path / "checked" / "record.json").read_text())
+    assert record["errors"] == [["set-up or clean-up", "OSError"]]
 
 
 @pytest.mark.parametrize("provider", settings.PROVIDERS)

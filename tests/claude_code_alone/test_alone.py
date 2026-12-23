@@ -27,7 +27,9 @@ async def run(twin: Twin) -> None:
 
 def finish(twin: Twin, work: Path) -> None:
     """The scan, then what passed it. With a hit only the record and the hashes leave."""
-    record, secrets = twin.record, [twin.series.key, twin.repository.token]
+    record, secrets = twin.record, [twin.series.key]
+    if hasattr(twin, "repository"):  # Not if its set-up failed.
+        secrets.append(twin.repository.token)
     with twin.attempt("seal"):
         export.seal(work / "raw", settings.CERTIFICATE, work / "raw.cms")
     with twin.attempt("scan"):
