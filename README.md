@@ -1,7 +1,8 @@
 # agent-runtime
 
 A durable execution runtime for long AI agent jobs, built on Postgres and Docker.
-It runs its own Python loop (`agent`) and sandboxed [Claude Code](docs/claude-code/claude-code-jobs.md) sessions (`claude_code`) with worker takeover, intent-logged crash recovery, container isolation and a verifiable step log.
+If a worker crashes, another one takes over the job and checks a risky action before trying it again.
+A job runs the built-in Python agent loop (`agent`) or [Claude Code](docs/claude-code/claude-code-jobs.md) in a container (`claude_code`).
 
 [Quickstart](#quickstart) · [Results](#results) · [How it works](#how-it-works) · [Architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Known limits](docs/limits.md)
 
@@ -16,6 +17,7 @@ The default stack uses a local fake provider; the [Claude API](docs/guides/claud
 - **Sandboxed tools and scope:** shell and directory calls run in per-call Docker containers with seccomp and optional network-namespace guards, mapped to [OWASP APTS](docs/security/apts.md) ([Tools](docs/tools/tool-execution.md)).
 - **Tamper-evident step log:** steps are hash-chained in Postgres under split database roles (`owner` and `app`) and checked with `runtime verify` ([Step log chain](docs/components/step-log-chain.md)).
 - **Limits and approvals:** token budgets, deadlines, repeat-call stops, cancellations and human approval gates with webhook notifications ([Limits](docs/components/halt.md), [Approval](docs/guides/approval.md)).
+- **For `agent` jobs only:** network scope, approvals, repeat-call stops and waiting for a person. A `claude_code` job runs in [one container per claim](docs/claude-code/claude-code-jobs.md#the-network) that reaches only its worker.
 
 ## Quickstart
 
