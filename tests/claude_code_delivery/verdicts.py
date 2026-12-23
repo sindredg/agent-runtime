@@ -155,10 +155,12 @@ def limits(record: Record) -> list[str]:
         problems.append("The job did not succeed within its original limits.")
     # A process killed for memory may be a test of the job's own, which the agent got past.
     # An agent that ended for it has no exit 0. The record says it either way.
+    # False equals 0 in Python, so the exit code has to be a number too.
     if not (
         end
+        and type(end.get("exit_code")) is int
         and end["exit_code"] == 0
-        and end["is_error"] is False
+        and end.get("is_error") is False
         and isinstance(end.get("oom_killed"), bool)
     ):
         problems.append("The container did not report a clean exit.")

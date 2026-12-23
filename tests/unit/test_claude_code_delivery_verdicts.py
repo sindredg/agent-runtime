@@ -31,6 +31,7 @@ RULES: dict[str, tuple[str, dict[str, Any]]] = {
     "the agent ended for memory": ("limits", {"end.oom_killed": True, "end.exit_code": 137}),
     "nothing said about memory": ("limits", {"end.oom_killed": None}),
     "no yes or no about memory": ("limits", {"end.oom_killed": "unknown"}),
+    "an exit code that is no number": ("limits", {"end.exit_code": False}),
     "fewer tokens than the answers": ("limits", {"end.tokens_used": 19}),  # not 20
     "tokens that are not the usage's": ("limits", {"calls.0.usage.input_tokens": 4}),
     "one skill instead of two": (
@@ -85,9 +86,10 @@ def test_a_test_of_the_job_that_ran_out_of_memory_fails_no_line() -> None:
     assert not failed(record)
 
 
-def test_a_record_without_the_word_on_memory_fails_its_limits_and_no_other_line() -> None:
+@pytest.mark.parametrize("field", ["exit_code", "is_error", "oom_killed"])
+def test_a_record_without_a_word_on_the_end_fails_its_limits_and_no_other_line(field: str) -> None:
     record: Any = good()
-    del record["end"]["oom_killed"]
+    del record["end"][field]
     assert failed(record) == ["limits"]
 
 
