@@ -43,7 +43,7 @@ in [Settings](../guides/settings.md#worker-claude_code-jobs).
   workspace. `HOME` is `/workspace/.home`.
 - The flag never comes from the agent's error text. A kill before the
   session file is written sends the task again.
-- A new container keeps the workspace only. `/tmp` is empty, every process is gone, and a
+- A new container keeps the workspace only. Its `/tmp` is empty, no earlier process runs in it, and a
   command that ran may have done half its work. The session cannot know, so the prompt says it.
 
 ## Writes into the workspace

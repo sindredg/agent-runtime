@@ -122,12 +122,12 @@ PROMPT = "prompt"
 # Where the coding agent keeps a session, below its home: one directory per
 # working directory, named by the path with `/` as `-`.
 SESSIONS = (".claude", "projects", "-workspace")
-# The prompt of a start that resumes a session. The session's text still speaks of what the
-# old container held: its /tmp and its processes are gone.
+# The prompt of a start that resumes a session. The session's text still speaks of the old
+# container's /tmp and processes, which the new one does not have.
 CONTINUE = (
-    "The session was interrupted and goes on in a new container. /tmp is empty and no process"
-    " is left running. A command that was running may have stopped halfway: check what it did."
-    " Continue the task."
+    "The session was interrupted and goes on in a new container. Its /tmp is empty, and no"
+    " earlier process runs in it. A command that was running may have stopped halfway: check"
+    " what it did. Continue the task."
 )
 # The in-memory /tmp, where the agent puts its scratch files and test output. It counts toward
 # the container's memory. A full one cuts a command's output, not always with an error.

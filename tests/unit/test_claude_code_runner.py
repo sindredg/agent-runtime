@@ -932,7 +932,7 @@ def test_a_later_start_resumes_the_recorded_session_when_its_file_is_there(
     assert run.writer.payload(StepKind.CONTAINER_STARTED)["resume"] is True
     assert run.prompt == CONTINUE
     # What the session cannot know: its new container holds only the workspace.
-    assert "/tmp is empty and no process is left running" in CONTINUE  # noqa: S108
+    assert "Its /tmp is empty, and no earlier process runs in it." in CONTINUE
 
 
 def test_a_later_start_without_the_session_file_starts_it_again_with_the_task(

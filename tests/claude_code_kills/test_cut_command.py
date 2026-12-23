@@ -24,6 +24,7 @@ from claude_code_workers import (
     read,
     submit,
     until_final,
+    until_steps,
 )
 from claude_code_workers import started as started_workers
 from runtime.sandbox.docker import Docker
@@ -31,6 +32,7 @@ from runtime.store.jobs import Job
 from runtime.store.status import JobStatus
 from runtime.store.steps import Step
 from runtime.worker.claude_code import CONTINUE, container_name
+from stack_helpers import docker as docker_cli
 
 from .judge import STALE_FILES, manifest, scripted, served_turns, started, tool_results
 from .logs import kept_on_failure
@@ -47,8 +49,8 @@ def workers(stack_database_url: str, fake_provider_url: str, real_image: str) ->
         yield found
 
 
-async def half_done(engine: AsyncEngine, job: Job) -> str:
-    """The worker that holds the job, once the command has written the app and waits."""
+async def half_done(engine: AsyncEngine, job: Job) -> tuple[str, str]:
+    """The job's worker and container, once the command has written the app and waits."""
     deadline = time.monotonic() + SECONDS
     while True:
         held, _ = await read(engine, job.id)
@@ -57,7 +59,7 @@ async def half_done(engine: AsyncEngine, job: Job) -> str:
             looked = ["docker", "exec", name, "test", "-e", "/workspace/app/src/hello.py"]
             seen = await asyncio.to_thread(subprocess.run, looked, capture_output=True, check=False)
             if seen.returncode == 0:
-                return held.lease_owner
+                return held.lease_owner, name
         assert time.monotonic() < deadline, f"no app within {SECONDS} s"
         await asyncio.sleep(0.5)
 
@@ -72,7 +74,12 @@ def test_a_command_cut_by_a_takeover_is_unknown_to_the_session_and_the_job_goes_
         async def body(engine: AsyncEngine, docker: Docker) -> tuple[Job, list[Step]]:
             job = await submit(engine, "Build the hello app.", MODEL, 1_000_000, 900)
             try:
-                workers.kill_one(workers.holding(await half_done(engine, job)))
+                owner, container = await half_done(engine, job)
+                workers.kill_one(workers.holding(owner))
+                await until_steps(engine, job.id, lambda steps: len(started(steps)) == 2, SECONDS)
+                # Its command would run on for a while: the takeover removed it.
+                left = ["docker", "ps", "-aq", "--filter", f"name=^{container}$"]
+                assert await asyncio.to_thread(docker_cli, *left) == ""
                 await until_final(engine, job.id, SECONDS)
                 return await read(engine, job.id)
             finally:
