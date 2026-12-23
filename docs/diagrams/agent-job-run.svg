@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="1010" viewBox="0 0 960 1010" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · How an agent job runs</title><desc id="desc">The CLI posts a job to the API, which inserts it as queued. A worker claims the job, now running, with lease_epoch up by one, and reads the step log and the time to the deadline once. In each turn it stores a model_request, sends the conversation to the provider, gets the message as a stream and stores the model_response with the tokens used. Tool calls go one at a time. For each one that runs, a tool_intent is stored, the tool runs in the worker or in a container, and a tool_result is stored. Meanwhile the worker renews the lease every HEARTBEAT_SECONDS and reads cancel_requested every second. At the end one write sets the job's new status, with an error step if it failed. A worker that lost its lease or cannot reach Postgres drops the job instead. With --follow the CLI reads GET /jobs/{id}/events beside the run: each step once it is stored, then an end event once the job is final.</desc>
+<title id="title">agent-runtime · How an agent job runs</title><desc id="desc">The CLI posts a job to the API, which inserts it as queued. A worker claims the job, now running, with lease_epoch up by one, and reads the step log and the time to the deadline once. In each turn it stores a model_request, sends the conversation to the provider, gets a streamed message and stores the model_response with the tokens used. Tool calls go one at a time: for each that runs, it stores a tool_intent, runs the tool in the worker or in a container, and stores a tool_result. Meanwhile it renews the lease every HEARTBEAT_SECONDS and reads cancel_requested every second. At the end one write sets the new status, with an error step if the job failed. A worker that lost its lease or cannot reach Postgres drops the job instead. With --follow the CLI reads GET /jobs/{id}/events beside the run: each stored step, then end once the job is final. It exits then, or at needs_approval.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
 <rect x="0" y="0" width="960" height="1010" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <rect x="0" y="0" width="960" height="1010" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
@@ -24,7 +24,7 @@
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
 <text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–80   /   HOW AN AGENT JOB RUNS</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
-<rect x="34" y="290" width="350" height="172" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
+<rect x="34" y="290" width="350" height="226" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
 <rect x="424" y="658" width="490" height="158" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
 <rect x="412" y="412" width="514" height="416" fill="rgba(25,63,89,.34)" stroke="#416178" stroke-width="1.2" rx="0" />
 <path d="M92 204L92 920" fill="none" stroke="#416178" stroke-width="1.35" stroke-dasharray="4 5"/>
@@ -63,6 +63,7 @@
 <circle cx="294" cy="394" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(92 442) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="294" cy="442" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<rect x="62" y="456" width="262" height="54" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
 <path transform="translate(470 318) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="690" cy="318" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
 <path transform="translate(470 386) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.06V5.06Z"/>
@@ -189,6 +190,8 @@
 <text x="193" y="384" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >each stored step</text>
 <rect x="117.8" y="417" width="150.5" height="20" fill="#0e2639" stroke="none" stroke-width="1" rx="0" />
 <text x="193" y="432" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >end, once final</text>
+<text x="193" y="477" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >the CLI exits at the end,</text>
+<text x="193" y="497" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#d8eff9" text-anchor="middle" letter-spacing="-0.4" >and at needs_approval</text>
 <text x="45" y="308" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#d8eff9" text-anchor="start" letter-spacing="-0.4" >with --follow, beside the run</text>
 <rect x="504.8" y="273" width="150.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="580" y="288" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >claim: running,</text>

@@ -4,7 +4,7 @@ The fake provider is the default. The Claude API takes its own command, and only
 the [kill runs](../testing/kill-runs.md), a [switched-off entry of its own](../testing/kill-runs.md#a-switched-off-run-on-the-claude-api), the [long-job harness](../testing/long-job-grader.md#on-the-claude-api), the
 [check of a `claude_code` job](#the-check-of-a-claude_code-job) and the [delivery run](../testing/claude-code-delivery.md). The [contract test](../testing/contract-test.md) calls it from the host.
 
-![make up uses the fake provider and needs no key. Six make targets put a worker on the Claude API, where each job costs money. up-claude, kills-claude, switched-off and long-job-claude take the key from .env or the shell, the claude_code check, the delivery and a graded long job only from the shell.](../diagrams/claude-api-commands.svg)
+![make up uses the fake provider and needs no key. Six make targets put a worker on the Claude API, where calls cost money. up-claude, kills-claude, switched-off and long-job-claude take the key from .env or the shell, the claude_code check, the delivery and a graded long job only from the shell.](../diagrams/claude-api-commands.svg)
 
 [Full-size diagram](../diagrams/claude-api-commands.svg)
 
@@ -12,10 +12,12 @@ the [kill runs](../testing/kill-runs.md), a [switched-off entry of its own](../t
   The long-job harness in mode `graded` also counts tokens with it, so that run needs it in the environment.
 - The check and the delivery run start workers of their own.
   `tests/claude_code_keyed/compose.claude.yml` puts these on the Claude API, with the key.
+  The delivery run adds `tests/claude_code_delivery/compose.delivery.yml` on either provider.
 - Recorded runs get the key, and the long-job harness its private `LONG_JOB_SEED`, from the
   `claude-api` environment of the Manual runs workflow, from `main` only, after a reviewer
   approves ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 - `CLAUDE_MODEL` defaults to `claude-haiku-5-5`. `make kills-claude` and `make long-job-claude` have none: they need `KILLS_MODEL` or `LONG_JOB_MODEL`.
+  `make claude-code-check-claude` and `make claude-code-delivery-claude` need `CLAUDE_CODE_CHECK_MODEL`.
 - `make up-claude` ends by printing the worker's provider URL and model; a result from that stack names both.
 - `make up-claude`, `make kills-claude` and `make long-job-claude` first start Postgres alone, without the key,
   and start no worker while it holds a job that is not final: a worker with the key would take it. `make clean` deletes it.

@@ -36,9 +36,10 @@ In a `claude_code` job the coding agent runs its own loop in a container:
 [Full-size diagram](diagrams/agent-job-run.svg)
 
 The loop ends when the model ends its turn, a call needs a person, the job must wait for the provider,
-is halted or fails, or the worker is told to stop, loses its lease or cannot reach Postgres. A job fails, for
-example, if it [repeats one call](components/halt.md#a-job-that-repeats-itself) with the same result five times
-or the budget cannot cover its next call.
+is halted or fails, or the worker is told to stop, loses its lease or cannot reach Postgres.
+
+A job fails, for example, if it [repeats one call](components/halt.md#a-job-that-repeats-itself)
+with the same result five times or the budget cannot cover its next model call.
 
 With `SUMMARY_TRIGGER` set, a response at the trigger is followed by a summary
 request instead. Its answer is a `summary` step, and the next context window
