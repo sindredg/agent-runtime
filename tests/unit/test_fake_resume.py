@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from fake_provider.app import create_app
+from fake_provider.app import create_app, default_scenarios
 from fake_provider.requests import turn_after_last_call
 from fake_provider.scenario import Scenario, parse_scenario
 
@@ -236,6 +236,15 @@ def test_an_extra_assistant_message_moves_nothing() -> None:
     extra = {"role": "assistant", "content": [{"type": "text", "text": "Still here."}]}
     send(fake, [PROMPT, *answered(first), extra, PROMPT, extra, PROMPT])
     assert turns_served(fake) == [0, 1]
+
+
+def test_the_held_answer_comes_again_to_a_session_that_lost_its_worker() -> None:
+    held = default_scenarios()["claude-code-held"]
+    turns = [turn.model_copy(update={"delay_seconds": 0}) for turn in held.turns]
+    fake = client(held.model_copy(update={"turns": turns}))
+    # The command line closes the lost answer with a message of its own.
+    lost = {"role": "assistant", "content": [{"type": "text", "text": "No response requested."}]}
+    assert send(fake, [PROMPT, lost, PROMPT])["content"] == send(fake, [PROMPT])["content"]
 
 
 def test_only_the_scenarios_own_ids_count() -> None:
