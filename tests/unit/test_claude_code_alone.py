@@ -233,7 +233,7 @@ def test_after_a_refused_call_nothing_is_sent_even_if_there_is_money_again() -> 
 
         first = asyncio.create_task(ask(leaves=False))
         await turns()
-        app.left = 0.0001
+        app.left = 25 - app.left  # What the first call can cost at most: too little for a second.
         refused = asyncio.create_task(ask(leaves=True))
         await turns()
         more.set()
