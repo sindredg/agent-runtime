@@ -3,7 +3,6 @@
 import json
 
 from claude_code_workers import IMAGE, Workers, docker_cli
-from lab.conftest import BOT
 from runtime.worker.model_proxy import FORWARDED_BETAS
 
 from . import settings
@@ -99,7 +98,7 @@ def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight
                     "python",
                     "-c",
                     QUESTIONS,
-                    BOT,
+                    repository.bot,
                     settings.MODEL,
                     ",".join(sorted(FORWARDED_BETAS)),
                 )

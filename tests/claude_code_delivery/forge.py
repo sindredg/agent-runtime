@@ -31,6 +31,7 @@ class Forge:
     repository: str  # owner/name
     base_sha: str
     token: str = field(repr=False)  # the bot's
+    bot: str = BOT
 
     def settings(self) -> dict[str, str]:
         """The three DELIVERY_FORGE_ variables of compose.delivery.yml."""
@@ -61,7 +62,7 @@ def _sha(value: str) -> str:
 
 
 def set_up(name: str) -> Forge:
-    """The admin, the bot, a new repository and the bot's new token.
+    """The admin, a new repository, and a bot of its own that can write to no other one.
 
     The repository's one commit on `main` holds the file BASE and nothing else,
     so a missing README of the job shows as missing. A repository that exists is
@@ -69,10 +70,10 @@ def set_up(name: str) -> Forge:
     """
     repository = f"{ADMIN}/{name}"
     path = f"/repos/{repository}"
-    password = secrets.token_urlsafe(24)
+    bot, password = f"{BOT}-{secrets.token_hex(4)}", secrets.token_urlsafe(24)
     with _lab() as lab:
         lab.user(ADMIN, ADMIN_PASSWORD, admin=True)
-        lab.user(BOT, password, admin=False)
+        lab.user(bot, password, admin=False)
         api = lab.gitea
         api.post(
             "/user/repos", json={"name": name, "private": False, "default_branch": "main"}
@@ -86,14 +87,14 @@ def set_up(name: str) -> Forge:
             f"{path}/contents",
             json={"message": "Initial commit", "new_branch": "main", "files": [base]},
         ).raise_for_status()
-        api.put(f"{path}/collaborators/{BOT}", json={"permission": "write"}).raise_for_status()
+        api.put(f"{path}/collaborators/{bot}", json={"permission": "write"}).raise_for_status()
         made = api.post(
-            f"/users/{BOT}/tokens",
-            auth=(BOT, password),
+            f"/users/{bot}/tokens",
+            auth=(bot, password),
             json={"name": name, "scopes": ["write:repository", "read:user"]},
         ).raise_for_status()
         main = api.get(f"{path}/branches/main").raise_for_status()
-        return Forge(repository, _sha(main.json()["commit"]["id"]), made.json()["sha1"])
+        return Forge(repository, _sha(main.json()["commit"]["id"]), made.json()["sha1"], bot)
 
 
 def git(folder: Path, *args: str) -> bytes:
@@ -257,13 +258,13 @@ def read(
         branch_fits=bool(re.fullmatch(r"app/[^/]+-[a-zA-Z0-9]{6}", branch)),
         commits=len(commits),
         parents=[_sha(p["sha"]) for p in commit["parents"]] if commit else [],
-        author_is_bot=commit is not None and (commit["author"] or {}).get("login") == BOT,
+        author_is_bot=commit is not None and (commit["author"] or {}).get("login") == forge.bot,
         commit_operation=operation(commit["commit"]["message"]) if commit else None,
         pulls=len(pulls),
         pull_number=pull["number"] if pull else None,
         pull_open=pull is not None and pull["state"] == "open",
         pull_into_main=pull is not None and pull["base"]["ref"] == "main",
-        pull_by_bot=pull is not None and pull["user"]["login"] == BOT,
+        pull_by_bot=pull is not None and pull["user"]["login"] == forge.bot,
         pull_head_sha=_sha(pull["head"]["sha"]) if pull else None,
         pull_operation=operation(pull["body"]) if pull else None,
         issues=len(issues),

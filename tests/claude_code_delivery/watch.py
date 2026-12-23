@@ -83,7 +83,7 @@ TEST = re.compile(r"(cd /workspace/?\s*(?:&&|\n)\s*)?perl (?:\./)?test\.pl(?: 2>
 # in front: the result is searched as JSON, where a line before it ends in a written `\n`.
 PUSHED = re.compile(r"pushed \d+ files to\b")
 # The CLI's words for a command that ran past its limit. It reports no error then.
-MOVED = "was moved to the background"
+MOVED = re.compile(r"did not complete within its \S+ timeout and was moved to the background")
 TOOLS = ("Skill", "Write", "Edit", "Bash", "Read", "Glob", "Grep", "TodoWrite")
 LONG_AGO = datetime.min.replace(tzinfo=UTC)
 STOPS = ("end_turn", "tool_use", "max_tokens", "stop_sequence", "pause_turn", "refusal")
@@ -158,7 +158,7 @@ def activity(sessions: dict[str, bytes]) -> tuple[r.Tests, list[str]]:
             text = json.dumps(block.get("content"))
             if call in plain and folder != "/workspace":
                 runs.discard(call)  # It tested the files of another folder.
-            if call in runs and error is False and MOVED not in text:
+            if call in runs and error is False and not MOVED.search(text):
                 passed[call] = index
             elif call in runs:
                 changes[call] = index  # Only a later pass makes up for it.

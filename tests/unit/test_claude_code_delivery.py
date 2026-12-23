@@ -551,6 +551,8 @@ def test_session_needs_a_success_between_the_last_change_and_the_push() -> None:
     moved = "Command did not complete within its 120s timeout and was moved to the background"
     assert not passes(*ran("t", text=moved), *PUSHED)
     assert not passes(*ran("t"), *ran("u", text=moved), *PUSHED)
+    # The same words in the test's own output say nothing about the command.
+    assert passes(*ran("t", text="ok 3 - window was moved to the background"), *PUSHED)
 
 
 def test_a_failed_test_needs_a_later_pass() -> None:

@@ -106,7 +106,8 @@ def finish(run: Run, work: Path) -> None:
         (work / "record.json").write_text(json.dumps(record, indent=2) + "\n")
     names: tuple[str, ...] = PUBLIC
     with attempt(record, "seal"):
-        tried(export.seal, work / "raw", settings.CERTIFICATE, work / "raw.cms")
+        # Once: more tries could take the time that the other files need to be published.
+        export.seal(work / "raw", settings.CERTIFICATE, work / "raw.cms")
         names = (*PUBLIC, "raw.cms")
     published = False
     if record["errors"]:

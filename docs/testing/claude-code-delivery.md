@@ -22,9 +22,9 @@ docker build --tag agent-runtime-claude-code:test images/claude-code
 make claude-code-delivery
 ```
 
-The workflow takes the whole route on the fake first. A fault there ends the run before any step has the key.
-It refuses a second attempt, another model and another branch. When the harness takes over 5 minutes to
-set up, it submits nothing.
+With the provider `claude`, the workflow takes the whole route on the fake first. A fault there ends the run
+before any step has the key. It refuses a second attempt, another model and another branch.
+When the harness takes over 5 minutes to set up, it submits nothing.
 
 All reads of Docker and Gitea share one time limit, and the export has its own. So a slow read can cost a part
 of the evidence, not the export.
@@ -84,4 +84,5 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - The time limits hold for commands and requests, not for the harness's own work on the files, such as the scan.
 - The scan does not see a secret in hex, in compressed files or in other encodings.
 - A file missing from the workspace is not reported.
+- What the job writes into its commit and pull request is public, also if it copies its own session there.
 - It does not judge whether the app is correct.

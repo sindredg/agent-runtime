@@ -4,6 +4,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import secrets
 import subprocess
 import tarfile
@@ -27,6 +28,7 @@ from runtime.tools.trackers import marked
 BRANCH = "app/report-abc123"
 SAMPLE = b"one\ttwo\r\n"
 REPO = f"{ADMIN}/delivery"
+OWN = f"{BOT}-1"  # the run's own bot
 
 
 def lab_double(
@@ -64,7 +66,7 @@ def test_new_repository_has_one_base_file_and_a_writer(monkeypatch: pytest.Monke
         elif path == "/contents":
             assert data["new_branch"] == "main"
             assert [file["path"] for file in data["files"]] == ["BASE"]
-        elif path == f"/collaborators/{BOT}":
+        elif path.startswith("/collaborators/"):
             assert data == {"permission": "write"}
         else:
             assert data["scopes"] == ["write:repository", "read:user"]
@@ -74,14 +76,15 @@ def test_new_repository_has_one_base_file_and_a_writer(monkeypatch: pytest.Monke
     events = lab_double(monkeypatch, respond)
     forge.start()
     repo = forge.set_up("delivery")
+    assert re.fullmatch(rf"{BOT}-[0-9a-f]{{8}}", repo.bot)
     assert events == [
         "up",
         f"{ADMIN} admin=True",
-        f"{BOT} admin=False",
+        f"{repo.bot} admin=False",
         "POST /user/repos",
         "POST /contents",
-        f"PUT /collaborators/{BOT}",
-        f"POST /users/{BOT}/tokens",
+        f"PUT /collaborators/{repo.bot}",
+        f"POST /users/{repo.bot}/tokens",
         "GET /branches/main",
     ]
     assert repo.base_sha == "a" * 40
@@ -94,11 +97,11 @@ def test_new_repository_has_one_base_file_and_a_writer(monkeypatch: pytest.Monke
     assert given and not shown
     with pytest.raises(httpx2.HTTPStatusError):
         forge.set_up("delivery")
+    # The next run's bot is another one: its token cannot write to this repository.
+    assert len({event for event in events if event.endswith("admin=False")}) == 2
 
 
-@pytest.mark.parametrize(
-    "refused", ["/contents", f"/collaborators/{BOT}", f"/users/{BOT}/tokens", "/branches/main"]
-)
+@pytest.mark.parametrize("refused", ["/contents", "/collaborators/", "/users/", "/branches/main"])
 def test_a_refused_call_of_the_set_up_ends_it(
     monkeypatch: pytest.MonkeyPatch, refused: str
 ) -> None:
@@ -107,7 +110,7 @@ def test_a_refused_call_of_the_set_up_ends_it(
 
     def respond(request: httpx2.Request) -> httpx2.Response:
         path = request.url.path.removeprefix(f"/repos/{REPO}")
-        return httpx2.Response(403 if path == refused else 201, json=answer)
+        return httpx2.Response(403 if path.startswith(refused) else 201, json=answer)
 
     lab_double(monkeypatch, respond)
     with pytest.raises(httpx2.HTTPStatusError):
@@ -155,7 +158,7 @@ def commit(repo: Path, message: str) -> str:
         "-c",
         "user.email=bot@lab.invalid",
         "-c",
-        f"user.name={BOT}",
+        f"user.name={OWN}",
         "commit",
         "--allow-empty",
         "-m",
@@ -194,7 +197,7 @@ def read_local(
     if change == "main":
         git(repo, "switch", "main")
     main = commit(repo, "Moved") if change == "main" else base
-    user = {"login": BOT}
+    user = {"login": OWN}
     pull = {
         "title": "Report",
         "body": marked("Tested", "open") + ("\nmore" if change == "middle" else ""),
@@ -293,7 +296,7 @@ def read_local(
     operations = ["push"] if change == "unknown" else ["push", "open"]
     sample = b"different" if change == "changed" else SAMPLE
     return forge.read(
-        Forge(REPO, base, secrets.token_hex(20)), operations, sample, tmp_path / "work"
+        Forge(REPO, base, secrets.token_hex(20), OWN), operations, sample, tmp_path / "work"
     )
 
 
