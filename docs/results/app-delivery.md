@@ -102,3 +102,9 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 - How good the app is depends mostly on the model. Markdown is also a well-known format. What the runtime adds is that
   the job goes on after a lost worker and delivers once.
 - The checks of the app are not part of this repository.
+
+## Related work
+
+- [Idempotency Is Not Recovery](https://arxiv.org/abs/2611.23353) also cuts agents' tool calls with faults and switches mechanisms off one at a time. Without reconciliation, a call's outcome stayed unclear.
+- [Where Does Exactly-Once Live?](https://arxiv.org/abs/2609.29095) proves that looking before repeating is not exactly-once unless the time a request can still be in flight has a bound. This runtime waits out a bound before it looks. A request that arrives even later can still [repeat a change](../limits.md).
+- [Self-hosted Claude Managed Agents](https://platform.claude.com/docs/en/managed-agents/self-hosted) also runs agent sessions in containers on one's own machines, on Postgres. It was not compared with this runtime.
