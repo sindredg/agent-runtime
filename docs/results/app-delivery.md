@@ -100,8 +100,8 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 - The runs show that it can work, not how often.
 - Every kill came within the first second or two of a model call. None of these runs lost a worker in the middle of
   a long answer or of a command.
-- How good the app is depends mostly on the model. Markdown is also a well-known format. What the runtime adds is that
-  the job goes on after a lost worker and delivers once.
+- How good the app is depends mostly on the model. Markdown is also a well-known format.
+- Five of these jobs ran again [without the runtime](without-the-runtime.md). A small restart script did as well on them.
 - The checks of the app are not part of this repository.
 
 ## Related work

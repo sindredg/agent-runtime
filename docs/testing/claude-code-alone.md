@@ -1,7 +1,7 @@
 # The run without the runtime
 
 The same jobs as in [the delivery run](claude-code-delivery.md), with the coding agent started by a small
-restart script instead of the runtime. Beside the delivery run it shows what the runtime adds and what it costs.
+restart script instead of the runtime. Beside the delivery run it shows what the runtime adds and what it costs: [Results](../results/without-the-runtime.md).
 
 ![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime records a push before it runs.](../diagrams/claude-code-alone.svg)
 
@@ -42,10 +42,10 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
   The times of each start show how many.
 - The gateway holds the API key and the forge's token, as the worker does, so the agent has neither. It is there to
-  measure: it counts calls and usage. It stores nothing, and does not check whether an earlier call happened.
+  measure: it counts calls and usage. It keeps no result of a forge call, so a repeated one is sent again.
 - It checks the body of each model call as the worker does, and refuses one for another model: the cost stop has no price for it.
   A refusal by the provider reaches the agent as it does from the worker.
-- It also holds the hard cost stop. A call that could cost more than is left for all twins is not sent, and ends the list.
+- It also holds the hard cost stop. A call that could cost as much as is left for all twins, or more, is not sent, and ends the list.
 - `push` and `open_pull_request` are the runtime's own tools. After an unclear answer of Gitea they still look there once,
   and commits and pull requests keep their marker line.
 
@@ -90,8 +90,9 @@ There is no pass line for how a job went. A twin fails only when its measurement
 - The kills are too few, or one hit at another moment.
 - A part of the record is missing, or a step of the harness failed.
 - The scan found the key or the forge's token in a file. Then only the record and the hashes leave.
-- The list's time or cost stop ended it, or an earlier agent may still have run uncounted. The
-  [delivery run's cost stops](claude-code-delivery.md#cost) count for all twins together.
+- The list's time or cost stop ended it. A twin that ended by itself stays valid if its last answer reached the cost stop: the
+  list then ends, and `cost.stopped` is true. The [delivery run's cost stops](claude-code-delivery.md#cost) count for all twins together.
+- An earlier agent may still have run uncounted.
 
 ## What it cannot show
 

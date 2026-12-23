@@ -18,7 +18,7 @@ The table with one line per guarantee is in the [README](../../README.md#results
 - [A worker that loses its database or its lease](database-cut.md): Postgres paused or stopped, a worker paused past its lease.
 
 Jobs on a real model. The README's Recorded evidence column does not rest on them:
-[Apps delivered by Claude Code](app-delivery.md),
+[Apps delivered by Claude Code](app-delivery.md), [The same jobs without the runtime](without-the-runtime.md),
 [Runs against the Claude API](api.md), [Kill run results](kill-runs.md) and [Long jobs on a real model](long-job-real-model.md).
 
 ## The run
