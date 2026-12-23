@@ -88,6 +88,8 @@ def test_another_specification_starts_nothing(
 ) -> None:
     delivery, _, seen = delivery_fixture("fake", monkeypatch)
     monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", "markdown")
+    docker = Mock()
+    monkeypatch.setattr(conftest, "docker", docker)
     if found == "changed":
         spec.write_text(SPEC + "\n")
     else:
@@ -95,7 +97,7 @@ def test_another_specification_starts_nothing(
     with pytest.raises(ValueError) as raised:
         next(delivery)
     assert str(raised.value) == settings.BAD_SPEC
-    assert not seen
+    assert not seen and not docker.called
 
 
 @pytest.mark.parametrize("provider", settings.PROVIDERS)
@@ -330,6 +332,9 @@ def test_a_later_claim_needs_its_own_answers_and_only_killed_claims_before_it() 
     assert not fits([*claim(1, 1, 2), *claim(2, 7, 1)], [1])
     # One that was refused is no answer.
     assert not fits([*claim(1, 1, 2), *claim(2, 7, 2, status=529)], [1])
+    # Nor is one that broke off, or that the runtime held back.
+    assert not fits([*claim(1, 1, 2), *claim(2, 7, 2, cut=True)], [1])
+    assert not fits([*claim(1, 1, 2), *claim(2, 7, 2, withheld=True)], [1])
     # The open request is the killed claim's, and claim 2 has not asked yet.
     assert not watch.can_kill(second, claim(1, 1, 2), 1, b"x", 0, [1])
     # The lease of a killed worker has not run out.
@@ -438,6 +443,8 @@ KILLS: dict[str, dict[str, Any]] = {
     "a third session": {"starts.2.session": "new"},
     "an owner that came back": {"starts.2.owner": "w1"},
     "a takeover more": {"end.takeovers": 4},
+    "a first claim killed after one answer": {"calls.0.status": 529},
+    "a later claim killed after one whole answer": {"calls.3.withheld": True},
     "a middle claim without an answer": {"calls.3.status": 529, "calls.4.status": 529},
     "charges lost at the second takeover": {"calls.6.tokens_used": 100},
     "charges lost at the third takeover": {"calls.9.tokens_used": 200},

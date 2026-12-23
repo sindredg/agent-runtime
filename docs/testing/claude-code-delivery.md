@@ -57,7 +57,7 @@ of the evidence, not the export.
 | takeover | The task's number of workers was lost, each while it held the lease. Each next claim resumed the session on another worker and counted all earlier tokens. |
 | limits | The job succeeded within its first deadline and token budget. |
 | skills | Every start had the repository's skills, and the session opened `app-builder`. |
-| forge | One new commit on the base and one open pull request, both by the bot in the last claim. The base did not move. |
+| forge | One new commit on the base and one open pull request, both by the bot in the last claim (`markdown-push`: the push in the first). The base did not move. |
 | delivery | The task's four files are there, and the file it was given is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
@@ -66,7 +66,7 @@ of the evidence, not the export.
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
 A killed worker held the lease if it ended before the lease did, by the last read before the kill.
 
-The harness kills before any tool call to the forge. In `markdown-push` it kills nothing and judges no
+The harness kills after the task's number of whole answers and before any tool call to the forge. In `markdown-push` it kills nothing and judges no
 lease. The push belongs to the first claim, and there is still one branch, one commit and one pull request.
 
 A test that did not pass counts as a change: only a later pass makes up for it.

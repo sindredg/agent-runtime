@@ -67,7 +67,20 @@ def _kills(record: Record) -> list[str]:
         for kill in kills
     ):
         problems.append("Not every holder was killed once at the required point with both limits.")
-    if len(kills) != settings.TASKS[record["run"]["task"]].kills:
+    task = settings.TASKS[record["run"]["task"]]
+    if any(
+        sum(
+            c["epoch"] == kill["epoch"]
+            and c["seq"] < kill["request_seq"]
+            and c["status"] == 200
+            and not (c["cut"] or c["withheld"])
+            for c in calls
+        )
+        < task.answers
+        for kill in kills
+    ):
+        problems.append("A claim was killed before it had the task's answers.")
+    if len(kills) != task.kills:
         problems.append("The number of kills is not the task's.")
     if not kills or not all(0 < k.get("lease_left", 0) <= settings.LEASE_SECONDS for k in kills):
         problems.append("A killed worker was not confirmed to hold the lease when it ended.")

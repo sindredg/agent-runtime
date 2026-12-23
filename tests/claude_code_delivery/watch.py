@@ -323,6 +323,7 @@ def can_kill(
         s.kind == StepKind.MODEL_RESPONSE
         and s.lease_epoch == epoch
         and s.payload.get("status") == 200
+        and not (s.payload.get("cut") or s.payload.get("withheld"))
         for s in steps
     )
     return bool(
