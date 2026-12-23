@@ -18,6 +18,7 @@ A task is the app to build and how its workers are lost. `CLAUDE_CODE_DELIVERY_T
 | `markdown` | A CommonMark 0.31.2 converter in Perl | Three, each killed after two more answers in its claim | 4 |
 | `markdown-kills` | The same job | Five, the same way | 6 |
 | `markdown-push` | The same job | One, which ends itself after its push took effect and before the result is stored | 2 |
+| `markdown-haiku` | The same job on `claude-haiku-5-5`, all others on `claude-sonnet-5-6` | Three, as in `markdown` | 4 |
 
 - The fake provider's stand-in does not implement CommonMark. A free run of a markdown task judges the runtime's part only.
 - The markdown job gets the CommonMark specification, which is CC-BY-SA 4.0. `make` fetches it and checks its
@@ -29,7 +30,7 @@ A task is the app to build and how its workers are lost. `CLAUDE_CODE_DELIVERY_T
 | Where | Command | Cost |
 |---|---|---|
 | This machine | `make claude-code-delivery`, with `CLAUDE_CODE_DELIVERY_TASK=markdown` for that task | None: the fake provider |
-| Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, the `delivery_task`, from `main` | One job on `claude-sonnet-5-6` |
+| Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, the `delivery_task`, from `main` | One job on the task's model |
 
 On this machine, build the coding agent's image first. `CLAUDE_CODE_TEST_IMAGE` names another tag:
 
@@ -54,9 +55,9 @@ of the evidence, not the export.
 | Line | Holds when |
 |---|---|
 | submission | One POST gave one job, stored as it was sent. |
-| takeover | The task's number of workers was lost, each while it held the lease. Each next claim resumed the session on another worker and counted all earlier tokens. |
+| takeover | The task's number of workers was lost, a killed one with its lease. Each next claim resumed the session on another worker and counted all earlier tokens. |
 | limits | The job succeeded within its first deadline and token budget. |
-| skills | Every start had the repository's skills, and the session opened `app-builder`. |
+| skills | Every judged start had the repository's skills, and the session opened `app-builder`. |
 | forge | One new commit on the base and one open pull request, both by the bot in the last claim (`markdown-push`: the push in the first). The base did not move. |
 | delivery | The task's four files are there, and the file it was given is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
@@ -88,9 +89,11 @@ before a kill in the first request after it, unchanged. The Claude API shows no 
 
 ## Cost
 
-The run cancels its job at $8.50 of reported usage, or at $15 with the uncertain calls added, at the rates in
+The run cancels its job at $8.50 of reported usage, or at $25 with the uncertain calls added, at the rates in
 `settings.py`. An uncertain call was cut or has no answer. It counts at its reservation, the most it can cost.
 Both are stops, not a cap on the bill: a call in flight can still add to the reported usage.
+
+`claude-haiku-5-5` counts at its rates for prompts over 100,000 tokens, so its count is the most it can cost.
 
 The run fails when a job reaches a stop while it runs, and then ends without being cancelled.
 

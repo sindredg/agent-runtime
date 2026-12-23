@@ -422,7 +422,11 @@ def test_a_provider_busy_past_the_deadline_ends_the_job_there(workers: Workers) 
     assert left >= -GONE_WITHIN
     assert len(ran.requests) >= 3 and {r["status"] for r in ran.requests} == {529}
     assert len(ran.of(StepKind.CONTAINER_STARTED)) == 1
-    assert ran.job.tokens_used == 0
+    # A refused call costs nothing. One in flight at the deadline is cut and counts its reservation.
+    *refused, last = [s.payload for s in ran.of(StepKind.MODEL_RESPONSE)]
+    assert {r["tokens"] for r in refused} == {0}
+    assert last["tokens"] == 0 or last.get("cut") is True
+    assert ran.job.tokens_used == last["tokens"]
 
 
 def test_a_spend_cap_ends_the_job_long_before_its_deadline(workers: Workers) -> None:

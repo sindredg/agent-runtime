@@ -552,13 +552,15 @@ DELIVERY_IF = "inputs.suite == 'claude-code-delivery'"
 BOTH_SUITES = "if: startsWith(inputs.suite, 'claude-code')"
 
 
-def test_delivery_accepts_only_the_named_model_on_the_first_attempt() -> None:
+@pytest.mark.parametrize("task", delivery.TASKS.values(), ids=lambda task: task.name)
+def test_delivery_accepts_only_the_tasks_model_on_the_first_attempt(task: delivery.Task) -> None:
     job = claude_job()
     assert f"if: {DELIVERY_IF}\n" in step_text(job, "Check the delivery run")
     script = check_step(job, "Check the delivery run")
-    assert run_check(script, {"MODEL": delivery.MODEL, "GITHUB_RUN_ATTEMPT": "1"})
-    assert not run_check(script, {"MODEL": "claude-haiku-5-5", "GITHUB_RUN_ATTEMPT": "1"})
-    assert not run_check(script, {"MODEL": delivery.MODEL, "GITHUB_RUN_ATTEMPT": "2"})
+    environ = {"CLAUDE_CODE_DELIVERY_TASK": task.name, "GITHUB_RUN_ATTEMPT": "1"}
+    models = ("claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5")
+    assert [m for m in models if run_check(script, {**environ, "MODEL": m})] == [task.model]
+    assert not run_check(script, {**environ, "MODEL": task.model, "GITHUB_RUN_ATTEMPT": "2"})
 
 
 @pytest.mark.parametrize("provider", delivery.PROVIDERS)
@@ -634,7 +636,7 @@ def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
     assert submission.model == delivery.MODEL
     # The run's cost caps.
     assert submission.token_budget == 10_000_000
-    assert (delivery.COST_STOP_USD, delivery.COST_STOP_TOTAL_USD) == (8.5, 15.0)
+    assert (delivery.COST_STOP_USD, delivery.COST_STOP_TOTAL_USD) == (8.5, 25.0)
     assert submission.timeout_seconds is not None
     job = claude_job()
     paid = minutes(step_text(job, PAID_DELIVERY))
@@ -760,8 +762,8 @@ def test_keyed_coding_recipe_refuses_another_or_no_model_before_the_test(
     assert not injected
 
 
-def test_delivery_recipe_refuses_haiku(tmp_path: Path) -> None:
-    code, called, _ = coding_recipe(tmp_path, "claude-haiku-5-5", target=DELIVERY)
+def test_delivery_recipe_refuses_a_model_of_no_task(tmp_path: Path) -> None:
+    code, called, _ = coding_recipe(tmp_path, "claude-sonnet-5-5", target=DELIVERY)
     assert code != 0
     assert called == [GUARD]
 

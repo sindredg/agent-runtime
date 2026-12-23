@@ -60,17 +60,23 @@ def test_one_worker_more_than_are_lost() -> None:
         "markdown": (3, 2, "", 4),
         "markdown-kills": (5, 2, "", 6),
         "markdown-push": (0, 0, "push", 2),
+        "markdown-haiku": (3, 2, "", 4),
     }
     assert settings.DASHBOARD.files == ("README.md", "report.pl", "sample.tsv", "test.pl")
     markdown = settings.TASKS["markdown"]
     assert markdown.files == ("README.md", "markdown.pl", "spec.txt", "test.pl")
 
 
-def test_the_dashboard_submits_its_file_and_the_markdown_tasks_the_same_bytes(spec: Path) -> None:
+def test_the_dashboard_submits_its_file_and_the_markdown_tasks_the_same_job(spec: Path) -> None:
     assert settings.DASHBOARD.submission() == settings.JOB_FILE.read_bytes()
-    markdown = [t.submission() for t in settings.TASKS.values() if t is not settings.DASHBOARD]
-    assert len(markdown) == 3 and len(set(markdown)) == 1
-    sent = JobSubmission.model_validate_json(markdown[0])
+    markdown = {t.name: t.submission() for t in settings.TASKS.values()}
+    del markdown["dashboard"]
+    haiku = markdown.pop("markdown-haiku")
+    assert len(markdown) == 3 and len(set(markdown.values())) == 1
+    sent = JobSubmission.model_validate_json(markdown["markdown"])
+    assert sent.model == settings.MODEL
+    # Only the model is another one.
+    assert json.loads(haiku) == {**json.loads(markdown["markdown"]), "model": "claude-haiku-5-5"}
     assert sent.files == {"spec.txt": SPEC}
     assert watch.sample(settings.TASKS["markdown"]) == SPEC.encode()
     # All but the app is the dashboard's.
@@ -100,6 +106,20 @@ def test_another_specification_starts_nothing(
     assert not seen and not docker.called
 
 
+@pytest.mark.parametrize("name", settings.TASKS)
+def test_a_paid_run_on_another_tasks_model_starts_nothing(
+    name: str, spec: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    delivery, _, seen = delivery_fixture("claude", monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", name)
+    (other,) = settings.USD_PER_MILLION.keys() - {settings.TASKS[name].model}
+    monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", other)
+    with pytest.raises(ValueError) as raised:
+        next(delivery)
+    assert str(raised.value) == settings.BAD_MODEL
+    assert not seen
+
+
 @pytest.mark.parametrize("provider", settings.PROVIDERS)
 @pytest.mark.parametrize("name", settings.TASKS)
 def test_the_set_up_has_the_tasks_workers_stop_point_and_scenario(
@@ -107,12 +127,14 @@ def test_the_set_up_has_the_tasks_workers_stop_point_and_scenario(
 ) -> None:
     delivery, workers, seen = delivery_fixture(provider, monkeypatch)
     monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", name)
+    monkeypatch.setenv("CLAUDE_CODE_CHECK_MODEL", settings.TASKS[name].model)
     docker = Mock()
     monkeypatch.setattr(conftest, "docker", docker)
     run = next(delivery)
     assert next(delivery, None) is None
     task = settings.TASKS[name]
     assert run.task is task and not run.record["errors"]
+    assert run.record["run"]["model"] == task.model
     workers.up.assert_called_once_with(task.workers)
     stops = name == "markdown-push"
     assert (settings.FAILPOINT_OVERLAY in seen["files"]) is stops
@@ -128,13 +150,20 @@ def test_the_set_up_has_the_tasks_workers_stop_point_and_scenario(
 # The fake provider's part
 
 
-SCENARIO = load_scenarios(settings.HERE / "scenarios")[settings.MODEL]
+SCENARIOS = load_scenarios(settings.HERE / "scenarios")
+SCENARIO = SCENARIOS[settings.MODEL]
 
 
 def called(turn: int) -> dict[str, Any]:
     block = SCENARIO.turns[turn].content[-1]
     assert isinstance(block, ToolUseBlock)
     return block.input
+
+
+def test_every_model_of_a_task_has_its_rates_and_plays_the_same_scenario() -> None:
+    models = {task.model for task in settings.TASKS.values()}
+    assert models == settings.USD_PER_MILLION.keys() == SCENARIOS.keys()
+    assert all(scenario == SCENARIO for scenario in SCENARIOS.values())
 
 
 @pytest.mark.parametrize("missed", [0, 2])
@@ -425,7 +454,11 @@ def test_a_good_run_of_each_task_passes_and_not_as_another_task(name: str) -> No
     assert not failed(record)
     for other in settings.TASKS.keys() - {name}:
         record["run"]["task"] = other
-        assert "takeover" in failed(record)
+        # These two differ in the model only, which the runtime holds every call to.
+        if {name, other} == {"markdown", "markdown-haiku"}:
+            assert not failed(record)
+        else:
+            assert "takeover" in failed(record)
 
 
 # One broken rule each on a good run of `markdown`: claims 1 to 3 killed, claim 4 delivers.

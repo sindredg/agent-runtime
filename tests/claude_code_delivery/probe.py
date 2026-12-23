@@ -64,7 +64,9 @@ def holders(workers: Workers) -> int:
     return len(names)
 
 
-def check(workers: Workers, repository: Forge, refusals: list[str], count: int) -> Preflight:
+def check(
+    workers: Workers, repository: Forge, refusals: list[str], count: int, model: str
+) -> Preflight:
     """Ask in each worker. `refusals` gets the texts of refused answers, for the sealed files."""
     names = workers.names()
     containers = json.loads(docker_cli("inspect", *names))
@@ -96,7 +98,7 @@ def check(workers: Workers, repository: Forge, refusals: list[str], count: int) 
                     "-c",
                     QUESTIONS,
                     repository.bot,
-                    settings.MODEL,
+                    model,
                     ",".join(sorted(FORWARDED_BETAS)),
                 )
             )

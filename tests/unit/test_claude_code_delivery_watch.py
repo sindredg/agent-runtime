@@ -1114,8 +1114,8 @@ def test_a_line_of_counts_comes_each_minute_after_the_kill_and_at_the_end(
     assert settings.PROGRESS_SECONDS == 60
     run, _ = stage(monkeypatch)
     monkeypatch.setattr(settings, "PROGRESS_SECONDS", seconds)
-    rates = {name: 1000 * rate for name, rate in settings.USD_PER_MILLION.items()}
-    monkeypatch.setattr(settings, "USD_PER_MILLION", rates)
+    rates = {name: 1000 * rate for name, rate in settings.USD_PER_MILLION[settings.MODEL].items()}
+    monkeypatch.setitem(settings.USD_PER_MILLION, settings.MODEL, rates)
     watched(run)
     counts = "epoch 1 calls 2 tokens 10 reported_usd 0.05 uncertain_usd 0.62 killed"
     end = "epoch 2 calls 4 tokens 10 reported_usd 0.11 uncertain_usd 0.62 killed 1 job succeeded"

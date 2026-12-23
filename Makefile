@@ -320,7 +320,7 @@ DELIVERY_SPEC_SHA256 = 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf
 DELIVERY_SPEC_CHECK = echo "$(DELIVERY_SPEC_SHA256)  $(DELIVERY_SPEC)" | sha256sum --check
 claude-code-delivery-spec:
 	@case "$$CLAUDE_CODE_DELIVERY_TASK" in ""|dashboard) ;; \
-	markdown|markdown-kills|markdown-push) $(DELIVERY_SPEC_CHECK) --status 2>/dev/null || { \
+	markdown|markdown-kills|markdown-push|markdown-haiku) $(DELIVERY_SPEC_CHECK) --status 2>/dev/null || { \
 	mkdir -p $(dir $(DELIVERY_SPEC)) && env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY curl --fail --silent --show-error \
 	--max-time 60 --output $(DELIVERY_SPEC) $(DELIVERY_SPEC_URL) && $(DELIVERY_SPEC_CHECK); };; \
 	*) echo "CLAUDE_CODE_DELIVERY_TASK is not a delivery task." >&2; exit 1;; esac
@@ -336,7 +336,7 @@ claude-code-delivery: claude-code-delivery-spec up
 # The stack and coding image must be ready before the key reaches this step.
 claude-code-delivery-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
-	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-sonnet-5-6) ;; *) echo "Name the model: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6" >&2; exit 1;; esac
+	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-6) ;; *) echo "Name the model of the task: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6 (markdown-haiku: claude-haiku-5-5)" >&2; exit 1;; esac
 	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
 	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
 	exit "$$status"
