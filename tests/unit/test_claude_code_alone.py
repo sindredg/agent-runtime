@@ -180,16 +180,17 @@ def test_a_cut_answer_is_counted_apart_at_the_most_it_can_cost(
 
 
 def test_a_call_that_could_pass_the_cost_stop_is_not_sent_and_ends_the_series(
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     sent, seen, log = through(capsys, [ANSWER], left=0.0001, gone=True)
-    assert sent == [] and seen == []
-    # The harness counts the call and stops the agent, whose call waits until then.
-    calls = watch.calls(twin.steps(log, JOB))
-    series = twin.Series("claude", KEY, time.monotonic() + 60)
-    series.uncertain = settings.COST_STOP_TOTAL_USD - 0.0001
-    cost = verdicts.cost(calls, False, settings.MODEL)
-    assert cost["uncertain_usd"] >= 0.0001 and series.over(cost)
+    # The agent waits for an answer until the harness kills it.
+    assert sent == [] and seen == [] and balance[-1] == 0.0001
+    made = a_twin(monkeypatch, "dashboard", log.splitlines())
+    made.look()
+    # Never sent, so it costs nothing. It ends the list all the same, and is no call to kill.
+    (call,) = made.record["calls"]
+    assert call["error_type"] == "not_sent" and made.record["cost"]["uncertain_usd"] == 0
+    assert made.series.over(made.record["cost"]) and not made.due()
 
 
 @pytest.mark.parametrize(
@@ -380,14 +381,19 @@ def test_an_answer_that_comes_while_the_files_are_read_stops_the_kill(
         ([answered(6, 1)], False),
         # The agent only waited to try again.
         ([answered(6, 1, status=529)], False),
+        ([answered(6, 1), asked(7, 1)], False),
     ],
-    ids=["no answer", "cut by the kill", "cut by the provider", "whole", "refused"],
+    ids=["no answer", "cut by the kill", "cut by the provider", "whole", "refused", "another"],
 )
 def test_a_kill_records_whether_a_call_was_still_in_flight(
     end: list[str], in_flight: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    made = a_twin(monkeypatch, "markdown", [*READY, *end])
+    log = list(READY)
+    made = a_twin(monkeypatch, "markdown", log)
     monkeypatch.setattr(forge, "git", lambda *_: b"main\n")
+    made.look()
+    assert made.due()
+    log.extend(end)  # While Docker kills the container.
     kill = made.killed(137)
     assert kill["in_flight"] is in_flight
     assert twin.planned(made.task, kill) is in_flight
@@ -513,8 +519,9 @@ def test_a_killed_container_is_started_again_with_the_same_session_and_no_other(
     assert KEY not in json.dumps(bodies) and TOKEN not in json.dumps(bodies)
 
 
-def test_an_agent_that_nobody_watches_any_more_is_killed_and_its_last_calls_count(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize("fails", ["", "kill", "wait", "look"])
+def test_after_a_failed_look_a_later_twin_starts_only_if_the_agent_ended_and_was_counted(
+    fails: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     log: list[str] = []
     made = a_twin(monkeypatch, "dashboard", log)
@@ -524,30 +531,26 @@ def test_an_agent_that_nobody_watches_any_more_is_killed_and_its_last_calls_coun
 
     async def kill(*_: str) -> None:
         log.append(asked(1, 1))
-        raise OSError  # Its own failure hides nothing.
+        if fails == "look":
+            monkeypatch.setattr(claude_code_project, "local_docker", Mock(side_effect=ValueError))
+            monkeypatch.setattr(watch, "tried", lambda ask, *args: ask(*args))
+        if fails == "kill":
+            raise ValueError  # It had ended already, or it goes on: the wait tells.
 
+    wait = AsyncMock(side_effect=ValueError if fails == "wait" else None)
     docker = AsyncMock(inspect=AsyncMock(side_effect=looks), kill=AsyncMock(side_effect=kill))
-    with pytest.raises(OSError):
+    docker.wait = wait
+    with pytest.raises(ValueError if fails == "wait" else OSError):
         asyncio.run(made.run(docker))
     docker.kill.assert_awaited_once()
-    assert made.record["uncertain_calls"] == 1 and made.record["cost"]["uncertain_usd"] > 0
-    assert not made.series.over(made.record["cost"])
-
-
-def test_without_a_last_count_of_the_calls_no_later_twin_starts(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    made = a_twin(monkeypatch, "dashboard", [])
-    monkeypatch.setattr(made, "prepare", lambda: False)
-    monkeypatch.setattr(made, "look", Mock(side_effect=OSError))
-    address = {twin.NETWORK: {"IPAddress": "172.30.0.2"}}
-    state = {"NetworkSettings": {"Networks": address}, "State": {"Running": True}}
-    with pytest.raises(OSError):
-        asyncio.run(made.run(AsyncMock(inspect=AsyncMock(return_value=state))))
+    wait.assert_awaited_once()
+    counted = fails in ("", "kill")
+    assert made.series.closed is not counted
+    if counted:
+        assert made.record["uncertain_calls"] == 1 and made.record["cost"]["uncertain_usd"] > 0
     following = a_twin(monkeypatch, "dashboard", [])
     following.series = made.series
-    assert restarts(monkeypatch, following, [0]) == []
-    assert following.record["ended"] == "series"
+    assert len(restarts(monkeypatch, following, [0])) == counted
 
 
 # The cost stop and the time
@@ -572,6 +575,8 @@ def test_the_cost_stops_count_all_twins_together(
     series = twin.Series("claude", KEY, time.monotonic() + 60)
     series.add(spent(*before))
     assert series.over(spent(*now)) is over
+    # A call in flight then ended for less than it was counted at. The stop stays.
+    assert series.over(spent(0, 0)) is over
     series.until = 0
     assert series.over(spent(0, 0))
 

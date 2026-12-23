@@ -90,7 +90,7 @@ class Kill(TypedDict):  # read once the container no longer ran
     start: int
     exit_code: int
     answers: int  # whole ones in this start
-    in_flight: bool  # the start's last model call ended because the agent was gone
+    in_flight: bool  # the model call that the kill was meant to hit ended by it
     built_bytes: int  # the task's built file and the session file
     session_bytes: int
     forge_calls: int  # `push` and `open_pull_request`, in all starts so far
@@ -136,6 +136,8 @@ class Series:
     until: float
     reported: float = 0
     uncertain: float = 0
+    # A cost stop was reached, or calls may be missing from the count. No twin starts any more.
+    closed: bool = False
 
     def add(self, cost: r.Cost) -> None:
         self.reported += cost["reported_usd"]
@@ -146,14 +148,14 @@ class Series:
         if self.provider == "claude" and self.reported + self.uncertain:
             time.sleep(max(0, min(CACHE_SECONDS, self.until - time.monotonic())))
 
-    def dear(self, cost: r.Cost) -> bool:
-        """Whether a cost stop is reached with this twin's cost so far."""
+    def over(self, cost: r.Cost) -> bool:
+        """Whether the time is up, or a cost stop is reached with this twin's cost so far.
+
+        That is for good: a call in flight can still end for less than it counts now."""
         reported = self.reported + cost["reported_usd"]
         most = reported + self.uncertain + cost["uncertain_usd"]
-        return reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
-
-    def over(self, cost: r.Cost) -> bool:
-        return self.dear(cost) or time.monotonic() >= self.until
+        self.closed |= reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
+        return self.closed or time.monotonic() >= self.until
 
 
 def twins(environ: Mapping[str, str]) -> list[settings.Task]:
@@ -227,6 +229,7 @@ class Twin:
     log: str = field(default="", repr=False)
     steps: list[Step] = field(default_factory=list, repr=False)
     progress_at: float = 0
+    aim: int = 0  # the model call that the last kill was meant to hit
     record: Record = field(init=False)
 
     def __post_init__(self) -> None:
@@ -320,6 +323,7 @@ class Twin:
         record["calls"], record["cost"] = calls, verdicts.cost(calls, False, self.task.model)
         record["tokens"] = sum(call["tokens"] for call in calls if whole(call))
         record["uncertain_calls"] = sum(c["cut"] or not c["answered"] for c in calls)
+        self.series.closed |= any(step.payload.get("denied") for step in self.steps)
         if time.monotonic() >= self.progress_at:
             self.progress_at = time.monotonic() + settings.PROGRESS_SECONDS
             counts = f"start {len(record['starts'])} killed {len(record['kills'])}"
@@ -345,6 +349,7 @@ class Twin:
             return False  # The files are read only while a call is in flight.
         files = self.files()
         self.look()  # That took a moment.
+        self.aim = self.steps[-1].seq
         return watch.can_kill(job, self.steps, *files, *rest)
 
     def killed(self, exit_code: int) -> Kill:
@@ -352,6 +357,7 @@ class Twin:
         built, session = self.files()
         number = len(self.record["starts"])
         calls = [call for call in self.record["calls"] if call["epoch"] == number]
+        # Another call may have begun since. Only the one that was aimed at counts.
         ends = {
             s.payload["request"]: s.payload for s in self.steps if s.kind == StepKind.MODEL_RESPONSE
         }
@@ -360,7 +366,7 @@ class Twin:
             start=number,
             exit_code=exit_code,
             answers=sum(map(whole, calls)),
-            in_flight=bool(calls) and ends.get(calls[-1]["seq"], {"gone": True}).get("gone", False),
+            in_flight=self.aim > 0 and ends.get(self.aim, {"gone": True}).get("gone", False),
             built_bytes=built,
             session_bytes=len(session),
             forge_calls=sum(s.kind == StepKind.TOOL_INTENT for s in self.steps),
@@ -403,13 +409,18 @@ class Twin:
                 starts.append(Start(resume=resume, exit_code=None, started_at="", finished_at=""))
                 await self.follow(docker, name, until)
             except Exception:
-                # Nobody watches the cost any more. What it called until now still counts, and
-                # without that count no later twin starts.
+                # Nobody watches the cost any more. A later twin starts only if this agent
+                # surely ended and all its calls are counted.
+                closed, self.series.closed = self.series.closed, True
                 with suppress(Exception):
                     await docker.kill(name, "KILL")
-                until, self.series.until = self.series.until, 0
-                self.look()
-                self.series.until = until
+                async with asyncio.timeout(60):
+                    await docker.wait(name)
+                self.series.closed = closed
+                try:
+                    self.look()
+                except Exception:
+                    self.series.closed = True
                 raise
 
     async def follow(self, docker: Docker, name: str, until: float) -> None:
@@ -437,7 +448,7 @@ class Twin:
         self.look()
         first, last = map(datetime.fromisoformat, (starts[0]["started_at"], ends[1]))
         record["seconds"] = (last - first).total_seconds()
-        record["cost"]["stopped"] = stop == "series" and self.series.dear(record["cost"])
+        record["cost"]["stopped"] = stop == "series" and self.series.closed
         # The script's one rule: a container that was killed is started again.
         record["ended"] = stop or ("" if code == 137 else "itself")
 

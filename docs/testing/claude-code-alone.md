@@ -33,7 +33,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 | A model's answer | Held back until it is whole | Passed on as it comes, one piece late |
 
 - The restart script starts a new container only if the last one was killed. It resumes the session if there is one, in the same workspace.
-- One that ran out of memory counts as killed too, where the runtime fails the job. `starts` then holds at least two more than `kills`.
+- One that ran out of memory counts as killed too, where the runtime fails the job. `starts` holds one more than `kills`, and one more
+  again for each such restart.
 - It does not wait for a lease. That is an advantage of the script: it saves time after each kill.
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
   The times of each start show how many.
@@ -56,9 +57,9 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 `dashboard dashboard dashboard markdown markdown-push`. They run one after the other, and a twin that fails does not stop the next.
 [The image](claude-code-delivery.md#run-it) is the delivery run's.
 
-On the Claude API a twin waits 7 minutes after one that made calls, as far as the list's time allows. The provider keeps a prompt
-in its cache for 5 minutes, and each delivery run began without one. The first of the `calls` shows whether a twin did too: it
-reads nothing from the cache.
+On the Claude API each twin waits 7 minutes once an earlier one has cost something, as far as the list's time allows. The provider
+keeps a prompt in its cache for 5 minutes, and each delivery run began without one. Whether a twin did too shows in the first of
+its `calls`: it should read nothing from the cache.
 
 With the provider `claude`, the workflow runs the whole list on the fake provider first. If a twin fails there, no step gets the key.
 

@@ -95,7 +95,9 @@ class Gateway:
         dearest = {"cache_creation_input_tokens": bound, "output_tokens": limit}
         most = self.price(dearest)
         if most >= self.left:
-            # Not sent. The harness reads the line above, counts the same and kills the agent.
+            # Not sent, and never answered: the harness reads this line and kills the agent.
+            unsent = {"status": None, "tokens": 0, "cut": False, "error_type": "not_sent"}
+            self.log("model_response", start, request=seq, denied=True, **unsent)
             return await proxy._until_gone(receive)
         self.left -= most  # Before anything is awaited, so calls at once cannot pass together.
         state = cast(proxy.ClaimState, SimpleNamespace(log_dropped_beta=lambda: None))
