@@ -3,28 +3,9 @@
 The same jobs as in [the delivery run](claude-code-delivery.md), with the coding agent started by a small
 restart script instead of the runtime. Beside the delivery run it shows what the runtime adds and what it costs.
 
-```mermaid
-flowchart TB
-    subgraph with["The delivery run"]
-        direction LR
-        jobs[("Job, lease,<br/>step log")] <--> worker["Worker<br/>model proxy, tools"]
-        agent1["Coding agent"] --> worker
-        worker --> provider1["Provider"]
-        worker --> gitea1["Gitea"]
-        kill1(["Kill"]) -.-> worker
-    end
-    subgraph without["Without the runtime"]
-        direction LR
-        script["Restart script"] --> agent2["Coding agent"]
-        agent2 --> gateway["Gateway<br/>no step log"]
-        gateway --> provider2["Provider"]
-        gateway --> gitea2["Gitea"]
-        kill2(["Kill"]) -.-> agent2
-    end
-    with ~~~ without
-```
+![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime records a push before it runs.](../diagrams/claude-code-alone.svg)
 
-[Testing](README.md) · [The delivery run](claude-code-delivery.md)
+[Testing](README.md) · [Full-size diagram](../diagrams/claude-code-alone.svg) · [The delivery run](claude-code-delivery.md)
 
 One job without the runtime is called a twin here. Each twin is a [task](claude-code-delivery.md#tasks) of the delivery run.
 
@@ -33,8 +14,9 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 - The job's text, its files and its model. The harness reads them from the same files.
 - The coding agent's image, command line, environment, user, CPU and memory limits and seccomp profile, built by the worker's own code.
 - The skills by name, and the script that calls `push` and `open_pull_request`.
-- The moment of each kill: the task's file is built, enough whole answers came since the last start, a model call is in
-  flight and no forge tool was called. In `markdown-push`: the push took effect and the agent has no answer yet.
+- The moment of each kill: the task's file and the session file are on disk, the task's number of whole answers came since the
+  last start, a model call is in flight and no forge tool was called. In `markdown-push`: the push took effect and the agent
+  has no answer yet.
 - The text that a resumed session gets.
 - Gitea, how its result is read, and how the cost is counted.
 
@@ -42,15 +24,15 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 
 | | The delivery run | Without the runtime |
 |---|---|---|
-| After a kill | Another worker takes the job over once the lease is up | The script starts the container again on the same machine. It waits for no lease |
-| What is killed | The worker. The agent's container goes at the takeover | The agent's container |
-| `push` and `open_pull_request` | Recorded before they run. A repeat returns the first result | Run once for each call. A repeat is a new call |
+| After a kill | Another worker takes the job over once the lease is up | The script starts a new container on the same machine. It waits for no lease |
+| What is killed | The worker, which in `markdown-push` ends itself. The agent's container goes at the takeover | The agent's container |
+| `push` and `open_pull_request` | Recorded before they run. A repeat returns a stored success; without one, Gitea is asked first | Run once for each call. A repeat is a new call |
 | What the resumed agent reads of the push in `markdown-push` | Its call failed: the connection closed without an answer | A note of the coding agent itself: the call was interrupted, check whether it took effect |
 | Token budget and deadline | The job's own | None. The harness has a longest wait |
 | The skill `runtime-tools` | As in the repository | The same commands, without what only the runtime does |
 | A model's answer | Held back until it is whole | Passed on as it comes, one piece late |
 
-- The restart script starts a container again only if it was killed. It resumes the session if there is one, in the same workspace.
+- The restart script starts a new container only if the last one was killed. It resumes the session if there is one, in the same workspace.
 - One that ran out of memory counts as killed too, where the runtime fails the job. `starts` then holds at least two more than `kills`.
 - It does not wait for a lease. That is an advantage of the script: it saves time after each kill.
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
