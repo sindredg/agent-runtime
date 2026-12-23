@@ -1,14 +1,13 @@
 """Workers of `claude_code` jobs of a test's own, and the helpers that run one job on them.
 
-The limits test (`tests/integration/test_claude_code_limits.py`) and the
-keyed check (`tests/claude_code_keyed`) share them. The workers are the
-stack's worker service, claiming only that kind, with the coding agent's real
+The limits test, kill runs, keyed check and delivery run share them.
+They use the stack's worker service, claiming only that kind, with the real
 image (`tests/integration/compose.claude-code-worker.yml`, and an overlay on
 top for another provider). They have a database, a workspace volume and a
 skills volume of their own. `make skills-load` fills the skills volume, from
 the repository's `skills/` or a directory the test gives.
 
-The pytest setting `pythonpath` puts `tests/` on the path, so both suites
+The pytest setting `pythonpath` puts `tests/` on the path, so all suites
 import this module by one name.
 """
 
@@ -48,6 +47,7 @@ from runtime.store.jobs import Job, cancel_job, create_job, get_job
 from runtime.store.kinds import JobKind
 from runtime.store.status import FINAL_STATUSES
 from runtime.store.steps import Step, StepKind, read_steps
+from time_limit import at_most, whole
 
 COMPOSE_FILE = REPO_ROOT / "tests" / "integration" / "compose.claude-code-worker.yml"
 PROJECT = project.PROJECT
@@ -66,7 +66,7 @@ BUILD_SECONDS = 900
 SKILLS = REPO_ROOT / "skills"
 
 
-NO_IMAGE = "Build the coding agent's image first: the run on the Claude API builds nothing."
+NO_IMAGE = "Build the coding agent's image first: this run builds nothing."
 
 
 def docker_cli(*args: str) -> str:
@@ -142,7 +142,7 @@ class Workers:
             capture_output=True,
             text=True,
             check=False,
-            timeout=timeout,
+            timeout=at_most(timeout),
         )
         if done.returncode != 0:
             reason = "diagnostics withheld" if project.keyed() else done.stderr
@@ -209,9 +209,12 @@ class Workers:
         container's hostname is the start of its id."""
         hostname = lease_owner.rsplit("-", 1)[0]
         for name in self.names():
-            if docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip() == hostname:
+            if self.hostname(name) == hostname:
                 return name
         raise AssertionError(f"no running worker has the id {lease_owner}")
+
+    def hostname(self, name: str) -> str:
+        return docker_cli("inspect", "--format", "{{.Config.Hostname}}", name).strip()
 
     def addresses(self, name: str) -> set[str]:
         """The worker's address on each of its networks: a peer sees one of them."""
@@ -224,7 +227,7 @@ class Workers:
         return set(listed.split())
 
     def log(self) -> list[dict[str, Any]]:
-        """Every JSON line the workers logged, in the order of each worker."""
+        """Every JSON line the workers logged, in the order of each worker, with its container."""
         lines = []
         # Also a worker that exited: its log holds its part of the job.
         listed = self.names(include_exited=True)
@@ -239,7 +242,7 @@ class Workers:
                 stderr=subprocess.STDOUT,
                 text=True,
                 check=True,
-                timeout=60,
+                timeout=at_most(60),
             ).stdout
             for line in logged.splitlines():
                 try:
@@ -247,7 +250,7 @@ class Workers:
                 except ValueError:
                     continue
                 if isinstance(entry, dict):
-                    lines.append(entry)
+                    lines.append({**entry, "logged_by": name})
         return lines
 
     def load_skills(self, source: Path) -> None:
@@ -256,9 +259,8 @@ class Workers:
 
     def requests(self) -> list[dict[str, Any]]:
         """The fake provider's request log. Only on the fake."""
-        log: list[dict[str, Any]] = httpx2.get(
-            f"{self.fake_provider_url}/_fake/requests", timeout=30
-        ).json()
+        limit, url = at_most(30), f"{self.fake_provider_url}/_fake/requests"
+        log: list[dict[str, Any]] = whole(limit, httpx2.get, url, timeout=limit).json()
         return log
 
 

@@ -12,12 +12,14 @@ from fastapi.testclient import TestClient
 from hypothesis import given
 from hypothesis import strategies as st
 
-from fake_provider.app import create_app
+from claude_code_delivery import settings as delivery
+from fake_provider.app import create_app, default_scenarios
 from fake_provider.faults import Fault, stream_parts
 from fake_provider.messages import build_message, estimate_tokens, stream_events
 from fake_provider.scenario import Scenario, parse_scenario
 from runtime.provider.base import ModelRequest, ModelResponse, Refusal
 from runtime.provider.messages import AnthropicProvider
+from runtime.worker.model_proxy import FORWARDED_BETAS
 
 TWO_TURNS = parse_scenario(
     json.dumps(
@@ -238,6 +240,52 @@ def test_missing_key_is_401_and_missing_version_is_400() -> None:
 
 EFFORT_MESSAGE = {"role": "system", "content": [], "output_config": {"effort": "low"}}
 EFFORT_BETA = {**HEADERS, "anthropic-beta": "per-turn-control-2026-07-01"}
+
+
+def test_model_lookup_finds_the_delivery_scenario_without_a_model_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("FAKE_SCENARIO_DIR", raising=False)
+    scenarios = default_scenarios()
+    api = client(scenarios)
+    model = api.get(f"/v1/models/{delivery.MODEL}", headers=HEADERS)
+    assert model.status_code == 200
+    assert model.json()["id"] == delivery.MODEL
+    missing = api.get("/v1/models/no-such-model", headers=HEADERS)
+    assert error_of(missing) == (404, "not_found_error")
+    assert len(api.get("/_fake/requests").json()) == 0
+    scenario = scenarios[delivery.MODEL]
+    assert scenario.turn_from == "last_call"
+    # The first leaves time for the kill. The last two leave the push's result in the
+    # session file for a look before the job ends.
+    assert [turn.delay_seconds for turn in scenario.turns] == [0, 0, 0, 0, 8, 0, 3, 3]
+
+
+def test_the_free_questions_need_a_key_and_a_json_body() -> None:
+    api = client()
+    assert error_of(api.get("/v1/models/two")) == (401, "authentication_error")
+    count = api.post("/v1/messages/count_tokens", content=b"{", headers=HEADERS)
+    assert error_of(count) == (400, "invalid_request_error")
+
+
+def test_count_tokens_checks_the_prompt_without_a_model_call() -> None:
+    api = client()
+    path = "/v1/messages/count_tokens"
+    messages = [USER, EFFORT_MESSAGE]
+    body = {"model": "two", "messages": messages}
+    headers = {**HEADERS, "anthropic-beta": ",".join(sorted(FORWARDED_BETAS))}
+    count = api.post(path, json=body, headers=headers)
+    assert count.status_code == 200
+    estimate = estimate_of(body)
+    assert count.json() == {"input_tokens": estimate}
+    assert api.post(path, json=body, headers=HEADERS).status_code == 400
+    assert api.post(path, json=body).status_code == 401
+    assert api.post(path, json=request(model="missing"), headers=headers).status_code == 404
+    assert api.post(path, json=request(messages=[]), headers=headers).status_code == 400
+    assert len(api.get("/_fake/requests").json()) == 0
+    assert api.post("/v1/messages", json=body, headers=headers).status_code == 400
+    answer = api.post("/v1/messages", json=request(messages=messages), headers=headers)
+    assert answer.json()["usage"]["input_tokens"] == estimate
 
 
 @pytest.mark.parametrize(

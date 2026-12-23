@@ -90,7 +90,7 @@ def check_features(messages: list[dict[str, Any]], betas: list[str]) -> None:
             _check_effort(position, message, named)
 
 
-def check_request(body: Any) -> list[dict[str, Any]]:
+def check_request(body: Any, *, count_only: bool = False) -> list[dict[str, Any]]:
     """Refuse what the real API refuses outright. Returns the messages without system ones.
 
     Checked: the required fields, and that tool calls and results pair up.
@@ -108,9 +108,11 @@ def check_request(body: Any) -> list[dict[str, Any]]:
         raise _invalid("the request body must be a JSON object")
     if not isinstance(body.get("model"), str) or not body["model"]:
         raise _invalid("model: field required")
-    max_tokens = body.get("max_tokens")
-    if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
-        raise _invalid("max_tokens: must be a positive integer")
+    # A token count asks for no output, so it needs no output limit.
+    if not count_only or "max_tokens" in body:
+        max_tokens = body.get("max_tokens")
+        if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
+            raise _invalid("max_tokens: must be a positive integer")
     messages = body.get("messages")
     if not isinstance(messages, list) or not messages:
         raise _invalid("messages: at least one message is required")

@@ -375,6 +375,8 @@ TARGETS = (
     "long-job-claude",
     "claude-code-check",
     "claude-code-check-claude",
+    "claude-code-delivery",
+    "claude-code-delivery-claude",
     "claude-code-kills",
     "claude-code-cut",
 )
@@ -384,7 +386,7 @@ PRINTS = re.compile(
     r"\bpytest\b"
     rf"|\bmake ({'|'.join(map(re.escape, TARGETS))})(?![\w-])"
     r"|\bdocker\b.*\blogs\b"
-    r"|\.(chaos|kills|long|long-job|notify-timing|contract)/"
+    r"|\.(chaos|kills|long|long-job|notify-timing|contract|claude-code-delivery)/"
 )
 # The steps with a `run` that print nothing from the stack or the tests:
 # lint of the repository's own files, setup, checks of inputs, and stops.
@@ -498,6 +500,9 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "CLAUDE_API_KEY=not-a-real-key docker compose \\",
             "  -f tests/integration/compose.claude-code-worker.yml \\",
             "  -f tests/claude_code_keyed/compose.claude.yml config --quiet",
+            "CLAUDE_API_KEY=check docker compose \\",
+            "  -f tests/integration/compose.claude-code-worker.yml \\",
+            "  -f tests/claude_code_delivery/compose.delivery.yml config --quiet",
             "",
         ),
     ),
@@ -542,6 +547,19 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'case "$MODEL" in',
             "  claude-haiku-5-5|claude-sonnet-5-5) ;;",
             '  *) echo "Not a model of the claude-code check." >&2; exit 1;;',
+            "esac",
+            "",
+        ),
+    ),
+    "Check the delivery run": (
+        (
+            'case "$MODEL" in',
+            "  claude-sonnet-5-6) ;;",
+            '  *) echo "The delivery run takes claude-sonnet-5-6 only." >&2; exit 1;;',
+            "esac",
+            'case "$GITHUB_RUN_ATTEMPT" in',
+            "  1) ;;",
+            '  *) echo "A second attempt would submit again. Start a new run." >&2; exit 1;;',
             "esac",
             "",
         ),
@@ -796,7 +814,10 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("ci.yml", "claude-code-kills", "Kill runs") in wrapped
     assert ("ci.yml", "claude-code-kills-result", "Check both kill runners") in wrapped
     assert ("ci.yml", "lab", "Pull the Gitea image") in wrapped
-    assert len(wrapped) == 55
+    for job in ("fake", "claude"):
+        assert ("manual-runs.yml", job, "Delivery run on the fake provider") in wrapped
+    assert ("manual-runs.yml", "claude", "Delivery run on the Claude API") in wrapped
+    assert len(wrapped) == 58
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:
@@ -827,7 +848,9 @@ def test_a_quiet_step_whose_script_changed_by_one_character_is_no_longer_quiet()
     assert unwrapped([("manual-runs.yml", changed)]) == [("manual-runs.yml", "claude", "Commit")]
 
 
-@pytest.mark.parametrize("line", ["uv run --frozen pytest -v tests/x", "make chaos"])
+@pytest.mark.parametrize(
+    "line", ["uv run --frozen pytest -v tests/x", "make chaos", "cat .claude-code-delivery/log"]
+)
 def test_a_pinned_quiet_script_that_runs_tests_is_still_not_quiet(
     monkeypatch: pytest.MonkeyPatch, line: str
 ) -> None:

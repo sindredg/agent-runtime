@@ -104,6 +104,7 @@ def test_the_test_overlays_only_extend_the_distinct_service() -> None:
     files = [
         COMPOSE_FILE,
         COMPOSE_FILE.with_name("compose.claude-code-failpoint.yml"),
+        tests / "claude_code_delivery/compose.delivery.yml",
         tests / "claude_code_keyed/compose.claude.yml",
         tests / "claude_code_kills/compose.default-lease.yml",
         tests / "claude_code_kills/compose.keep-older.yml",
@@ -472,6 +473,21 @@ def test_the_keyed_run_starts_with_the_image(monkeypatch: pytest.MonkeyPatch) ->
     ]
 
 
+def test_a_worker_is_found_by_the_hostname_in_its_lease(monkeypatch: pytest.MonkeyPatch) -> None:
+    hostnames = {"worker-1": "aa-1", "worker-2": "bb"}
+
+    def docker_cli(*args: str) -> str:
+        assert args[:-1] == ("inspect", "--format", "{{.Config.Hostname}}")
+        return hostnames[args[-1]] + "\n"
+
+    monkeypatch.setattr(claude_code_workers, "docker_cli", docker_cli)
+    monkeypatch.setattr(Workers, "names", lambda _: list(hostnames))
+    assert {name: a_worker().hostname(name) for name in hostnames} == hostnames
+    assert a_worker().holding("aa-1-7") == "worker-1"
+    with pytest.raises(AssertionError, match="no running worker"):
+        a_worker().holding("aa-7")
+
+
 def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.MonkeyPatch) -> None:
     listed: list[tuple[str, ...]] = []
 
@@ -484,7 +500,9 @@ def test_the_workers_log_includes_a_worker_that_exited(monkeypatch: pytest.Monke
 
     monkeypatch.setattr(Workers, "compose", compose)
     monkeypatch.setattr(subprocess, "run", run)
-    assert a_worker().log() == [{"message": "worker-1"}, {"message": "worker-2"}]
+    assert a_worker().log() == [
+        {"message": name, "logged_by": name} for name in ("worker-1", "worker-2")
+    ]
     assert listed == [("ps", "--all", "--format", "{{.Names}}", "coding-worker")]
 
 

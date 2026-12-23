@@ -1,0 +1,34 @@
+# On top of tests/integration/compose.claude-code-worker.yml for the delivery
+# run (tests/claude_code_delivery): the workers push to the lab's Gitea
+# (compose/docker-compose.lab.yml), which must run first, as its network is
+# external here. The free run uses this file as it is. The run on the Claude
+# API adds tests/claude_code_keyed/compose.claude.yml on top.
+services:
+  coding-worker:
+    # The stack's network, the lab's for Gitea, and the one the job's
+    # containers reach the worker on.
+    networks:
+      - default
+      - lab
+      - models
+    environment:
+      # A made-up key on the fake provider: the count of key holders and the
+      # scan of the delivery then look for a value that is really there.
+      ANTHROPIC_API_KEY: ${CLAUDE_API_KEY:?}
+      # A slow host can lose a shorter lease. A second takeover spoils the run.
+      LEASE_SECONDS: "30"
+      HEARTBEAT_SECONDS: "10"
+      # Empty until Gitea holds the run's repository and token. A worker
+      # without all three offers no forge tools.
+      FORGE_URL: ${DELIVERY_FORGE_URL:-}
+      FORGE_REPO: ${DELIVERY_FORGE_REPO:-}
+      FORGE_TOKEN: ${DELIVERY_FORGE_TOKEN:-}
+      # No issue tracker: the job gets push and open_pull_request only.
+      TRACKER_URL: ""
+      # No scope may reach Gitea's network either.
+      SANDBOX_DENY_NETWORKS: agent-runtime_default,agent-runtime_lab,agent-runtime_models
+
+networks:
+  lab:
+    name: agent-runtime_lab
+    external: true

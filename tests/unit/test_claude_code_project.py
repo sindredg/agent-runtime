@@ -14,6 +14,7 @@ import pytest
 
 import claude_code_project as project
 import claude_code_workers as workers
+from claude_code_delivery import settings as delivery
 from claude_code_keyed.conftest import OVERLAY
 from integration.conftest import DEFAULT_DATABASE_URL
 from runtime.provider.messages import CLAUDE_API_URL
@@ -59,7 +60,11 @@ def commands(monkeypatch: pytest.MonkeyPatch) -> list[tuple[list[str], dict[str,
         if "compose" in args and "ps" in args:
             text = "worker"
         if "exec" in args:
-            text = CLAUDE_API_URL if project.keyed() else workers.FAKE_PROVIDER
+            text = (
+                CLAUDE_API_URL
+                if os.environ["CLAUDE_CODE_CHECK_PROVIDER"] == "claude"
+                else workers.FAKE_PROVIDER
+            )
         return subprocess.CompletedProcess(args, 0, text, "")
 
     monkeypatch.setattr(subprocess, "run", stub)
@@ -156,6 +161,24 @@ def test_the_guard_and_worker_use_one_local_daemon(
         ["volume", "create", "--label", OWNER, expected[key]]
         for key in ("CLAUDE_CODE_WORKER_VOLUME", "CLAUDE_CODE_SKILLS_VOLUME")
     ]
+
+
+def test_free_delivery_uses_the_keyed_path_with_the_fake_provider(
+    commands: list[tuple[list[str], dict[str, str]]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CLAUDE_CODE_CHECK_PROVIDER", "fake")
+    monkeypatch.setattr(project, "keyed", lambda: True)
+    files = (workers.COMPOSE_FILE, delivery.OVERLAY)
+    with workers.started(DEFAULT_DATABASE_URL, "fake", "approved", files=files):
+        pass
+    compose = [(args, env) for args, env in commands if "compose" in args]
+    assert len(compose) == 3
+    for args, env in compose:
+        assert args[:6] == [*LOCAL, "compose", "--env-file", "/dev/null"]
+        assert str(delivery.OVERLAY) in args
+        names = set(env)
+        assert "FAILPOINT" not in names
+        assert "CLAUDE_API_KEY" in names
 
 
 def test_fake_commands_keep_the_worker_image_and_failpoint(

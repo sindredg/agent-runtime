@@ -13,6 +13,9 @@ from typing import Any
 
 import pytest
 
+from claude_code_delivery import settings as delivery
+from runtime.api.models import JobSubmission
+
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github" / "workflows" / "manual-runs.yml"
 
@@ -479,8 +482,9 @@ def test_the_claude_job_refuses_a_claude_code_run_off_main_and_checks_its_model_
     checkout = steps.index("actions/checkout@")
     assert steps.index("- name: Refuse a claude-code run off main") < checkout
     assert steps.index("- name: Check the model of the claude-code suite") < checkout
+    assert steps.index("- name: Check the delivery run") < checkout
     refuse = step_text(claude_job(), "Refuse a claude-code run off main")
-    assert "inputs.suite == 'claude-code' && github.ref != 'refs/heads/main'" in refuse
+    assert "startsWith(inputs.suite, 'claude-code') && github.ref != 'refs/heads/main'" in refuse
     assert "exit 1" in refuse
 
 
@@ -500,7 +504,11 @@ def test_the_claude_job_refuses_a_claude_code_run_off_main_and_checks_its_model_
 def test_the_claude_code_suite_takes_only_the_two_models_of_its_cost_line(
     model: str, passes: bool, tmp_path: Path
 ) -> None:
-    script = check_step(claude_job(), "Check the model of the claude-code suite")
+    job = claude_job()
+    assert "if: inputs.suite == 'claude-code'\n" in step_text(
+        job, "Check the model of the claude-code suite"
+    )
+    script = check_step(job, "Check the model of the claude-code suite")
     assert run_check(script, {"MODEL": model.format(tmp=tmp_path)}) is passes
     assert not (tmp_path / "x").exists()
 
@@ -513,6 +521,7 @@ def test_the_claude_code_check_gets_the_key_in_its_one_step_after_the_stack_and_
     keyed = steps.index(f"- name: {KEYED_CHECK}")
     assert start < build < keyed
     step = step_text(job, KEYED_CHECK)
+    assert "if: inputs.suite == 'claude-code'\n" in step
     assert "CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}" in step
     assert 'make claude-code-check-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"' in step
     assert 'echo "::stop-commands::$token"' in step
@@ -536,15 +545,140 @@ def test_the_fake_job_builds_the_image_before_the_claude_code_check() -> None:
     assert "secrets." not in job
 
 
-def claude_code_check_claude(
+FREE_DELIVERY = "Delivery run on the fake provider"
+PAID_DELIVERY = "Delivery run on the Claude API"
+FOLDER = delivery.RECORDS.relative_to(ROOT).as_posix()
+DELIVERY_IF = "inputs.suite == 'claude-code-delivery'"
+BOTH_SUITES = "if: startsWith(inputs.suite, 'claude-code')"
+
+
+def test_delivery_accepts_only_the_named_model_on_the_first_attempt() -> None:
+    job = claude_job()
+    assert f"if: {DELIVERY_IF}\n" in step_text(job, "Check the delivery run")
+    script = check_step(job, "Check the delivery run")
+    assert run_check(script, {"MODEL": delivery.MODEL, "GITHUB_RUN_ATTEMPT": "1"})
+    assert not run_check(script, {"MODEL": "claude-haiku-5-5", "GITHUB_RUN_ATTEMPT": "1"})
+    assert not run_check(script, {"MODEL": delivery.MODEL, "GITHUB_RUN_ATTEMPT": "2"})
+
+
+@pytest.mark.parametrize("provider", delivery.PROVIDERS)
+def test_delivery_runs_for_free_first_and_uploads_only_checked_files(provider: str) -> None:
+    job = workflow_job(provider)
+    image = "Build the coding agent's image"
+    assert BOTH_SUITES in step_text(job, image)
+    assert job.index(image) < job.index(FREE_DELIVERY) < job.index("Delivered files")
+    free = step_text(job, FREE_DELIVERY)
+    assert f"if: {DELIVERY_IF}\n" in free
+    assert "make claude-code-delivery\n" in free
+    assert "secrets." not in free
+    upload = step_text(job, "Delivered files")
+    # Without a free run that passed there is no paid one, whose files would be missing here.
+    ran = DELIVERY_IF if provider == "fake" else "steps.free_delivery.outcome == 'success'"
+    assert f"if: always() && {ran}\n" in upload
+    assert "uses: actions/upload-artifact@" in upload
+    assert f"path: {FOLDER}/${{{{ inputs.provider }}}}/checked/\n" in upload
+    assert "include-hidden-files: true" in upload
+    assert "if-no-files-found: error" in upload
+    assert "retention-days: 7" in upload
+
+
+def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
+    job = claude_job()
+    assert "id: free_delivery\n" in step_text(job, FREE_DELIVERY)
+    upload = step_text(job, "Files of a free delivery run that failed or was cut")
+    ended = [f"steps.free_delivery.outcome == '{end}'" for end in ("failure", "cancelled")]
+    assert f"if: >- always() && ({' || '.join(ended)}) uses:" in " ".join(upload.split())
+    assert "uses: actions/upload-artifact@" in upload
+    assert "name: claude-code-delivery-fake\n" in upload
+    assert f"path: {FOLDER}/fake/checked/\n" in upload
+    assert "include-hidden-files: true" in upload
+    assert "if-no-files-found: ignore" in upload
+    assert "retention-days: 7" in upload
+
+
+@pytest.mark.parametrize("path", ["fake/work/raw/steps.json", "claude/checked/record.json"])
+def test_the_files_of_a_delivery_run_are_ignored_by_git(path: str) -> None:
+    done = subprocess.run(  # noqa: S603 - fixed program, paths from the test
+        ["git", "check-ignore", "-q", str(delivery.RECORDS / path)],  # noqa: S607 - git from PATH
+        cwd=ROOT,
+        check=False,
+        timeout=30,
+    )
+    assert done.returncode == 0
+
+
+def test_delivery_has_one_keyed_step_after_the_free_run() -> None:
+    job = claude_job()
+    start = "Start the stack for the claude-code check"
+    assert BOTH_SUITES in step_text(job, start)
+    assert job.index(start) < job.index("Build the coding agent's image")
+    assert job.index(FREE_DELIVERY) < job.index(PAID_DELIVERY) < job.index("Delivered files")
+    assert job.index("Delivered files") < job.index("- name: Contract test")
+    step = step_text(job, PAID_DELIVERY)
+    assert f"if: {DELIVERY_IF}\n" in step
+    assert "CLAUDE_API_KEY: ${{ secrets.CLAUDE_API_KEY }}" in step
+    assert 'make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL="$MODEL"\n' in step
+    assert WORKFLOW.read_text().count("claude-code-delivery-claude") == 1
+    # A failed free run stops the job before the key's step.
+    assert "continue-on-error" not in job
+    assert "build" not in step and "make up" not in step
+
+
+def minutes(text: str) -> int:
+    return int(text.split("timeout-minutes: ")[1].splitlines()[0])
+
+
+def test_delivery_job_and_wait_end_before_the_step_and_workflow_job() -> None:
+    submission = JobSubmission.model_validate_json(delivery.JOB_FILE.read_bytes())
+    assert submission.kind == "claude_code"
+    assert submission.model == delivery.MODEL
+    # The run's cost caps.
+    assert submission.token_budget == 10_000_000
+    assert (delivery.COST_STOP_USD, delivery.COST_STOP_TOTAL_USD) == (8.5, 15.0)
+    assert submission.timeout_seconds is not None
+    job = claude_job()
+    paid = minutes(step_text(job, PAID_DELIVERY))
+    wait, set_up = delivery.WAIT_SECONDS["claude"], delivery.SUBMIT_WITHIN_SECONDS
+    # 15 minutes are left to read the repository and to write the evidence. A job that
+    # succeeds leaves 20.
+    assert submission.timeout_seconds < wait <= (paid - 15) * 60 - set_up
+    assert submission.timeout_seconds <= (paid - 20) * 60 - set_up
+    free = minutes(step_text(job, FREE_DELIVERY))
+    assert (free, paid) == (28, 85)
+    # The set-up, the wait, all reads and the export at their longest. The rest of each step is
+    # for what `make` does before the test, and for the clean-up. A free step that is cut, also
+    # in its clean-up, costs the paid run: the paid step then does not start.
+    ends = {
+        name: set_up + longest + delivery.EVIDENCE_SECONDS + delivery.EXPORT_SECONDS
+        for name, longest in delivery.WAIT_SECONDS.items()
+    }
+    assert ends == {"fake": 21 * 60, "claude": 78 * 60}
+    assert ends["fake"] <= (free - 7) * 60 and ends["claude"] <= (paid - 7) * 60
+    whole = "timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 162 || 120 }}\n"
+    assert whole in job.split("    steps:")[0]
+    # A slow set-up or free run cannot take the paid step's time.
+    start = minutes(step_text(job, "Start the stack for the claude-code check"))
+    build = minutes(step_text(job, "Build the coding agent's image"))
+    assert (start, build) == (12, 12)
+    steps = start + build + free + paid
+    assert steps <= 162 - 25
+    assert f"steps alone may take {steps} minutes" in job
+
+
+CHECK = "claude-code-check-claude"
+DELIVERY = "claude-code-delivery-claude"
+
+
+def coding_recipe(
     tmp_path: Path,
     model: str | None,
     *,
+    target: str = CHECK,
     guard_exit: int = 0,
     test_exit: str = "0",
     cleanup_exit: int = 0,
 ) -> tuple[int, list[str], bool]:
-    """Run `make claude-code-check-claude` with a stub uv and a stub docker.
+    """Run the coding recipe with a stub uv and a stub docker. Skip any stack start.
 
     Returns the exit code, each call of the stubs with what it saw, and
     whether injected code ran. The stub uv exits `guard_exit` for the count.
@@ -558,7 +692,7 @@ def claude_code_check_claude(
         'test "$3" = "--no-env-file" || exit 98\n'
         'shift; if [ "$3" = "--offline" ]; then shift; fi\n'
         # Whether a key reached it, never the key.
-        'if [ -n "$CLAUDE_API_KEY" ]; then key=yes; else key=no; fi\n'
+        'if [ -n "$CLAUDE_API_KEY$ANTHROPIC_API_KEY" ]; then key=yes; else key=no; fi\n'
         f'echo "uv $3 $4 $5 provider=$CLAUDE_CODE_CHECK_PROVIDER key=$key" >> {called}\n'
         f"printf '%s\\n' \"$CLAUDE_CODE_CHECK_MODEL\" >> {tmp_path / 'models'}\n"
         f'case "$4 $5" in "tests/claude_code_project.py check") exit {guard_exit};; '
@@ -571,7 +705,8 @@ def claude_code_check_claude(
         [  # noqa: S607
             "make",
             "--no-print-directory",
-            "claude-code-check-claude",
+            "--old-file=up",
+            target,
             *([] if model is None else [f"CLAUDE_CODE_CHECK_MODEL={model}"]),
         ],
         cwd=ROOT,
@@ -580,6 +715,7 @@ def claude_code_check_claude(
             "PATH": f"{stub}:{os.environ['PATH']}",
             "DOCKER_GID": "0",
             "CLAUDE_API_KEY": "not-a-real-key",
+            "ANTHROPIC_API_KEY": "not-a-real-key",
         },
         capture_output=True,
         text=True,
@@ -612,29 +748,50 @@ CLEANUP = "uv python tests/claude_code_project.py cleanup provider= key=no"
         "claude-haiku-5-5$(shell touch {tmp}/injected)",
     ],
 )
-def test_make_claude_code_check_claude_refuses_another_or_no_model_before_the_test(
-    tmp_path: Path, model: str | None
+@pytest.mark.parametrize("target", [CHECK, DELIVERY])
+def test_keyed_coding_recipe_refuses_another_or_no_model_before_the_test(
+    tmp_path: Path, model: str | None, target: str
 ) -> None:
     given = None if model is None else model.format(tmp=tmp_path)
-    code, called, injected = claude_code_check_claude(tmp_path, given)
+    code, called, injected = coding_recipe(tmp_path, given, target=target)
     assert code != 0
     # Only the count ran, without the key.
     assert called == [GUARD]
     assert not injected
 
 
-def test_make_claude_code_check_claude_stops_when_the_count_refuses(tmp_path: Path) -> None:
-    code, called, _ = claude_code_check_claude(tmp_path, "claude-haiku-5-5", guard_exit=1)
+def test_delivery_recipe_refuses_haiku(tmp_path: Path) -> None:
+    code, called, _ = coding_recipe(tmp_path, "claude-haiku-5-5", target=DELIVERY)
     assert code != 0
     assert called == [GUARD]
 
 
-@pytest.mark.parametrize("model", ["claude-haiku-5-5", "claude-sonnet-5-5"])
-def test_make_claude_code_check_claude_runs_the_count_then_the_test_and_builds_nothing(
-    tmp_path: Path, model: str
+@pytest.mark.parametrize(
+    ("target", "model"),
+    [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL), ("claude-code-delivery", None)],
+)
+def test_coding_recipe_stops_when_the_count_refuses(
+    tmp_path: Path, target: str, model: str | None
 ) -> None:
-    code, called, _ = claude_code_check_claude(tmp_path, model)
-    recipe = (ROOT / "Makefile").read_text().split("\nclaude-code-check-claude:", 1)[1]
+    # Each gets a model it takes: its own model check would stop another one too.
+    code, called, _ = coding_recipe(tmp_path, model, target=target, guard_exit=1)
+    assert code != 0
+    assert called == [GUARD]
+
+
+@pytest.mark.parametrize(
+    ("target", "model", "suite"),
+    [
+        (CHECK, "claude-haiku-5-5", "keyed"),
+        (CHECK, "claude-sonnet-5-5", "keyed"),
+        (DELIVERY, delivery.MODEL, "delivery"),
+    ],
+)
+def test_keyed_coding_recipe_runs_the_count_then_the_test_and_builds_nothing(
+    tmp_path: Path, target: str, model: str, suite: str
+) -> None:
+    code, called, _ = coding_recipe(tmp_path, model, target=target)
+    recipe = (ROOT / "Makefile").read_text().split(f"\n{target}:", 1)[1]
     recipe = recipe.split("\n\n")[0]
 
     assert code == 0
@@ -643,18 +800,49 @@ def test_make_claude_code_check_claude_runs_the_count_then_the_test_and_builds_n
     # No prerequisite, no stack start, no build.
     assert recipe.split("\n", 1)[0].strip() == ""
     assert "docker" not in recipe
-    assert "--tb=short --show-capture=no tests/claude_code_keyed" in recipe
+    assert f"--tb=short --show-capture=no tests/claude_code_{suite}" in recipe
+    assert 'env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline' in recipe
+
+
+def test_free_delivery_needs_the_stack_and_runs_the_count_test_and_cleanup(tmp_path: Path) -> None:
+    makefile = (ROOT / "Makefile").read_text()
+    assert ".PHONY: claude-code-delivery claude-code-delivery-claude\n" in makefile
+    recipe = makefile.split("\nclaude-code-delivery: up\n")[1].split("\n\n")[0]
+    assert "--tb=short --show-capture=no tests/claude_code_delivery" in recipe
+    assert 'env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline' in recipe
+    code, called, _ = coding_recipe(tmp_path, None, target="claude-code-delivery")
+    assert code == 0
+    assert called == [GUARD, "uv pytest -v -s provider=fake key=no", CLEANUP]
 
 
 @pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
+@pytest.mark.parametrize(
+    ("target", "model"), [(CHECK, "claude-haiku-5-5"), (DELIVERY, delivery.MODEL)]
+)
 def test_the_keyed_recipe_also_cleans_up_after_failure(
-    tmp_path: Path, test_exit: str, cleanup_exit: int
+    tmp_path: Path, target: str, model: str, test_exit: str, cleanup_exit: int
 ) -> None:
-    code, called, _ = claude_code_check_claude(
-        tmp_path, "claude-haiku-5-5", test_exit=test_exit, cleanup_exit=cleanup_exit
+    code, called, _ = coding_recipe(
+        tmp_path, model, target=target, test_exit=test_exit, cleanup_exit=cleanup_exit
     )
     assert code != 0
     assert called == [GUARD, "uv pytest -v -s provider=claude key=yes", CLEANUP]
+
+
+@pytest.mark.parametrize(("test_exit", "cleanup_exit"), [("7", 0), ("kill", 0), ("0", 4), ("7", 4)])
+def test_the_free_recipe_also_cleans_up_after_failure(
+    tmp_path: Path, test_exit: str, cleanup_exit: int
+) -> None:
+    # The step with the key follows this one, so a failed free run has to fail.
+    code, called, _ = coding_recipe(
+        tmp_path,
+        None,
+        target="claude-code-delivery",
+        test_exit=test_exit,
+        cleanup_exit=cleanup_exit,
+    )
+    assert code != 0
+    assert called == [GUARD, "uv pytest -v -s provider=fake key=no", CLEANUP]
 
 
 def test_make_claude_code_check_starts_the_stack_then_the_test_on_the_fake(tmp_path: Path) -> None:

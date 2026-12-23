@@ -34,6 +34,7 @@ from uuid import UUID
 
 import pytest
 
+from claude_code_delivery import settings as delivery
 from runtime.store.status import FINAL_STATUSES, JobStatus
 from runtime.store.steps import Step, StepKind
 from runtime.worker.replay import replay
@@ -68,6 +69,8 @@ def test_the_workflow_offers_exactly_the_listed_runs() -> None:
     assert "switched-off" in options(WORKFLOW, "suite")
     assert "switched-off-rehearsal" in options(WORKFLOW, "suite")
     assert "switched-off-all" in options(WORKFLOW, "suite")
+    assert options(WORKFLOW, "suite")[-2:] == ["claude-code", "claude-code-delivery"]
+    assert delivery.MODEL in options(WORKFLOW, "model")
 
 
 def test_an_edit_whose_text_is_not_unique_is_refused(tmp_path: Path) -> None:
@@ -1578,10 +1581,10 @@ def test_the_job_on_the_fake_provider_holds_no_secret() -> None:
     assert not [form for form in SECRET_FORMS[1:] if form in WORKFLOW]
     assert "environment:" not in fake
     assert "SWITCHED_OFF_PROVIDER" not in fake
-    # Two jobs hold the key: four steps of the one, five of the long-job job.
-    assert job("claude").count("secrets.") == 4
+    # Two jobs hold the key, five steps each.
+    assert job("claude").count("secrets.") == 5
     assert job("long-job").count("secrets.") == 5
-    assert WORKFLOW.count("secrets.") == 4 + 5
+    assert WORKFLOW.count("secrets.") == 5 + 5
     assert WORKFLOW.count("environment: claude-api") == 2
 
 

@@ -33,6 +33,9 @@ dist/
 .claude-code-kills/
 .switched-off/
 
+# Raw files and checked results of delivery runs.
+.claude-code-delivery/
+
 # Results written by the timed notification run.
 .notify-timing/
 
