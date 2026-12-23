@@ -20,7 +20,8 @@ One run, with the kills of the converter runs:
 | [`site`](https://github.com/sindredg/agent-runtime/actions/runs/51368402887) | Sonnet 5.6 | 3 of 4 | **8 of 9** | 652 | 14 min | 3,652,001 | $1.79 |
 
 - **The failed line.** The job tested its converter with 500,000 nested lists. That test passed the container's 1 GiB of memory and was killed. The job repaired the converter and delivered.
-- The line `limits` allows no process killed for memory. The job itself ended as succeeded ([issue 693](https://github.com/sindredg/agent-runtime/issues/693)).
+- The line `limits` allowed no process killed for memory. The job itself ended as succeeded ([issue 693](https://github.com/sindredg/agent-runtime/issues/693)).
+- **The line changed after this run**, which stays failed. Later runs may lose a test of their own to the memory limit, but not end for it.
 - **The delivered programs** passed every check outside the job: those of the converter below, and 27 of 27 for the website builder, on folders that the job never saw.
 - The first kill came in the middle of the first draft, with 17 KB of a program that ended at 66 KB.
 - The three calls that the kills cut off add at most $7.28.
@@ -96,6 +97,8 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 
 - The longest job took 27 minutes. No run says anything about a job of many hours.
 - The runs show that it can work, not how often.
+- Every kill came within the first second or two of a model call. None of these runs lost a worker in the middle of
+  a long answer or of a command.
 - How good the app is depends mostly on the model. Markdown is also a well-known format. What the runtime adds is that
   the job goes on after a lost worker and delivers once.
 - The checks of the app are not part of this repository.
