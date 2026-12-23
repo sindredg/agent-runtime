@@ -231,15 +231,15 @@ def test_the_scenarios_scripts_pass_their_own_test(tmp_path: Path) -> None:
     assert written == {"markdown.pl", "test.pl", "README.md", "site.pl"}
     assert written == {*settings.TASKS["site"].files} - {"spec.txt"}
     (tmp_path / "in").mkdir()
-    (tmp_path / "out").mkdir()
+    (tmp_path / "the out").mkdir()  # a shell would split it
     (tmp_path / "in" / "page.md").write_text("aaa\n")
-    for script, printed in ((["test.pl"], "ok\n"), (["site.pl", "in", "out"], "")):
+    for script, printed in ((["test.pl"], "ok\n"), (["site.pl", "in", "the out"], "")):
         ran = subprocess.run(  # noqa: S603 - the scenario's own scripts
             ["perl", "-w", *script],  # noqa: S607 - perl from PATH
             cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
         )  # fmt: skip
         assert (ran.stdout, ran.stderr) == (printed, "")
-    assert (tmp_path / "out" / "page.html").read_text() == "<p>aaa</p>\n"
+    assert (tmp_path / "the out" / "page.html").read_text() == "<p>aaa</p>\n"
 
 
 # The kills

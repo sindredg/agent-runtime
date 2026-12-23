@@ -62,7 +62,7 @@
           "name": "Write",
           "input": {
             "file_path": "/workspace/site.pl",
-            "content": "use strict;\nuse warnings;\nmy ($source, $out) = @ARGV;\nfor my $page (glob \"$source/*.md\") {\n    my ($name) = $page =~ m{([^/]+)\\.md$};\n    system(\"perl markdown.pl < $page > $out/$name.html\") and die \"Conversion failed\\n\";\n}\n"
+            "content": "use strict;\nuse warnings;\nmy ($source, $out) = @ARGV;\nopendir(my $folder, $source) or die \"$source: $!\\n\";\nfor my $name (map { /^(.+)\\.md$/ } readdir $folder) {\n    open(STDIN, \"<\", \"$source/$name.md\") or die \"$name.md: $!\\n\";\n    open(STDOUT, \">\", \"$out/$name.html\") or die \"$name.html: $!\\n\";\n    system(\"perl\", \"markdown.pl\") and die \"Conversion failed\\n\";\n}\n"
           }
         }
       ]
