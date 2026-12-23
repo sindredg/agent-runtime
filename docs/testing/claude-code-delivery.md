@@ -117,3 +117,4 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - A file missing from the workspace is not reported.
 - What the job writes into its commit and pull request is public, also if it copies its own session there.
 - It does not judge whether the app is correct. That is judged apart, on the delivered commit.
+- It does not show what the runtime adds. [The run without the runtime](claude-code-alone.md) does the same jobs with a restart script.

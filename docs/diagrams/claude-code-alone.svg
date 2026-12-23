@@ -1,0 +1,355 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="932" viewBox="0 0 960 932" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · One job, with and without the runtime</title><desc id="desc">Two panels show the same coding job under the same kill. With the runtime, Postgres holds the job, the lease and the step log. The harness kills worker 1, which holds the lease. Worker 2 takes the job over once the lease is up and resumes the same session in a new container. Each push is recorded before it runs. Without the runtime, a restart script starts the coding agent's container, and the agent reaches the model provider and Gitea through a gateway without a step log. The harness kills that container. The script starts it again, waits for no lease and resumes the same session. A repeated push is a new call. The job text, the image, the model, the moment of the kill and how the result is read are the same on both sides.</desc>
+<defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
+<rect x="0" y="0" width="960" height="932" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="932" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="904" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 918L19 918" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 913L14 923" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 918L485 918" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 913L480 923" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 918L951 918" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 913L946 923" fill="none" stroke="#94c7e2" stroke-width="1" />
+<g transform="translate(36 30) scale(0.9)" >
+<path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+<path d="M16 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
+</g>
+<text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
+<text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–86   /   ONE JOB, WITH AND WITHOUT THE RUNTIME</text>
+<path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
+<rect x="34" y="78" width="892" height="66" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<text x="50" y="103" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >The same on both sides</text>
+<rect x="262" y="86" width="78" height="25" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="301" y="104" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Job text</text>
+<rect x="351" y="86" width="66" height="25" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="384" y="104" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Image</text>
+<rect x="428" y="86" width="66" height="25" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="461" y="104" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Model</text>
+<rect x="505" y="86" width="148" height="25" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="579" y="104" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Moment of the kill</text>
+<rect x="664" y="86" width="172" height="25" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="750" y="104" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >How the result is read</text>
+<text x="50" y="133" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The harness kills once the task's file is built, enough answers came and a model call is in flight, before any forge call.</text>
+<rect x="34" y="158" width="436" height="544" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<rect x="490" y="158" width="436" height="544" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<text x="84" y="184" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >With the runtime</text>
+<text x="456" y="184" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#94c7e2" text-anchor="end" letter-spacing="0" >The delivery run</text>
+<text x="540" y="184" font-family="Arial,Helvetica,sans-serif" font-size="19" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Without the runtime</text>
+<text x="912" y="184" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#94c7e2" text-anchor="end" letter-spacing="0" >Its twin</text>
+<path d="M122 360L122 259L145 236L216 236" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(216 236) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="122" cy="360" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M382 360L382 259L359 236L288 236" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(288 236) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="382" cy="360" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M214 536L145 536L122 513L122 498" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(122 498) rotate(-90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="214" cy="536" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M290 536L359 536L382 513L382 498" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(382 498) rotate(-90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="290" cy="536" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M91 405L64 432L64 642" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(64 642) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="91" cy="405" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M413 405L440 432L440 642" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(440 642) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="413" cy="405" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M64 144L64 388L85 388" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(85 388) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="64" cy="144" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<text x="72" y="222" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SIGKILL</text>
+<g transform="translate(122 388) scale(0.72)" opacity=".6">
+<g transform="translate(0 0) scale(1)" >
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+</g>
+<circle cx="156" cy="366" r="12" fill="#2b2429" stroke="#ff9354" stroke-width="2"/>
+<path d="M151.5 361.5l9 9m0 -9l-9 9" fill="none" stroke="#ff9354" stroke-width="2.4" />
+<g transform="translate(382 388) scale(0.72)" >
+<path d="M8 34v7l6 4M8 -28v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M15 30.5v7l6 4M15 -24.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M22 27v7l6 4M22 -21v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M29 23.5v7l6 4M29 -17.5v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M36 20v7l6 4M36 -14v-7l6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-8 34v7l-6 4M-8 -28v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-15 30.5v7l-6 4M-15 -24.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-22 27v7l-6 4M-22 -21v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-29 23.5v7l-6 4M-29 -17.5v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<path d="M-36 20v7l-6 4M-36 -14v-7l-6 -4" fill="none" stroke="#ff9354" stroke-width="1.7" />
+<g transform="translate(0 6) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<g transform="translate(0 -5) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#ff9354" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#ff9354" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#ff9354" stroke-width="1.3" />
+</g>
+<path d="M-28 -21V-7L0 8L28 -7V-21Z" fill="#653621" stroke="#ff9354" stroke-width="2" />
+<path d="M-28 -21L0 -36L28 -21L0 -6Z" fill="#85462c" stroke="#ff9354" stroke-width="2" />
+<path d="M0 -6V7M-12 -21L0 -27L12 -21L0 -15Z" fill="none" stroke="#ff9354" stroke-width="2" />
+</g>
+<g transform="translate(252 236) scale(0.72)" >
+<path d="M-38 0v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="0" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="18.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -17v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-17" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="1.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<path d="M-38 -34v17a38 13 0 0 0 76 0v-17Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<ellipse cx="0" cy="-34" rx="38" ry="13" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<circle cx="-21" cy="-15.5" r="1.9" fill="#ff9354" stroke="none" stroke-width="1"/>
+<ellipse cx="0" cy="-34" rx="22" ry="7" fill="#122f45" stroke="#94c7e2" stroke-width="1.5" />
+</g>
+<g transform="translate(252 534) scale(0.72)" >
+<g transform="translate(0 8) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<rect x="50" y="642" width="404" height="46" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<g transform="translate(98 667) scale(0.4)" >
+<g transform="translate(0 10) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<text x="122" y="671" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Model provider</text>
+<g transform="translate(318 667) scale(0.4)" >
+<g transform="translate(0 12) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<text x="344" y="671" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Gitea</text>
+<path d="M672 236L601 236L578 259L578 360" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(578 360) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="672" cy="236" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M744 236L815 236L838 259L838 360" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(838 360) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="744" cy="236" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M578 498L578 513L601 536L670 536" fill="none" stroke="#94c7e2" stroke-width="2.2" stroke-dasharray="6 5"/>
+<path transform="translate(670 536) rotate(0)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="578" cy="498" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M838 498L838 513L815 536L746 536" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(746 536) rotate(180)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="838" cy="498" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M708 618L708 642" fill="none" stroke="#94c7e2" stroke-width="2.2" />
+<path transform="translate(708 642) rotate(90)" fill="#94c7e2" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="708" cy="618" r="3.6" fill="#091928" stroke="#94c7e2" stroke-width="2"/>
+<path d="M520 144L520 388L541 388" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path transform="translate(541 388) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.0600000000000005V5.0600000000000005Z"/>
+<circle cx="520" cy="144" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<text x="528" y="222" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >SIGKILL</text>
+<g transform="translate(578 388) scale(0.72)" opacity=".6">
+<g transform="translate(0 0) scale(1)" >
+<g transform="translate(0 8) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+</g>
+<circle cx="612" cy="366" r="12" fill="#2b2429" stroke="#ff9354" stroke-width="2"/>
+<path d="M607.5 361.5l9 9m0 -9l-9 9" fill="none" stroke="#ff9354" stroke-width="2.4" />
+<g transform="translate(838 388) scale(0.72)" >
+<g transform="translate(0 8) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-34 5V-24L0 -42L34 -24V5L0 23Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -24L0 -6L34 -24L0 -42Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -6L34 -24V5L0 23Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.5" />
+<path d="M-26 -12l7 8l-5 2m9 4l8 4" fill="none" stroke="#ff9354" stroke-width="2.7" />
+<path d="M-43 7V-28L0 -51L43 -28V7" fill="none" stroke="#94c7e2" stroke-width="1.35" stroke-dasharray="4 5"/>
+</g>
+<g transform="translate(708 234) scale(0.72)" >
+<g transform="translate(0 7) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-31 7L-42 -44L0 -22L11 29Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-31 -24l9 10l-6 2m11 5l9 5" fill="none" stroke="#ff9354" stroke-width="2.8" />
+<path d="M7 -6l22 11M11 1l12 6" fill="none" stroke="#94c7e2" stroke-width="1.8" />
+</g>
+<g transform="translate(708 536) scale(0.72)" >
+<g transform="translate(0 9) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 19l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -6) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 4l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<g transform="translate(0 -21) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M-38 -11l10 5m4 2l3 1.5" fill="none" stroke="#ff9354" stroke-width="2.5" />
+<path d="M-14 -21l14 -7l14 7l-14 7Z" fill="none" stroke="#ff9354" stroke-width="2.3" />
+</g>
+<rect x="506" y="642" width="404" height="46" fill="#122f45" stroke="#94c7e2" stroke-width="1.2" rx="0" />
+<g transform="translate(554 667) scale(0.4)" >
+<g transform="translate(0 10) scale(1)" >
+<path d="M-47 0V10L0 34L47 10V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-47 0L0 -24L47 0L0 24Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 24L47 0V10L0 34Z" fill="url(#hatch)" stroke="#d8eff9" stroke-width="1.3" />
+</g>
+<path d="M0 -49L34 -7L0 22L-34 -7Z" fill="#122f45" stroke="#d8eff9" stroke-width="2" />
+<path d="M-34 -7L0 -23L34 -7L0 9Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M0 -49V22" fill="none" stroke="#d8eff9" stroke-width="1.7" />
+<circle cx="0" cy="-49" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="-34" cy="-7" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="9" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+<circle cx="0" cy="22" r="2.7" fill="#ff9354" stroke="none" stroke-width="1"/>
+</g>
+<text x="578" y="671" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Model provider</text>
+<g transform="translate(774 667) scale(0.4)" >
+<g transform="translate(0 12) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -3) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#94c7e2" stroke-width="1.9" />
+</g>
+<g transform="translate(0 -18) scale(1)" >
+<path d="M-41 0V6L0 28L41 6V0Z" fill="#0a2031" stroke="#d8eff9" stroke-width="2" />
+<path d="M-41 0L0 -22L41 0L0 22Z" fill="#193f59" stroke="#d8eff9" stroke-width="2" />
+<path d="M-20 -4l21 11m-13 -15l21 11m-13 -15l14 7" fill="none" stroke="#ff9354" stroke-width="1.9" />
+</g>
+</g>
+<text x="800" y="671" font-family="Arial,Helvetica,sans-serif" font-size="17" font-weight="650" fill="#ffffff" text-anchor="start" letter-spacing="-0.25" >Gitea</text>
+<text x="252" y="280" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Postgres</text>
+<text x="252" y="300" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Job, lease, step log</text>
+<text x="708" y="280" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Restart script</text>
+<text x="708" y="300" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >On one machine</text>
+<text x="122" y="438" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Worker 1</text>
+<text x="122" y="458" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Model proxy,</text>
+<text x="122" y="477" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >forge tools</text>
+<text x="382" y="438" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Worker 2</text>
+<text x="382" y="458" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Model proxy,</text>
+<text x="382" y="477" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >forge tools</text>
+<text x="578" y="438" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Coding agent</text>
+<text x="578" y="458" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >First start</text>
+<text x="838" y="438" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Coding agent</text>
+<text x="838" y="458" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >New container,</text>
+<text x="838" y="477" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >same session</text>
+<text x="252" y="584" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Coding agent</text>
+<text x="252" y="604" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >New container, same session</text>
+<text x="708" y="584" font-family="Arial,Helvetica,sans-serif" font-size="18" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Gateway</text>
+<text x="708" y="604" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >Counts calls, no step log</text>
+<rect x="72.2" y="317" width="121.6" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="133" y="332" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Renews lease</text>
+<rect x="307.3" y="307" width="149.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="382" y="322" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Takes over once</text>
+<rect x="307.3" y="326" width="149.5" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="382" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >the lease is up</text>
+<rect x="545.1" y="317" width="65.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="578" y="332" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Starts</text>
+<rect x="752.6" y="307" width="158.8" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="832" y="322" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Starts it again,</text>
+<rect x="743.3" y="326" width="177.4" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="832" y="341" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >waits for no lease</text>
+<text x="181" y="527" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Calls</text>
+<text x="323" y="527" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Calls</text>
+<text x="637" y="527" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Calls</text>
+<text x="779" y="527" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >Calls</text>
+<text x="72" y="584" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >Calls</text>
+<text x="432" y="584" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="end" letter-spacing="-0.4" >Calls</text>
+<text x="720" y="634" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="start" letter-spacing="-0.4" >Calls</text>
+<rect x="34" y="714" width="892" height="48" fill="#0f2438" stroke="#416178" stroke-width="1" rx="0" />
+<text x="50" y="734" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Worker 1, which holds the lease. The agent's</text>
+<text x="50" y="753" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >container goes when worker 2 takes over.</text>
+<text x="556" y="734" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >The agent's container. The gateway and</text>
+<text x="556" y="753" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >the script stay.</text>
+<rect x="430" y="726" width="100" height="24" fill="#2b2429" stroke="#ff9354" stroke-width="1.2" rx="0" />
+<text x="480" y="743" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >KILLED</text>
+<rect x="34" y="762" width="892" height="48" fill="#091928" stroke="#416178" stroke-width="1" rx="0" />
+<text x="50" y="791" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Worker 2, until the lease of worker 1 is up.</text>
+<text x="556" y="782" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Nothing waits for a lease. The harness reads its</text>
+<text x="556" y="801" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >evidence before the new start: some seconds.</text>
+<rect x="430" y="774" width="100" height="24" fill="#2b2429" stroke="#ff9354" stroke-width="1.2" rx="0" />
+<text x="480" y="791" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >WAITS</text>
+<rect x="34" y="810" width="892" height="48" fill="#0f2438" stroke="#416178" stroke-width="1" rx="0" />
+<text x="50" y="830" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Each push, before it runs. A repeat returns a</text>
+<text x="50" y="849" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >stored success. With none, Gitea is asked first.</text>
+<text x="556" y="830" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Nothing that a later call could use.</text>
+<text x="556" y="849" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >A repeated push is a new call.</text>
+<rect x="430" y="822" width="100" height="24" fill="#2b2429" stroke="#ff9354" stroke-width="1.2" rx="0" />
+<text x="480" y="839" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >RECORDED</text>
+<path d="M35 868L925 868" fill="none" stroke="#416178" stroke-width="1" />
+<text x="38" y="900" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >KILL</text>
+<text x="920" y="900" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >Drawn with one kill, as in the task dashboard. Dashed: until the kill.</text>
+</svg>
