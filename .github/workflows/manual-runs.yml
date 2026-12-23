@@ -163,6 +163,8 @@ on:
           - markdown-kills
           - markdown-push
           - markdown-haiku
+          - site
+          - site-kills
 
 permissions:
   contents: read

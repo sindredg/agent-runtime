@@ -48,7 +48,7 @@ def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
         if not image_present():
             pytest.fail(NO_IMAGE)
         forge.start()
-        if provider == "fake" and task.job_file == settings.MARKDOWN_JOB_FILE:
+        if provider == "fake" and task.job_file != settings.JOB_FILE:
             own_scenarios()
         os.environ["CLAUDE_API_KEY"] = key
         try:

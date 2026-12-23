@@ -26,6 +26,8 @@ from integration.conftest import REPO_ROOT
 HERE = Path(__file__).parent
 JOB_FILE = HERE / "job.json"
 MARKDOWN_JOB_FILE = HERE / "job-markdown.json"
+SITE_JOB_FILE = HERE / "job-site.json"
+FULL_SITE_JOB_FILE = HERE / "job-site-full.json"
 OVERLAY = HERE / "compose.delivery.yml"
 # Sets FAILPOINT and FAILPOINT_TOOL on every worker.
 FAILPOINT_OVERLAY = REPO_ROOT / "tests" / "integration" / "compose.claude-code-failpoint.yml"
@@ -52,6 +54,7 @@ class Task:
     job_file: Path
     built: str  # the file that shows progress before a kill
     given: str  # the file of the job that is delivered unchanged
+    more: tuple[str, ...] = ()  # what else the pull request must hold
     kills: int = 0  # by the harness, each of another worker
     answers: int = 0  # answers with status 200 that a claim has before its kill
     # A worker ends itself once this tool has run and before its result is stored.
@@ -66,12 +69,12 @@ class Task:
     @property
     def files(self) -> tuple[str, ...]:
         """What the pull request must hold. Other files are counted, not refused."""
-        return tuple(sorted(("README.md", "test.pl", self.built, self.given)))
+        return tuple(sorted(("README.md", "test.pl", self.built, self.given, *self.more)))
 
     def submission(self) -> bytes:
         """The POST's body. Raises ValueError with a fixed sentence without the right spec."""
         data = self.job_file.read_bytes()
-        if self.job_file != MARKDOWN_JOB_FILE:
+        if self.job_file == JOB_FILE:
             return data
         spec = SPEC_FILE.read_bytes() if SPEC_FILE.is_file() else b""
         if hashlib.sha256(spec).hexdigest() != SPEC_SHA256:
@@ -98,6 +101,8 @@ TASKS = {
             answers=2,
             model="claude-haiku-5-5",
         ),
+        Task("site", SITE_JOB_FILE, *MARKDOWN, more=("site.pl",), kills=3, answers=2),
+        Task("site-kills", FULL_SITE_JOB_FILE, *MARKDOWN, more=("site.pl",), kills=5, answers=2),
     )
 }
 

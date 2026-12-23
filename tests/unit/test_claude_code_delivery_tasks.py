@@ -61,39 +61,65 @@ def test_one_worker_more_than_are_lost() -> None:
         "markdown-kills": (5, 2, "", 6),
         "markdown-push": (0, 0, "push", 2),
         "markdown-haiku": (3, 2, "", 4),
+        "site": (3, 2, "", 4),
+        "site-kills": (5, 2, "", 6),
     }
     assert settings.DASHBOARD.files == ("README.md", "report.pl", "sample.tsv", "test.pl")
     markdown = settings.TASKS["markdown"]
     assert markdown.files == ("README.md", "markdown.pl", "spec.txt", "test.pl")
+    site = settings.TASKS["site"]
+    assert site.files == ("README.md", "markdown.pl", "site.pl", "spec.txt", "test.pl")
+    assert (site.built, site.given) == (markdown.built, markdown.given)
+    assert settings.TASKS["site-kills"].files == site.files
 
 
 def test_the_dashboard_submits_its_file_and_the_markdown_tasks_the_same_job(spec: Path) -> None:
     assert settings.DASHBOARD.submission() == settings.JOB_FILE.read_bytes()
-    markdown = {t.name: t.submission() for t in settings.TASKS.values()}
-    del markdown["dashboard"]
-    haiku = markdown.pop("markdown-haiku")
-    assert len(markdown) == 3 and len(set(markdown.values())) == 1
-    sent = JobSubmission.model_validate_json(markdown["markdown"])
-    assert sent.model == settings.MODEL
+    submitted = {t.name: t.submission() for t in settings.TASKS.values()}
+    del submitted["dashboard"]
+    haiku = submitted.pop("markdown-haiku")
+    sites = [json.loads(submitted.pop(name)) for name in ("site", "site-kills")]
+    assert len(submitted) == 3 and len(set(submitted.values())) == 1
+    markdown = json.loads(submitted["markdown"])
     # Only the model is another one.
-    assert json.loads(haiku) == {**json.loads(markdown["markdown"]), "model": "claude-haiku-5-5"}
+    assert json.loads(haiku) == {**markdown, "model": "claude-haiku-5-5"}
+    prompts = [site["prompt"] for site in sites]
+    assert sites == [{**markdown, "prompt": prompt} for prompt in prompts]
+    assert len({markdown["prompt"], *prompts}) == 3
+
+
+@pytest.mark.parametrize("name", [name for name in settings.TASKS if name != "dashboard"])
+def test_a_task_with_the_specification_submits_it_and_only_another_app(
+    name: str, spec: Path
+) -> None:
+    task = settings.TASKS[name]
+    sent = JobSubmission.model_validate_json(task.submission())
+    assert sent.model == task.model
     assert sent.files == {"spec.txt": SPEC}
-    assert watch.sample(settings.TASKS["markdown"]) == SPEC.encode()
+    assert watch.sample(task) == SPEC.encode()
     # All but the app is the dashboard's.
     ours, theirs = (
         {k: v for k, v in json.loads(path.read_bytes()).items() if k not in ("prompt", "files")}
-        for path in (settings.MARKDOWN_JOB_FILE, settings.JOB_FILE)
+        for path in (task.job_file, settings.JOB_FILE)
     )
     assert ours == theirs
-    assert "files" not in json.loads(settings.MARKDOWN_JOB_FILE.read_bytes())
+    assert "files" not in json.loads(task.job_file.read_bytes())
+
+
+@pytest.mark.parametrize("name", settings.TASKS)
+def test_the_job_asks_for_each_file_that_has_to_be_there(name: str) -> None:
+    task = settings.TASKS[name]
+    prompt = json.loads(task.job_file.read_bytes())["prompt"]
+    assert [path for path in task.files if f"`{path}`" not in prompt] == []
 
 
 @pytest.mark.parametrize("found", ["changed", "missing"])
+@pytest.mark.parametrize("name", ["markdown", "site"])
 def test_another_specification_starts_nothing(
-    found: str, spec: Path, monkeypatch: pytest.MonkeyPatch
+    name: str, found: str, spec: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     delivery, _, seen = delivery_fixture("fake", monkeypatch)
-    monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", "markdown")
+    monkeypatch.setenv("CLAUDE_CODE_DELIVERY_TASK", name)
     docker = Mock()
     monkeypatch.setattr(conftest, "docker", docker)
     if found == "changed":
@@ -197,15 +223,23 @@ def test_the_scenario_pushes_twice_with_the_same_words() -> None:
 
 
 def test_the_scenarios_scripts_pass_their_own_test(tmp_path: Path) -> None:
-    files = [called(turn) for turn in range(1, 4)]
+    files = [called(turn) for turn in range(1, 5)]
     for each in files:
         (tmp_path / Path(each["file_path"]).name).write_text(each["content"])
-    assert {path.name for path in tmp_path.iterdir()} == {"markdown.pl", "test.pl", "README.md"}
-    ran = subprocess.run(
-        ["perl", "-w", "test.pl"],  # noqa: S607 - perl from PATH
-        cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
-    )  # fmt: skip
-    assert (ran.stdout, ran.stderr) == ("ok\n", "")
+    # With the given file, all that `site` has to deliver.
+    written = {path.name for path in tmp_path.iterdir()}
+    assert written == {"markdown.pl", "test.pl", "README.md", "site.pl"}
+    assert written == {*settings.TASKS["site"].files} - {"spec.txt"}
+    (tmp_path / "in").mkdir()
+    (tmp_path / "out").mkdir()
+    (tmp_path / "in" / "page.md").write_text("aaa\n")
+    for script, printed in ((["test.pl"], "ok\n"), (["site.pl", "in", "out"], "")):
+        ran = subprocess.run(  # noqa: S603 - the scenario's own scripts
+            ["perl", "-w", *script],  # noqa: S607 - perl from PATH
+            cwd=tmp_path, capture_output=True, text=True, check=True, timeout=10,
+        )  # fmt: skip
+        assert (ran.stdout, ran.stderr) == (printed, "")
+    assert (tmp_path / "out" / "page.html").read_text() == "<p>aaa</p>\n"
 
 
 # The kills
@@ -450,18 +484,18 @@ def failed(record: r.Record) -> list[str]:
 
 @pytest.mark.parametrize("name", settings.TASKS)
 def test_a_good_run_of_each_task_passes_and_not_as_another_task(name: str) -> None:
-    record = run_of(name)
+    record, task = run_of(name), settings.TASKS[name]
     assert not failed(record)
-    for other in settings.TASKS.keys() - {name}:
-        record["run"]["task"] = other
-        # These two differ in the model only, which the runtime holds every call to.
-        if {name, other} == {"markdown", "markdown-haiku"}:
-            assert not failed(record)
-        else:
-            assert "takeover" in failed(record)
+    for other in settings.TASKS.values():
+        record["run"]["task"] = other.name
+        lines = failed(record)
+        # Not told apart here: a task on another model, which the runtime holds every call to.
+        lost = (task.kills, task.stop_tool) == (other.kills, other.stop_tool)
+        assert ("takeover" not in lines) is lost
+        assert ("delivery" not in lines) is (task.files == other.files)
 
 
-# One broken rule each on a good run of `markdown`: claims 1 to 3 killed, claim 4 delivers.
+# One broken rule each on a good run of `markdown` or `site`: claims 1 to 3 killed, 4 delivers.
 KILLS: dict[str, dict[str, Any]] = {
     "a later kill is not confirmed": {"kills.2.count": 0},
     "a later claim lost a limit": {"kills.1.limits_kept": False},
@@ -516,9 +550,10 @@ def broken(record: Any, fields: dict[str, Any]) -> r.Record:
     ("name", "fields"),
     [
         *(("markdown", each) for each in KILLS.values()),
+        *(("site", each) for each in KILLS.values()),
         *(("markdown-push", e) for e in PUSH.values()),
     ],
-    ids=[*KILLS, *PUSH],
+    ids=[*KILLS, *(f"site: {each}" for each in KILLS), *PUSH],
 )
 def test_one_broken_rule_of_a_task_fails_its_takeover_only(
     name: str, fields: dict[str, Any]
@@ -550,8 +585,13 @@ def test_a_job_that_was_too_short_for_the_last_kill_fails_the_takeover_only() ->
 
 @pytest.mark.parametrize(
     ("name", "operation", "epoch"),
-    [("markdown", 0, 5), ("markdown-push", 0, 2), ("markdown-push", 1, 1)],
-    ids=["a push after the last claim", "a push of the second claim", "a pull of the first claim"],
+    [("markdown", 0, 5), ("site", 0, 5), ("markdown-push", 0, 2), ("markdown-push", 1, 1)],
+    ids=[
+        "a push after the last claim",
+        "site: a push after the last claim",
+        "a push of the second claim",
+        "a pull of the first claim",
+    ],
 )
 def test_an_operation_counts_only_in_its_own_claim(name: str, operation: int, epoch: int) -> None:
     record = run_of(name)
@@ -559,12 +599,23 @@ def test_an_operation_counts_only_in_its_own_claim(name: str, operation: int, ep
     assert failed(record) == ["forge"]
 
 
-@pytest.mark.parametrize("path", settings.TASKS["markdown"].files)
-def test_the_tasks_own_four_files_have_to_be_there(path: str) -> None:
-    record = run_of("markdown")
+@pytest.mark.parametrize(
+    ("name", "path"), [(task.name, path) for task in settings.TASKS.values() for path in task.files]
+)
+def test_each_of_the_tasks_own_files_has_to_be_there(name: str, path: str) -> None:
+    record = run_of(name)
     files = record["delivery"]["files"]
     record["delivery"]["files"] = [each for each in files if each["path"] != path]
     assert failed(record) == ["delivery"]
+
+
+def test_a_missing_website_builder_fails_only_the_task_that_asks_for_it() -> None:
+    record = run_of("site")
+    files = record["delivery"]["files"]
+    record["delivery"]["files"] = [each for each in files if each["path"] != "site.pl"]
+    assert failed(record) == ["delivery"]
+    record["run"]["task"] = "markdown"
+    assert not failed(record)
 
 
 @pytest.mark.parametrize("when", ["holders_before", "holders_after"])
