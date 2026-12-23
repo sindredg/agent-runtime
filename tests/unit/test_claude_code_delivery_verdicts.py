@@ -18,10 +18,11 @@ ONE_SKILL = {"app-builder": "first"}
 RULES: dict[str, tuple[str, dict[str, Any]]] = {
     "two posts made two jobs": ("submission", {"submission.posts": 2, "submission.jobs": 2}),
     "the job has no id": ("submission", {"submission.job_id": None}),
-    "the answer came after the request": ("takeover", {"kill.answered_seq": 5}),  # its seq is 4
-    "no report at the kill": ("takeover", {"kill.report_bytes": 0}),
-    "no session file at the kill": ("takeover", {"kill.session_bytes": 0}),
-    "the request is another claim's": ("takeover", {"kill.request_seq": 6}),  # of claim 2
+    "the answer came after the request": ("takeover", {"kills.0.answered_seq": 5}),  # its seq is 4
+    "no kill": ("takeover", {"kills": []}),
+    "no report at the kill": ("takeover", {"kills.0.report_bytes": 0}),
+    "no session file at the kill": ("takeover", {"kills.0.session_bytes": 0}),
+    "the request is another claim's": ("takeover", {"kills.0.request_seq": 6}),  # of claim 2
     "no session id": ("takeover", {"starts.0.session": "", "starts.1.session": ""}),
     "an owner was never seen": ("takeover", {"starts.0.owner": ""}),
     "earlier charges counted twice": ("takeover", {"calls.2.tokens_used": 180}),  # not 90
@@ -87,7 +88,6 @@ def test_an_executable_file_is_a_regular_one() -> None:
 READERS = {
     "preflight": ["submission"],
     "submission": ["submission"],
-    "kill": ["takeover"],
     "starts": ["takeover", "skills"],
     "calls": ["takeover", "limits"],
     "operations": ["takeover", "forge"],
@@ -107,10 +107,10 @@ READERS = {
 )
 def test_the_killed_worker_held_the_lease_when_it_ended(left: float | None, held: bool) -> None:
     record = good()
-    del record["kill"]["lease_left"]
+    del record["kills"][0]["lease_left"]
     if left is not None:  # Docker did not say when it ended.
-        record["kill"]["lease_left"] = left
-    text = "The killed worker was not confirmed to hold the lease when it ended."
+        record["kills"][0]["lease_left"] = left
+    text = "A killed worker was not confirmed to hold the lease when it ended."
     problems = [each for each in verdicts.judge(record).values() if each]
     assert problems == ([] if held else [[text]])
 
@@ -139,8 +139,8 @@ def test_earlier_thinking_has_to_come_back_on_the_fake(found: r.Thinking | None)
     record = good()
     del record["thinking"]
     if found:
-        record["thinking"] = found
-    text = "The resumed session did not send all earlier thinking back as it was."
+        record["thinking"] = [found]
+    text = "A resumed session did not send all earlier thinking back as it was."
     assert [each for each in verdicts.judge(record).values() if each] == [[text]]
     # On the API nothing shows what a request held: the run is not judged by it.
     record["run"]["provider"] = "claude"
@@ -151,5 +151,5 @@ def test_a_cut_answer_after_the_kill_is_no_answer() -> None:
     record = good()
     (whole,) = (c for c in record["calls"] if c["epoch"] == 2 and c["status"] == 200)
     whole["cut"] = True
-    text = "The claim after the kill has no successful answer."
+    text = "Claim 2 has no successful answer."
     assert [each for each in verdicts.judge(record).values() if each] == [[text]]

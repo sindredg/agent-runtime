@@ -1,4 +1,4 @@
-"""The same two workers and isolated database on either provider."""
+"""The task's workers and an isolated database, the same on either provider."""
 
 import os
 import secrets
@@ -13,20 +13,32 @@ from claude_code_workers import COMPOSE_FILE, FAKE_PROVIDER, IMAGE, NO_IMAGE, im
 from integration.conftest import fake_provider_url as fake_provider_url
 from integration.conftest import stack_database_url as stack_database_url
 from runtime.provider.messages import CLAUDE_API_URL
+from stack_helpers import docker
 
 from . import forge, settings
 from .watch import Run, attempt
+
+
+def own_scenarios() -> None:
+    """The stack's fake provider made anew, with the scenarios beside this file."""
+    files = ("-f", "docker-compose.yml", "-f", str(settings.SCENARIOS_OVERLAY))
+    up = ("up", "--detach", "--wait", "--no-build", "--no-deps", "fake-provider")
+    docker("docker", "compose", *files, *up)
 
 
 @pytest.fixture(scope="session")
 def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
     began = time.monotonic()
     provider = settings.provider(os.environ)
+    task = settings.task(os.environ)
+    task.submission()  # A wrong specification ends the run here, before anything starts.
     key = os.environ.pop("CLAUDE_API_KEY", "")
     if provider == "fake":
         key = secrets.token_urlsafe(32)
     print("submissions 0", flush=True)
     files = [COMPOSE_FILE, settings.OVERLAY]
+    if task.stop_tool:
+        files.append(settings.FAILPOINT_OVERLAY)
     url = FAKE_PROVIDER
     if provider == "claude":
         files.append(settings.HERE.parent / "claude_code_keyed" / "compose.claude.yml")
@@ -36,6 +48,8 @@ def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
         if not image_present():
             pytest.fail(NO_IMAGE)
         forge.start()
+        if provider == "fake" and task.job_file == settings.MARKDOWN_JOB_FILE:
+            own_scenarios()
         os.environ["CLAUDE_API_KEY"] = key
         try:
             workers = stack.enter_context(
@@ -43,9 +57,11 @@ def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
             )
         finally:
             os.environ.pop("CLAUDE_API_KEY", None)
-        run = Run(workers, provider, began=began)
+        run = Run(workers, provider, task, began=began)
         with attempt(run.record, "setup"):
             run.repository = forge.set_up("delivery-" + secrets.token_hex(8))
             workers.env.update(run.repository.settings())
-            workers.up(settings.WORKERS)
+            if task.stop_tool:
+                workers.env.update(FAILPOINT="after_tool_ran", FAILPOINT_TOOL=task.stop_tool)
+            workers.up(task.workers)
         yield run

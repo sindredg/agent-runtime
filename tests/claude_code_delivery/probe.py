@@ -50,7 +50,7 @@ with httpx2.Client(timeout=15, trust_env=False) as client:
 
 
 def holders(workers: Workers) -> int:
-    """Count even stopped holders. Two only counts if both are these test workers."""
+    """Count even stopped holders. They only count if all are these test workers."""
     ids = docker_cli("ps", "--all", "--quiet", "--no-trunc").split()
     containers = json.loads(docker_cli("inspect", *ids))
     key = workers.env["CLAUDE_API_KEY"]
@@ -64,7 +64,7 @@ def holders(workers: Workers) -> int:
     return len(names)
 
 
-def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight:
+def check(workers: Workers, repository: Forge, refusals: list[str], count: int) -> Preflight:
     """Ask in each worker. `refusals` gets the texts of refused answers, for the sealed files."""
     names = workers.names()
     containers = json.loads(docker_cli("inspect", *names))
@@ -79,10 +79,7 @@ def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight
         "TRACKER_URL": "",
         **{k.removeprefix("DELIVERY_"): v for k, v in repository.settings().items()},
     }
-    match = (
-        len(names) == len(containers) == settings.WORKERS
-        and len({c["Image"] for c in containers}) == 1
-    )
+    match = len(names) == len(containers) == count and len({c["Image"] for c in containers}) == 1
     for container in containers:
         env = dict(item.split("=", 1) for item in container["Config"]["Env"])
         match &= expected.items() <= env.items()
@@ -118,12 +115,12 @@ def check(workers: Workers, repository: Forge, refusals: list[str]) -> Preflight
     return result
 
 
-def ready(result: Preflight | None) -> bool:
+def ready(result: Preflight | None, workers: int) -> bool:
     return result == Preflight(
         workers_match=True,
-        forge_user=[200] * settings.WORKERS,
-        forge_base=[True] * settings.WORKERS,
-        model=[200] * settings.WORKERS,
-        count_tokens=[200] * settings.WORKERS,
+        forge_user=[200] * workers,
+        forge_base=[True] * workers,
+        model=[200] * workers,
+        count_tokens=[200] * workers,
         wrong=[],
     )

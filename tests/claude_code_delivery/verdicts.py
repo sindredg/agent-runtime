@@ -40,73 +40,99 @@ def cost(calls: Sequence[Call], stopped: bool) -> Cost:
     )
 
 
-def _killed(record: Record) -> int:
-    """The epoch of the killed claim. Without a kill the first, and the takeover line fails."""
-    kill = record.get("kill")
-    return kill["epoch"] if kill else 1
+def _claims(record: Record) -> range:
+    """The judged claims: from the first lost one to the one that delivers.
+
+    Without a kill the first two. An earlier claim is counted, not judged.
+    """
+    kills = record["kills"]
+    return range(kills[0]["epoch"], kills[-1]["epoch"] + 2) if kills else range(1, 3)
 
 
 def _starts(record: Record) -> list[Start]:
-    """The starts from the killed claim on. An earlier claim is counted, not judged."""
-    return [s for s in record.get("starts", []) if s["epoch"] >= _killed(record)]
+    return [s for s in record.get("starts", []) if s["epoch"] >= _claims(record)[0]]
 
 
-def takeover(record: Record) -> list[str]:
+def _kills(record: Record) -> list[str]:
+    """The workers that the harness killed, each at the point that its task names."""
     problems = []
-    kill = record.get("kill")
-    calls = record.get("calls", [])
-    epoch = _killed(record)
-    if not (
-        kill
-        and kill["count"] == 1
+    kills, calls = record["kills"], record.get("calls", [])
+    if [k["epoch"] for k in kills] != list(_claims(record)[:-1]) or not all(
+        kill["count"] == 1
         and kill.get("limits_kept")
         and kill["report_bytes"] > 0
         and kill["session_bytes"] > 0
         and 0 < kill["answered_seq"] < kill["request_seq"]
-        and any(c["seq"] == kill["request_seq"] and c["epoch"] == epoch for c in calls)
+        and any(c["seq"] == kill["request_seq"] and c["epoch"] == kill["epoch"] for c in calls)
+        for kill in kills
     ):
-        problems.append("The holder was not killed once at the required point with both limits.")
-    if not (kill and 0 < kill.get("lease_left", 0) <= settings.LEASE_SECONDS):
-        problems.append("The killed worker was not confirmed to hold the lease when it ended.")
-    if any(c["epoch"] < epoch for c in calls):
-        problems.append("A claim before the killed one sent a model request.")
+        problems.append("Not every holder was killed once at the required point with both limits.")
+    if len(kills) != settings.TASKS[record["run"]["task"]].kills:
+        problems.append("The number of kills is not the task's.")
+    if not kills or not all(0 < k.get("lease_left", 0) <= settings.LEASE_SECONDS for k in kills):
+        problems.append("A killed worker was not confirmed to hold the lease when it ended.")
     if (
-        not kill
-        or kill.get("intents") != 0
+        not kills
+        or any(k.get("intents") != 0 for k in kills)
         or "operations" not in record
-        or any(op["epoch"] <= epoch for op in record["operations"])
+        or any(op["epoch"] <= kills[-1]["epoch"] for op in record["operations"])
     ):
-        problems.append("A killed claim free of tool intents was not confirmed.")
+        problems.append("Killed claims free of tool intents were not confirmed.")
+    return problems
+
+
+def _stopped(record: Record) -> list[str]:
+    """The worker that ended itself after its tool ran and before the result was stored."""
+    problems = []
+    if record["kills"]:
+        problems.append("The harness killed a worker.")
+    stop = record.get("stop")
+    if not (stop and stop["intents"] == 1 and stop["results"] == 0):
+        problems.append("The first claim did not end with one tool intent and no result to it.")
+    if not (stop and stop["exit_code"] == 137):
+        problems.append("The first worker did not end at its stop point.")
+    return problems
+
+
+def takeover(record: Record) -> list[str]:
+    task = settings.TASKS[record["run"]["task"]]
+    problems = _stopped(record) if task.stop_tool else _kills(record)
+    calls = record.get("calls", [])
+    claims = _claims(record)
+    if any(c["epoch"] < claims[0] for c in calls):
+        problems.append("A claim before the first lost one sent a model request.")
     starts = _starts(record)
     if not (
-        [s["epoch"] for s in starts] == [epoch, epoch + 1]
-        # A claim lost before the killed one can have left its session file.
-        and (epoch > 1 or not starts[0]["resume"])
-        and starts[1]["resume"]
+        [s["epoch"] for s in starts] == list(claims)
+        # A claim lost before the first judged one can have left its session file.
+        and (claims[0] > 1 or not starts[0]["resume"])
+        and all(s["resume"] for s in starts[1:])
         and starts[0]["session"]
-        and starts[0]["session"] == starts[1]["session"]
+        and len({s["session"] for s in starts}) == 1
         and all(s["owner"] for s in starts)
-        and starts[0]["owner"] != starts[1]["owner"]
+        and len({s["owner"] for s in starts}) == len(starts)
     ):
-        problems.append("Two different owners did not start and resume one session.")
-    # Each lost claim adds one, those before the kill included.
-    if "end" not in record or record["end"]["takeovers"] != epoch:
-        problems.append("The recorded takeovers do not match the killed claim.")
-    later = [c for c in calls if c["epoch"] == epoch + 1]
-    if not any(c["status"] == 200 and not (c["cut"] or c["withheld"]) for c in later):
-        problems.append("The claim after the kill has no successful answer.")
-    carried = sum(
-        c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]
-        for c in calls
-        if c["epoch"] <= epoch
-    )
-    if not (later and later[0]["tokens_used"] == carried and later[0]["reserved"] == 0):
-        problems.append("The first request after takeover did not carry all earlier charges.")
-    sent = record.get("thinking")
+        problems.append("Different owners did not start and resume one session.")
+    # Each lost claim adds one, those before the first judged one included.
+    if "end" not in record or record["end"]["takeovers"] != claims[-1] - 1:
+        problems.append("The recorded takeovers do not match the lost claims.")
+    for epoch in claims[1:]:
+        later = [c for c in calls if c["epoch"] == epoch]
+        if not any(c["status"] == 200 and not (c["cut"] or c["withheld"]) for c in later):
+            problems.append(f"Claim {epoch} has no successful answer.")
+        carried = sum(
+            c["tokens"] if c["answered"] else c["input_bound"] + c["max_tokens"]
+            for c in calls
+            if c["epoch"] < epoch
+        )
+        if not (later and later[0]["tokens_used"] == carried and later[0]["reserved"] == 0):
+            problems.append(f"The first request of claim {epoch} did not carry all charges.")
+    sent = record.get("thinking", [])
     if record["run"]["provider"] == "fake" and not (
-        sent and sent["kept"] == sent["before"] > 0 and not sent["refused"]
+        len(sent) == len(claims) - 1
+        and all(t["kept"] == t["before"] > 0 and not t["refused"] for t in sent)
     ):
-        problems.append("The resumed session did not send all earlier thinking back as it was.")
+        problems.append("A resumed session did not send all earlier thinking back as it was.")
     return problems
 
 
@@ -140,6 +166,7 @@ def forge(record: Record) -> list[str]:
     if not found:
         return ["The repository was not read."]
     problems = []
+    claims, stop_tool = _claims(record), settings.TASKS[record["run"]["task"]].stop_tool
     if found["main_sha"] != found["base_sha"]:
         problems.append("The base branch moved.")
     if not (
@@ -166,18 +193,21 @@ def forge(record: Record) -> list[str]:
         ("push", found["commit_operation"]),
         ("open_pull_request", found["pull_operation"]),
     ):
+        # An operation counts from its first intent.
+        began = claims[0] if name == stop_tool else claims[-1]
         matches = [op for op in record.get("operations", []) if op["name"] == name and op["ok"]]
         if not (
             len(matches) == 1
-            and matches[0]["epoch"] == _killed(record) + 1
+            and matches[0]["epoch"] == began
             and marker
             and matches[0]["operation_id"] == marker
         ):
-            problems.append(f"The {name} marker does not match one good call after the kill.")
+            problems.append(f"The {name} marker does not match one good call of claim {began}.")
     return problems
 
 
 def judge(record: Record) -> dict[str, list[str]]:
+    task = settings.TASKS[record["run"]["task"]]
     lines: dict[str, list[str]] = {
         "submission": [],
         "takeover": takeover(record),
@@ -190,9 +220,9 @@ def judge(record: Record) -> dict[str, list[str]]:
         "after": [],
     }
     asked = record.get("preflight")
-    if not ready(asked):
+    if not ready(asked, task.workers):
         wrong = f": {', '.join(asked['wrong'])}" if asked and asked["wrong"] else ""
-        lines["submission"].append(f"Both workers did not pass every check{wrong}.")
+        lines["submission"].append(f"Not every worker passed every check{wrong}.")
     sent = record.get("submission")
     if not (sent and sent["posts"] == sent["jobs"] == 1 and sent["job_id"] and sent["as_sent"]):
         lines["submission"].append("One post and one matching job were not confirmed.")
@@ -201,7 +231,7 @@ def judge(record: Record) -> dict[str, list[str]]:
     if not (
         skills
         and set(skills["repository"]) == {"app-builder", "runtime-tools"}
-        and len(starts) == 2
+        and len(starts) == len(_claims(record))
         and all(s["skills"] == skills["repository"] for s in starts)
     ):
         lines["skills"].append("The starts do not show both repository skill hashes.")
@@ -210,7 +240,7 @@ def judge(record: Record) -> dict[str, list[str]]:
     delivery = record.get("delivery")
     if not delivery or {
         f["path"] for f in delivery["files"] if f["mode"] in ("100644", "100755")
-    } != set(settings.EXPECTED_FILES):
+    } != set(task.files):
         lines["delivery"].append("The four regular files were not found.")
     if not delivery or not delivery["sample_as_submitted"]:
         lines["delivery"].append("The submitted sample was not delivered unchanged.")
@@ -231,12 +261,8 @@ def judge(record: Record) -> dict[str, list[str]]:
     if "end" not in record or record["end"]["containers_left"] != 0:
         lines["after"].append("Removal of the job containers was not confirmed.")
     key = record.get("key")
-    if (
-        not key
-        or key["holders_before"] != settings.WORKERS
-        or key["holders_after"] != settings.WORKERS
-    ):
-        lines["after"].append("The two workers were not confirmed as the only key holders.")
+    if not key or key["holders_before"] != task.workers or key["holders_after"] != task.workers:
+        lines["after"].append("The workers were not confirmed as the only key holders.")
     if not key or key["hits"] != 0:
         lines["after"].append("The scan did not report zero hits.")
     return lines

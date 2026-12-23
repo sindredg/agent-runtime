@@ -589,7 +589,7 @@ def test_a_free_run_that_failed_or_was_cut_leaves_its_files() -> None:
     ended = [f"steps.free_delivery.outcome == '{end}'" for end in ("failure", "cancelled")]
     assert f"if: >- always() && ({' || '.join(ended)}) uses:" in " ".join(upload.split())
     assert "uses: actions/upload-artifact@" in upload
-    assert "name: claude-code-delivery-fake\n" in upload
+    assert "claude-code-delivery-fake${{ inputs.delivery_task" in upload
     assert f"path: {FOLDER}/fake/checked/\n" in upload
     assert "include-hidden-files: true" in upload
     assert "if-no-files-found: ignore" in upload
@@ -807,7 +807,9 @@ def test_keyed_coding_recipe_runs_the_count_then_the_test_and_builds_nothing(
 def test_free_delivery_needs_the_stack_and_runs_the_count_test_and_cleanup(tmp_path: Path) -> None:
     makefile = (ROOT / "Makefile").read_text()
     assert ".PHONY: claude-code-delivery claude-code-delivery-claude\n" in makefile
-    recipe = makefile.split("\nclaude-code-delivery: up\n")[1].split("\n\n")[0]
+    recipe = makefile.split("\nclaude-code-delivery: claude-code-delivery-spec up\n")[1].split(
+        "\n\n"
+    )[0]
     assert "--tb=short --show-capture=no tests/claude_code_delivery" in recipe
     assert 'env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline' in recipe
     code, called, _ = coding_recipe(tmp_path, None, target="claude-code-delivery")

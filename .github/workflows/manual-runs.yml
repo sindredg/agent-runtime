@@ -149,6 +149,18 @@ on:
         description: For suite long-job, counts only. Digits only
         type: string
         default: ""
+      delivery_task:
+        description: >-
+          For suite claude-code-delivery: the app to build and how its workers are lost
+          (docs/testing/claude-code-delivery.md)
+        type: choice
+        default: dashboard
+        # The harness's tasks; a unit test keeps the two equal.
+        options:
+          - dashboard
+          - markdown
+          - markdown-kills
+          - markdown-push
 
 permissions:
   contents: read
@@ -171,6 +183,8 @@ jobs:
     env:
       SUITE: ${{ inputs.suite }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
+      # make reads it from the environment.
+      CLAUDE_CODE_DELIVERY_TASK: ${{ inputs.delivery_task }}
       # The coding agent's image for both coding suites, built as CI builds it.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
@@ -281,7 +295,9 @@ jobs:
         if: always() && inputs.suite == 'claude-code-delivery'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: claude-code-delivery-${{ inputs.provider }}
+          name: >-
+            claude-code-delivery-${{ inputs.provider }}${{ inputs.delivery_task != 'dashboard'
+            && format('-{0}', inputs.delivery_task) || '' }}
           path: .claude-code-delivery/${{ inputs.provider }}/checked/
           include-hidden-files: true
           if-no-files-found: error
@@ -411,10 +427,12 @@ jobs:
 
   claude:
     # The reviewer of the environment sees this name: for a switched-off run
-    # it says which entry's edit runs with the key.
+    # it says which entry's edit runs with the key, for a delivery run which task.
     name: >-
       ${{ inputs.suite == 'switched-off'
-      && format('switched-off {0}', inputs.switched_off) || inputs.suite }}
+      && format('switched-off {0}', inputs.switched_off)
+      || inputs.suite == 'claude-code-delivery'
+      && format('claude-code-delivery {0}', inputs.delivery_task) || inputs.suite }}
       on ${{ inputs.model }}
     if: >-
       inputs.provider == 'claude' && inputs.suite != 'switched-off-rehearsal'
@@ -422,10 +440,12 @@ jobs:
       && inputs.suite != 'long-job'
     runs-on: ubuntu-26.04
     environment: claude-api
-    # One paid run at a time. A run in progress is never cancelled: that
-    # would spend the tokens and keep no result.
+    # One paid run at a time, and beside it one of each delivery task. A run in
+    # progress is never cancelled: that would spend the tokens and keep no result.
     concurrency:
-      group: claude-api
+      group: >-
+        ${{ inputs.suite == 'claude-code-delivery'
+        && format('claude-api-{0}', inputs.delivery_task) || 'claude-api' }}
       cancel-in-progress: false
     # The delivery run's steps alone may take 137 minutes.
     timeout-minutes: ${{ inputs.suite == 'claude-code-delivery' && 162 || 120 }}
@@ -433,6 +453,8 @@ jobs:
       SUITE: ${{ inputs.suite }}
       MODEL: ${{ inputs.model }}
       SWITCHED_OFF: ${{ inputs.switched_off }}
+      # make reads it from the environment.
+      CLAUDE_CODE_DELIVERY_TASK: ${{ inputs.delivery_task }}
       # The coding agent's image for both coding suites, built before the key's step.
       CLAUDE_CODE_TEST_IMAGE: agent-runtime-claude-code:ci
     steps:
@@ -566,7 +588,9 @@ jobs:
           || steps.free_delivery.outcome == 'cancelled')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: claude-code-delivery-fake
+          name: >-
+            claude-code-delivery-fake${{ inputs.delivery_task != 'dashboard'
+            && format('-{0}', inputs.delivery_task) || '' }}
           path: .claude-code-delivery/fake/checked/
           include-hidden-files: true
           if-no-files-found: ignore
@@ -588,7 +612,9 @@ jobs:
         if: always() && steps.free_delivery.outcome == 'success'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: claude-code-delivery-${{ inputs.provider }}
+          name: >-
+            claude-code-delivery-${{ inputs.provider }}${{ inputs.delivery_task != 'dashboard'
+            && format('-{0}', inputs.delivery_task) || '' }}
           path: .claude-code-delivery/${{ inputs.provider }}/checked/
           include-hidden-files: true
           if-no-files-found: error
@@ -662,8 +688,8 @@ jobs:
     if: inputs.suite == 'long-job' && inputs.provider == 'claude'
     runs-on: ubuntu-26.04
     environment: claude-api
-    # One paid run at a time, with the job above. A run in progress is never
-    # cancelled: that would spend the tokens and keep no result.
+    # One paid run at a time, with the job above but for its delivery runs. A run
+    # in progress is never cancelled: that would spend the tokens and keep no result.
     concurrency:
       group: claude-api
       cancel-in-progress: false

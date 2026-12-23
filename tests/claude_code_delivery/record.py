@@ -15,6 +15,7 @@ from typing import NotRequired, TypedDict
 
 class Run(TypedDict):
     provider: str
+    task: str  # its name in `settings.TASKS`
     commit: str  # the harness's own, 40 hex digits
     model: str
     image: str  # the coding agent's image id
@@ -30,7 +31,7 @@ class Preflight(TypedDict):  # asked in each worker with its own settings, befor
     # Statuses: the tokens of a small request in the coding agent's shape, with
     # its feature names. Free, and the provider generates nothing.
     count_tokens: list[int]
-    # What an answer got wrong in either worker, also one with status 200: `login`,
+    # What an answer got wrong in any worker, also one with status 200: `login`,
     # `base commit`, `model` or `token count`. Never the value.
     wrong: list[str]
 
@@ -40,11 +41,11 @@ class Submission(TypedDict):
     status: int | None  # the answer's, None without one
     jobs: int  # jobs in the run's own new database
     job_id: str | None
-    as_sent: bool  # kind, spec and both limits, read back, equal job.json
+    as_sent: bool  # kind, spec and both limits, read back, equal the bytes sent
     created_at: str | None  # both as the API answered them
     deadline: str | None
     job_file_sha256: str
-    sample_sha256: str
+    sample_sha256: str  # of the task's given file, `sample.tsv` or `spec.txt`
 
 
 class Start(TypedDict):  # one `container_started` step
@@ -77,11 +78,11 @@ class Call(TypedDict):  # one `model_request` step and its answer
 
 
 class Kill(TypedDict):  # written before the kill is sent
-    count: int  # workers killed: 1 once the holder no longer ran, 0 until then
-    epoch: int  # the killed claim: 1, or later if earlier ones ended before a model request
+    count: int  # 1 once the holder no longer ran, 0 until then
+    epoch: int  # the killed claim: the first can come after some that sent no model request
     answered_seq: int  # the answer whose tools had run
     request_seq: int  # the later request that carries their results
-    report_bytes: int  # `report.pl` and the session file when the condition held
+    report_bytes: int  # the task's built file and the session file when the condition held
     session_bytes: int
     # Seconds from the worker's end, by Docker, to its lease's end, as last read before the
     # kill. Above 0 the worker still held the job. Missing if Docker did not say when it ended.
@@ -92,10 +93,16 @@ class Kill(TypedDict):  # written before the kill is sent
     limits_kept: NotRequired[bool]  # budget and deadline equal those of the submission
 
 
-class Thinking(TypedDict):  # only on the fake provider, which logs what each request held
-    before: int  # thinking blocks in the killed worker's last request
-    kept: int  # how many of them the other worker's first request begins with, unchanged
-    refused: int  # requests that were refused for a thinking block or anything else
+class Stop(TypedDict):  # claim 1 at the task's stop point, which works on no later claim
+    intents: int  # `tool_intent` steps of the task's stop tool, in any claim
+    results: int  # results to them that claim 1 stored
+    exit_code: int | None  # its worker's, by Docker. 0 while it runs, None if it is not there
+
+
+class Thinking(TypedDict):  # one takeover, on the fake provider, which logs each request
+    before: int  # thinking blocks in the lost worker's last request
+    kept: int  # how many of them the next worker's first request begins with, unchanged
+    refused: int  # requests of both that were refused, for a thinking block or anything else
 
 
 class Operation(TypedDict):  # one operation id: all its `tool_intent` steps and results
@@ -173,7 +180,7 @@ class File(TypedDict):
 class Delivery(TypedDict):
     files: list[File]  # the expected ones that are there
     other_files: int
-    sample_as_submitted: bool
+    sample_as_submitted: bool  # the task's given file
     bundle_sha256: str
     diff_sha256: str
 
@@ -196,10 +203,11 @@ class Record(TypedDict):
     run: Run
     preflight: NotRequired[Preflight]
     submission: NotRequired[Submission]
-    starts: NotRequired[list[Start]]  # all of them: those before the killed one are not judged
+    starts: NotRequired[list[Start]]  # all of them: those before the first kill are not judged
     calls: NotRequired[list[Call]]
-    kill: NotRequired[Kill]
-    thinking: NotRequired[Thinking]
+    kills: list[Kill]  # in order, empty without one
+    stop: NotRequired[Stop]  # only for a task with a stop point
+    thinking: NotRequired[list[Thinking]]  # one for each takeover
     operations: NotRequired[list[Operation]]
     end: NotRequired[End]
     tests: NotRequired[Tests]
