@@ -464,9 +464,11 @@ class Twin:
         if due:
             record["kills"].append(self.killed(code))
         self.look()
+        if self.series.stopped:  # Maybe by a call that was refused after the look before.
+            stop = "series"
         first, last = map(datetime.fromisoformat, (starts[0]["started_at"], ends[1]))
         record["seconds"] = (last - first).total_seconds()
-        record["cost"]["stopped"] = stop == "series" and self.series.stopped
+        record["cost"]["stopped"] = self.series.stopped
         # The script's one rule: a container that was killed is started again.
         record["ended"] = stop or ("" if code == 137 else "itself")
 

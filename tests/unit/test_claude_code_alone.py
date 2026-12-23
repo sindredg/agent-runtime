@@ -735,6 +735,24 @@ def test_a_reached_stop_kills_the_agent_and_starts_nothing_more(
     assert following.record["ended"] == "series" and following.record["cost"]["stopped"]
 
 
+def test_a_twin_that_ended_right_after_a_refused_call_is_not_valid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    made = a_twin(monkeypatch, "dashboard", [asked(1, 1)])
+    made.record |= {"kills": [KILL], "hits": 0, "forge": cast(Any, {})}
+    state: dict[str, Any] = {"Running": False, "ExitCode": 0}
+    state |= {"StartedAt": "2026-12-20T10:00:00Z", "FinishedAt": "2026-12-20T10:01:00Z"}
+    docker = AsyncMock(inspect=AsyncMock(return_value={"State": state}))
+    asyncio.run(made.follow(docker, "container", time.monotonic() + 60))
+    assert made.record["ended"] == "itself" and twin.problems(made.record) == []
+    refused = {"status": None, "tokens": 0, "cut": False, "error_type": "not_sent", "denied": True}
+    log = [asked(1, 1), line(2, "model_response", 1, request=1, **refused)]
+    monkeypatch.setattr(claude_code_project, "local_docker", lambda *_: "\n".join(log))
+    asyncio.run(made.follow(docker, "container", time.monotonic() + 60))
+    assert made.record["ended"] == "series" and made.record["cost"]["stopped"]
+    assert twin.problems(made.record) != []
+
+
 # What leaves the run, and what goes in
 
 

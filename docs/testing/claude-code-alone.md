@@ -16,8 +16,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
   time limit and the address and token of its model endpoint. The worker's own code builds them.
 - The skills by name, and the script that calls `push` and `open_pull_request`.
 - The moment of each kill: the task's file and the session file are on disk, the task's number of whole answers came since the
-  last start, a model call is in flight that began after the task's file was last written, and no forge tool was called. In
-  `markdown-push`: the push took effect and the agent has no answer yet.
+  last start, a model call is in flight and no forge tool was called. In `markdown-push`: the push took effect and the agent
+  has no answer yet.
 - The text that a resumed session gets.
 - Gitea, how its result is read, and how the cost is counted.
 
@@ -37,6 +37,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 - One that ran out of memory counts as killed too, where the runtime fails the job. An extra restart shows in `starts`: an entry with
   exit code 137 whose number is not in `kills`.
 - It does not wait for a lease. That is an advantage of the script: it saves time after each kill.
+- Here a kill also waits for a call that began after the task's file was last written. The delivery run needs no such check: its
+  worker holds an answer back, so no call in flight has written anything.
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
   The times of each start show how many.
 - The gateway holds the API key and the forge's token, as the worker does, so the agent has neither. It is there to
@@ -55,7 +57,7 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 | Manual runs workflow | Suite `claude-code-alone`, provider `claude`, model `claude-sonnet-5-6`, from `main` | The listed twins on the Claude API |
 
 `CLAUDE_CODE_ALONE_TWINS`, or `alone_twins` in the workflow, lists the tasks. All need the same model. The default is
-`dashboard dashboard dashboard markdown markdown-push`. They run one after the other, and a twin that fails does not stop the next.
+`dashboard dashboard dashboard markdown markdown-push`. They run one after the other. A twin that fails stops the next only if [the list has ended](#what-is-recorded).
 [The image](claude-code-delivery.md#run-it) is the delivery run's.
 
 On the Claude API each twin waits 7 minutes once an earlier one has cost something, as far as the list's time allows. The provider
