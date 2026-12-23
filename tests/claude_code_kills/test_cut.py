@@ -183,6 +183,8 @@ def test_a_cut_database_ends_the_container_and_starts_nothing(
             problems.append(
                 f"the job ended {final.status} after {final.takeovers} takeovers: {final.error}"
             )
+        if measured.takeover_at is None:  # Without it nothing judged the old worker's late calls.
+            problems.append("no worker logged the takeover")
         line = {
             "test": "cut",
             "form": form,
