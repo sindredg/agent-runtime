@@ -5,7 +5,7 @@ the [kill runs](../testing/kill-runs.md), a [switched-off entry of its own](../t
 [check of a `claude_code` job](#the-check-of-a-claude_code-job), the [delivery run](../testing/claude-code-delivery.md) and the
 [run without the runtime](../testing/claude-code-alone.md). The [contract test](../testing/contract-test.md) calls it from the host.
 
-![make up uses the fake provider and needs no key. Six make targets put a worker on the Claude API, where calls cost money. up-claude, kills-claude, switched-off and long-job-claude take the key from .env or the shell, the claude_code check, the delivery and a graded long job only from the shell.](../diagrams/claude-api-commands.svg)
+![make up uses the fake provider and needs no key. Six make targets put a worker on the Claude API, claude-code-alone-claude only a gateway. Calls there cost money. up-claude, kills-claude, switched-off and long-job-claude take the key from .env or the shell, the other three and a graded long job only from the shell.](../diagrams/claude-api-commands.svg)
 
 [Full-size diagram](../diagrams/claude-api-commands.svg)
 

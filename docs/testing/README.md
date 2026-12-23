@@ -4,7 +4,7 @@ Fourteen suites. Nothing here calls a paid API except the contract test,
 `make kills-claude`, `make long-job-claude`, `make claude-code-check-claude`, `make claude-code-delivery-claude`,
 `make claude-code-alone-claude` and a switched-off entry of the Claude API, which are started by hand ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
-![unit needs no stack and no image, escape two images. integration, notify_timing, contract and three claude_code suites need the stack of make up. chaos, kills, lab, long and long_job start a stack of their own. contract always needs a Claude API key, four others only in their run on the Claude API.](../diagrams/suite-needs.svg)
+![unit needs no stack and no image, escape two images. integration, notify_timing, contract and four claude_code suites need the stack of make up. chaos, kills, lab, long and long_job start a stack of their own. contract always needs a Claude API key, five others only in their run on the Claude API.](../diagrams/suite-needs.svg)
 
 [Full-size diagram](../diagrams/suite-needs.svg)
 
