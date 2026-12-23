@@ -253,7 +253,7 @@ def judge(record: Record) -> dict[str, list[str]]:
     if not delivery or {
         f["path"] for f in delivery["files"] if f["mode"] in ("100644", "100755")
     } != set(task.files):
-        lines["delivery"].append("The four regular files were not found.")
+        lines["delivery"].append("The task's regular files were not found.")
     if not delivery or not delivery["sample_as_submitted"]:
         lines["delivery"].append("The submitted sample was not delivered unchanged.")
     tests = record.get("tests")

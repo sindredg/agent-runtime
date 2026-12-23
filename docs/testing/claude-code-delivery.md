@@ -19,9 +19,12 @@ A task is the app to build and how its workers are lost. `CLAUDE_CODE_DELIVERY_T
 | `markdown-kills` | The same job | Five, the same way | 6 |
 | `markdown-push` | The same job | One, which ends itself after its push took effect and before the result is stored | 2 |
 | `markdown-haiku` | The same job on `claude-haiku-5-5`, all others on `claude-sonnet-5-6` | Three, as in `markdown` | 4 |
+| `site` | The same converter, and a website builder on top of it | Three, each killed after two more answers in its claim | 4 |
+| `site-kills` | As in `site`, and the builder also makes tag pages, a feed and a second build that writes only what changed | Five, the same way | 6 |
 
-- The fake provider's stand-in does not implement CommonMark. A free run of a markdown task judges the runtime's part only.
-- The markdown job gets the CommonMark specification, which is CC-BY-SA 4.0. `make` fetches it and checks its
+- The fake provider's stand-ins implement neither CommonMark nor the website. A free run of any task but
+  `dashboard` judges the runtime's part only. All of them play the same stand-ins, so a markdown task delivers a `site.pl` too.
+- Every job but `dashboard` gets the CommonMark specification, which is CC-BY-SA 4.0. `make` fetches it and checks its
   SHA-256, so it is not in this repository. The delivered files hold it.
 - A lost worker is not started again.
 
@@ -39,7 +42,7 @@ docker build --tag agent-runtime-claude-code:test images/claude-code
 make claude-code-delivery
 ```
 
-After a markdown task the stack's fake provider knows that task's scenario only. `make up` brings the others back.
+After any task but `dashboard` the stack's fake provider knows that scenario only. `make up` brings the others back.
 
 With the provider `claude`, the workflow takes the whole route on the fake first. A fault there ends the run
 before any step has the key. It refuses a second attempt, another model and another branch.
@@ -59,7 +62,7 @@ of the evidence, not the export.
 | limits | The job succeeded within its first deadline and token budget. |
 | skills | Every judged start had the repository's skills, and the session opened `app-builder`. |
 | forge | One new commit on the base and one open pull request, both by the bot in the last claim (`markdown-push`: the push in the first). The base did not move. |
-| delivery | The task's four files are there, and the file it was given is unchanged. |
+| delivery | The task's files are there: four, and five in the `site` tasks. The file it was given is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
 | after | The job's containers are gone at least 5 seconds after its end. Only the task's workers held the key before and after the job, and the scan found no secret. |

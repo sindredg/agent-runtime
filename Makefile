@@ -311,7 +311,7 @@ skills-load:
 claude-code-check: up
 	CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen pytest -v -s --tb=short tests/claude_code_keyed
 
-# Checks the task's name. The markdown tasks give the job the CommonMark specification,
+# Checks the task's name. All but `dashboard` give the job the CommonMark specification,
 # which is CC-BY-SA 4.0: it is fetched, not committed. A file with the right hash is not
 # fetched again.
 DELIVERY_SPEC = .claude-code-delivery/commonmark-0.31.2.txt
@@ -320,7 +320,7 @@ DELIVERY_SPEC_SHA256 = 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf
 DELIVERY_SPEC_CHECK = echo "$(DELIVERY_SPEC_SHA256)  $(DELIVERY_SPEC)" | sha256sum --check
 claude-code-delivery-spec:
 	@case "$$CLAUDE_CODE_DELIVERY_TASK" in ""|dashboard) ;; \
-	markdown|markdown-kills|markdown-push|markdown-haiku) $(DELIVERY_SPEC_CHECK) --status 2>/dev/null || { \
+	markdown|markdown-kills|markdown-push|markdown-haiku|site|site-kills) $(DELIVERY_SPEC_CHECK) --status 2>/dev/null || { \
 	mkdir -p $(dir $(DELIVERY_SPEC)) && env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY curl --fail --silent --show-error \
 	--max-time 60 --output $(DELIVERY_SPEC) $(DELIVERY_SPEC_URL) && $(DELIVERY_SPEC_CHECK); };; \
 	*) echo "CLAUDE_CODE_DELIVERY_TASK is not a delivery task." >&2; exit 1;; esac

@@ -1,4 +1,4 @@
-# On top of docker-compose.yml, for the free delivery run of a markdown task
+# On top of docker-compose.yml, for the free delivery run of every task but `dashboard`
 # (tests/claude_code_delivery): the stack's fake provider answers from this
 # directory's scenario instead of the packaged ones. `make up` brings those back.
 services:

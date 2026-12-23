@@ -1,5 +1,5 @@
 {
-  "description": "Build a stand-in for a Markdown converter, slowly enough for five kills, and deliver it to Gitea. It pushes twice: a resumed session gets the turn after an interrupted push.",
+  "description": "Build stand-ins for a Markdown converter and a website builder, slowly enough for five kills, and deliver them to Gitea. It pushes twice: a resumed session gets the turn after an interrupted push.",
   "turn_from": "last_call",
   "turns": [
     {
@@ -49,7 +49,20 @@
           "name": "Write",
           "input": {
             "file_path": "/workspace/README.md",
-            "content": "# Paragraphs to HTML\n\nRun `perl markdown.pl < input.md > output.html` to convert paragraphs. This stand-in knows no other rule of `spec.txt`.\nRun `perl test.pl` to check two paragraphs.\n"
+            "content": "# Paragraphs to HTML\n\nRun `perl markdown.pl < input.md > output.html` to convert paragraphs. This stand-in knows no other rule of `spec.txt`.\n`perl site.pl SOURCE OUT` converts each page of one folder.\nRun `perl test.pl` to check two paragraphs.\n"
+          }
+        }
+      ]
+    },
+    {
+      "content": [
+        {"type": "thinking"},
+        {
+          "type": "tool_use",
+          "name": "Write",
+          "input": {
+            "file_path": "/workspace/site.pl",
+            "content": "use strict;\nuse warnings;\nmy ($source, $out) = @ARGV;\nopendir(my $folder, $source) or die \"$source: $!\\n\";\nfor my $name (map { /^(.+)\\.md$/ } readdir $folder) {\n    open(STDIN, \"<\", \"$source/$name.md\") or die \"$name.md: $!\\n\";\n    open(STDOUT, \">\", \"$out/$name.html\") or die \"$name.html: $!\\n\";\n    system(\"perl\", \"markdown.pl\") and die \"Conversion failed\\n\";\n}\n"
           }
         }
       ]
