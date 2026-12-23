@@ -36,13 +36,15 @@ in [Settings](../guides/settings.md#worker-claude_code-jobs).
 | Session file | Flag | Prompt |
 |---|---|---|
 | Absent | `--session-id <id>` | The job's prompt |
-| Present | `--resume <id>` | "The session was interrupted. Continue the task." |
+| Present | `--resume <id>` | That it goes on in a new container, what is gone, and to continue |
 
 - The id is the one in the last `container_started`, or a new UUID.
 - The file is `.home/.claude/projects/-workspace/<id>.jsonl` in the
   workspace. `HOME` is `/workspace/.home`.
 - The flag never comes from the agent's error text. A kill before the
   session file is written sends the task again.
+- A new container keeps the workspace only. `/tmp` is empty, every process is gone, and a
+  command that ran may have done half its work. The session cannot know, so the prompt says it.
 
 ## Writes into the workspace
 

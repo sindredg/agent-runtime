@@ -54,6 +54,7 @@ from runtime.sandbox.output import Frames
 from runtime.sandbox.runner import (
     KILL_MARGIN,
     KIND_LABEL,
+    MIB,
     MODELS_LABEL,
     SHELL,
     WORKDIR,
@@ -121,8 +122,16 @@ PROMPT = "prompt"
 # Where the coding agent keeps a session, below its home: one directory per
 # working directory, named by the path with `/` as `-`.
 SESSIONS = (".claude", "projects", "-workspace")
-# The prompt of a start that resumes a session.
-CONTINUE = "The session was interrupted. Continue the task."
+# The prompt of a start that resumes a session. The session's text still speaks of what the
+# old container held: its /tmp and its processes are gone.
+CONTINUE = (
+    "The session was interrupted and goes on in a new container. /tmp is empty and no process"
+    " is left running. A command that was running may have stopped halfway: check what it did."
+    " Continue the task."
+)
+# The in-memory /tmp, where the agent puts its scratch files and test output. It counts toward
+# the container's memory. A full one cuts a command's output, not always with an error.
+TMP_SIZE = 128 * MIB
 # Debian's tini in the coding agent's image. It runs below `timeout` as a
 # subreaper (`-s`), so it reaps the processes the agent leaves orphaned.
 TINI_PROGRAM = "/usr/bin/tini"
@@ -547,6 +556,7 @@ class ClaudeCode:
             cpus=self.config.cpus,
             memory=self.config.memory,
             pids=self.config.pids,
+            tmp_size=TMP_SIZE,
             start_within=GUARD_START_WITHIN,
             guard_image=self.path.guard_image,
             network=self.path.network,
