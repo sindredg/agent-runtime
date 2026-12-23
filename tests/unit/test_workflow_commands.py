@@ -380,6 +380,8 @@ TARGETS = (
     "claude-code-check-claude",
     "claude-code-delivery",
     "claude-code-delivery-claude",
+    "claude-code-alone",
+    "claude-code-alone-claude",
     "claude-code-kills",
     "claude-code-cut",
 )
@@ -389,7 +391,7 @@ PRINTS = re.compile(
     r"\bpytest\b"
     rf"|\bmake ({'|'.join(map(re.escape, TARGETS))})(?![\w-])"
     r"|\bdocker\b.*\blogs\b"
-    r"|\.(chaos|kills|long|long-job|notify-timing|contract|claude-code-delivery)/"
+    r"|\.(chaos|kills|long|long-job|notify-timing|contract|claude-code-delivery|claude-code-alone)/"
 )
 # The steps with a `run` that print nothing from the stack or the tests:
 # lint of the repository's own files, setup, checks of inputs, and stops.
@@ -506,6 +508,11 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             "CLAUDE_API_KEY=check docker compose \\",
             "  -f tests/integration/compose.claude-code-worker.yml \\",
             "  -f tests/claude_code_delivery/compose.delivery.yml config --quiet",
+            "export ALONE_PROVIDER_URL=check ALONE_MODEL=check ALONE_HOLD_TOOL='' ALONE_JOB=check",
+            "export ALONE_LEFT_USD=check ALONE_RATES=check",
+            "export DELIVERY_FORGE_URL=check DELIVERY_FORGE_REPO=check DELIVERY_FORGE_TOKEN=check",
+            "CLAUDE_API_KEY=check ALONE_WORKSPACES=check ALONE_SCENARIOS='' docker compose \\",
+            "  -f tests/claude_code_alone/compose.alone.yml config --quiet",
             "",
         ),
     ),
@@ -565,6 +572,24 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
             'case "$GITHUB_RUN_ATTEMPT" in',
             "  1) ;;",
             '  *) echo "A second attempt would submit again. Start a new run." >&2; exit 1;;',
+            "esac",
+            "",
+        ),
+    ),
+    "Check the run without the runtime": (
+        (
+            '[ -n "$CLAUDE_CODE_ALONE_TWINS" ] || { echo "Name the twins." >&2; exit 1; }',
+            "for twin in $CLAUDE_CODE_ALONE_TWINS; do",
+            '  case "$twin $MODEL" in',
+            '    "markdown-haiku claude-haiku-5-5") ;;',
+            '    "markdown-haiku "*) echo "This twin takes claude-haiku-5-5 only." >&2; exit 1;;',
+            '    *" claude-sonnet-5-6") ;;',
+            '    *) echo "These twins take claude-sonnet-5-6 only." >&2; exit 1;;',
+            "  esac",
+            "done",
+            'case "$GITHUB_RUN_ATTEMPT" in',
+            "  1) ;;",
+            '  *) echo "A second attempt would pay again. Start a new run." >&2; exit 1;;',
             "esac",
             "",
         ),
@@ -821,8 +846,10 @@ def test_every_step_with_a_run_stops_workflow_commands_unless_it_prints_nothing_
     assert ("ci.yml", "lab", "Pull the Gitea image") in wrapped
     for job in ("fake", "claude"):
         assert ("manual-runs.yml", job, "Delivery run on the fake provider") in wrapped
+        assert ("manual-runs.yml", job, "Run without the runtime on the fake provider") in wrapped
     assert ("manual-runs.yml", "claude", "Delivery run on the Claude API") in wrapped
-    assert len(wrapped) == 58
+    assert ("manual-runs.yml", "claude", "Run without the runtime on the Claude API") in wrapped
+    assert len(wrapped) == 61
 
 
 def test_every_pinned_quiet_script_is_a_steps_script() -> None:

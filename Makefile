@@ -3,6 +3,7 @@
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 .PHONY: claude-code-delivery claude-code-delivery-claude
 .PHONY: claude-code-delivery-spec
+.PHONY: claude-code-alone claude-code-alone-claude
 .PHONY: chaos-cut claude-code-cut
 .PHONY: backup restore
 
@@ -24,13 +25,17 @@ endif
 ifdef SWITCHED_OFF_MODEL
 override export SWITCHED_OFF_MODEL := $(value SWITCHED_OFF_MODEL)
 endif
-# Both coding suites pass the model to their Claude API checks this way.
+# The coding suites pass the model to their Claude API checks this way.
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
 endif
 # The task of both delivery targets, the same way.
 ifdef CLAUDE_CODE_DELIVERY_TASK
 override export CLAUDE_CODE_DELIVERY_TASK := $(value CLAUDE_CODE_DELIVERY_TASK)
+endif
+# And the list of both targets without the runtime.
+ifdef CLAUDE_CODE_ALONE_TWINS
+override export CLAUDE_CODE_ALONE_TWINS := $(value CLAUDE_CODE_ALONE_TWINS)
 endif
 # The keyed check refuses even an empty test worker image override.
 ifdef CLAUDE_CODE_WORKER_IMAGE
@@ -338,6 +343,23 @@ claude-code-delivery-claude:
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
 	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-6) ;; *) echo "Name the model of the task: make claude-code-delivery-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6 (markdown-haiku: claude-haiku-5-5)" >&2; exit 1;; esac
 	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"
+
+# The jobs of the delivery run without the runtime, one after the other, to compare with it
+# (tests/claude_code_alone). CLAUDE_CODE_ALONE_TWINS names them, by the delivery's tasks.
+claude-code-alone: up
+	@$(MAKE) --no-print-directory claude-code-delivery-spec CLAUDE_CODE_DELIVERY_TASK=markdown
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
+	@status=0; env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_alone || status=$$?; \
+	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
+	exit "$$status"
+
+# After the free run, which leaves the stack, the image and the specification ready.
+claude-code-alone-claude:
+	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
+	@case "$$CLAUDE_CODE_CHECK_MODEL" in claude-haiku-5-5|claude-sonnet-5-6) ;; *) echo "Name the model of the tasks: make claude-code-alone-claude CLAUDE_CODE_CHECK_MODEL=claude-sonnet-5-6 (markdown-haiku: claude-haiku-5-5)" >&2; exit 1;; esac
+	@status=0; CLAUDE_CODE_CHECK_PROVIDER=claude uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_alone || status=$$?; \
 	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \
 	exit "$$status"
 
