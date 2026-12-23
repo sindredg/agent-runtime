@@ -26,6 +26,7 @@ that a job may lose. One run each:
 - **The delivered programs** passed the checks of the converter below. The website builders were checked on folders that the jobs never saw: 27 of 27 for `site`, 38 of 38 for `site-kills`.
 - **When.** In `site` the first kill came in the middle of the first draft, with 17 KB of a program that ended at 66 KB. In `site-kills` all five came after the converter was written.
 - **Cost.** The calls that the kills cut off add at most $7.28 and $11.06.
+- **Commits.** `590ec4e` and `c7b1a0a`. Lease, seed and place are those of the [small job](#a-small-job-three-times).
 
 ## A longer job: a Markdown converter
 
@@ -45,6 +46,7 @@ when all 652 examples in the specification pass. One run each, all listed:
 - **The failed run.** Haiku passed 651 of 652 examples, did not push, and said so in its last answer. The lines forge, delivery, tests and answer failed. The takeovers, limits and clean-up held.
 - **When.** All workers were lost after the first version of the program was on disk. They cut into the testing and repair, not into the first draft.
 - **Cost.** The calls that the kills cut off report no cost. At the most they could cost, they add $7.37, $0, $10.75 and $2.31.
+- **Commits.** `5158bc8` for the first two, `a1f23ca` for the others. Lease, seed and place are those of the [small job](#a-small-job-three-times).
 
 The programs were checked outside the job, in a container without network:
 
@@ -98,9 +100,8 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 
 - The longest job took 27 minutes. No run says anything about a job of many hours.
 - The runs show that it can work, not how often.
-- In `markdown-push` the worker ended right after a push. Every other kill came within the first second or two of a
-  model call. None of these runs lost a worker in the middle of
-  a long answer or of a command.
+- In `markdown-push` the worker ended right after a push. Every other kill waited until a new model call
+  was in flight. No kill was aimed at a running command.
 - How good the app is depends mostly on the model. Markdown is also a well-known format.
 - Five of these jobs ran again [without the runtime](without-the-runtime.md). A small restart script did as well on them.
 - The checks of the app are not part of this repository.

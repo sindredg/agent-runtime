@@ -387,9 +387,9 @@ def test_k3_passes_a_job_final_by_its_deadline_and_gone_after(
         (checked(None), "not final by its deadline"),
         (checked(605.5), "not final by its deadline"),
         (checked(30.0, both=False), "never listed"),
-        (checked(30.0, gone_in=None), "listed over 5 s after the job was found ended"),
+        (checked(30.0, gone_in=None), "not seen gone 5 s after the job was found ended"),
         # Gone well before the deadline, but 500 s after the job was final.
-        (checked(30.0, gone_in=500.0), "listed over 5 s after the job was found ended"),
+        (checked(30.0, gone_in=500.0), "not seen gone 5 s after the job was found ended"),
     ],
 )
 def test_k3_fails_on_each_part(given: Checked, said: str) -> None:

@@ -151,7 +151,9 @@ def k3(job: Job, checked: Checked) -> str:
         or checked.seen.gone_at is None
         or checked.seen.gone_at > checked.final_at + GONE_WITHIN
     ):
-        problems.append("a container of the job was listed over 5 s after the job was found ended")
+        problems.append(
+            "a container of the job was not seen gone 5 s after the job was found ended"
+        )
     return verdict(problems)
 
 
