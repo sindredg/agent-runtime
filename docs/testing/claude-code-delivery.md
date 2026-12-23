@@ -68,6 +68,7 @@ before the kill in the first request after it, unchanged. The Claude API shows n
 The run cancels its job at $8.50 of reported usage, or at $15 with the uncertain calls added, at the rates in
 `settings.py`. An uncertain call was cut or has no answer. It counts at its reservation, the most it can cost.
 Both are stops, not a cap on the bill: a call in flight can still add to the reported usage.
+A job that ends in any other way after its cancel was due fails the run.
 
 While the harness cannot read the job, only the job's own token budget and deadline hold.
 

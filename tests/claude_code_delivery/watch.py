@@ -421,6 +421,7 @@ class Run:
     posted: JobView | None = field(default=None, repr=False)
     killed: bool = False
     stopped: bool = False
+    overspent: bool = False  # a cost stop was reached while the job ran
     progress_at: float = 0
 
     def __post_init__(self) -> None:
@@ -600,12 +601,15 @@ class Run:
                         reported >= settings.COST_STOP_USD
                         or reported + uncertain >= settings.COST_STOP_TOTAL_USD
                     )
+                    self.overspent |= spent and not over
                     if spent and not (over or self.stopped):
                         async with asyncio.timeout(settings.READ_SECONDS):
                             (await api.client.post(f"/jobs/{job.id}/cancel")).raise_for_status()
                         # Also in the record: every later look can fail.
                         self.stopped = cost["stopped"] = True
                 if over:
+                    if self.overspent and job.status != JobStatus.CANCELLED:
+                        self.record["errors"].append(("cost", "NotCancelled"))
                     ended = next(
                         (
                             s.payload

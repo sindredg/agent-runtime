@@ -1002,6 +1002,8 @@ def test_a_cancel_without_an_answer_does_not_hold_up_the_watch(
     assert time.monotonic() - begun < 10
     assert run.record["end"]["status"] == "succeeded"
     assert run.record["failed_looks"] == {"TimeoutError": 1}
+    # The job went on past the cost stop and ended well. That is not a good run.
+    assert run.record["errors"] == [("cost", "NotCancelled")]
 
 
 def test_a_cancel_whose_answer_was_lost_is_recorded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1013,6 +1015,7 @@ def test_a_cancel_whose_answer_was_lost_is_recorded(monkeypatch: pytest.MonkeyPa
     post = AsyncMock(side_effect=httpx2.ReadTimeout("lost"))
     asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, time.monotonic() + 5))
     assert run.record["cost"]["stopped"] and run.record["end"]["status"] == "cancelled"
+    assert not run.record["errors"]
     post.assert_awaited_once()
 
 
@@ -1023,7 +1026,7 @@ def test_an_ended_job_is_not_cancelled(monkeypatch: pytest.MonkeyPatch) -> None:
     post = AsyncMock(return_value=Mock())
     asyncio.run(run.watch(Api(Mock(post=post), Mock()), FIRST, time.monotonic() + 5))
     assert not post.called and not run.record["cost"]["stopped"]
-    assert run.record["end"]["status"] == "succeeded"
+    assert run.record["end"]["status"] == "succeeded" and not run.record["errors"]
 
 
 @pytest.mark.parametrize("change", [{"token_budget": 1}, {"deadline": NOW}])
