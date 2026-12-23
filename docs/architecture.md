@@ -31,7 +31,7 @@ The [index](README.md) lists the other pages.
 In a `claude_code` job the coding agent runs its own loop in a container:
 [One claim](claude-code/claude-code-jobs.md#one-claim).
 
-![The CLI submits a job. A worker claims it and reads the step log once. In each turn it stores a model_request, calls the provider and stores the model_response. A tool call has its intent stored before it runs and its result after. Beside the turns the worker renews the lease and reads cancel_requested.](diagrams/agent-job-run.svg)
+![The CLI submits a job and can follow its steps. A worker claims it and reads the step log once. Each turn stores a model_request, calls the provider and stores the model_response. A tool call has its intent stored before it runs, its result after. Meanwhile the worker renews the lease and reads cancel_requested.](diagrams/agent-job-run.svg)
 
 [Full-size diagram](diagrams/agent-job-run.svg)
 

@@ -79,7 +79,7 @@ limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 
 | Requirement | What it asks | What the runtime does | Status |
 |---|---|---|---|
-| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and deadline have Docker kill the command. From 5 s into a database cut to its end no model call or container started; running ones ended within 54 s. | tested, for a cancel and a deadline. In part for a lost lease or database: [what is not judged](../results/database-cut.md#what-these-results-do-not-show). |
+| SC-009, HO-008 | A halt on command and when the control plane is lost: no new action within 5 s, processes ended and state kept within 60 s | Cancel and deadline ask Docker to kill the command. From 5 s into a database cut to its end no model call or container started; running ones ended within 54 s. | tested, for a cancel and a deadline. In part for a lost lease or database: [what is not judged](../results/database-cut.md#what-these-results-do-not-show). |
 | HO-001, HO-010 | A person's approval before high-risk or irreversible actions | In an `agent` job, each call of a tool that its definition or the spec marks for approval waits for a person. The answer names the question. | tested |
 | HO-003 | A time limit per decision, and a safe default when nobody answers | A job that waits for an answer is failed at its deadline and the call never runs. One deadline per job. | tested |
 | HO-006 | An operator's pause, with the state kept for resuming | No pause command. A waiting job holds no worker, and a stopped worker hands its job back at a step boundary. | gap |
@@ -92,6 +92,9 @@ limit is [issue 78](https://github.com/sindredg/agent-runtime/issues/78).
 | HO-003 | [jobs.py:519](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/store/jobs.py#L519) | [Approval](../results/controls.md#approval-before-a-tool-call), [test_approval.py:250](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/tests/chaos/test_approval.py#L250) |
 | HO-006 | [agent.py:685](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/worker/agent.py#L685) | |
 | SC-014 | [agent.py:567](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/worker/agent.py#L567), [agent.py:582](https://github.com/sindredg/agent-runtime/blob/5d7c43b074ed42d49af4fe11d44b3ab182e4d768/src/runtime/worker/agent.py#L582) | |
+
+After a cancel or the deadline, a command that Docker does not kill runs on until its own
+time limit ends it ([Sandbox](../tools/sandbox.md#time-bounds)).
 
 Approval is per tool, not per action: with `run_shell` named, every command
 asks. No reason is recorded with an answer, and not who gave it. Details:
