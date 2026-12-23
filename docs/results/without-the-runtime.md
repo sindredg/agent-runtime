@@ -33,7 +33,7 @@ delivery run of the same task:
 
 - **The apps** were checked like those of the delivery runs. Both converters also passed 200 of 200 documents that the job never saw, and 3 of 3 hostile inputs within 10 s.
 - **Time is not a comparison.** The two sides do not start and end at the same moment, and one long answer of the model takes minutes. After a kill the script went on within about 3 s. The runtime first waits until the lease is up, at most 30 s.
-- **Cost.** The calls that the kills cut off report no cost. For the five jobs they add at most $11.01.
+- **Cost.** The calls that the kills cut off report no cost. For the five jobs they add at most $11.02.
 
 ## The interrupted push
 
@@ -51,7 +51,8 @@ The first is a rule in code. The second is one good decision of one model, in on
 
 - **The model and the coding agent do most of it.** The agent saves its session to disk, and the model picks the work up again. Both sides use that.
 - **The app's quality is the model's.** With the runtime, Haiku [missed one example and did not push](app-delivery.md#a-longer-job-a-markdown-converter).
-- **The runtime's part** is what a script does not have: a second worker takes over by itself, a stale one is locked out, a push is recorded before it runs, budget and deadline hold across restarts, and every step stays readable.
+- **The runtime's part** is what a script does not have: a second worker takes over by itself, a push is recorded before it runs, budget and deadline hold across restarts, and every step stays readable.
+- **A stale worker** can no longer write steps, and its container's new calls are refused. A request that it had already begun [can still reach the outside](../limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world).
 
 These five jobs needed none of that. Other tests check it: [kills and stale workers](claude-code-kills.md), [forge tools](forge-tools.md), [budget and deadline](claude-code-limits.md) and [a lost database](database-cut.md).
 

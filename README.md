@@ -51,7 +51,7 @@ Mechanisms are checked under kills, database cuts and escape attempts, with [swi
 | Check | Recorded outcome |
 |---|---|
 | **On the Claude API** | |
-| [App delivery](docs/results/app-delivery.md) · Claude Code | 8 of 9 runs lost one to five workers, built an app and opened exactly one pull request. The ninth did not push, and [two runs failed a check](docs/results/app-delivery.md). |
+| [App delivery](docs/results/app-delivery.md) · Claude Code | 8 of 9 runs lost one to five workers, built an app and opened exactly one pull request. The other one did not push, and [two runs failed a check](docs/results/app-delivery.md). |
 | [The same jobs without the runtime](docs/results/without-the-runtime.md) · control | A small restart script finished 5 of 5 jobs on one machine, each with one pull request. These jobs do not show a gain from the runtime. |
 | [Long job](docs/results/long-job-real-model.md) · Sonnet | One 27-minute job passed after 15 summaries and three takeovers. An earlier one on Haiku finished, but missed 2 of 12 violations. |
 | [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Sonnet, fake tracker | All 5 jobs recovered after a crash, with one issue per operation ID. |
@@ -74,12 +74,12 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 | **Recovery** | What happened when a worker crashed, lost its lease or lost access to Postgres. | |
 | Worker recovery | [200 of 200 jobs succeeded](docs/results/durability.md#a-job-survives-a-worker-stopping) | [Kill runs on three models, one test on a fourth](docs/results/kill-runs.md#runs) |
 | Interrupted issue creation | [No operation ID produced two issues in 206 runs](docs/results/durability.md#an-unsafe-tool-call-does-not-run-twice-without-approval) | [No duplicate issues per operation ID in the baseline runs](docs/results/kill-runs.md#runs) |
-| Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | [One pull request in each of 3 runs](docs/results/app-delivery.md) |
+| Push and pull request | [One create request per operation on the fake forge](docs/results/forge-tools.md) with [limits](docs/claude-code/forge-tools.md#limits) | [Exactly one pull request in 8 of 9 runs, none in the other](docs/results/app-delivery.md) |
 | Stale worker | [The stale worker wrote no steps after takeover](docs/results/durability.md#a-stale-worker-cannot-corrupt-a-job) | None |
 | Lost lease | [The old worker, unpaused, started no model call or container, and its command ended within 0.5 s of the takeover](docs/results/database-cut.md#times) in 4 of 4 runs | None |
 | Lost database | [From 5 s into a cut until its end no new model call or container, and work in flight over within 60 s](docs/results/database-cut.md). 13 of 15 runs, then 3 of 3 and 5 of 5 | None |
 | Context summaries | [Same requests after 12 planned kills](docs/results/long-job.md) | [Sonnet passed the control, Haiku missed two violations](docs/results/long-job-real-model.md) |
-| Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping), and a stale container's calls [got HTTP 401](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) in three runs | [3 of 3 runs](docs/results/app-delivery.md) |
+| Claude Code recovery | [30 of 30 interrupted builds passed](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping), and a stale container's calls [got HTTP 401](docs/results/claude-code-kills.md#a-stale-containers-calls-are-refused-after-a-takeover) in three runs | [9 of 9 jobs went on after a lost worker, 8 delivered, and two runs failed a check](docs/results/app-delivery.md) |
 | **Limits and cost** | What happened when a job reached a limit, repeated itself or kept crashing its worker. | |
 | Budget, deadline and cancellation | [Agent jobs](docs/results/controls.md#budget-deadline-and-cancel) ended, and [Claude Code containers](docs/results/claude-code-limits.md) were gone, within 5 s of a deadline or cancel. Both kinds stayed inside the budget, with [limits](docs/limits.md#halt-and-budget) | [Two budget tests](docs/results/api.md#the-runs) |
 | Repeated tool calls | [Stopped at the fifth identical result](docs/results/controls.md#a-job-that-repeats-itself) | None |

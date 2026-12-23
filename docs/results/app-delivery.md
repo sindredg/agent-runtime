@@ -1,7 +1,7 @@
 # Apps delivered by Claude Code
 
 On the Claude API, `claude_code` jobs built an app and lost one to five workers on the way. In eight of nine
-runs the job still opened exactly one pull request. In the ninth, on a smaller model, the app failed one of its
+runs the job still opened exactly one pull request. In the other one, on a smaller model, the app failed one of its
 652 tests, and the job stopped before the push, as it was told to.
 
 Two of the nine runs failed a check of the harness: that one, and the first run of the largest job.
@@ -25,7 +25,7 @@ that a job may lose. One run each:
 - **The line changed after that run**, which stays failed. `limits` allowed no process killed for memory. Now a job may lose a test of its own that way, but not end for it ([issue 693](https://github.com/sindredg/agent-runtime/issues/693)). `site-kills` lost none.
 - **The delivered programs** passed the checks of the converter below. The website builders were checked on folders that the jobs never saw: 27 of 27 for `site`, 38 of 38 for `site-kills`.
 - **When.** In `site` the first kill came in the middle of the first draft, with 17 KB of a program that ended at 66 KB. In `site-kills` all five came after the converter was written.
-- **Cost.** The calls that the kills cut off add at most $7.28 and $11.05.
+- **Cost.** The calls that the kills cut off add at most $7.28 and $11.06.
 
 ## A longer job: a Markdown converter
 
@@ -39,12 +39,12 @@ when all 652 examples in the specification pass. One run each, all listed:
 | [`markdown-kills`](https://github.com/sindredg/agent-runtime/actions/runs/51360512727) | Sonnet 5.6 | 5 of 6 | 9 of 9 | 652 | 17 min | 1,980,136 | $1.16 |
 | [`markdown-haiku`](https://github.com/sindredg/agent-runtime/actions/runs/51360535516) | Haiku 5.5 | 3 of 4 | **5 of 9** | 651, not pushed | 15 min | 4,058,231 | $0.78 |
 
-- **Kills.** The harness kills the worker that holds the lease after two more whole answers in its claim, with the next call in flight. One Claude Code session went through all workers of a run.
+- **Kills.** Except in `markdown-push`, the harness kills the worker that holds the lease after two more whole answers in its claim, with the next call in flight. One Claude Code session went through all workers of a run.
 - **Five kills** are the most takeovers that a job may have. The sixth worker pushed once and opened one pull request.
 - **After the push.** In `markdown-push` the first worker ended when its push had taken effect and before the result was stored. The second one found that push and did not push again.
 - **The failed run.** Haiku passed 651 of 652 examples, did not push, and said so in its last answer. The lines forge, delivery, tests and answer failed. The takeovers, limits and clean-up held.
-- **When.** All kills came after the first version of the program was on disk. They cut into the testing and repair, not into the first draft.
-- **Cost.** The calls that the kills cut off report no cost. At the most they could cost, they add $7.37, $0, $10.75 and $2.30.
+- **When.** All workers were lost after the first version of the program was on disk. They cut into the testing and repair, not into the first draft.
+- **Cost.** The calls that the kills cut off report no cost. At the most they could cost, they add $7.37, $0, $10.75 and $2.31.
 
 The programs were checked outside the job, in a container without network:
 
@@ -98,7 +98,8 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 
 - The longest job took 27 minutes. No run says anything about a job of many hours.
 - The runs show that it can work, not how often.
-- Every kill came within the first second or two of a model call. None of these runs lost a worker in the middle of
+- In `markdown-push` the worker ended right after a push. Every other kill came within the first second or two of a
+  model call. None of these runs lost a worker in the middle of
   a long answer or of a command.
 - How good the app is depends mostly on the model. Markdown is also a well-known format.
 - Five of these jobs ran again [without the runtime](without-the-runtime.md). A small restart script did as well on them.
