@@ -6,7 +6,7 @@ times, went on, and opened exactly one pull request. None pushed twice.
 So the [delivery runs](app-delivery.md) do not show that a job needs the runtime to survive a kill on one machine. They show
 that the runtime recovers.
 
-![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime can find a push again after a restart, by the operation ID it saved.](../diagrams/claude-code-alone.svg)
+![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime keeps a push's operation ID for the next worker.](../diagrams/claude-code-alone.svg)
 
 [Full-size diagram](../diagrams/claude-code-alone.svg) · [What is the same and what differs](../testing/claude-code-alone.md) · [Results](README.md)
 
