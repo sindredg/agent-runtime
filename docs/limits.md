@@ -7,25 +7,12 @@ What a scope does not cover: [Scope](tools/scope.md#limits). For `claude_code` j
 
 ## The main one: fencing protects the database, not the outside world
 
-```mermaid
-sequenceDiagram
-    participant W1 as worker 1
-    participant D as postgres
-    participant T as tracker
-    participant W2 as worker 2
-    W1->>W1: lease check passes
-    Note over W1: paused for longer than its lease
-    W2->>D: takes the job over
-    W2->>T: the check says not done, so the call runs again
-    Note over W1: wakes up
-    W1->>T: starts the one call it had checked for
-    W1->>D: result
-    D-->>W1: refused
-    Note over T: the change was made twice, and no person was asked
-```
+![Worker 1 passes its last check and is paused past its lease. Worker 2 takes the job over, waits out the call's bound, finds it not done and runs it again. Worker 1 wakes up, starts the call it had checked for and drops its result. The change was made twice. It needs no approval, so no person was asked.](diagrams/late-call.svg)
 
-A worker that passes its lease check and is then paused for longer than its lease
-starts that one tool or model call when it wakes. Its result is refused, but the
+[Full-size diagram](diagrams/late-call.svg)
+
+A worker that is paused right after its last check, for longer than its lease, can
+still start that one tool or model call when it wakes. It drops the result, but the
 tool ran. An idempotency key on the other side closes this.
 
 A stale worker that makes a workspace has the same window: its rename replaces an

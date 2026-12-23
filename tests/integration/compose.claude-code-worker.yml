@@ -3,8 +3,8 @@
 # and its cleanup removes every worker and labelled volume of the project.
 # Run one suite at a time. The database and the workspace and skills volumes
 # are temporary: each set of workers gets new ones, on the stack's networks.
-# The base uses the fake provider. Only the keyed check overlays
-# tests/claude_code_keyed/compose.claude.yml to switch its worker to the
+# The base uses the fake provider. The keyed check and the delivery run add
+# tests/claude_code_keyed/compose.claude.yml to switch their workers to the
 # Claude API.
 name: agent-runtime-claude-code-worker
 

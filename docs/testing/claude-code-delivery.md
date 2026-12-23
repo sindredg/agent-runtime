@@ -1,0 +1,90 @@
+# The delivery run
+
+One `claude_code` job builds a small app, loses its worker once and delivers one pull request to a
+Gitea on the same host. The free run and the run on the Claude API submit the same bytes and take the
+same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md)).
+
+![The harness asks free questions, submits one job, and kills the worker that holds it once the build has progressed. The other worker resumes and delivers. The harness reads the result in Gitea.](../diagrams/claude-code-delivery.svg)
+
+[Testing](README.md) · [Full-size diagram](../diagrams/claude-code-delivery.svg)
+
+## Run it
+
+| Where | Command | Cost |
+|---|---|---|
+| This machine | `make claude-code-delivery` | None: the fake provider |
+| Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, from `main` | One job on `claude-sonnet-5-6` |
+
+On this machine, build the coding agent's image first. `CLAUDE_CODE_TEST_IMAGE` names another tag:
+
+```sh
+docker build --tag agent-runtime-claude-code:test images/claude-code
+make claude-code-delivery
+```
+
+With the provider `claude`, the workflow takes the whole route on the fake first. A fault there ends the run
+before any step has the key. It refuses a second attempt, another model and another branch.
+When the harness takes over 5 minutes to set up, it submits nothing.
+
+All reads of Docker and Gitea share one time limit, and the export has its own. So a slow read can cost a part
+of the evidence, not the export.
+
+## What has to hold
+
+| Line | Holds when |
+|---|---|
+| submission | One POST gave one job, stored as it was sent. |
+| takeover | One kill of the lease's holder, before any tool call to the forge. The next claim resumes the same session on the other worker and counts all earlier tokens. |
+| limits | The job succeeded within its first deadline and token budget. |
+| skills | Both starts had the repository's skills, and the session opened `app-builder`. |
+| forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
+| delivery | The four expected files are there, and the sample is unchanged. |
+| tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
+| answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
+| after | The job's containers are gone at least 5 seconds after its end. Only two workers held the key before and after the job, and the scan found no secret. |
+
+The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
+The killed worker held the lease if it ended before the lease did, by the last read before the kill.
+
+A test that did not pass counts as a change: only a later pass makes up for it.
+Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
+before its first model call: the kill then waits for the next claim.
+
+The fake provider logs what each request held. On it, the `takeover` line also needs every thinking block from
+before the kill in the first request after it, unchanged. The Claude API shows no requests, so that run is not judged by this.
+
+## What leaves the runner
+
+- The record, the delivered files and a Git bundle of every branch, after a scan for the key and the forge's token.
+  A hit withholds all but the record and the hashes, the encrypted files too. A failed read of Gitea leaves
+  the last whole bundle as it was.
+- A bundle that cannot be checked stays behind, and so does the diff if no scan has read the repository.
+- The raw exchanges, encrypted to [evidence.crt](../../tests/claude_code_delivery/evidence.crt).
+- Only the log, with a line of counts about once a minute, from a run whose files are not published: it was cut,
+  or the scan or the export failed. If only the encryption fails, the raw exchanges are missing.
+
+## Cost
+
+The run cancels its job at $8.50 of reported usage, or at $15 with the uncertain calls added, at the rates in
+`settings.py`. An uncertain call was cut or has no answer. It counts at its reservation, the most it can cost.
+Both are stops, not a cap on the bill: a call in flight can still add to the reported usage.
+
+The run fails when a job reaches a stop while it runs, and then ends without being cancelled.
+
+While the harness cannot read the job, only the job's own token budget and deadline hold.
+
+## Limits
+
+- One run is one job, one model and one kill, on one host.
+- The kill can come too late: the job asks for its push before the harness sees the progress. The `takeover`
+  line then fails.
+- The push is dated by its text in the session file: `pushed 4 files to`. The same text from another command counts too.
+- A change of a file by a shell command after the last test is not seen: `sed -i`, a heredoc or `cp`.
+- The `skills` and `tests` lines rest on the session file, which the job itself can write.
+- The workspace goes with the job. A process that holds the session file open reads its last lines after that.
+  If this read fails, the last earlier copy counts. When the push came after it, a good run fails the `tests` line.
+- The time limits hold for commands and requests, not for the harness's own work on the files, such as the scan.
+- The scan does not see a secret in hex, in compressed files or in other encodings.
+- A file missing from the workspace is not reported.
+- What the job writes into its commit and pull request is public, also if it copies its own session there.
+- It does not judge whether the app is correct.

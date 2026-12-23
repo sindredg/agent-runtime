@@ -9,8 +9,8 @@ count for neither. A request with `tool_choice` `none` gets the scenario's summa
 refused with 400, before any turn is picked. A request whose turn has more
 cache tokens than the request's input estimate is refused with 400 too. It
 answers as a stream of server-sent events when the request sets `stream`,
-otherwise as one JSON message. Every request is kept in a log that tests read back as the record
-of what the provider was really asked.
+otherwise as one JSON message. The log keeps every Messages call. Looking up
+a model or counting input tokens neither generates an answer nor enters the log.
 
 `PUT /_fake/busy` makes it answer every request for one model, or for all,
 with 429 `rate_limit_error` or 529 `overloaded_error` for a number of seconds,
@@ -264,32 +264,33 @@ def create_app(
 
         return StreamingResponse(events(), media_type="text/event-stream", headers=headers)
 
-    def answer(
-        body: Any, headers: Any, entry: dict[str, Any]
-    ) -> tuple[str, dict[str, Any], dict[str, Any], float]:
-        """The scenario name, what to log, the message and the delay, or RequestError.
-
-        The input estimate goes into the log entry as soon as it is known, so
-        a request refused after it is measured (a thinking block, over the window,
-        past the script, an unexpected summary request) keeps it too. A busy answer and
-        every fault but `stale_thinking` come before this: no `input_estimate`.
-        """
+    def check_headers(headers: Any) -> None:
         if "x-api-key" not in headers and "authorization" not in headers:
             raise RequestError(401, "authentication_error", "x-api-key header is required")
         if "anthropic-version" not in headers:
             raise RequestError(400, "invalid_request_error", "anthropic-version header is required")
-        messages = check_request(body)
-        check_features(body["messages"], headers.getlist("anthropic-beta"))
-        name = body["model"]
+
+    def lookup(name: str) -> Scenario:
         scenario = known.get(name)
         if scenario is None:
             raise RequestError(404, "not_found_error", f"model: {name}")
+        return scenario
+
+    def checked_input(
+        body: Any, headers: Any, entry: dict[str, Any] | None = None
+    ) -> tuple[Scenario, list[dict[str, Any]], int]:
+        """Validate the prompt before counting tokens or picking a turn."""
+        check_headers(headers)
+        messages = check_request(body, count_only=entry is None)
+        check_features(body["messages"], headers.getlist("anthropic-beta"))
+        scenario = lookup(body["model"])
         prompt = {key: body.get(key) for key in ("system", "tools", "messages")}
-        # The same estimate the answer reports as `input_tokens`.
         estimate = estimate_tokens(prompt)
-        entry["input_estimate"] = estimate
-        if (text := refused_thinking(body, entry)) is not None:
-            raise RequestError(400, "invalid_request_error", text)
+        # A Messages call keeps the estimate even if refused after measurement.
+        if entry is not None:
+            entry["input_estimate"] = estimate
+            if (text := refused_thinking(body, entry)) is not None:
+                raise RequestError(400, "invalid_request_error", text)
         window = scenario.context_window
         if window is not None and estimate > window:
             # The fake's copy of the API's wording for a prompt over the window.
@@ -298,6 +299,14 @@ def create_app(
                 "invalid_request_error",
                 f"prompt is too long: {estimate} tokens > {window} maximum",
             )
+        return scenario, messages, estimate
+
+    def answer(
+        body: Any, headers: Any, entry: dict[str, Any]
+    ) -> tuple[str, dict[str, Any], dict[str, Any], float]:
+        """The scenario name, what to log, the message and the delay, or RequestError."""
+        scenario, messages, estimate = checked_input(body, headers, entry)
+        name = body["model"]
         summaries, start = place(messages)
         if scenario.turn_from == "last_call":
             # Such a scenario has no summary, so its ids carry the job-wide turn.
@@ -355,6 +364,27 @@ def create_app(
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    @app.get("/v1/models/{model}")
+    async def get_model(model: str, request: Request) -> Response:
+        try:
+            check_headers(request.headers)
+            lookup(model)
+        except RequestError as refused:
+            return error(refused.status, refused.kind, refused.message, "req_fake_model")
+        return _json({"type": "model", "id": model})
+
+    @app.post("/v1/messages/count_tokens")
+    async def count_tokens(request: Request) -> Response:
+        try:
+            body = await request.json()
+        except ValueError, RecursionError:
+            body = None
+        try:
+            _, _, estimate = checked_input(body, request.headers)
+        except RequestError as refused:
+            return error(refused.status, refused.kind, refused.message, "req_fake_count")
+        return _json({"input_tokens": estimate})
 
     @app.post("/v1/messages")
     async def create_message(request: Request) -> Response:

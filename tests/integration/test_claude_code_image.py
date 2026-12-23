@@ -627,9 +627,10 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
     Each request names exactly FORWARDED_BETAS, in one header field: the proxy
     reads only the last. It also holds a system message with a known effort of
     its own, which the provider refuses if the proxy drops the feature's name.
-    Under a scenario's name the CLI sends neither, so the scripted sessions do
-    not show it. The fake has no scenario of this name and answers 404, so a
-    feature that only a later turn uses is not seen.
+    Under a made-up name the CLI sends neither, so most scripted sessions do
+    not show it. The fake answers 404 under a name without a scenario, so a
+    feature that only a later turn uses is seen under the last name only: that
+    one has the delivery run's scenario.
     """
 
     async def body(docker: Docker) -> Ran:
@@ -643,8 +644,10 @@ def test_the_cli_names_only_features_the_proxy_passes_on(
     read = f"import urllib.request as r; print(r.urlopen({url!r}).read().decode())"
     sent = json.loads(docker_cli("exec", fake_network, "python", "-c", read))
     assert sent, "the CLI sent no request"
+    status = 200 if model == "claude-sonnet-5-6" else 404
+    assert status == 404 or len(sent) > 1
     for each in sent:
-        assert (each["body"]["model"], each["status"]) == (model, 404)
+        assert (each["body"]["model"], each["status"]) == (model, status)
         (names,) = each["betas"]
         assert {name.strip(" ") for name in names.split(",")} == FORWARDED_BETAS
         efforts = [m for m in each["body"]["messages"] if "output_config" in m]

@@ -158,8 +158,7 @@ jobs:
           "$RUNNER_TEMP/checkmake" Makefile
       # The Claude override is checked with a made-up key: config never
       # starts anything, and --quiet prints nothing. The claude_code test
-      # worker's file and the keyed check's overlay get made-up values for
-      # what the tests set.
+      # worker and its overlays use made-up settings too.
       - name: Validate the compose files
         run: |
           docker compose config --quiet
@@ -181,6 +180,9 @@ jobs:
           CLAUDE_API_KEY=not-a-real-key docker compose \
             -f tests/integration/compose.claude-code-worker.yml \
             -f tests/claude_code_keyed/compose.claude.yml config --quiet
+          CLAUDE_API_KEY=check docker compose \
+            -f tests/integration/compose.claude-code-worker.yml \
+            -f tests/claude_code_delivery/compose.delivery.yml config --quiet
       # Builds the image and fails unless every service becomes healthy and
       # the one-shot migrate service exits 0.
       - name: Start the stack

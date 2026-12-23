@@ -8,6 +8,7 @@ from uuid import UUID
 
 from integration.conftest import DEFAULT_APP_DATABASE_URL, DEFAULT_DATABASE_URL, REPO_ROOT
 from runtime.sandbox.runner import JOB_LABEL, LABEL
+from time_limit import at_most
 
 PROJECT = "agent-runtime-claude-code-worker"
 OWNER = f"agent-runtime.test-project={PROJECT}"
@@ -56,7 +57,12 @@ def precheck() -> int:
 
 def local_docker(*args: str) -> str:
     return subprocess.run(  # noqa: S603 - fixed commands
-        [*LOCAL, *args], env=paths(), capture_output=True, text=True, check=True, timeout=90
+        [*LOCAL, *args],
+        env=paths(),
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=at_most(90),
     ).stdout
 
 

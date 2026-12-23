@@ -1,24 +1,12 @@
 # Testing
 
-Eleven suites, each with its own needs. Nothing here calls a paid API except the contract test,
-`make kills-claude`, `make long-job-claude`, `make claude-code-check-claude` and a
+Thirteen suites, each with its own needs. Nothing here calls a paid API except the contract test,
+`make kills-claude`, `make long-job-claude`, `make claude-code-check-claude`, `make claude-code-delivery-claude` and a
 switched-off entry of the Claude API, which are started by hand ([ADR 0020](../adr/0020-run-recorded-kill-and-api-runs-in-a-manual-workflow.md)).
 
-```mermaid
-flowchart LR
-    U[tests/unit] --> N[nothing]
-    I[tests/integration] --> S[make up:<br/>Postgres, api, worker, fakes]
-    E[tests/escape] --> IMG[the sandbox and guard images,<br/>no stack]
-    C[tests/chaos] --> CS[make chaos:<br/>three workers, 2 s lease,<br/>failure switches]
-    L[tests/lab] --> LS[make lab:<br/>Gitea, two workers,<br/>a failpoint]
-    R[tests/kills] --> RS[make kills:<br/>three workers, 6 s lease,<br/>a failpoint]
-    R -.->|make kills-claude| KEY
-    G[tests/long, tests/long_job] --> GS[make long, make long-job:<br/>two workers, no sandbox,<br/>a context window]
-    G -.->|make long-job-claude| KEY
-    T[tests/notify_timing] & K[tests/contract] & CC[tests/claude_code_keyed] & CK[tests/claude_code_kills] --> S
-    K --> KEY[a Claude API key]
-    CC -.->|make claude-code-check-claude| KEY
-```
+![unit needs no stack and no image, escape two images. integration, notify_timing, contract and three claude_code suites need the stack of make up. chaos, kills, lab, long and long_job start a stack of their own. contract always needs a Claude API key, four others only in their run on the Claude API.](../diagrams/suite-needs.svg)
+
+[Full-size diagram](../diagrams/suite-needs.svg)
 
 ## Suites
 
@@ -35,6 +23,7 @@ flowchart LR
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](../guides/claude-api.md#the-check-of-a-claude_code-job) |
 | `tests/claude_code_kills` | `make up`, then `make claude-code-kills`, or `make claude-code-cut` for the `cut` tests | `claude_code` jobs with workers killed or paused ([Results](../results/claude-code-kills.md)), or the database cut |
+| `tests/claude_code_delivery` | [The image](claude-code-delivery.md#run-it), then `make claude-code-delivery` | One `claude_code` job that builds an app, loses its worker and opens one pull request on Gitea ([The delivery run](claude-code-delivery.md)) |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and
@@ -58,7 +47,8 @@ One runner takes `test_claude_code_limits.py` and `test_forge_tools.py`. The oth
 the integration suite with those two files excluded. Both set `kernel.core_pattern=core`
 so the sandbox test can detect a core dump. Locally, `make integration` runs the whole suite.
 
-CI uses the fake provider and skips the contract test, timed run, keyed check and `cut` tests.
+CI uses the fake provider and skips the contract test, timed run, keyed check, delivery run and `cut` tests.
+
 Pull requests into main that change only `docs/` run lint and unit tests only.
 Steps that run tests or the stack, or print logs or results, stop workflow commands.
 Printers of stored text also escape command markers.
