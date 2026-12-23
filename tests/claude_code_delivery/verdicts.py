@@ -14,17 +14,16 @@ def _uncertain(call: Call) -> bool:
     return call["cut"] or not call["answered"]
 
 
-def _priced(usage: Mapping[str, int]) -> float:
-    rates = settings.USD_PER_MILLION
+def _priced(usage: Mapping[str, int], rates: Mapping[str, float]) -> float:
     counts = {name: usage.get(name, 0) for name in rates}
     # The iterations can hold more tokens than the four counts. Of which kind is not stored.
     more = max(0, usage.get("iterations", 0) - sum(counts.values()))
     return sum(counts[name] * rate for name, rate in rates.items()) + more * max(rates.values())
 
 
-def cost(calls: Sequence[Call], stopped: bool) -> Cost:
-    rates = settings.USD_PER_MILLION
-    reported = sum(_priced(c["usage"]) for c in calls if not _uncertain(c))
+def cost(calls: Sequence[Call], stopped: bool, model: str) -> Cost:
+    rates = settings.USD_PER_MILLION[model]
+    reported = sum(_priced(c["usage"], rates) for c in calls if not _uncertain(c))
     # The most expensive input is a one-hour cache write.
     uncertain = sum(
         c["input_bound"] * rates["cache_creation_input_tokens"]

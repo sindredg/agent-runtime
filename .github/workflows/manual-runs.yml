@@ -29,7 +29,8 @@ on:
           switched-off-rehearsal (an entry of the Claude API on the fake provider),
           switched-off-all (every entry of the fake provider, whatever provider is picked),
           long-job (the long-job harness), claude-code (one job on claude-haiku-5-5 or
-          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-6).
+          claude-sonnet-5-5), or claude-code-delivery (one app on claude-sonnet-5-6, or on
+          claude-haiku-5-5 with the delivery_task markdown-haiku).
           Both coding suites run on the Claude API from main only
         type: choice
         options:
@@ -161,6 +162,7 @@ on:
           - markdown
           - markdown-kills
           - markdown-push
+          - markdown-haiku
 
 permissions:
   contents: read
@@ -491,9 +493,11 @@ jobs:
       - name: Check the delivery run
         if: inputs.suite == 'claude-code-delivery'
         run: |
-          case "$MODEL" in
-            claude-sonnet-5-6) ;;
-            *) echo "The delivery run takes claude-sonnet-5-6 only." >&2; exit 1;;
+          case "$CLAUDE_CODE_DELIVERY_TASK $MODEL" in
+            "markdown-haiku claude-haiku-5-5") ;;
+            "markdown-haiku "*) echo "This task takes claude-haiku-5-5 only." >&2; exit 1;;
+            *" claude-sonnet-5-6") ;;
+            *) echo "This task takes claude-sonnet-5-6 only." >&2; exit 1;;
           esac
           case "$GITHUB_RUN_ATTEMPT" in
             1) ;;

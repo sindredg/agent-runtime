@@ -238,7 +238,8 @@ def calls(steps: list[Step]) -> list[r.Call]:
                 usage={
                     k: v
                     for k, v in usage.items()
-                    if (k in settings.USD_PER_MILLION or k == "iterations") and type(v) is int
+                    if (k in settings.USD_PER_MILLION[settings.MODEL] or k == "iterations")
+                    and type(v) is int
                 },
                 tools=[
                     b["name"] if b.get("name") in TOOLS else "other"
@@ -465,7 +466,7 @@ class Run:
                 provider=self.provider,
                 task=self.task.name,
                 commit="",
-                model=settings.MODEL,
+                model=self.task.model,
                 image="",
                 workers=self.task.workers,
                 started_at=datetime.now(UTC).isoformat(),
@@ -648,7 +649,7 @@ class Run:
                     self.after_kill(job, first)
                 with self.look():
                     self.record["calls"] = calls(self.steps)
-                    cost = verdicts.cost(self.record["calls"], self.stopped)
+                    cost = verdicts.cost(self.record["calls"], self.stopped, self.task.model)
                     self.record["cost"] = cost
                     reported, uncertain = cost["reported_usd"], cost["uncertain_usd"]
                     spent = (

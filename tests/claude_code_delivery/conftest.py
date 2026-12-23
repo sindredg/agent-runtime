@@ -29,8 +29,8 @@ def own_scenarios() -> None:
 @pytest.fixture(scope="session")
 def delivery(stack_database_url: str, fake_provider_url: str) -> Iterator[Run]:
     began = time.monotonic()
-    provider = settings.provider(os.environ)
     task = settings.task(os.environ)
+    provider = settings.provider(os.environ, task.model)
     task.submission()  # A wrong specification ends the run here, before anything starts.
     key = os.environ.pop("CLAUDE_API_KEY", "")
     if provider == "fake":

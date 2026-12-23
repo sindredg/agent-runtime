@@ -40,6 +40,9 @@ SPEC_FILE = RECORDS / "commonmark-0.31.2.txt"
 SPEC_SHA256 = "257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80"
 BAD_SPEC = f"{SPEC_FILE.name} is missing or not the specification of tag 0.31.2."
 
+# The model of every task that names no other. The fake provider has a scenario for each.
+MODEL = "claude-sonnet-5-6"
+
 
 @dataclass(frozen=True)
 class Task:
@@ -54,6 +57,7 @@ class Task:
     # A worker ends itself once this tool has run and before its result is stored.
     # The stop point works only on a job without a takeover, so once.
     stop_tool: str = ""
+    model: str = MODEL
 
     @property
     def workers(self) -> int:
@@ -72,7 +76,8 @@ class Task:
         spec = SPEC_FILE.read_bytes() if SPEC_FILE.is_file() else b""
         if hashlib.sha256(spec).hexdigest() != SPEC_SHA256:
             raise ValueError(BAD_SPEC)
-        return json.dumps({**json.loads(data), "files": {self.given: spec.decode()}}).encode()
+        files = {self.given: spec.decode()}
+        return json.dumps({**json.loads(data), "model": self.model, "files": files}).encode()
 
 
 # Its built file shows progress enough.
@@ -85,12 +90,18 @@ TASKS = {
         Task("markdown", MARKDOWN_JOB_FILE, *MARKDOWN, kills=3, answers=2),
         Task("markdown-kills", MARKDOWN_JOB_FILE, *MARKDOWN, kills=5, answers=2),
         Task("markdown-push", MARKDOWN_JOB_FILE, *MARKDOWN, stop_tool="push"),
+        Task(
+            "markdown-haiku",
+            MARKDOWN_JOB_FILE,
+            *MARKDOWN,
+            kills=3,
+            answers=2,
+            model="claude-haiku-5-5",
+        ),
     )
 }
 
 PROVIDERS = ("fake", "claude")
-# Both runs submit it. The fake provider has a scenario of this name.
-MODEL = "claude-sonnet-5-6"
 # As in compose.delivery.yml.
 LEASE_SECONDS = 30
 HEARTBEAT_SECONDS = 10
@@ -124,13 +135,23 @@ TRIES = 3
 TRY_PAUSE_SECONDS = 5
 TRY_WITHIN_SECONDS = 120
 
-# US dollars per million tokens of MODEL. A cache write counts at the one-hour
-# rate, the higher one: the recorded usage does not say which was written.
+# US dollars per million tokens. A cache write counts at the one-hour rate, the higher
+# one: the recorded usage does not say which was written. claude-haiku-5-5 counts at its
+# rates for prompts over 100,000 tokens. Shorter prompts cost a fifth, so its dollars are
+# the most that the usage can have cost.
 USD_PER_MILLION = {
-    "input_tokens": 2.0,
-    "output_tokens": 10.0,
-    "cache_creation_input_tokens": 4.0,
-    "cache_read_input_tokens": 0.1,
+    "claude-sonnet-5-6": {
+        "input_tokens": 2.0,
+        "output_tokens": 10.0,
+        "cache_creation_input_tokens": 4.0,
+        "cache_read_input_tokens": 0.1,
+    },
+    "claude-haiku-5-5": {
+        "input_tokens": 0.5,
+        "output_tokens": 2.5,
+        "cache_creation_input_tokens": 1.0,
+        "cache_read_input_tokens": 0.05,
+    },
 }
 # The run cancels its job when the reported usage reaches the first number, or the
 # reported and the uncertain dollars together the second. A call that was cut, or has
@@ -138,24 +159,24 @@ USD_PER_MILLION = {
 # it can have cost. The coding agent repeats a broken answer up to ten times, so several
 # such calls in a row are possible. One more call can still start before the cancel.
 COST_STOP_USD = 8.5
-COST_STOP_TOTAL_USD = 15.0
+COST_STOP_TOTAL_USD = 25.0
 
 # The raw files are published only encrypted to this certificate.
 CERTIFICATE = HERE / "evidence.crt"
 
 BAD_TASK = f"CLAUDE_CODE_DELIVERY_TASK is not one of {', '.join(TASKS)}."
 BAD_PROVIDER = "CLAUDE_CODE_CHECK_PROVIDER is not fake or claude."
-BAD_MODEL = f"CLAUDE_CODE_CHECK_MODEL is not {MODEL}."
+BAD_MODEL = "CLAUDE_CODE_CHECK_MODEL is not the model of the task."
 NO_KEY = "The delivery run on the Claude API needs CLAUDE_API_KEY."
 
 
-def provider(environ: Mapping[str, str]) -> str:
+def provider(environ: Mapping[str, str], model: str) -> str:
     """The run's provider. Raises ValueError with a fixed sentence that quotes no value."""
     chosen = environ.get("CLAUDE_CODE_CHECK_PROVIDER", "")
     if chosen not in PROVIDERS:
         raise ValueError(BAD_PROVIDER)
     if chosen == "claude":
-        if environ.get("CLAUDE_CODE_CHECK_MODEL") != MODEL:
+        if environ.get("CLAUDE_CODE_CHECK_MODEL") != model:
             raise ValueError(BAD_MODEL)
         if not environ.get("CLAUDE_API_KEY"):
             raise ValueError(NO_KEY)

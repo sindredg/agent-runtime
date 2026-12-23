@@ -138,7 +138,7 @@ def good() -> r.Record:
             r.Start(seq=5, epoch=2, owner="two", session=str(JOB), resume=True, skills=SKILLS),
         ],
         calls=calls,
-        cost=verdicts.cost(calls, stopped=False),
+        cost=verdicts.cost(calls, stopped=False, model=settings.MODEL),
         kills=[
             r.Kill(
                 count=1,
@@ -215,11 +215,11 @@ def test_retried_529_needs_no_usage_and_cost_counts_the_unanswered_reservation()
 
 def test_tokens_that_only_the_iterations_show_cost_the_highest_rate() -> None:
     (answer,) = (c for c in good()["calls"] if c["seq"] == 2)
-    named = verdicts.cost([answer], stopped=False)["reported_usd"]
+    named = verdicts.cost([answer], stopped=False, model=settings.MODEL)["reported_usd"]
     total = sum(answer["usage"].values())
     for iterations, more in ((total - 1, 0), (total, 0), (total + 7, 7)):
         answer["usage"]["iterations"] = iterations
-        reported = verdicts.cost([answer], stopped=False)["reported_usd"]
+        reported = verdicts.cost([answer], stopped=False, model=settings.MODEL)["reported_usd"]
         assert reported == pytest.approx(named + more * 10 / 1e6)
 
 
@@ -260,7 +260,7 @@ def test_a_retried_call_passes_and_only_an_uncertain_charge_is_added(ended: str)
     call = next(c for c in record["calls"] if c["seq"] == 20)
     assert call["withheld"] is payload.get("withheld", False)
     assert call["error_type"] == payload.get("error_type")
-    record["cost"] = verdicts.cost(record["calls"], stopped=False)
+    record["cost"] = verdicts.cost(record["calls"], stopped=False, model=settings.MODEL)
     record["end"]["tokens_used"] += tokens
     assert not any(verdicts.judge(record).values())
     assert record["cost"]["reported_usd"] == before["reported_usd"]

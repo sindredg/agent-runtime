@@ -35,7 +35,12 @@ def run_job(run: Run) -> None:
     record["run"]["image"] = docker_cli("image", "inspect", "--format", "{{.Id}}", IMAGE).strip()
     for pause in (10, 30, 0):  # A busy provider can refuse a free question too.
         record["preflight"] = tried(
-            probe.check, run.workers, run.repository, run.refusals, run.task.workers
+            probe.check,
+            run.workers,
+            run.repository,
+            run.refusals,
+            run.task.workers,
+            run.task.model,
         )
         if probe.ready(record["preflight"], run.task.workers):
             break

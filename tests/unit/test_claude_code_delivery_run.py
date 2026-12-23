@@ -82,10 +82,10 @@ def test_the_api_needs_the_named_model_and_a_key(
         "CLAUDE_API_KEY": key,
     }
     if not refused:
-        assert settings.provider(environ) == chosen
+        assert settings.provider(environ, settings.MODEL) == chosen
         return
     with pytest.raises(ValueError) as raised:
-        settings.provider(environ)
+        settings.provider(environ, settings.MODEL)
     assert str(raised.value) == refused  # One of the fixed sentences: no value is quoted.
 
 
@@ -230,7 +230,7 @@ def check_two(
     def docker_cli(command: str, *args: str) -> str:
         if command == "exec":
             asked.append(args[0])
-            assert args[-3:] == ("bot", settings.MODEL, ",".join(sorted(FORWARDED_BETAS)))
+            assert args[-3:] == ("bot", "the-model", ",".join(sorted(FORWARDED_BETAS)))
             return json.dumps({**of(args[0], answers), "refusals": [args[0]]})
         return json.dumps(
             [
@@ -243,7 +243,7 @@ def check_two(
         )
 
     monkeypatch.setattr(probe, "docker_cli", docker_cli)
-    return probe.check(workers, REPOSITORY, refusals, 2), asked, refusals
+    return probe.check(workers, REPOSITORY, refusals, 2, "the-model"), asked, refusals
 
 
 @pytest.mark.parametrize(
@@ -431,8 +431,9 @@ def test_only_a_ready_run_submits_and_only_once(
     answers = itertools.chain(busy, itertools.repeat(ready))
 
     def check(
-        workers: Workers, repository: forge.Forge, refusals: list[str], count: int
+        workers: Workers, repository: forge.Forge, refusals: list[str], count: int, model: str
     ) -> r.Preflight:
+        assert model == run.task.model
         refusals.append("asked")
         return next(answers)
 
@@ -454,7 +455,8 @@ def test_a_free_question_that_raises_is_asked_again(monkeypatch: pytest.MonkeyPa
     monkeypatch.setattr(probe, "check", check)
     test_delivery.run_job(run)
     assert check.call_count == settings.TRIES == 3
-    check.assert_called_with(run.workers, run.repository, run.refusals, 2)
+    model = settings.MODEL
+    check.assert_called_with(run.workers, run.repository, run.refusals, 2, model)
     submit.assert_awaited_once()
     assert not run.record["errors"]
 

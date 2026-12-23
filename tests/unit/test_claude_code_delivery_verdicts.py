@@ -122,8 +122,16 @@ def test_a_missing_section_fails_every_line_that_reads_it(section: str) -> None:
     assert failed(record) == READERS[section]
 
 
-def test_the_cost_names_the_rates_it_used() -> None:
-    assert verdicts.cost([], stopped=False)["usd_per_million"] == settings.USD_PER_MILLION
+@pytest.mark.parametrize("model", settings.USD_PER_MILLION)
+def test_the_cost_uses_and_names_the_rates_of_its_model(model: str) -> None:
+    rates = settings.USD_PER_MILLION[model]
+    answer: Any = {"cut": False, "answered": True, "usage": dict.fromkeys(rates, 1_000_000)}
+    cut: Any = {"cut": True, "answered": True, "input_bound": 1_000_000, "max_tokens": 1_000_000}
+    found = verdicts.cost([answer, cut], stopped=False, model=model)
+    assert found["usd_per_million"] == rates
+    assert found["reported_usd"] == pytest.approx(sum(rates.values()))
+    dearest = rates["cache_creation_input_tokens"] + rates["output_tokens"]
+    assert found["uncertain_usd"] == pytest.approx(dearest)
 
 
 @pytest.mark.parametrize(

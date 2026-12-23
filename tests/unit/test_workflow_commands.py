@@ -556,9 +556,11 @@ QUIET: dict[str, tuple[tuple[str, ...], ...]] = {
     ),
     "Check the delivery run": (
         (
-            'case "$MODEL" in',
-            "  claude-sonnet-5-6) ;;",
-            '  *) echo "The delivery run takes claude-sonnet-5-6 only." >&2; exit 1;;',
+            'case "$CLAUDE_CODE_DELIVERY_TASK $MODEL" in',
+            '  "markdown-haiku claude-haiku-5-5") ;;',
+            '  "markdown-haiku "*) echo "This task takes claude-haiku-5-5 only." >&2; exit 1;;',
+            '  *" claude-sonnet-5-6") ;;',
+            '  *) echo "This task takes claude-sonnet-5-6 only." >&2; exit 1;;',
             "esac",
             'case "$GITHUB_RUN_ATTEMPT" in',
             "  1) ;;",
