@@ -1,21 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="810" viewBox="0 0 960 810" role="img" aria-labelledby="title desc">
-<title id="title">agent-runtime · How a worker gets on the Claude API</title><desc id="desc">make up puts the worker on the fake provider: no key, no cost. Six make targets put a worker on the Claude API, where calls cost money. up-claude is the normal stack; the integration and chaos suites refuse to run on it. kills-claude is the kill runs. switched-off takes an entry of the Claude API if SWITCHED_OFF_PROVIDER is claude. long-job-claude is the long-job harness. These four take the key from .env or the shell; mode graded of the long job needs it in the shell. claude-code-check-claude is one claude_code job, claude-code-delivery-claude one delivered app. Both need the key in the shell. up-claude has a default model, and an entry names its own. The others have to be given one: the long job only claude-haiku-5-5, the delivery only claude-sonnet-5-6. The Manual runs workflow can start the last five, once a reviewer approves. Not drawn: the contract test.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="910" viewBox="0 0 960 910" role="img" aria-labelledby="title desc">
+<title id="title">agent-runtime · How a worker gets on the Claude API</title><desc id="desc">make up puts the worker on the fake provider: no key, no cost. Six make targets put a worker on the Claude API, where calls cost money. up-claude is the normal stack; the integration and chaos suites refuse to run on it. kills-claude is the kill runs. switched-off takes an entry of the Claude API if SWITCHED_OFF_PROVIDER is claude. long-job-claude is the long-job harness. These four take the key from .env or the shell; mode graded of the long job needs it in the shell. claude-code-check-claude is one claude_code job, claude-code-delivery-claude one delivered app. A seventh, claude-code-alone-claude, runs the delivery's jobs without the runtime: it starts no worker, and its gateway container holds the key and calls the Claude API. These three need the key in the shell. up-claude has a default model, and an entry names its own. The others have to be given one: the long job only claude-haiku-5-5, the delivery and the jobs without the runtime the model of their tasks. The Manual runs workflow can start the last six, once a reviewer approves. Not drawn: the contract test.</desc>
 <defs><pattern id="grid" width="24" height="24" patternUnits="userSpaceOnUse"><path d="M24 0H0V24" stroke="#26435b" opacity=".51" fill="none" stroke-width=".95"/></pattern><pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse"><path d="M0 6L6 0" stroke="#93cde9" stroke-width="1" opacity=".48"/></pattern></defs>
-<rect x="0" y="0" width="960" height="810" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<rect x="0" y="0" width="960" height="810" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
-<rect x="14" y="14" width="932" height="782" fill="none" stroke="#416178" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="910" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<rect x="0" y="0" width="960" height="910" fill="url(#grid)" stroke="none" stroke-width="1" rx="0" />
+<rect x="14" y="14" width="932" height="882" fill="none" stroke="#416178" stroke-width="1" rx="0" />
 <path d="M9 14L19 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M14 9L14 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M9 796L19 796" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M14 791L14 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M9 896L19 896" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M14 891L14 901" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M475 14L485 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M480 9L480 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M475 796L485 796" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M480 791L480 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M475 896L485 896" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M480 891L480 901" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M941 14L951 14" fill="none" stroke="#94c7e2" stroke-width="1" />
 <path d="M946 9L946 19" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M941 796L951 796" fill="none" stroke="#94c7e2" stroke-width="1" />
-<path d="M946 791L946 801" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M941 896L951 896" fill="none" stroke="#94c7e2" stroke-width="1" />
+<path d="M946 891L946 901" fill="none" stroke="#94c7e2" stroke-width="1" />
 <g transform="translate(36 30) scale(0.9)">
 <path d="M0 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
 <path d="M8 20l9 -18h5l-9 18z" fill="#ff9354" stroke="none" stroke-width="0" />
@@ -24,7 +24,7 @@
 <text x="73" y="47" font-family="Cascadia Mono,Consolas,monospace" font-size="20" font-weight="600" fill="#ffffff" text-anchor="start" letter-spacing="-0.8" >agent-runtime</text>
 <text x="924" y="46" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="500" fill="#94c7e2" text-anchor="end" letter-spacing="1" >AR–81   /   HOW A WORKER GETS ON THE CLAUDE API</text>
 <path d="M34 65L926 65" fill="none" stroke="#416178" stroke-width="1" />
-<path d="M35 746L925 746" fill="none" stroke="#416178" stroke-width="1" />
+<path d="M35 846L925 846" fill="none" stroke="#416178" stroke-width="1" />
 <rect x="34" y="92" width="392" height="64" fill="#122f45" stroke="#94c7e2" stroke-width="1.4" rx="0" />
 <path d="M426 124L790 124" fill="none" stroke="#80e6bc" stroke-width="2.2" />
 <rect x="34" y="188" width="392" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
@@ -39,7 +39,9 @@
 <path d="M426 604L744 604" fill="none" stroke="#ff9354" stroke-width="2.2" />
 <rect x="34" y="652" width="392" height="64" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
 <path d="M426 684L744 684" fill="none" stroke="#ff9354" stroke-width="2.2" />
-<path d="M744 230L744 684" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<rect x="34" y="732" width="392" height="84" fill="#2b2429" stroke="#ff9354" stroke-width="1.4" rx="0" />
+<path d="M426 774L744 774" fill="none" stroke="#ff9354" stroke-width="2.2" />
+<path d="M744 230L744 774" fill="none" stroke="#ff9354" stroke-width="2.2" />
 <path d="M744 457L790 457" fill="none" stroke="#ff9354" stroke-width="2.2" />
 <path transform="translate(790 124) rotate(0)" fill="#80e6bc" d="M0 0L-11 -5.06V5.06Z"/>
 <circle cx="426" cy="124" r="3.6" fill="#091928" stroke="#80e6bc" stroke-width="2"/>
@@ -49,6 +51,7 @@
 <circle cx="426" cy="514" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <circle cx="426" cy="604" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <circle cx="426" cy="684" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
+<circle cx="426" cy="774" r="3.6" fill="#091928" stroke="#ff9354" stroke-width="2"/>
 <path transform="translate(790 457) rotate(0)" fill="#ff9354" d="M0 0L-11 -5.06V5.06Z"/>
 <g transform="translate(850 122) scale(1.03)">
 <g transform="translate(0 9) scale(1)">
@@ -128,11 +131,18 @@
 <text x="50" y="702" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >One delivered app</text>
 <rect x="532.8" y="660" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
 <text x="585" y="675" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: shell</text>
-<rect x="445.1" y="690" width="279.7" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
-<text x="585" y="705" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: claude-sonnet-5-6 only</text>
+<rect x="500.5" y="690" width="169" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="705" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: the task's</text>
+<text x="50" y="760" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ffffff" text-anchor="start" letter-spacing="-0.4" >make claude-code-alone-claude</text>
+<text x="50" y="782" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >Jobs without the runtime. No worker</text>
+<text x="50" y="802" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="start" letter-spacing="0" >starts: a gateway holds the key</text>
+<rect x="532.8" y="750" width="104.3" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="765" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#ff9354" text-anchor="middle" letter-spacing="-0.4" >key: shell</text>
+<rect x="500.5" y="780" width="169" height="20" fill="#091928" stroke="none" stroke-width="1" rx="0" />
+<text x="585" y="795" font-family="Cascadia Mono,Consolas,monospace" font-size="16" font-weight="450" fill="#94c7e2" text-anchor="middle" letter-spacing="-0.4" >model: the task's</text>
 <text x="850" y="524" font-family="Arial,Helvetica,sans-serif" font-size="20" font-weight="650" fill="#ffffff" text-anchor="middle" letter-spacing="-0.25" >Claude API</text>
 <text x="850" y="547" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >its calls</text>
 <text x="850" y="567" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="middle" letter-spacing="0" >cost money</text>
-<text x="38" y="778" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MANUAL RUNS</text>
-<text x="920" y="778" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The workflow can start the last five, once a reviewer approves.</text>
+<text x="38" y="878" font-family="Cascadia Mono,Consolas,monospace" font-size="15" font-weight="450" fill="#ff9354" text-anchor="start" letter-spacing="-0.4" >MANUAL RUNS</text>
+<text x="920" y="878" font-family="Arial,Helvetica,sans-serif" font-size="16" font-weight="400" fill="#d8eff9" text-anchor="end" letter-spacing="0" >The workflow can start the last six, once a reviewer approves.</text>
 </svg>

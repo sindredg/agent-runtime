@@ -35,7 +35,7 @@ import re
 import resource
 import secrets
 import socket
-from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Iterator, Mapping
 from concurrent.futures import Executor, Future, ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
@@ -2044,26 +2044,7 @@ class ModelProxy:
                 await self._record_error(state, call, request_seq, status, kind)
                 if 400 <= status < 500 and status != 429:
                     state.refused()
-                # The provider's text stays in the worker, as it may name the
-                # account, but for PASSED_MESSAGE.
-                passed = {
-                    name.lower(): value
-                    for name, value in response.headers.items()
-                    if name.lower() in PASSED_HEADERS
-                }
-                if status == 429 and _error_code(body) == SPEND_CAP:
-                    # The agent does not see the code, and waits out any other 429.
-                    passed["x-should-retry"] = "false"
-                text = f"the provider refused the call (status {status})"
-                message = _error_message(body) or ""
-                told = message.lower()
-                if status in REQUEST_ERRORS and told.startswith(PASSED_MESSAGE):
-                    text = message
-                elif status == 400 and any(known in told for known in REFUSED_THINKING):
-                    text = THINKING_MESSAGE
-                body = _error_body(_short(kind) or "api_error", text)
-                head = (("content-type", "application/json"), *passed.items())
-                call.answer(Reply(status, head, body))
+                call.answer(provider_refusal(status, response.headers, body))
                 return
             content_type = response.headers.get("content-type", "")
             if content_type.split(";", 1)[0].strip().lower() != "text/event-stream":
@@ -2183,6 +2164,26 @@ def _error(body: bytes) -> dict[str, Any]:
         return {}
     error = parsed.get("error") if isinstance(parsed, dict) else None
     return error if isinstance(error, dict) else {}
+
+
+def provider_refusal(status: int, headers: Mapping[str, str], body: bytes) -> Reply:
+    """What the client gets of an upstream error. The provider's text stays in the worker,
+    as it may name the account, but for PASSED_MESSAGE."""
+    passed = {k.lower(): v for k, v in headers.items() if k.lower() in PASSED_HEADERS}
+    if status == 429 and _error_code(body) == SPEND_CAP:
+        # The agent does not see the code, and waits out any other 429.
+        passed["x-should-retry"] = "false"
+    text = f"the provider refused the call (status {status})"
+    message = _error_message(body) or ""
+    told = message.lower()
+    if status in REQUEST_ERRORS and told.startswith(PASSED_MESSAGE):
+        text = message
+    elif status == 400 and any(known in told for known in REFUSED_THINKING):
+        text = THINKING_MESSAGE
+    kind = _short(_error_type(body)) or "api_error"
+    return Reply(
+        status, (("content-type", "application/json"), *passed.items()), _error_body(kind, text)
+    )
 
 
 def _error_message(body: bytes) -> str | None:
