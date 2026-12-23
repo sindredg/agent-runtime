@@ -1,10 +1,10 @@
 # Apps delivered by Claude Code
 
-On the Claude API, `claude_code` jobs built an app and lost one to five workers on the way. In seven of eight
-runs the job still opened exactly one pull request. In the eighth, on a smaller model, the app failed one of its
+On the Claude API, `claude_code` jobs built an app and lost one to five workers on the way. In eight of nine
+runs the job still opened exactly one pull request. In the ninth, on a smaller model, the app failed one of its
 652 tests, and the job stopped before the push, as it was told to.
 
-Two of the eight runs failed a check of the harness: that one, and the largest job.
+Two of the nine runs failed a check of the harness: that one, and the first run of the largest job.
 
 ![The harness asks free questions, submits one job, and kills the worker that holds it once the build has progressed. The other worker resumes and delivers. The harness reads the result in Gitea.](../diagrams/claude-code-delivery.svg)
 
@@ -13,18 +13,19 @@ Two of the eight runs failed a check of the harness: that one, and the largest j
 ## The largest job: a converter and a website builder
 
 The job writes the converter below and, on top of it, a program that turns a folder of Markdown files into a website.
-One run, with the kills of the converter runs:
+The second run also asks for tag pages, a feed and builds that write only what changed, and it loses the most workers
+that a job may lose. One run each:
 
 | Run | Model | Workers lost | Checks of the run | Examples passed | Job time | Tokens | Reported cost |
 |---|---|---|---|---|---|---|---|
 | [`site`](https://github.com/sindredg/agent-runtime/actions/runs/51368402887) | Sonnet 5.6 | 3 of 4 | **8 of 9** | 652 | 14 min | 3,652,001 | $1.79 |
+| [`site-kills`](https://github.com/sindredg/agent-runtime/actions/runs/51402262486) | Sonnet 5.6 | 5 of 6 | 9 of 9 | 652 | 13 min | 1,826,130 | $1.22 |
 
-- **The failed line.** The job tested its converter with 500,000 nested lists. That test passed the container's 1 GiB of memory and was killed. The job repaired the converter and delivered.
-- The line `limits` allowed no process killed for memory. The job itself ended as succeeded ([issue 693](https://github.com/sindredg/agent-runtime/issues/693)).
-- **The line changed after this run**, which stays failed. Later runs may lose a test of their own to the memory limit, but not end for it.
-- **The delivered programs** passed every check outside the job: those of the converter below, and 27 of 27 for the website builder, on folders that the job never saw.
-- The first kill came in the middle of the first draft, with 17 KB of a program that ended at 66 KB.
-- The three calls that the kills cut off add at most $7.28.
+- **The failed line.** The `site` job tested its converter with 500,000 nested lists. That test passed the container's 1 GiB of memory and was killed. The job repaired the converter and delivered.
+- **The line changed after that run**, which stays failed. `limits` allowed no process killed for memory. Now a job may lose a test of its own that way, but not end for it ([issue 693](https://github.com/sindredg/agent-runtime/issues/693)). `site-kills` lost none.
+- **The delivered programs** passed the checks of the converter below. The website builders were checked on folders that the jobs never saw: 27 of 27 for `site`, 38 of 38 for `site-kills`.
+- **When.** In `site` the first kill came in the middle of the first draft, with 17 KB of a program that ended at 66 KB. In `site-kills` all five came after the converter was written.
+- **Cost.** The calls that the kills cut off add at most $7.28 and $11.05.
 
 ## A longer job: a Markdown converter
 

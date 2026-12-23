@@ -51,7 +51,7 @@ Mechanisms are checked under kills, database cuts and escape attempts, with [swi
 | Check | Recorded outcome |
 |---|---|
 | **On the Claude API** | |
-| [App delivery](docs/results/app-delivery.md) · Claude Code on Sonnet | In 3 of 3 runs it built an app, lost the worker that held the job, and opened exactly one pull request. |
+| [App delivery](docs/results/app-delivery.md) · Claude Code | 8 of 9 runs lost one to five workers, built an app and opened exactly one pull request. The ninth did not push, and [two runs failed a check](docs/results/app-delivery.md). |
 | [Long job](docs/results/long-job-real-model.md) · Sonnet | One 27-minute job passed after 15 summaries and three takeovers. An earlier one on Haiku finished, but missed 2 of 12 violations. |
 | [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Sonnet, fake tracker | All 5 jobs recovered after a crash, with one issue per operation ID. |
 | **On the fake provider or without a model** | The fake provider is a scripted stand-in for the model, so hundreds of kills can be repeated from a seed. |
