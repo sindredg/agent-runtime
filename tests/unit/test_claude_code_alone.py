@@ -4,6 +4,7 @@ import asyncio
 import hashlib
 import inspect
 import json
+import math
 import os
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, Sequence
@@ -185,13 +186,65 @@ def test_a_call_that_could_pass_the_cost_stop_is_not_sent_and_ends_the_series(
 ) -> None:
     sent, seen, log = through(capsys, [ANSWER], left=0.0001, gone=True)
     # The agent waits for an answer until the harness kills it.
-    assert sent == [] and seen == [] and balance[-1] == 0.0001
+    assert sent == [] and seen == [] and balance[-1] == -math.inf
     made = a_twin(monkeypatch, "dashboard", log.splitlines())
     made.look()
     # Never sent, so it costs nothing. It ends the list all the same, and is no call to kill.
     (call,) = made.record["calls"]
     assert call["error_type"] == "not_sent" and made.record["cost"]["uncertain_usd"] == 0
     assert made.series.over(made.record["cost"]) and not made.due()
+
+
+def test_after_a_refused_call_nothing_is_sent_even_if_there_is_money_again() -> None:
+    seen: list[httpx2.Request] = []
+    more = asyncio.Event()
+
+    async def answer() -> AsyncIterator[bytes]:
+        await more.wait()
+        yield ANSWER
+
+    def provider(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        return httpx2.Response(200, content=answer())
+
+    async def calls() -> None:
+        client = httpx2.AsyncClient(transport=httpx2.MockTransport(provider))
+        env = {"ANTHROPIC_API_KEY": KEY, "ANTHROPIC_BASE_URL": "http://provider"}
+        env |= {"WORKSPACE": "/none", "HOLD_TOOL": "", "MODEL": settings.MODEL}
+        app = gateway.Gateway({**env, **LIMIT, "LEFT_USD": "25"}, client)
+        gone = asyncio.Event()
+
+        async def ask(leaves: bool) -> None:
+            asked = [{"type": "http.request", "body": BODY}]
+
+            async def receive() -> dict[str, Any]:
+                if asked:
+                    return asked.pop()
+                await (gone if leaves else asyncio.Event()).wait()
+                return {"type": "http.disconnect"}
+
+            scope = {"type": "http", "method": "POST", "path": "/v1/messages", "query_string": b""}
+            headers = [(b"x-api-key", b"start-1")]
+            await app({**scope, "headers": headers}, receive, AsyncMock())
+
+        async def turns() -> None:
+            for _ in range(100):  # No network here: enough for each task to come to its wait.
+                await asyncio.sleep(0)
+
+        first = asyncio.create_task(ask(leaves=False))
+        await turns()
+        app.left = 0.0001
+        refused = asyncio.create_task(ask(leaves=True))
+        await turns()
+        more.set()
+        await first  # It cost less than it could, so there would be money again.
+        last = asyncio.create_task(ask(leaves=True))
+        await turns()
+        gone.set()
+        await asyncio.gather(refused, last)
+
+    asyncio.run(calls())
+    assert len(seen) == 1
 
 
 @pytest.mark.parametrize(
@@ -585,17 +638,19 @@ def test_after_a_failed_look_a_later_twin_starts_only_if_the_agent_ended_and_was
     wait = AsyncMock(side_effect=ValueError if fails == "wait" else None)
     docker = AsyncMock(inspect=AsyncMock(side_effect=looks), kill=AsyncMock(side_effect=kill))
     docker.wait = wait
-    with pytest.raises(ValueError if fails == "wait" else OSError):
+    with pytest.raises(ValueError if fails in ("wait", "look") else OSError):
         asyncio.run(made.run(docker))
     docker.kill.assert_awaited_once()
     wait.assert_awaited_once()
     counted = fails in ("", "kill")
-    assert made.series.closed is not counted
+    assert made.series.uncounted is not counted
     if counted:
         assert made.record["uncertain_calls"] == 1 and made.record["cost"]["uncertain_usd"] > 0
     following = a_twin(monkeypatch, "dashboard", [])
     following.series = made.series
     assert len(restarts(monkeypatch, following, [0])) == counted
+    # No cost stop was reached, so the record names none.
+    assert not following.record["cost"].get("stopped")
 
 
 # The cost stop and the time
@@ -646,7 +701,7 @@ def test_a_paid_twin_waits_until_the_prompt_cache_forgot_the_one_before(
     assert slept == ([] if pause is None else [pytest.approx(pause, abs=5)])
     assert twin.CACHE_SECONDS > 300
     # Nothing starts any more, so there is nothing to wait for.
-    twin.Series(provider, KEY, time.monotonic() + left, reported=cost, closed=True).rest()
+    twin.Series(provider, KEY, time.monotonic() + left, reported=cost, stopped=True).rest()
     assert len(slept) == (pause is not None)
 
 

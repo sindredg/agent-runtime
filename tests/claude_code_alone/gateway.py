@@ -11,6 +11,7 @@ of the runtime's steps, so that the same code counts both sides.
 
 import asyncio
 import json
+import math
 from collections.abc import Mapping
 from contextlib import suppress
 from datetime import UTC, datetime
@@ -96,6 +97,8 @@ class Gateway:
         most = self.price(dearest)
         if most >= self.left:
             # Not sent, and never answered: the harness reads this line and kills the agent.
+            # Nothing is sent any more, also not once a call in flight has cost less than it could.
+            self.left = -math.inf
             unsent = {"status": None, "tokens": 0, "cut": False, "error_type": "not_sent"}
             self.log("model_response", start, request=seq, denied=True, **unsent)
             return await proxy._until_gone(receive)

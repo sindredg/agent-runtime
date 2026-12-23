@@ -143,26 +143,29 @@ class Series:
     until: float
     reported: float = 0
     uncertain: float = 0
-    # A cost stop was reached, or calls may be missing from the count. No twin starts any more.
-    closed: bool = False
+    # Either ends the list for good: a cost stop was reached, or an agent may have made calls
+    # that are missing from the count.
+    stopped: bool = False
+    uncounted: bool = False
 
     def add(self, cost: r.Cost) -> None:
         self.reported += cost["reported_usd"]
         self.uncertain += cost["uncertain_usd"]
 
     def rest(self) -> None:
-        """Each delivery run began without a cached prompt, so a twin does too."""
-        if self.provider == "claude" and self.reported + self.uncertain and not self.closed:
+        """Let the prompt cache expire before the next twin. Its first call shows if it did."""
+        ended = self.stopped or self.uncounted
+        if self.provider == "claude" and self.reported + self.uncertain and not ended:
             time.sleep(max(0, min(CACHE_SECONDS, self.until - time.monotonic())))
 
     def over(self, cost: r.Cost) -> bool:
-        """Whether the time is up, or a cost stop is reached with this twin's cost so far.
+        """Whether the list has ended, with this twin's cost so far.
 
-        That is for good: a call in flight can still end for less than it counts now."""
+        A cost stop is for good: a call in flight can still end for less than it counts now."""
         reported = self.reported + cost["reported_usd"]
         most = reported + self.uncertain + cost["uncertain_usd"]
-        self.closed |= reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
-        return self.closed or time.monotonic() >= self.until
+        self.stopped |= reported >= settings.COST_STOP_USD or most >= settings.COST_STOP_TOTAL_USD
+        return self.stopped or self.uncounted or time.monotonic() >= self.until
 
 
 def twins(environ: Mapping[str, str]) -> list[settings.Task]:
@@ -330,7 +333,7 @@ class Twin:
         record["calls"], record["cost"] = calls, verdicts.cost(calls, False, self.task.model)
         record["tokens"] = sum(call["tokens"] for call in calls if whole(call))
         record["uncertain_calls"] = sum(c["cut"] or not c["answered"] for c in calls)
-        self.series.closed |= any(step.payload.get("denied") for step in self.steps)
+        self.series.stopped |= any(step.payload.get("denied") for step in self.steps)
         if time.monotonic() >= self.progress_at:
             self.progress_at = time.monotonic() + settings.PROGRESS_SECONDS
             counts = f"start {len(record['starts'])} killed {len(record['kills'])}"
@@ -409,7 +412,7 @@ class Twin:
         while not self.record["ended"]:
             if self.series.over(self.record["cost"]):
                 self.record["ended"] = "series"
-                self.record["cost"]["stopped"] = self.series.closed
+                self.record["cost"]["stopped"] = self.series.stopped
                 return
             number, resume, model = len(starts) + 1, self.prepare(), spec["model"]
             left, skills = max(1, until - time.monotonic()), spec["skills"]
@@ -429,16 +432,13 @@ class Twin:
             except Exception:
                 # Nobody watches the cost any more. A later twin starts only if this agent
                 # surely ended and all its calls are counted.
-                closed, self.series.closed = self.series.closed, True
+                self.series.uncounted = True
                 with suppress(Exception):
                     await docker.kill(name, "KILL")
                 async with asyncio.timeout(60):
                     await docker.wait(name)
-                self.series.closed = closed
-                try:
-                    self.look()
-                except Exception:
-                    self.series.closed = True
+                self.look()
+                self.series.uncounted = False
                 raise
 
     async def follow(self, docker: Docker, name: str, until: float) -> None:
@@ -466,7 +466,7 @@ class Twin:
         self.look()
         first, last = map(datetime.fromisoformat, (starts[0]["started_at"], ends[1]))
         record["seconds"] = (last - first).total_seconds()
-        record["cost"]["stopped"] = stop == "series" and self.series.closed
+        record["cost"]["stopped"] = stop == "series" and self.series.stopped
         # The script's one rule: a container that was killed is started again.
         record["ended"] = stop or ("" if code == 137 else "itself")
 

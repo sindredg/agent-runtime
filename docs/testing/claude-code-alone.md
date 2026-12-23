@@ -12,7 +12,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 ## The same on both sides
 
 - The job's text, its files and its model. The harness reads them from the same files.
-- The coding agent's image, command line, environment, user, CPU and memory limits and seccomp profile, built by the worker's own code.
+- The coding agent's image, user, CPU and memory limits and seccomp profile, and its command line and environment except for the
+  time limit and the address and token of its model endpoint. The worker's own code builds them.
 - The skills by name, and the script that calls `push` and `open_pull_request`.
 - The moment of each kill: the task's file and the session file are on disk, the task's number of whole answers came since the
   last start, a model call is in flight that began after the task's file was last written, and no forge tool was called. In
@@ -33,14 +34,14 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 | A model's answer | Held back until it is whole | Passed on as it comes, one piece late. A tool can run before the answer is whole |
 
 - The restart script starts a new container only if the last one was killed. It resumes the session if there is one, in the same workspace.
-- One that ran out of memory counts as killed too, where the runtime fails the job. In a twin that ended by itself, `starts` holds one
-  more than `kills`, and one more again for each such restart.
+- One that ran out of memory counts as killed too, where the runtime fails the job. An extra restart shows in `starts`: an entry with
+  exit code 137 whose number is not in `kills`.
 - It does not wait for a lease. That is an advantage of the script: it saves time after each kill.
 - Before each new start the harness reads its evidence, which a script does not. That takes some seconds, and `seconds` holds them.
   The times of each start show how many.
 - The gateway holds the API key and the forge's token, as the worker does, so the agent has neither. It is there to
   measure: it counts calls and usage. It stores nothing, and does not check whether an earlier call happened.
-- It refuses the model calls that the worker refuses, such as one for another model: the cost stop has no price for them.
+- It checks the body of each model call as the worker does, and refuses one for another model: the cost stop has no price for it.
   A refusal by the provider reaches the agent as it does from the worker.
 - It also holds the hard cost stop. A call that could cost more than is left for all twins is not sent, and ends the list.
 - `push` and `open_pull_request` are the runtime's own tools. After an unclear answer of Gitea they still look there once,
@@ -58,8 +59,8 @@ One job without the runtime is called a twin here. Each twin is a [task](claude-
 [The image](claude-code-delivery.md#run-it) is the delivery run's.
 
 On the Claude API each twin waits 7 minutes once an earlier one has cost something, as far as the list's time allows. The provider
-keeps a prompt in its cache for 5 minutes, and each delivery run began without one. Whether a twin did too shows in the first of
-its `calls`: it should read nothing from the cache.
+keeps a prompt in its cache for 5 minutes, and the first call of each recorded delivery run read nothing from it. The first of a
+twin's `calls` shows whether that holds there too.
 
 With the provider `claude`, the workflow runs the whole list on the fake provider first. If a twin fails there, no step gets the key.
 
