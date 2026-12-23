@@ -23,7 +23,7 @@ switched-off entry of the Claude API, which are started by hand ([ADR 0020](../a
 | `tests/contract` | the Manual runs workflow | The fake provider against the Claude API ([The contract test](contract-test.md)) |
 | `tests/claude_code_keyed` | `make claude-code-check` | One `claude_code` job, the rehearsal of [the keyed check](../guides/claude-api.md#the-check-of-a-claude_code-job) |
 | `tests/claude_code_kills` | `make up`, then `make claude-code-kills`, or `make claude-code-cut` for the `cut` tests | `claude_code` jobs with workers killed or paused ([Results](../results/claude-code-kills.md)), or the database cut |
-| `tests/claude_code_delivery` | [The image](claude-code-delivery.md#run-it), then `make claude-code-delivery` | One `claude_code` job that builds an app, loses its worker and opens one pull request on Gitea ([The delivery run](claude-code-delivery.md)) |
+| `tests/claude_code_delivery` | [The image](claude-code-delivery.md#run-it), then `make claude-code-delivery` | One `claude_code` job that builds an app, loses one or more workers and opens one pull request on Gitea ([The delivery run](claude-code-delivery.md)) |
 
 - The integration and chaos suites never mock Postgres. Integration tests run store and worker code
   as `runtime_app`, as the stack does, so a missing right fails a test. The owner builds and

@@ -2,6 +2,7 @@
 .PHONY: switched-off switched-off-rehearsal notify-timing long-up long long-job long-job-claude
 .PHONY: claude-code-check claude-code-check-claude claude-code-kills skills-load
 .PHONY: claude-code-delivery claude-code-delivery-claude
+.PHONY: claude-code-delivery-spec
 .PHONY: chaos-cut claude-code-cut
 .PHONY: backup restore
 
@@ -26,6 +27,10 @@ endif
 # Both coding suites pass the model to their Claude API checks this way.
 ifdef CLAUDE_CODE_CHECK_MODEL
 override export CLAUDE_CODE_CHECK_MODEL := $(value CLAUDE_CODE_CHECK_MODEL)
+endif
+# The task of both delivery targets, the same way.
+ifdef CLAUDE_CODE_DELIVERY_TASK
+override export CLAUDE_CODE_DELIVERY_TASK := $(value CLAUDE_CODE_DELIVERY_TASK)
 endif
 # The keyed check refuses even an empty test worker image override.
 ifdef CLAUDE_CODE_WORKER_IMAGE
@@ -306,9 +311,23 @@ skills-load:
 claude-code-check: up
 	CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen pytest -v -s --tb=short tests/claude_code_keyed
 
-# Build an app, lose a worker and deliver one pull request to Gitea.
+# Checks the task's name. The markdown tasks give the job the CommonMark specification,
+# which is CC-BY-SA 4.0: it is fetched, not committed. A file with the right hash is not
+# fetched again.
+DELIVERY_SPEC = .claude-code-delivery/commonmark-0.31.2.txt
+DELIVERY_SPEC_URL = https://raw.githubusercontent.com/commonmark/commonmark-spec/0.31.2/spec.txt
+DELIVERY_SPEC_SHA256 = 257c41ad946f7a1414a499aca402a1aa8fdac3678532266611348c1cf54f4b80
+DELIVERY_SPEC_CHECK = echo "$(DELIVERY_SPEC_SHA256)  $(DELIVERY_SPEC)" | sha256sum --check
+claude-code-delivery-spec:
+	@case "$$CLAUDE_CODE_DELIVERY_TASK" in ""|dashboard) ;; \
+	markdown|markdown-kills|markdown-push) $(DELIVERY_SPEC_CHECK) --status 2>/dev/null || { \
+	mkdir -p $(dir $(DELIVERY_SPEC)) && env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY curl --fail --silent --show-error \
+	--max-time 60 --output $(DELIVERY_SPEC) $(DELIVERY_SPEC_URL) && $(DELIVERY_SPEC_CHECK); };; \
+	*) echo "CLAUDE_CODE_DELIVERY_TASK is not a delivery task." >&2; exit 1;; esac
+
+# Build an app, lose its workers and deliver one pull request to Gitea.
 # Exercise the count and cleanup on the fake provider too.
-claude-code-delivery: up
+claude-code-delivery: claude-code-delivery-spec up
 	env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY uv run --frozen --no-env-file python tests/claude_code_project.py check
 	@status=0; env -u CLAUDE_API_KEY -u ANTHROPIC_API_KEY CLAUDE_CODE_CHECK_PROVIDER=fake uv run --frozen --no-env-file pytest -v -s --tb=short --show-capture=no tests/claude_code_delivery || status=$$?; \
 	env -i PATH="$$PATH" HOME="$$HOME" uv run --frozen --no-env-file --offline python tests/claude_code_project.py cleanup || { cleanup=$$?; echo 'Coding test cleanup failed' >&2; if [ "$$status" = 0 ]; then exit "$$cleanup"; fi; }; \

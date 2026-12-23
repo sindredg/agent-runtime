@@ -79,6 +79,7 @@ Read [the queue](0002-postgres-as-the-job-queue.md),
 | [0063](0063-hold-back-a-broken-model-answer.md) | Hold back a broken model answer. | [Model proxy](../claude-code/model-proxy.md#a-broken-answer) |
 | [0064](0064-judge-one-delivery-by-its-effects.md) | Judge one delivered app by its effects. Extends 0020. | [The delivery run](../testing/claude-code-delivery.md) |
 | [0065](0065-name-a-refused-thinking-block-to-the-coding-agent.md) | Name a refused thinking block to the coding agent. | [Model proxy](../claude-code/model-proxy.md#refusals) |
+| [0066](0066-lose-several-workers-in-one-delivery-run.md) | Lose several workers in one delivery run. Extends 0064, changes one line of 0020. | [The delivery run](../testing/claude-code-delivery.md) |
 
 There is no record 0024: it was withdrawn before anything was built.
 

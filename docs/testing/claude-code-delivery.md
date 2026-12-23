@@ -1,19 +1,35 @@
 # The delivery run
 
-One `claude_code` job builds a small app, loses its worker once and delivers one pull request to a
+One `claude_code` job builds an app, loses one or more workers and delivers one pull request to a
 Gitea on the same host. The free run and the run on the Claude API submit the same bytes and take the
-same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md)).
+same path ([ADR 0064](../adr/0064-judge-one-delivery-by-its-effects.md), [ADR 0066](../adr/0066-lose-several-workers-in-one-delivery-run.md)). The figure shows the task `dashboard`.
 
 ![The harness asks free questions, submits one job, and kills the worker that holds it once the build has progressed. The other worker resumes and delivers. The harness reads the result in Gitea.](../diagrams/claude-code-delivery.svg)
 
 [Testing](README.md) · [Full-size diagram](../diagrams/claude-code-delivery.svg)
 
+## Tasks
+
+A task is the app to build and how its workers are lost. `CLAUDE_CODE_DELIVERY_TASK` names it, `dashboard` without it.
+
+| Task | The app | Workers lost | Workers |
+|---|---|---|---|
+| `dashboard` | A report page on a job queue, from a small sample file | One, killed once `report.pl` is there | 2 |
+| `markdown` | A CommonMark 0.31.2 converter in Perl | Three, each killed after two more answers in its claim | 4 |
+| `markdown-kills` | The same job | Five, the same way | 6 |
+| `markdown-push` | The same job | One, which ends itself after its push took effect and before the result is stored | 2 |
+
+- The fake provider's stand-in does not implement CommonMark. A free run of a markdown task judges the runtime's part only.
+- The markdown job gets the CommonMark specification, which is CC-BY-SA 4.0. `make` fetches it and checks its
+  SHA-256, so it is not in this repository. The delivered files hold it.
+- A lost worker is not started again.
+
 ## Run it
 
 | Where | Command | Cost |
 |---|---|---|
-| This machine | `make claude-code-delivery` | None: the fake provider |
-| Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, from `main` | One job on `claude-sonnet-5-6` |
+| This machine | `make claude-code-delivery`, with `CLAUDE_CODE_DELIVERY_TASK=markdown` for that task | None: the fake provider |
+| Manual runs workflow | Suite `claude-code-delivery`, provider `claude`, the `delivery_task`, from `main` | One job on `claude-sonnet-5-6` |
 
 On this machine, build the coding agent's image first. `CLAUDE_CODE_TEST_IMAGE` names another tag:
 
@@ -22,9 +38,13 @@ docker build --tag agent-runtime-claude-code:test images/claude-code
 make claude-code-delivery
 ```
 
+After a markdown task the stack's fake provider knows that task's scenario only. `make up` brings the others back.
+
 With the provider `claude`, the workflow takes the whole route on the fake first. A fault there ends the run
 before any step has the key. It refuses a second attempt, another model and another branch.
 When the harness takes over 5 minutes to set up, it submits nothing.
+
+Paid runs of different tasks can run side by side. Two of one task cannot.
 
 All reads of Docker and Gitea share one time limit, and the export has its own. So a slow read can cost a part
 of the evidence, not the export.
@@ -34,24 +54,27 @@ of the evidence, not the export.
 | Line | Holds when |
 |---|---|
 | submission | One POST gave one job, stored as it was sent. |
-| takeover | One kill of the lease's holder, before any tool call to the forge. The next claim resumes the same session on the other worker and counts all earlier tokens. |
+| takeover | The task's number of workers was lost, each while it held the lease. Each next claim resumed the session on another worker and counted all earlier tokens. |
 | limits | The job succeeded within its first deadline and token budget. |
-| skills | Both starts had the repository's skills, and the session opened `app-builder`. |
-| forge | One new commit on the base, one open pull request, both by the bot in the claim after the kill. The base did not move. |
-| delivery | The four expected files are there, and the sample is unchanged. |
+| skills | Every start had the repository's skills, and the session opened `app-builder`. |
+| forge | One new commit on the base and one open pull request, both by the bot in the last claim (`markdown-push`: the push in the first). The base did not move. |
+| delivery | The task's four files are there, and the file it was given is unchanged. |
 | tests | `perl test.pl` passed in the workspace after the last change of a script before the push, and before the push. |
 | answer | The first 1,000 characters of the last answer name the pull request by its number, as the job asks. |
-| after | The job's containers are gone at least 5 seconds after its end. Only two workers held the key before and after the job, and the scan found no secret. |
+| after | The job's containers are gone at least 5 seconds after its end. Only the task's workers held the key before and after the job, and the scan found no secret. |
 
 The lines are fixed in [verdicts.py](../../tests/claude_code_delivery/verdicts.py) and [settings.py](../../tests/claude_code_delivery/settings.py).
-The killed worker held the lease if it ended before the lease did, by the last read before the kill.
+A killed worker held the lease if it ended before the lease did, by the last read before the kill.
+
+The harness kills after the task's number of whole answers and before any tool call to the forge. In `markdown-push` it kills nothing and judges no
+lease. The push belongs to the first claim, and there is still one branch, one commit and one pull request.
 
 A test that did not pass counts as a change: only a later pass makes up for it.
 Calls, retries, broken answers and cost are counted, not judged. So is an earlier claim that lost its lease
-before its first model call: the kill then waits for the next claim.
+before its first model call: the first kill then waits for the next claim.
 
 The fake provider logs what each request held. On it, the `takeover` line also needs every thinking block from
-before the kill in the first request after it, unchanged. The Claude API shows no requests, so that run is not judged by this.
+before a kill in the first request after it, unchanged. The Claude API shows no requests, so that run is not judged by this.
 
 ## What leaves the runner
 
@@ -75,9 +98,9 @@ While the harness cannot read the job, only the job's own token budget and deadl
 
 ## Limits
 
-- One run is one job, one model and one kill, on one host.
-- The kill can come too late: the job asks for its push before the harness sees the progress. The `takeover`
-  line then fails.
+- One run is one job on one model and one host. A pass is no rate.
+- A kill can come too late: the job asks for its push before the harness sees the progress. A job can also be too
+  short for all kills of its task. Either way the `takeover` line fails.
 - The push is dated by its text in the session file: `pushed 4 files to`. The same text from another command counts too.
 - A change of a file by a shell command after the last test is not seen: `sed -i`, a heredoc or `cp`.
 - The `skills` and `tests` lines rest on the session file, which the job itself can write.
@@ -87,4 +110,4 @@ While the harness cannot read the job, only the job's own token budget and deadl
 - The scan does not see a secret in hex, in compressed files or in other encodings.
 - A file missing from the workspace is not reported.
 - What the job writes into its commit and pull request is public, also if it copies its own session there.
-- It does not judge whether the app is correct.
+- It does not judge whether the app is correct. That is judged apart, on the delivered commit.

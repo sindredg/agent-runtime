@@ -23,7 +23,7 @@ from runtime.tools.trackers import marks
 from time_limit import at_most, whole
 
 from .record import Delivery, File, ForgeRead
-from .settings import EXPECTED_FILES
+from .settings import Task
 
 
 @dataclass(frozen=True)
@@ -133,7 +133,7 @@ def _listed(api: httpx2.Client, path: str, **filters: str) -> list[dict[str, Any
 
 
 def _delivery(
-    work: Path, forge: Forge, main: str, branch: str, head: str, sample: bytes
+    work: Path, forge: Forge, task: Task, main: str, branch: str, head: str, sample: bytes
 ) -> Delivery:
     mirror = work / "mirror.git"
     for name, expected in (("main", main), (branch, head)):
@@ -148,7 +148,7 @@ def _delivery(
             continue
         info, _, raw_path = entry.partition(b"\t")
         path = os.fsdecode(raw_path)
-        if path not in EXPECTED_FILES:
+        if path not in task.files:
             other += path != "BASE"
             continue
         mode, kind, oid = info.decode().split()
@@ -157,7 +157,7 @@ def _delivery(
         files.append(
             File(path=path, mode=mode, size=len(data), sha256=hashlib.sha256(data).hexdigest())
         )
-        if path == "sample.tsv":
+        if path == task.given:
             sample_matches = kind == "blob" and data == sample
 
     diff = git(
@@ -212,7 +212,7 @@ def _copy(repository: str, work: Path) -> None:
 
 
 def read(
-    forge: Forge, operations: Sequence[str], sample: bytes, work: Path
+    forge: Forge, task: Task, operations: Sequence[str], sample: bytes, work: Path
 ) -> tuple[ForgeRead, Delivery | None]:
     """What the repository holds after the job. No delivery without one new branch.
 
@@ -269,4 +269,6 @@ def read(
         pull_operation=operation(pull["body"]) if pull else None,
         issues=len(issues),
     )
-    return record, _delivery(work, forge, main, branch, head, sample) if head else None
+    if not head:
+        return record, None
+    return record, _delivery(work, forge, task, main, branch, head, sample)

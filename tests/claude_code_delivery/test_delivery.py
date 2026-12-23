@@ -34,15 +34,17 @@ def run_job(run: Run) -> None:
     ).stdout.strip()
     record["run"]["image"] = docker_cli("image", "inspect", "--format", "{{.Id}}", IMAGE).strip()
     for pause in (10, 30, 0):  # A busy provider can refuse a free question too.
-        record["preflight"] = tried(probe.check, run.workers, run.repository, run.refusals)
-        if probe.ready(record["preflight"]):
+        record["preflight"] = tried(
+            probe.check, run.workers, run.repository, run.refusals, run.task.workers
+        )
+        if probe.ready(record["preflight"], run.task.workers):
             break
         time.sleep(pause)
-    if probe.ready(record["preflight"]):
+    if probe.ready(record["preflight"], run.task.workers):
         record["key"]["holders_before"] = tried(probe.holders, run.workers)
         if time.monotonic() - run.began > settings.SUBMIT_WITHIN_SECONDS:
             record["errors"].append(("setup", "TooSlow"))
-        elif record["key"]["holders_before"] == settings.WORKERS:
+        elif record["key"]["holders_before"] == run.task.workers:
             # `asyncio.run` waits for threads after the hard end, one that reads Docker for example.
             limit = settings.WAIT_SECONDS[run.provider] + 2 * settings.READ_SECONDS
             whole(limit, asyncio.run, followed(run))
@@ -51,7 +53,7 @@ def run_job(run: Run) -> None:
 async def followed(run: Run) -> None:
     """The submission and the watch, with one hard end: the time for the evidence is not theirs."""
     async with asyncio.timeout(settings.WAIT_SECONDS[run.provider] + settings.READ_SECONDS):
-        await run.submit(settings.JOB_FILE.read_bytes())
+        await run.submit(run.task.submission())
 
 
 def save(run: Run, work: Path) -> None:

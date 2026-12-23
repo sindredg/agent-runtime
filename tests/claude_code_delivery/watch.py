@@ -9,11 +9,11 @@ import re
 import subprocess
 import time
 from asyncio import to_thread
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime, timedelta
-from itertools import takewhile
+from itertools import groupby, pairwise, takewhile
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -70,8 +70,8 @@ def read(parts, contents):
     finally:
         os.close(directory)
 
-job, session, *waits = sys.argv[1:]
-print(json.dumps([read([job, "report.pl"], False) or 0,
+job, session, built, *waits = sys.argv[1:]
+print(json.dumps([read([job, built], False) or 0,
     read([job, ".home", ".claude", "projects", "-workspace", session + ".jsonl"], True)]))
 """
 
@@ -274,45 +274,68 @@ def operations(steps: list[Step]) -> list[r.Operation]:
     return list(found.values())
 
 
-def thinking(requests: list[dict[str, Any]], session: str) -> r.Thinking:
+def thinking(requests: list[dict[str, Any]], session: str) -> list[r.Thinking]:
     """What the fake provider's log says of the thinking that a resumed session sends back.
 
     The fake refuses a block when what came before it has changed, as the API does. It
-    cannot tell that a block was left out: the two requests around the kill show that.
+    cannot tell that a block was left out: the two requests around a takeover show that.
     """
-    sent = [q for q in requests if q["session_id"] == session]
-    killed = [q for q in sent if q["client"] == sent[0]["client"]]
-    before, after = (
-        [
+
+    def blocks(request: dict[str, Any]) -> list[str]:
+        return [
             block["signature"]
-            for q in around
-            for message in q["body"]["messages"]
+            for message in request["body"]["messages"]
             if isinstance(message["content"], list)
             for block in message["content"]
             if block["type"] == "thinking"
         ]
-        for around in (killed[-1:], sent[len(killed) :][:1])
+
+    sent = [q for q in requests if q["session_id"] == session]
+    # One group for each worker: none gets the job a second time.
+    workers = [list(each) for _, each in groupby(sent, key=lambda q: q["client"])]
+    found = []
+    for lost, following in pairwise(workers):
+        before, after = blocks(lost[-1]), blocks(following[0])
+        same = takewhile(lambda pair: pair[0] == pair[1], zip(before, after, strict=False))
+        found.append(
+            r.Thinking(
+                before=len(before),
+                kept=len(list(same)),
+                refused=sum(q.get("status") == 400 for q in (*lost, *following)),
+            )
+        )
+    return found
+
+
+def can_kill(
+    job: Job,
+    steps: list[Step],
+    report: int,
+    session: bytes,
+    answers: int,
+    killed: Collection[int] = (),
+) -> bool:
+    """Progress on disk, a call in flight, enough answers in the present claim, and
+    every call so far made by it or by a claim that was killed before."""
+    epoch = job.lease_epoch
+    asked = {s.lease_epoch for s in steps if s.kind == StepKind.MODEL_REQUEST}
+    answered = sum(
+        s.kind == StepKind.MODEL_RESPONSE
+        and s.lease_epoch == epoch
+        and s.payload.get("status") == 200
+        and not (s.payload.get("cut") or s.payload.get("withheld"))
+        for s in steps
     )
-    same = takewhile(lambda pair: pair[0] == pair[1], zip(before, after, strict=False))
-    return r.Thinking(
-        before=len(before),
-        kept=len(list(same)),
-        refused=sum(q.get("status") == 400 for q in sent),
-    )
-
-
-def can_kill(job: Job, steps: list[Step], report: int, session: bytes) -> bool:
-    """Progress on disk, a call in flight, and every call so far made by the present claim.
-
-    The last part also means that after a kill was sent, no later claim fits.
-    """
     return bool(
         job.status == JobStatus.RUNNING
-        and all(s.lease_epoch == job.lease_epoch for s in steps if s.kind == StepKind.MODEL_REQUEST)
+        and epoch not in killed
+        and asked <= {epoch, *killed}
+        and answered >= answers
         and report
         and session
         and steps
         and steps[-1].kind == StepKind.MODEL_REQUEST
+        and steps[-1].lease_epoch == epoch
         and not any(
             s.kind == StepKind.TOOL_INTENT
             or (s.kind == StepKind.MODEL_RESPONSE and s.payload["request"] == steps[-1].seq)
@@ -321,19 +344,19 @@ def can_kill(job: Job, steps: list[Step], report: int, session: bytes) -> bool:
     )
 
 
-def snapshot(worker: str, job: UUID, session: str) -> tuple[int, bytes]:
-    """The size of `report.pl` and the session file's bytes, each empty if it is not there."""
+def snapshot(worker: str, job: UUID, session: str, built: str) -> tuple[int, bytes]:
+    """The size of the built file and the session file's bytes, each empty if it is not there."""
     report, data = json.loads(
-        docker_cli("exec", worker, "python", "-c", FILES, str(job), str(UUID(session)))
+        docker_cli("exec", worker, "python", "-c", FILES, str(job), str(UUID(session)), built)
     )
     return report, base64.b64decode(data)
 
 
-def hold(worker: str, job: UUID, session: str) -> subprocess.Popen[str]:
+def hold(worker: str, job: UUID, session: str, built: str) -> subprocess.Popen[str]:
     """A reader that keeps the session file open, and reads it once its input ends."""
     command = ["exec", "--interactive", worker, "python", "-c", FILES]
     return subprocess.Popen(  # noqa: S603 - fixed command, a name from compose and two ids
-        [*project.LOCAL, *command, str(job), str(UUID(session)), "waits"],
+        [*project.LOCAL, *command, str(job), str(UUID(session)), built, "waits"],
         env=project.paths(),
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
@@ -378,6 +401,14 @@ def ended_at(worker: str) -> datetime:
     )
 
 
+def exit_code(workers: Workers, hostname: str) -> int | None:
+    """What the worker with this hostname ended with."""
+    for name in workers.names(include_exited=True):
+        if workers.hostname(name) == hostname:
+            return int(docker_cli("inspect", "--format", "{{.State.ExitCode}}", name))
+    return None
+
+
 def same_limits(job: Job, first: JobView) -> bool:
     return job.token_budget == first.token_budget and job.deadline == first.deadline
 
@@ -400,6 +431,7 @@ def as_sent(job: JobView, sent: JobSubmission, before: datetime, after: datetime
 class Run:
     workers: Workers
     provider: str
+    task: settings.Task
     repository: forge.Forge | None = None
     began: float = field(default_factory=time.monotonic)  # the fixture, before its set-up
     record: r.Record = field(init=False)
@@ -409,7 +441,7 @@ class Run:
     logs: list[dict[str, Any]] = field(default_factory=list, repr=False)  # the workers' own
     owners: dict[int, str] = field(default_factory=dict)
     # The worker that holds the job, the one that reads its files, and for which claim.
-    # Fixed once a kill was sent.
+    # Fixed while a kill is not confirmed, and once the task's last one was sent.
     holder: str = ""
     reader: str = ""
     epoch: int = 0
@@ -419,25 +451,36 @@ class Run:
     held: subprocess.Popen[str] | None = field(default=None, repr=False)
     held_start: Step | None = field(default=None, repr=False)
     posted: JobView | None = field(default=None, repr=False)
-    killed: bool = False
     stopped: bool = False
     overspent: bool = False  # a cost stop was reached while the job ran
     progress_at: float = 0
 
     def __post_init__(self) -> None:
         self.record = r.Record(
-            format=1,
+            format=2,
+            kills=[],
             errors=[],
             failed_looks={},
             run=r.Run(
                 provider=self.provider,
+                task=self.task.name,
                 commit="",
                 model=settings.MODEL,
                 image="",
-                workers=settings.WORKERS,
+                workers=self.task.workers,
                 started_at=datetime.now(UTC).isoformat(),
             ),
         )
+
+    @property
+    def killed(self) -> list[int]:
+        """The claims whose worker was killed and no longer runs."""
+        return [kill["epoch"] for kill in self.record["kills"] if kill["count"]]
+
+    @property
+    def pending(self) -> bool:
+        """A kill was sent and is not confirmed."""
+        return len(self.killed) < len(self.record["kills"])
 
     def secrets(self) -> list[str]:
         """What no file may hold that leaves the run."""
@@ -466,20 +509,21 @@ class Run:
                 f"epoch {job.lease_epoch} calls {count} tokens {job.tokens_used}"
                 f" reported_usd {cost['reported_usd']:.2f}"
                 f" uncertain_usd {cost['uncertain_usd']:.2f}"
-                f" killed {'yes' if self.killed else 'no'} job {job.status.value}"
+                f" killed {len(self.killed)} job {job.status.value}"
             )
 
     async def copy(self, job: UUID) -> tuple[int, bytes]:
-        """The size of `report.pl`, and the newest session file. Its last copy stays if empty."""
+        """The size of the built file, and the newest session file. Its last copy stays if empty."""
         start = next(s for s in reversed(self.steps) if s.kind == StepKind.CONTAINER_STARTED)
         session = start.payload["session_id"]
-        report, data = await to_thread(snapshot, self.reader, job, session)
+        report, data = await to_thread(snapshot, self.reader, job, session, self.task.built)
         if data:
             self.sessions[session] = data
             with self.look():
                 if self.held_start != start or not self.held or self.held.poll() is not None:
                     self.release()
-                    self.held, self.held_start = hold(self.reader, job, session), start
+                    self.held = hold(self.reader, job, session, self.task.built)
+                    self.held_start = start
         return report, data
 
     async def last_copy(self) -> None:
@@ -499,16 +543,17 @@ class Run:
     async def confirm(self) -> None:
         """The kill counts once its worker no longer runs, whatever the kill itself answered."""
         if self.holder not in await to_thread(self.workers.names):
-            kill, ended = self.record["kill"], await to_thread(ended_at, self.holder)
+            kill, ended = self.record["kills"][-1], await to_thread(ended_at, self.holder)
             kill["lease_left"] = (self.lease_until - ended).total_seconds()
             kill["count"] = 1
-            self.killed = True
             self.progress_at = 0
 
     def after_kill(self, job: Job, first: JobView) -> None:
         """Fill what only a read after the kill can say."""
-        kill = self.record.get("kill")
-        if not (self.killed and kill) or "limits_kept" in kill:
+        kill = next(
+            (k for k in self.record["kills"] if k["count"] and "limits_kept" not in k), None
+        )
+        if not kill:
             return
         kill["in_flight"] = not any(
             s.kind == StepKind.MODEL_RESPONSE and s.payload["request"] == kill["request_seq"]
@@ -528,23 +573,29 @@ class Run:
         started = any(s.kind == StepKind.CONTAINER_STARTED for s in self.steps)
         if not started or not job.lease_owner or job.status != JobStatus.RUNNING:
             return
-        sent = "kill" in self.record
-        if sent and not self.killed:
+        kills = self.record["kills"]
+        if self.pending:
             await self.confirm()
-        if not sent and self.epoch != job.lease_epoch:
+        fixed = self.pending or 0 < self.task.kills == len(kills)
+        if not fixed and self.epoch != job.lease_epoch:
             names = await to_thread(self.workers.names)
             self.holder = await to_thread(self.workers.holding, job.lease_owner)
             # The last worker still reads, but is never killed.
             self.reader = next((name for name in names if name != self.holder), self.holder)
             self.epoch = job.lease_epoch
         report, data = await self.copy(job.id)
-        if self.killed or self.holder == self.reader or not can_kill(job, self.steps, report, data):
+        killed, answers = self.killed, self.task.answers
+        if (
+            len(killed) == self.task.kills
+            or self.holder == self.reader
+            or not can_kill(job, self.steps, report, data, answers, killed)
+        ):
             return
         current, steps = await self.read(api, job.id)
         if (
             not current.lease_expires_at
             or current.lease_owner != job.lease_owner
-            or not can_kill(current, steps, report, data)
+            or not can_kill(current, steps, report, data, answers, killed)
         ):
             return
         request = steps[-1].seq
@@ -560,15 +611,18 @@ class Run:
             default=0,
         )
         self.lease_until = current.lease_expires_at
-        # Written first: a kill whose answer is lost may still have worked.
-        self.record["kill"] = r.Kill(
-            count=0,
-            epoch=current.lease_epoch,
-            answered_seq=answered,
-            request_seq=request,
-            report_bytes=report,
-            session_bytes=len(data),
-        )
+        # Written first: a kill whose answer is lost may still have worked. One that is sent
+        # again replaces its entry.
+        kills[len(killed) :] = [
+            r.Kill(
+                count=0,
+                epoch=current.lease_epoch,
+                answered_seq=answered,
+                request_seq=request,
+                report_bytes=report,
+                session_bytes=len(data),
+            )
+        ]
         with self.look():
             await to_thread(self.workers.kill_one, self.holder)
         await self.confirm()
@@ -587,7 +641,7 @@ class Run:
                     # Its worker has removed the workspace: only an open file still has them.
                     with self.look(), within(settings.READ_SECONDS):
                         await self.last_copy()
-                if over and "kill" in self.record and not self.killed:
+                if over and self.pending:
                     with self.look(), within(settings.READ_SECONDS):
                         await self.confirm()
                 with self.look():
@@ -647,7 +701,7 @@ class Run:
                         await self.observe(api, job)
             # Fast again once the forge has answered: the job's end is near.
             delivers = any(s.kind == StepKind.TOOL_RESULT for s in self.steps)
-            slow = self.killed and not delivers
+            slow = len(self.killed) == self.task.kills and not delivers
             await asyncio.sleep(settings.SLOW_POLL_SECONDS if slow else settings.POLL_SECONDS)
         raise TimeoutError
 
@@ -702,7 +756,7 @@ class Run:
             created_at=None,
             deadline=None,
             job_file_sha256=hashlib.sha256(data).hexdigest(),
-            sample_sha256=hashlib.sha256(sent.files["sample.tsv"].encode()).hexdigest(),
+            sample_sha256=hashlib.sha256(sent.files[self.task.given].encode()).hexdigest(),
         )
         self.record["submission"] = submission
         async with serving(self.workers.database_url) as api:
@@ -760,7 +814,9 @@ class Run:
         if self.repository:
             with attempt(record, "forge"):
                 ids = [op["operation_id"] for op in record.get("operations", [])]
-                record["forge"], delivery = tried(forge.read, self.repository, ids, sample(), work)
+                record["forge"], delivery = tried(
+                    forge.read, self.repository, self.task, ids, sample(self.task), work
+                )
                 if delivery:
                     record["delivery"] = delivery
         with attempt(record, "answer"):
@@ -783,6 +839,30 @@ class Run:
             self.logs = tried(self.workers.log)
         with attempt(record, "owners"):
             self.name_owners()
+        if self.task.stop_tool:
+            with attempt(record, "stop"):
+                record["stop"] = self.stop()
+
+    def stop(self) -> r.Stop:
+        """What claim 1 left at the stop point, and how its worker ended.
+
+        A later claim runs a tool again only when it had no effect: a second intent."""
+        asked = [
+            s.payload["operation_id"]
+            for s in self.steps
+            if s.kind == StepKind.TOOL_INTENT and s.payload["name"] == self.task.stop_tool
+        ]
+        owner = next(s["owner"] for s in self.record["starts"] if s["epoch"] == 1)
+        return r.Stop(
+            intents=len(asked),
+            results=sum(
+                s.kind == StepKind.TOOL_RESULT
+                and s.lease_epoch == 1
+                and s.payload["operation_id"] in asked
+                for s in self.steps
+            ),
+            exit_code=tried(exit_code, self.workers, owner),
+        )
 
     def name_owners(self) -> None:
         """The owner of a claim that no look saw run, from the line its worker logged."""
@@ -794,5 +874,5 @@ class Run:
                     start["owner"] = tried(self.workers.hostname, line["logged_by"])
 
 
-def sample() -> bytes:
-    return str(json.loads(settings.JOB_FILE.read_bytes())["files"]["sample.tsv"]).encode()
+def sample(task: settings.Task) -> bytes:
+    return str(json.loads(task.submission())["files"][task.given]).encode()
