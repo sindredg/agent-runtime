@@ -1,7 +1,8 @@
 # Apps delivered by Claude Code
 
-On the Claude API, `claude_code` jobs built an app, lost one or more workers on the way and opened exactly
-one pull request each. A longer job lost three workers in 27 minutes. A small job ran three times and lost one worker each time.
+On the Claude API, `claude_code` jobs built an app and lost one to five workers on the way. In six of seven
+runs the job still opened exactly one pull request. In the seventh, on a smaller model, the app failed one of its
+652 tests, and the job stopped before the push, as it was told to.
 
 ![The harness asks free questions, submits one job, and kills the worker that holds it once the build has progressed. The other worker resumes and delivers. The harness reads the result in Gitea.](../diagrams/claude-code-delivery.svg)
 
@@ -9,27 +10,33 @@ one pull request each. A longer job lost three workers in 27 minutes. A small jo
 
 ## A longer job: a Markdown converter
 
-The job writes a converter from CommonMark 0.31.2 to HTML in Perl, from the public specification. The harness
-kills the worker that holds the lease after two more whole answers in its claim, with the next call in flight.
+The job writes a converter from CommonMark 0.31.2 to HTML in Perl, from the public specification. It pushes only
+when all 652 examples in the specification pass. One run each, all listed:
 
-| Run | Workers lost | Checks of the run | Job time | Tokens | Reported cost |
-|---|---|---|---|---|---|
-| [`markdown`](https://github.com/sindredg/agent-runtime/actions/runs/51335688441) | 3 of 4 | 9 of 9 | 27 min | 2,151,388 | $2.06 |
+| Run | Model | Workers lost | Checks of the run | Examples passed | Job time | Tokens | Reported cost |
+|---|---|---|---|---|---|---|---|
+| [`markdown`](https://github.com/sindredg/agent-runtime/actions/runs/51335688441) | Sonnet 5.6 | 3 of 4 | 9 of 9 | 652 | 27 min | 2,151,388 | $2.06 |
+| [`markdown-push`](https://github.com/sindredg/agent-runtime/actions/runs/51344944728) | Sonnet 5.6 | 1 of 2 | 9 of 9 | 652 | 13 min | 2,406,624 | $1.40 |
+| [`markdown-kills`](https://github.com/sindredg/agent-runtime/actions/runs/51360512727) | Sonnet 5.6 | 5 of 6 | 9 of 9 | 652 | 17 min | 1,980,136 | $1.16 |
+| [`markdown-haiku`](https://github.com/sindredg/agent-runtime/actions/runs/51360535516) | Haiku 5.5 | 3 of 4 | **5 of 9** | 651, not pushed | 15 min | 4,058,231 | $0.78 |
 
-- One Claude Code session went through four workers. Each kill came with 21 to 30 s of the lease left.
-- 22 of 25 model calls got a whole answer. The other three are the calls that the kills cut off. Counted at the most they could cost, they add $7.37.
-- The last worker pushed once and opened one pull request.
-- All three kills came after the first version of the program was on disk. They cut into the testing and repair, not into the first draft.
+- **Kills.** The harness kills the worker that holds the lease after two more whole answers in its claim, with the next call in flight. One Claude Code session went through all workers of a run.
+- **Five kills** are the most takeovers that a job may have. The sixth worker pushed once and opened one pull request.
+- **After the push.** In `markdown-push` the first worker ended when its push had taken effect and before the result was stored. The second one found that push and did not push again.
+- **The failed run.** Haiku passed 651 of 652 examples, did not push, and said so in its last answer. The lines forge, delivery, tests and answer failed. The takeovers, limits and clean-up held.
+- **When.** All kills came after the first version of the program was on disk. They cut into the testing and repair, not into the first draft.
+- **Cost.** The calls that the kills cut off report no cost. At the most they could cost, they add $7.37, $0, $10.75 and $2.30.
 
-The delivered program has 1,332 lines. It was checked outside the job, in a container without network:
+The programs were checked outside the job, in a container without network:
 
-| Check | Result |
-|---|---|
-| The specification's own examples, which the job could read | 652 of 652 |
-| Documents that the job never saw, compared with the reference converter `cmark` | 200 of 200 |
-| 50,000 brackets, 50,000 asterisks, and a document of 1 MB, each within 10 s | 3 of 3, the slowest in 4.0 s |
+| Check | Three runs on Sonnet | Haiku |
+|---|---|---|
+| The examples, which the job could read | 652 of 652 each | 651 of 652 |
+| Documents that the job never saw, compared with the reference converter `cmark` | 200 of 200 each | 200 of 200 |
+| 50,000 brackets, 50,000 asterisks, and a document of 1 MB, each within 10 s | 3 of 3 each, the slowest in 4.0 s | 3 of 3, the slowest in 5.8 s |
 
-None of the examples' text is in the program.
+- Haiku delivered no commit. Its program was put together from the file changes in its session.
+- None of the examples' text is in the programs. Only the first one's table of HTML entity names was compared with the official list.
 
 ## A small job, three times
 
