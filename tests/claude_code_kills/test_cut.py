@@ -59,7 +59,7 @@ from database_cut import (
     verify,
 )
 from runtime.sandbox.docker import Docker
-from runtime.store.jobs import JobStatus
+from runtime.store.status import JobStatus
 from runtime.store.steps import Step, StepKind
 from stack_helpers import docker
 
