@@ -1,4 +1,4 @@
-"""What the chaos, kill and lab suites share: commands, the job and its steps, the clock check.
+"""What the suites that run Docker share: commands, the job and its steps, the clock check.
 
 Each suite drives the compose stack with its own file on top. The helpers
 here take what they act on as arguments, so that a unit test can stand in

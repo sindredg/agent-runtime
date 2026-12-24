@@ -1,10 +1,11 @@
-"""The helpers the chaos, kill and lab suites share (`tests/stack_helpers.py`).
+"""The helpers that the suites that run Docker share (`tests/stack_helpers.py`).
 
 Run without the stack: the API is a stand-in that pages as the real one
 does, and the commands are plain shell commands.
 """
 
 import importlib
+import os
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -195,3 +196,16 @@ def test_the_lab_reads_a_log_with_its_error_output(monkeypatch: pytest.MonkeyPat
         stack.gitea.close()
     assert len(docker.log_reads()) == 1
     assert all(options.get("both") is True for options in docker.log_reads())
+
+
+@pytest.mark.parametrize("suite", ["escape.conftest", "integration.test_sandbox"])
+def test_a_container_that_does_not_start_shows_dockers_message(
+    suite: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sandbox suites' own docker call, with a docker that fails as a real one can."""
+    docker = tmp_path / "docker"
+    docker.write_text("#!/bin/sh\necho 'docker: no such container' >&2\nexit 127\n")
+    docker.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
+    with pytest.raises(RuntimeError, match="docker: no such container"):
+        importlib.import_module(suite).docker_cli("run", "--rm", "an-image")
