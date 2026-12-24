@@ -55,7 +55,7 @@ Mechanisms are checked under kills, database cuts and escape attempts, with [swi
 | [Long job](docs/results/long-job-real-model.md) · Sonnet | One 27-minute job passed after 15 summaries and three takeovers. An earlier one on Haiku finished, but missed 2 of 12 violations. |
 | [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Sonnet, fake tracker | All 5 jobs recovered after a crash, with one issue per operation ID. |
 | [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · Haiku, fake tracker | With the record of the call switched off, 5 of 5 jobs opened a duplicate issue. The fake provider gave the same result. |
-| [Restart script instead of the runtime](docs/results/without-the-runtime.md) · control | Also 5 of 5 on one machine, so a script can be enough there. It has no second worker, durable step log or operation ID kept across restarts. |
+| [Restart script instead of the runtime](docs/results/without-the-runtime.md) · control | It delivered 5 of 5 apps on one machine, so it can be enough there. It has no second worker, durable step log or operation ID kept across restarts. |
 | **On the fake provider or without a model** | The fake provider is a scripted stand-in for the model, so hundreds of kills can be repeated from a seed. |
 | [Worker kill recovery](docs/results/README.md#random-kills-at-1235b1d) | All 600 jobs in three random-kill tests succeeded, with 607 kills and 360 takeovers. |
 | [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake forge | All 30 interrupted builds succeeded, and their file listings in turn 6 matched. [Later changes are not checked](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping). |
