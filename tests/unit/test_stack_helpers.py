@@ -207,5 +207,5 @@ def test_a_container_that_does_not_start_shows_dockers_message(
     docker.write_text("#!/bin/sh\necho 'docker: no such container' >&2\nexit 127\n")
     docker.chmod(0o755)
     monkeypatch.setenv("PATH", str(tmp_path), prepend=os.pathsep)
-    with pytest.raises(RuntimeError, match="docker: no such container"):
+    with pytest.raises(RuntimeError, match="failed with 127:\n\ndocker: no such container"):
         importlib.import_module(suite).docker_cli("run", "--rm", "an-image")

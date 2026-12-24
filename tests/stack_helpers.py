@@ -1,6 +1,6 @@
 """What the suites that run Docker share: commands, the job and its steps, the clock check.
 
-Each suite drives the compose stack with its own file on top. The helpers
+Most suites drive the compose stack with their own file on top. The helpers
 here take what they act on as arguments, so that a unit test can stand in
 for the API or for docker in the conftest that calls them.
 
@@ -51,7 +51,9 @@ def docker(
     )
     if check and done.returncode != 0:
         shown = " ".join(args[:SHOWN_ARGUMENTS])
-        raise RuntimeError(f"{shown} ... failed:\n{done.stdout}\n{done.stderr}")
+        raise RuntimeError(
+            f"{shown} ... failed with {done.returncode}:\n{done.stdout}\n{done.stderr}"
+        )
     return done.stdout + done.stderr if both else done.stdout
 
 
