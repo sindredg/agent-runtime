@@ -1,8 +1,8 @@
 # The same jobs without the runtime
 
 The runtime is for jobs that run unattended and change things outside their container. Another worker takes over by
-itself. It looks an interrupted push, pull request or issue up by its saved operation ID before trying it again.
-[Without that saved ID](kill-runs.md#with-the-intent-write-switched-off), 5 of 5 `agent` jobs opened a duplicate issue.
+itself. When an interrupted push, pull request or issue is tried again, the runtime first checks if it took effect.
+[With that check's record switched off](kill-runs.md#with-the-intent-write-switched-off), 5 of 5 `agent` jobs opened a duplicate issue.
 
 This page is the control for the [delivery runs](app-delivery.md): five of the same jobs on one machine, with a small restart
 script. The script finished all five too, each with one push and one pull request. For jobs like these, a script can be enough.
