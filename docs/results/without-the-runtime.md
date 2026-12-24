@@ -1,10 +1,11 @@
 # The same jobs without the runtime
 
-On these five jobs a small restart script did as well as the runtime. Each job lost its container one to three
-times, went on, and opened exactly one pull request. None pushed twice.
+The runtime is for jobs that run unattended and change things outside their container. Another worker takes over by
+itself. When an interrupted push, pull request or issue is tried again, the runtime first checks if it took effect.
+[With that check's record switched off](kill-runs.md#with-the-intent-write-switched-off), 5 of 5 `agent` jobs opened a duplicate issue.
 
-So the [delivery runs](app-delivery.md) do not show that a job needs the runtime to survive a kill on one machine. They show
-that the runtime recovers.
+This page is the control for the [delivery runs](app-delivery.md): five of the same jobs on one machine, with a small restart
+script. The script finished all five too, each with one push and one pull request. For jobs like these, a script can be enough.
 
 ![The same job under the same kill. With the runtime, worker 1 is killed and worker 2 resumes the session once the lease is up. Without it, the coding agent's container is killed, and a script resumes the session without waiting for a lease. Only the runtime keeps a push's operation ID for the next worker.](../diagrams/claude-code-alone.svg)
 
@@ -47,16 +48,21 @@ In `markdown-push` the kill came when the push had taken effect and the agent di
 
 The first is a rule in code. The second is one good decision of one model, in one run.
 
-## What this says
+## What the runtime adds
 
-- **Both sides rely on the model and the coding agent.** The agent saves its session to disk, and the model picks the work up again.
-- **The runtime does not make the app right.** With it, the one run on Haiku [missed one example and did not push](app-delivery.md#a-longer-job-a-markdown-converter), as its job says.
-- **The runtime's part** is what the script does not have. A second worker takes over by itself. A push has a saved operation ID, so another worker can look it up. Every step stays readable.
+- **Takeover.** A second worker takes the job over by itself.
+- **Operation IDs kept across a restart.** The next worker can look up an interrupted push.
+- **A durable step log.** Every step is saved in Postgres and stays readable.
 - **Budget and deadline.** A takeover carries on with the tokens already counted and the first deadline. That is [no hard cap on spending](../limits.md#halt-and-budget).
 - **A stale worker** can no longer write steps, and its container's new calls are refused. A request that it had already begun [can still reach the outside](../limits.md#the-main-one-fencing-protects-the-database-not-the-outside-world).
 
 The five script runs reached the same result without these parts. In the paired `markdown-push` run the runtime did use its
 record of the push. Other tests check the parts one by one: [kills and stale workers](claude-code-kills.md), [forge tools](forge-tools.md), [budget and deadline](claude-code-limits.md) and [a lost database](database-cut.md).
+
+## What both sides share
+
+- The agent saves its session to disk, and the model picks the work up again.
+- Neither guarantees a correct app. With the runtime, the one run on Haiku [missed one example and did not push](app-delivery.md#a-longer-job-a-markdown-converter), as its job says.
 
 ## Limits
 

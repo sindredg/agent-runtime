@@ -102,9 +102,9 @@ In run 1 one check asked for a look at a screenshot. The text it named was fully
 - The runs show that it can work, not how often.
 - In `markdown-push` the worker ended right after a push. Every other kill waited until a new model call
   was in flight. No kill was aimed at a running command.
-- Sonnet passed all 652 examples in each run, Haiku 651 in its only one. That does not measure how much the model matters.
+- All five converters from Sonnet passed 652 examples, the one from Haiku 651. That does not measure how much the model matters.
   Markdown is also a well-known format.
-- Five of these jobs ran again [without the runtime](without-the-runtime.md). A small restart script did as well on them.
+- Five of these jobs ran again with [a small restart script](without-the-runtime.md) on one machine, and it finished them too.
 - The checks of the app are not part of this repository.
 
 ## Related work

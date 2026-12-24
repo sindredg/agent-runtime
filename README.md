@@ -52,13 +52,13 @@ Mechanisms are checked under kills, database cuts and escape attempts, with [swi
 |---|---|
 | **On the Claude API** | |
 | [App delivery](docs/results/app-delivery.md) · Claude Code | 8 of 9 runs lost one to five workers, built an app and opened exactly one pull request. The other one did not push, and [two runs failed a check](docs/results/app-delivery.md). |
-| [The same jobs without the runtime](docs/results/without-the-runtime.md) · control | A small restart script finished 5 of 5 jobs on one machine, each with one pull request. These jobs do not show a gain from the runtime. |
 | [Long job](docs/results/long-job-real-model.md) · Sonnet | One 27-minute job passed after 15 summaries and three takeovers. An earlier one on Haiku finished, but missed 2 of 12 violations. |
 | [Issue recovery](docs/results/kill-runs.md#the-after_tool_ran-test-on-sonnet) · Sonnet, fake tracker | All 5 jobs recovered after a crash, with one issue per operation ID. |
+| [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · Haiku, fake tracker | With the record of the call switched off, 5 of 5 jobs opened a duplicate issue. The fake provider gave the same result. |
+| [Five of the app deliveries with a restart script](docs/results/without-the-runtime.md), without the runtime · control | All 5 finished on one machine, each with one pull request, so a script can be enough for such jobs. It has no second worker and no durable step log. |
 | **On the fake provider or without a model** | The fake provider is a scripted stand-in for the model, so hundreds of kills can be repeated from a seed. |
 | [Worker kill recovery](docs/results/README.md#random-kills-at-1235b1d) | All 600 jobs in three random-kill tests succeeded, with 607 kills and 360 takeovers. |
 | [Claude Code recovery](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping) · fake forge | All 30 interrupted builds succeeded, and their file listings in turn 6 matched. [Later changes are not checked](docs/results/claude-code-kills.md#a-job-survives-a-worker-stopping). |
-| [Intent logging switched off](docs/results/kill-runs.md#with-the-intent-write-switched-off) · negative control | 5 of 5 jobs opened duplicate issues, here and on Haiku. |
 | [Sandbox and network scope](docs/results/sandbox.md) | 23 of 23 escape tests passed, with [limits](docs/tools/tool-execution.md#sandbox-and-scope). |
 | [Step log integrity](docs/results/durability.md#the-step-log-cannot-be-changed-without-detection) | `runtime verify` caught 9 of 9 tampering cases and passed 484 unchanged jobs, with [limits](docs/components/step-log-chain.md#what-it-does-not-catch). |
 
