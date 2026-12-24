@@ -13,7 +13,6 @@ Commands run as the uid the stack uses, the default of SandboxSettings.
 
 import asyncio
 import os
-import subprocess
 import uuid
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
@@ -22,6 +21,7 @@ from typing import Any
 
 import pytest
 
+import stack_helpers
 from runtime.sandbox import runner
 from runtime.sandbox.docker import Docker
 from runtime.sandbox.runner import LABEL, WORKDIR, Run, Sandbox, SandboxSettings
@@ -47,13 +47,7 @@ ALLOW_ALL = """table inet guard {
 
 
 def docker_cli(*args: str) -> str:
-    return subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
-        ["docker", *args],  # noqa: S607 - the docker CLI from PATH, as in the other suites
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    ).stdout
+    return stack_helpers.docker("docker", *args)
 
 
 def default_config(

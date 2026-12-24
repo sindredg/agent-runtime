@@ -13,7 +13,6 @@ import json
 import math
 import os
 import re
-import subprocess
 import time
 import uuid
 from collections.abc import Iterator, Sequence
@@ -25,6 +24,7 @@ from typing import Any
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+import stack_helpers
 from runtime.provider.base import ModelRequest, ModelResponse
 from runtime.provider.messages import AnthropicProvider
 from runtime.sandbox.docker import Docker
@@ -69,13 +69,7 @@ LIMIT = 64 * 1024
 
 
 def docker_cli(*args: str) -> str:
-    return subprocess.run(  # noqa: S603 - fixed command, arguments come from the tests
-        ["docker", *args],  # noqa: S607 - the docker CLI from PATH, as in the chaos tests
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
-    ).stdout
+    return stack_helpers.docker("docker", *args)
 
 
 def our_containers(volume: str) -> list[str]:
