@@ -1,6 +1,6 @@
 [project]
 name = "agent-runtime"
-version = "0.0.0"
+version = "0.1.0"
 description = "Runs long AI agent jobs and continues them from a step log when a worker goes away."
 readme = "README.md"
 requires-python = "==3.15.*"

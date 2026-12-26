@@ -4,6 +4,8 @@ A durable execution runtime for long AI agent jobs, built on Postgres and Docker
 If a worker crashes, another one takes over the job and checks a risky action before trying it again.
 A job runs the built-in Python agent loop (`agent`) or [Claude Code](docs/claude-code/claude-code-jobs.md) in a container (`claude_code`).
 
+**Status:** finished at version 0.1.0, with no further development planned. The shipped stack runs `agent` jobs only: `claude_code` jobs ran in the test stacks and [need a worker of their own](docs/limits.md#not-built).
+
 [Quickstart](#quickstart) · [Results](#results) · [How it works](#how-it-works) · [Architecture](docs/architecture.md) · [Documentation](docs/README.md) · [Known limits](docs/limits.md)
 
 ![The CLI submits a job through the API. A worker claims it from Postgres, starts Docker containers and calls the model provider directly or through its proxy.](docs/diagrams/runtime-overview.svg)
@@ -31,7 +33,7 @@ uv run runtime submit examples/hello.json --follow
 ```
 
 The [example](examples/hello.json) reads `hello.txt`; look for `Hello from the workspace.` in the tool result and `succeeded` at the end.
-[Walk through the six recorded steps](docs/components/agent-loop.md#follow-the-quickstart). Run `make down` to stop the stack and keep the data.
+[Walk through the six recorded steps](docs/components/agent-loop.md#follow-the-quickstart). Run `make down` to stop the stack and keep the data, or `make clean` to delete its volumes, the lab's Gitea data included.
 
 **Keep the API on localhost.** It [has no authentication](docs/limits.md#api), and workers share one Docker host, one Postgres instance and a workspace volume.
 
@@ -114,16 +116,14 @@ Rows are for `agent` jobs unless they name Claude Code, except push and pull req
 - **Check the limits** · [Test reports](docs/results/README.md) · [Known limits](docs/limits.md) · [OWASP APTS](docs/security/apts.md)
 
 <details>
-<summary>Commands for the lab, testing, backups and cleanup</summary>
+<summary>Commands for the lab, testing and backups</summary>
 
 | Command | Purpose |
 |---|---|
 | `make up-claude` | Start the stack with the worker using the paid Claude API |
 | `make lab` | Try this crash on a local Gitea ([demo](docs/guides/lab-demo.md)) |
 | `make test` | Run unit tests ([Testing](docs/testing/README.md)) |
-| `make backup` | Back up Postgres to `backups/` ([Backup and restore](docs/guides/backup.md)) |
-| `make restore BACKUP=<file>` | Restore a backup into an empty database |
-| `make clean` | Delete the stack's volumes, including the lab's Gitea data |
+| `make backup`, `make restore BACKUP=<file>` | Back up Postgres to `backups/`, or restore into an empty database ([Backup and restore](docs/guides/backup.md)) |
 
 </details>
 

@@ -16,13 +16,15 @@ A job can succeed even if the app it built fails a requirement.
 [`runtime verify`](components/step-log-chain.md) checks the step log's
 hash chain. It does not test the delivered app.
 
-## Planned work
+## Left out
 
-| Area | Goal |
+The project is finished at version 0.1.0. These parts were considered and are not built:
+
+| Area | What is missing |
 |---|---|
-| Operator access | Authenticate callers, restrict actions and record who approved them. Keep the [current API](components/api.md#request-checks) local. |
-| Independent checks | Test the delivered revision against criteria the builder cannot edit. Report the verdict separately from job status. |
-| Local scaling | Share provider limits across workers, make submission safe to retry and measure queue delays under load. |
+| Operator access | Callers are not authenticated, and no record says who approved a call. Keep the [API](components/api.md#request-checks) local. |
+| Independent checks | Nothing tests the delivered work against criteria the builder cannot edit. |
+| Local scaling | Workers share no provider limit, a repeated submit makes a second job, and queue delay under load is not measured. |
 
 ## Guides
 

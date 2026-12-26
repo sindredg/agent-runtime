@@ -107,7 +107,7 @@ docker compose exec -T postgres psql --username=runtime --dbname=postgres \
   --command='CREATE DATABASE runtime'
 ```
 
-Restore, then `make up`. These steps were run once by hand; no test runs them yet ([issue 544](https://github.com/sindredg/agent-runtime/issues/544)).
+Restore, then `make up`. These steps were run once by hand; no test runs them ([issue 544](https://github.com/sindredg/agent-runtime/issues/544)).
 
 ## A restore or a rolled-back log
 

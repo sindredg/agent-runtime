@@ -103,6 +103,6 @@ runtime are listed. Posts: [Scaling Managed Agents](https://www.anthropic.com/re
 
 ## Main gaps
 
-1. Injected text is not detected (ASI01). What a tool result or a summary can change is tested on the fake provider ([Tool call limits](../tools/tool-execution.md#tool-calls)). The real-model run is open ([issue 160](https://github.com/sindredg/agent-runtime/issues/160)).
+1. Injected text is not detected (ASI01). What a tool result or a summary can change is tested on the fake provider ([Tool call limits](../tools/tool-execution.md#tool-calls)). No real-model run was made ([issue 160](https://github.com/sindredg/agent-runtime/issues/160)).
 2. No check of a job's outcome before it counts as `succeeded` ([issue 159](https://github.com/sindredg/agent-runtime/issues/159)).
 3. No metrics or alarms (REL 6 [issue 177](https://github.com/sindredg/agent-runtime/issues/177)). A [backup](../guides/backup.md) has no point-in-time recovery, and there is no recovery objective, none planned (REL 9, REL 13, [Known limits](../limits.md#durability)).
