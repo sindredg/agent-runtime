@@ -80,7 +80,7 @@ text, cut to 1000 characters. `runtime logs` prints the step as
 ## Limits
 
 - Workers share no limit on provider calls. Jobs that were refused together
-  are spread only by the random part. A shared limiter is planned.
+  are spread only by the random part. No shared limiter is built.
 - A busy provider can hold a job until its deadline: busy waits have no cap.
 - A failed call can be billed and is not in `tokens_used`.
 - Any 429 but a spend cap waits, also one that waiting cannot lift. ADR 0018

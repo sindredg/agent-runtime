@@ -1,6 +1,8 @@
 # Known limits
 
-What the design accepts, and what is not built. Reasons: [ADRs](adr/).
+What the design accepts, what is not built, and known faults. Reasons: [ADRs](adr/).
+The project is finished, and no fix is planned for the points below. Their issues are closed, and the limits still apply.
+
 What a scope does not cover: [Scope](tools/scope.md#limits). For `claude_code` jobs:
 [their limits](claude-code/claude-code-jobs.md#limits), [the model proxy's](claude-code/model-proxy.md#limits), [their skills'](claude-code/skills.md#limits),
 [their runtime tools'](claude-code/runtime-tools.md#limits) and [the forge tools'](claude-code/forge-tools.md#limits).
@@ -30,6 +32,10 @@ since are lost. One made after the job's end waits for the [sweep](components/wo
   in a row, as little as one heartbeat, costs each running job one takeover and the
   call or command in flight ([ADR 0057](adr/0057-end-work-in-flight-at-the-lease-deadline.md)).
 - With a heartbeat of half the lease or more, one failed renewal costs the same ([issue 553](https://github.com/sindredg/agent-runtime/issues/553)).
+- A claim waits without limit for the answer to its own database write. If only that connection is dead, the lease is
+  still renewed: no worker takes the job over, and neither a cancel nor the deadline ends it ([issue 666](https://github.com/sindredg/agent-runtime/issues/666)).
+- A claim that ended 50 overdue or cancelled jobs waits a poll interval before the next, so a long run of
+  them delays the jobs behind it ([issue 538](https://github.com/sindredg/agent-runtime/issues/538)).
 - Workers share no limit on provider calls ([Backoff](components/backoff.md#limits)).
 - The runtime calls Claude models only. The step log stores Anthropic's message
   shapes, so a second provider needs a new step format.
@@ -68,6 +74,8 @@ What a tool container can reach or leave: [Tools and sandbox](tools/tool-executi
 - [A test](../tests/integration/test_secret_canary.py) follows the provider key and the tracker token
   through an `agent` job. Not covered: a `claude_code` job, `FORGE_TOKEN`, a secret in a job's files
   or a tool's output, text written past the logger, the database password, `NOTIFY_URL`.
+- The model proxy uses one HTTP client for all its jobs. A cookie the provider sets on one job's call would go
+  out with another job's ([issue 664](https://github.com/sindredg/agent-runtime/issues/664)).
 - A traceback in the worker's log can hold a database error's text, which can repeat
   part of a job's spec or a step ([issue 571](https://github.com/sindredg/agent-runtime/issues/571)).
 
@@ -119,7 +127,7 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
 
 ## Not built
 
-- A stack with a worker for `claude_code` jobs ([what one needs](claude-code/claude-code-jobs.md#a-worker-that-runs-them)).
+- A stack with a worker for `claude_code` jobs ([what one needs](claude-code/claude-code-jobs.md#a-worker-that-runs-them), [issue 696](https://github.com/sindredg/agent-runtime/issues/696)).
   Outside the tests, such a job stays `queued` here and fails at its deadline.
 - An idempotency key for `POST /jobs`: a repeated submit makes a second job ([issue 176](https://github.com/sindredg/agent-runtime/issues/176)).
 - A check of the work before `succeeded` ([what a success tells you](README.md#what-a-successful-job-tells-you), [issue 159](https://github.com/sindredg/agent-runtime/issues/159)).
@@ -135,3 +143,4 @@ What the gate and its questions do not cover: [Approval](guides/approval.md#limi
   to the packaged CLI's npm stable tag. Pins move by hand. CI performs no image scan.
 - On 2026-12-21 it found the pins of Postgres, Debian and the CLI behind (issues [635](https://github.com/sindredg/agent-runtime/issues/635),
   [636](https://github.com/sindredg/agent-runtime/issues/636), [637](https://github.com/sindredg/agent-runtime/issues/637)).
+  The CLI's pin has moved since. The other two have not.

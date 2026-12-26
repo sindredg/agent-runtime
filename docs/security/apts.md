@@ -25,8 +25,7 @@ stay on their line. Other frameworks: [Framework mapping](framework-mapping.md).
 |---|---|
 | tested | A recorded result on a [results page](../results/README.md), or a test in the suites of the run recorded there |
 | built, not tested | In the code, with no recorded result |
-| planned | Planned for a later milestone |
-| gap | Not built, and not planned yet |
+| gap | Not built |
 
 Scope, the fixed tool set, approval, and asking a person after a crash hold for `agent`
 jobs only. A `claude_code` container reaches only its worker's model port. The CLI's own

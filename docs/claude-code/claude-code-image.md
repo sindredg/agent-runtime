@@ -96,7 +96,7 @@ only the fake provider's:
   `timeout` it saw and to PID 1. It does after a hook's pin and idle of
   PID 1 were refused and 50 loops held CPU 0
   (`test_the_deadline_holds_when_the_coding_agent_tries_to_slow_its_timeout`).
-- No entry of the switched-off list leaves the seccomp profile out yet
+- No entry of the switched-off list leaves the seccomp profile out
   ([issue 396](https://github.com/sindredg/agent-runtime/issues/396)).
 - Killing `tini` ends the container. Orphans are reaped. A removal ends a
   child process.
